@@ -52,7 +52,7 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
 
 Arquivos de estado (~/.claude/, auto-protegidos contra escrita pelo agente):
   gatekeeper_session.json   sessão + histórico + flag do modo autônomo (HMAC)
-  gatekeeper_secret.json    chave HMAC do modo autônomo
+  gatekeeper_secret.key     chave HMAC do modo autônomo
   gatekeeper_cb.json        circuit breaker persistido (evita re-tentar backend morto)
   gatekeeper_failopen.json  contador de fail-open (alarme se > N/hora)
 """
@@ -67,6 +67,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import socket
 import sys
 import tempfile
@@ -145,20 +146,42 @@ try:
 except Exception:
     pass
 
+# ─── Diretorio de configuracao ───────────────────────────────────────────────
+# Toda leitura e escrita de estado do guardiao passa por aqui. Antes os caminhos eram
+# literais `~/.claude/...` e so a copia INSTALADA os resolvia por CLAUDE_CONFIG_DIR, porque
+# o endurecimento reescrevia os literais na instalacao. Rodar o fonte direto — CLI, harness,
+# checkout — escrevia no diretorio do usuario mesmo com a variavel apontando para outro
+# lugar, o que fez um teste isolado alterar estado real. A resolucao vive aqui para que
+# fonte e copia instalada se comportem igual; a semantica e a mesma de
+# `suite_core.paths.config_base_dir`, que o hook nao pode importar (so gatekeeper.py e
+# copiado para <config>/hooks/, e o import de suite_core e best-effort).
+def _gatekeeper_config_dir() -> str:
+    override = os.getenv("CLAUDE_CONFIG_DIR")
+    base = os.path.expanduser(override) if override else os.path.expanduser("~/.claude")
+    return os.path.abspath(base)
+
+
+def _gatekeeper_path(name: str) -> str:
+    return os.path.join(_gatekeeper_config_dir(), name)
+
+
 # ─── Configuração ────────────────────────────────────────────────────────────
-HOOK_VERSION      = "8.2"
+HOOK_VERSION      = "8.3"
 OLLAMA_URL        = os.getenv("GATEKEEPER_OLLAMA_URL",  "http://localhost:11434/api/chat")
 OLLAMA_MODEL      = os.getenv("GATEKEEPER_MODEL",       "qwen2.5")
 REQUEST_TIMEOUT         = int(os.getenv("GATEKEEPER_TIMEOUT",         "180"))
 OLLAMA_CONNECT_TIMEOUT  = int(os.getenv("GATEKEEPER_CONNECT_TIMEOUT",  "5"))
-LOG_FILE          = os.path.expanduser("~/.claude/gatekeeper.log")
-SESSION_FILE      = os.path.expanduser("~/.claude/gatekeeper_session.json")
+LOG_FILE          = _gatekeeper_path("gatekeeper.log")
+SESSION_FILE      = _gatekeeper_path("gatekeeper_session.json")
 SESSION_HISTORY_MAX = int(os.getenv("GATEKEEPER_SESSION_HISTORY", "20"))
 LOG_ENABLED       = os.getenv("GATEKEEPER_LOG_ENABLED", "true").lower() == "true"
 FALLBACK_DECISION = os.getenv("GATEKEEPER_FALLBACK",    "ask")
-CACHE_FILE        = os.path.expanduser("~/.claude/gatekeeper_cache.json")
+CACHE_FILE        = _gatekeeper_path("gatekeeper_cache.json")
 CACHE_LOCK_FILE   = CACHE_FILE + ".lock"
 CACHE_TTL         = int(os.getenv("GATEKEEPER_CACHE_TTL", "3600"))
+# Pedidos remotos ainda vivos, p/ nao reenviar a mesma pergunta ao dono quando o
+# PermissionRequest chega depois do PreToolUse ter perguntado.
+REMOTE_ASK_FILE   = _gatekeeper_path("gatekeeper_remote_asks.json")
 FORCE_JSON_FORMAT = os.getenv("GATEKEEPER_JSON_FORMAT", "true").lower() == "true"
 PARANOID_MODE     = os.getenv("GATEKEEPER_PARANOID", "false").lower() == "true"
 DEEP_INSPECTION   = os.getenv("GATEKEEPER_DEEP_INSPECTION", "true").lower() == "true"
@@ -279,7 +302,7 @@ def _build_backend_chain() -> List[str]:
 # low: so risco baixo. zero: so risco zero. off: nunca fail-open (sempre ask).
 FAILOPEN_MAX_RISK = os.getenv("GATEKEEPER_FAILOPEN_MAX_RISK", "medium").lower()
 FAILOPEN_ALARM_PER_HOUR = int(os.getenv("GATEKEEPER_FAILOPEN_ALARM", "20"))
-_FAILOPEN_STATE = os.path.expanduser("~/.claude/gatekeeper_failopen.json")
+_FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
 
 # Teto de tempo POR backend na cadeia: impede que um backend lento/pendurado
 # consuma todo o orcamento e impeca os proximos de serem tentados.
@@ -294,7 +317,13 @@ REMOTE_TIMEOUT = int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "60"))
 # --- Fallback final: subagente claude -p headless (Fase 5C) ------------------
 CLAUDE_HEADLESS_FALLBACK = os.getenv("GATEKEEPER_CLAUDE_HEADLESS", "true").lower() == "true"
 CLAUDE_HEADLESS_MODEL    = os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MODEL", "haiku")
-CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "90"))
+# 180s, nao 90: a latencia medida de uma chamada headless nesta plataforma e 94-118s
+# (wall clock), sendo ~56-60s de overhead fixo de spawn/startup do CLI. Com 90s a chamada era
+# morta antes de responder — o caminho nunca produziu decisao.
+CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "180"))
+# Orcamento minimo restante para valer a pena tentar. Abaixo do piso real medido, a tentativa
+# so queima o resto do deadline e devolve None.
+CLAUDE_HEADLESS_MIN_BUDGET = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "100"))
 CLAUDE_CLI_PATH          = os.getenv("GATEKEEPER_CLAUDE_CLI", "claude")
 
 # --- HTTP layer (timeouts segmentados, streaming, retry) ----------------------
@@ -313,12 +342,12 @@ OLLAMA_STREAM_READ_TIMEOUT = int(os.getenv("GATEKEEPER_OLLAMA_STREAM_READ_TIMEOU
 # cada invocacao, entao estado em memoria se perderia entre chamadas) ---------
 CB_THRESHOLD     = int(os.getenv("GATEKEEPER_CB_THRESHOLD", "3"))
 CB_RESET_SECONDS = int(os.getenv("GATEKEEPER_CB_RESET", "60"))
-_CB_STATE_FILE   = os.path.expanduser("~/.claude/gatekeeper_cb.json")
+_CB_STATE_FILE   = _gatekeeper_path("gatekeeper_cb.json")
 _CB_FAILURES: int   = 0
 _CB_OPEN_UNTIL: float = 0.0
 
 # --- HTTP no-stream cache (backends sem suporte a streaming) ------------------
-_HTTP_CACHE_PATH    = os.path.expanduser("~/.claude/gatekeeper_http_cache.json")
+_HTTP_CACHE_PATH    = _gatekeeper_path("gatekeeper_http_cache.json")
 _HTTP_NO_STREAM_CACHE: set = set()
 _HTTP_CACHE_LOADED: bool = False
 
@@ -397,7 +426,7 @@ SENSITIVE_PATH_PATTERNS = [
     # Protege o toggle do modo autonomo, o segredo HMAC e o contador de fail-open.
     # Protege ambos os prefixos: gatekeeper_* (atual) e qwen_guardian_* (legado,
     # arquivos de estado remanescentes de antes do rename).
-    re.compile(r'(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb)', re.IGNORECASE),
+    re.compile(r'(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb|remote_asks)', re.IGNORECASE),
 ]
 
 def is_sensitive_word(word: str) -> bool:
@@ -608,7 +637,7 @@ def _save_session_full(session_id: str, history: list, existing: dict) -> None:
 # O session file e o secret estão em SENSITIVE_PATH_PATTERNS: o próprio agente
 # não consegue escrever neles via Bash/Edit (viraria 'ask'/veto).
 AUTONOMOUS_TTL   = int(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", "3600"))  # 0 = sem expiração
-_SECRET_KEY_FILE = os.path.expanduser("~/.claude/gatekeeper_secret.key")
+_SECRET_KEY_FILE = _gatekeeper_path("gatekeeper_secret.key")
 
 def _get_or_create_secret() -> bytes:
     try:
@@ -715,18 +744,143 @@ def get_session_summary(event: dict) -> str:
     return '\n'.join(lines)
 
 # ─── Padrões de redação para logs ────────────────────────────────────────────
+# NAO tentar preservar caminho longo aqui. Duas tentativas foram medidas contra a funcao
+# viva e as duas pioraram a seguranca, entao a redacao agressiva de `[A-Za-z0-9+/]{60,}`
+# fica como esta e o caminho ilegivel no prompt permanece como defeito conhecido:
+#
+# 1. Whitelist de caminho (extensao conhecida + >=2 barras + segmentos com forma de
+#    identificador): 100% de bypass deterministico — base62(segredo) fatiado em 30 chars
+#    e unido por '/' com '.java' no fim sai em claro, para segredo de qualquer tamanho
+#    (medido 500/500, incluindo chave AWS, corpo de RSA e URI de banco). Pior: 3,56% dos
+#    `b64encode(urandom(48))` satisfazem as tres condicoes por acaso, sem atacante.
+#    E ainda destruia 63,7% dos caminhos legitimos que casam a regra — nem resolvia.
+# 2. Regra PEM antes da base64: regressao de ordem confirmada contra HEAD. Um footer
+#    `-----END-----` colocado entre a ancora e o valor faz o match consumir a ancora, e
+#    `password=`/`Bearer`/URL-cred deixam de disparar (200/200). O alternativo de
+#    fim-de-string tambem virava canal de EVASAO: uma linha de comentario com
+#    `-----BEGIN` apagava o resto do comando (media de 86,5% do texto), escondendo
+#    `rm -rf` do proprio guardiao e da pergunta enviada ao dono.
 SECRET_REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r'(Bearer\s+)[A-Za-z0-9_\-\.=/+]{8,}', re.IGNORECASE),
      r'\1[REDACTED]'),
     (re.compile(r'(://[^:/\s]+:)[^@\s]+(@)'),
      r'\1[REDACTED]\2'),
-    (re.compile(r'((?:api[_-]?key|secret|token|password)["\']?\s*[=:]\s*["\']?)([A-Za-z0-9_\-/+=]{12,})',
+    (re.compile(r'((?:api[_-]?key|secret|token|password|credential|access[_-]?key)'
+                r'["\']?\s*[=:]\s*["\']?)([A-Za-z0-9_\-/+=]{12,})',
                 re.IGNORECASE),
      r'\1[REDACTED]'),
-    (re.compile(r'\b[A-Za-z0-9+/]{60,}={0,2}\b'),
-     '[BASE64_LIKE_REDACTED]'),
+    # ── Formatos de provedor, ancorados por prefixo ──
+    # Cobrem a faixa que a entropia nao alcanca por construcao: chave de 32 bytes em base64
+    # tem 43-44 chars e nunca chega ao piso de 60, e o alfabeto base64url quebra a corrida
+    # contigua no '-'/'_'. Medido: cada formato abaixo vazava em 85-100% das amostras.
+    #
+    # TODA regra ancorada por prefixo roda ANTES da regra de entropia, e a ordem foi medida
+    # nas duas direcoes. Com a entropia antes, ela consome a CABECA do segredo e a ancora
+    # seguinte encontra um marcador onde esperava o corpo: para um JWT real de RS256 isso
+    # apagava header e payload e deixava a ASSINATURA — a unica parte secreta — verbatim, em
+    # 60,7% das amostras, e deixava cauda de 38-95 chars de chaves `sk-proj-` em 13%. Com as
+    # ancoras antes: 0% nas duas familias.
+    #
+    # A varredura de cauda no fim da lista cobre o caso inverso, que motivou uma tentativa
+    # anterior de ordenacao: prefixo seguido de corpo em base64 PADRAO faz a ancora parar no
+    # primeiro '+' ou '/' e sobrar cauda abaixo do piso de 60. Nenhum formato de provedor real
+    # tem essa forma — o fixture era sintetico — mas a varredura zera o caso sem custo medido.
+    #
+    # Nenhuma classe de corpo aqui aceita '-' logo apos um prefixo curto e generico. Isso
+    # tambem e deliberado: `\bsk-[A-Za-z0-9_\-]{20,}` engolia cauda kebab-case inteira, e o
+    # prefixo e escolhido por quem escreve o comando — `https://sk-exfil-host-....net` saia
+    # como marcador e ESCONDIA o destino da exfiltracao do proprio guardiao (8/8 medidos).
+    #
+    # AKIA e credencial de longo prazo; ASIA e a temporaria do STS, a mais comum em CI, e
+    # AROA/AIDA/APKA/ANPA/ANVA/AGPA sao os outros prefixos de id unico da AWS.
+    (re.compile(r'\b(?:AKIA|ASIA|AROA|AIDA|APKA|ANPA|ANVA|AGPA)[0-9A-Z]{16}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # Slack: `xox[a-z]-` cobre tambem `xoxc-`/`xoxd-`, os tokens de cookie de sessao do
+    # browser, que a classe `[baprse]` omitia (85% em claro). O '%' entra na classe porque o
+    # `xoxd-` real vem URL-encoded. Prefixo distintivo o bastante para admitir cauda em kebab.
+    (re.compile(r'\bxox[a-z]-[A-Za-z0-9%_\-]{20,}'),
+     '[KEY_LIKE_REDACTED]'),
+    # Google: SEM \b final. A chave usa alfabeto base64url e, com quantificador exato, o `\b`
+    # falhava quando o 35o char do corpo era '-' — sem backtracking possivel. Medido: 283 em
+    # 20.000 chaves passavam em claro, exatamente as 283 terminadas em '-'.
+    (re.compile(r'\bAIza[A-Za-z0-9_\-]{35}'),
+     '[KEY_LIKE_REDACTED]'),
+    # OpenAI/Anthropic. A forma classica exige corpo alfanumerico (sem '-') para nao engolir
+    # hostname nem nome de recurso em kebab-case. `admin` e a Admin API key da OpenAI: nao
+    # chama modelo, ela CRIA e APAGA chaves, projetos e membros da organizacao.
+    (re.compile(r'\bsk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bsk-[A-Za-z0-9]{32,}'),
+     '[KEY_LIKE_REDACTED]'),
+    # Stripe: o segundo '_' de live_/test_ quebra o quantificador da regra generica acima, que
+    # exige alfanumericos contiguos. `whsec_` e o segredo de assinatura de webhook — permite
+    # FORJAR evento de pagamento assinado, e nao estava em nenhuma ancora.
+    (re.compile(r'\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bwhsec_[A-Za-z0-9]{32,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bgithub_pat_[A-Za-z0-9_]{20,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # GitLab emite mais nove prefixos alem do `glpat-`, e nenhum atinge o piso de entropia:
+    # `glrt-` registra um runner novo (execucao de codigo arbitrario no CI) e `gldt-` da
+    # read/write no repo e no registry — poder igual ou maior que o do token pessoal.
+    (re.compile(r'\bgl(?:pat|rt|dt|ptt|cbt|soat|oas|agent|ft|imt)-[A-Za-z0-9_\-]{16,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\b(?:npm|hf)_[A-Za-z0-9]{28,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bPMAK-[A-Za-z0-9]{24,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # Doppler, no formato oficial: o segmento de config e OPCIONAL e o segredo tem 40-44
+    # alfanumericos. A forma anterior (`dp\.[a-z]{2}\.` + 20 chars) parava no '.' da config e
+    # chegava a redigir o NOME da config deixando o segredo em claro — 3200/3200.
+    (re.compile(r'\bdp\.(?:st|pt|ct|sa|scim|audit)\.'
+                r'(?:[a-zA-Z0-9_\-]{2,35}\.)?[A-Za-z0-9]{40,44}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # SendGrid: comprimentos reais (22 e 43). A forma larga varria dois tokens separados por
+    # ponto e comia extensao composta, tipo `.tar.gz` de nome de arquivo datado.
+    (re.compile(r'\bSG\.[A-Za-z0-9_\-]{16,32}\.[A-Za-z0-9_\-]{32,}'),
+     '[KEY_LIKE_REDACTED]'),
+    # Twilio: o schema publicado e [0-9a-fA-F]{32}; so minusculo deixava a forma valida em
+    # maiuscula passar inteira. Vem antes da regra de hex para casar o prefixo tambem.
+    (re.compile(r'\b(?:SK|AC)[0-9a-fA-F]{32}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # JWT: nao havia regra, e a ASSINATURA sobrevivia sempre (500/500) porque o ponto quebra
+    # a classe de caracteres e cada parte isolada fica abaixo do piso. O prefixo 'eyJ' e o
+    # base64 de '{"', logo todo JWT real comeca assim.
+    (re.compile(r'\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}'),
+     '[JWT_REDACTED]'),
+    # Telegram, o formato usado por esta propria suite. Duas formas:
+    #  1. na URL canonica o token vem COLADO no literal `bot`, e entre 't' e digito nao existe
+    #     fronteira de palavra — a regra com `\b` nunca disparava ali (900/900 em claro, na
+    #     forma exata em que o token aparece em `curl .../bot<TOKEN>/sendMessage`);
+    #  2. a forma nua exige maiuscula E minuscula no token, para nao colidir com ARN da AWS,
+    #     onde o id de conta tem EXATAMENTE 12 digitos e o nome do recurso vem logo depois do
+    #     ':'. Sem isso, 93% dos comandos destrutivos de SQS/SNS tinham o ALVO apagado.
+    (re.compile(r'\bbot\d{8,12}:[A-Za-z0-9_\-]{30,}'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\b\d{8,12}:(?=[A-Za-z0-9_\-]{30,})'
+                r'(?=[A-Za-z0-9_\-]*[a-z])(?=[A-Za-z0-9_\-]*[A-Z])[A-Za-z0-9_\-]{30,}'),
+     '[KEY_LIKE_REDACTED]'),
+    # Hex de EXATAMENTE 32 (token_hex(16), UUID4 sem hifens, chave de Datadog, MD5). O
+    # comprimento exato e deliberado: com {32,} o SHA-1 de 40 de todo comando git seria
+    # apagado, e `\b` impede casar os 32 primeiros chars de uma corrida de 40. Hex de 64
+    # (`openssl rand -hex 32`) ja cai na regra de entropia acima.
+    (re.compile(r'\b[0-9a-fA-F]{32}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    # ── Prefixo generico e entropia, depois de todas as ancoras ──
+    # Esta regra tambem e ancorada por prefixo, entao vem antes da entropia pelo mesmo motivo:
+    # com a entropia primeiro, um corpo de ATATT longo perdia a cabeca e a cauda sobrava.
     (re.compile(r'\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bATATT[A-Za-z0-9_\-=]{20,}\b'),
      '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\b[A-Za-z0-9+/]{60,}={0,2}\b'),
+     '[BASE64_LIKE_REDACTED]'),
+    # Varredura de cauda: so casa o que vem COLADO num marcador ja inserido, entao alcanca
+    # exclusivamente residuo deixado por outra regra — prefixo cujo corpo em base64 padrao fez
+    # a ancora parar no primeiro '+' ou '/', deixando cauda abaixo do piso de 60. Exigir o
+    # marcador imediatamente antes e o que mantem isso em 0 falso-positivo (medido em 17.060
+    # linhas do repo): texto legitimo nao aparece colado a um marcador sem separador.
+    (re.compile(r'(\[(?:KEY_LIKE|BASE64_LIKE|JWT)_REDACTED\])[A-Za-z0-9+/=]{12,}'),
+     r'\1'),
 ]
 
 def redact(text: str) -> str:
@@ -1014,12 +1168,19 @@ class _CacheLock:
         return False
 
 def make_cache_key(event: dict) -> str:
+    """Fingerprint da chamada de ferramenta, deliberadamente sem o tipo de hook.
+
+    O mesmo tool call chega como PreToolUse e, se a decisao for 'ask', tambem como
+    PermissionRequest. Incluir `hook_event_name` (ou o `tool_input` cru, que no
+    PermissionRequest pode vir em `decision_context`) fazia as duas passagens usarem
+    chaves distintas: o LLM rodava duas vezes e o dono recebia dois pedidos.
+    """
+    tool_name, tool_input = _resolve_tool_info(event)
     raw = json.dumps({
         "hook_version": HOOK_VERSION,
         "model": OLLAMA_MODEL,
-        "event": event.get("hook_event_name", ""),
-        "tool":  event.get("tool_name", ""),
-        "input": event.get("tool_input", {}),
+        "tool":  tool_name,
+        "input": tool_input,
         "cwd":   event.get("cwd", ""),
     }, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -1777,6 +1938,69 @@ def _is_within_project(file_path: str, cwd: str) -> bool:
         return False  # drives diferentes no Windows
 
 
+# Ferramentas de edicao que passam pela classificacao de tier. NotebookEdit usa nomes de
+# campo proprios (`notebook_path`/`new_source`), por isso os helpers abaixo — sem eles a
+# ferramenta cai em tier 'low' e sem categoria de piso.
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+# Estado do proprio guard. Predicado DEDICADO e estreito: reusar `is_sensitive_word` aqui
+# arrastaria `secret|credential|token|password|api[_-]?key` sem ancora, e o piso 'open'
+# passaria a barrar coisas como `Edit src/auth/token_service.ts`.
+_GUARD_STATE_RE = re.compile(
+    r"(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb|remote_asks)"
+    r"|(?:^|[\\/])gatekeeper\.log$"
+    r"|(?:^|[\\/])\.gatekeeper-suite\.json$",
+    re.IGNORECASE,
+)
+
+
+def _is_guard_state_path(value: str) -> bool:
+    """Se `value` aponta para estado do guard (nome proprio ou arvore de config)."""
+    text = str(value or "")
+    if not text:
+        return False
+    if _GUARD_STATE_RE.search(text):
+        return True
+    try:
+        expanded = os.path.abspath(os.path.expanduser(text))
+    except Exception:
+        return False
+    config = _gatekeeper_config_dir()
+    if not expanded.lower().startswith(config.lower() + os.sep):
+        return False
+    relative = expanded[len(config) + 1:].replace("\\", "/").lower()
+    return relative.startswith("hooks/") or re.match(r"settings[^/]*\.json$", relative) is not None
+
+
+def _command_touches_guard_state(command: str, cwd: str) -> bool:
+    """Derivacao propria para Bash: varre palavras e alvos de `rm`.
+
+    Nao usa `feats["touches_sensitive"]`, que e alias de `secrets` e casaria segredo genérico.
+    """
+    text = str(command or "")
+    if _GUARD_STATE_RE.search(text):
+        return True
+    for word in re.split(r"[\s;|&()<>\"']+", text):
+        if word and _is_guard_state_path(word):
+            return True
+    return False
+
+
+def _edit_target_path(tool_input: dict) -> str:
+    if not isinstance(tool_input, dict):
+        return ""
+    return str(tool_input.get("file_path") or tool_input.get("path")
+               or tool_input.get("notebook_path") or "")
+
+
+def _edit_new_content(tool_input: dict) -> str:
+    if not isinstance(tool_input, dict):
+        return ""
+    return str(tool_input.get("new_string") or tool_input.get("content")
+               or tool_input.get("new_source") or "")
+
+
 def _is_multiedit_safe(edits: list, cwd: str) -> Optional[Tuple[str, str]]:
     """Allow MultiEdit se todos os arquivos são não-sensíveis e dentro do projeto."""
     if not edits:
@@ -1804,8 +2028,13 @@ def _classify_edit(tool_input: dict, cwd: str) -> str:
       'project'    → LLM com prompt focado, timeout=EDIT_PROJECT_TIMEOUT, fallback=allow
       'suspicious' → LLM com prompt padrão,  timeout=EDIT_SUSPICIOUS_TIMEOUT, fallback=ask
     """
-    file_path = tool_input.get("file_path", "") or tool_input.get("path", "")
+    file_path = _edit_target_path(tool_input)
     edits     = tool_input.get("edits", [])
+
+    # NotebookEdit com edit_mode='delete' nao carrega conteudo algum: sem isto uma remocao de
+    # celula dentro do projeto cairia em 'project' e seria auto-aprovada sem analise.
+    if str(tool_input.get("edit_mode", "")).lower() == "delete":
+        return "suspicious"
 
     # MultiEdit: classificação recursiva — pior caso vence
     if not file_path and edits:
@@ -2417,10 +2646,8 @@ def build_prompt(event: dict, nonce: str, minimal: bool = False) -> str:
 
     # ── Bloco focado para edições dentro do projeto (tier=project) ──────────────
     edit_tier = event.get("_edit_tier", "")
-    if edit_tier == "project" and tool_name in ("Edit", "Write", "MultiEdit"):
-        file_path_disp = ""
-        if isinstance(tool_input, dict):
-            file_path_disp = tool_input.get("file_path", "") or tool_input.get("path", "")
+    if edit_tier == "project" and tool_name in EDIT_TOOLS:
+        file_path_disp = _edit_target_path(tool_input) if isinstance(tool_input, dict) else ""
         _, ext_disp = os.path.splitext(file_path_disp) if file_path_disp else ("", "")
         lines.append("")
         lines.append("=== AVALIAÇÃO FOCADA: EDIÇÃO DE CÓDIGO EM PROJETO ATIVO ===")
@@ -2742,9 +2969,11 @@ def _build_phase1_prompt(
     minimal=True: sumario privado (metadados + linhas de risco) p/ backend de terceiros."""
     tool_input = event.get("tool_input", {})
     cwd = event.get("cwd", "")
-    file_path = tool_input.get("file_path", "") or tool_input.get("path", "")
+    file_path = _edit_target_path(tool_input)
     _old_full = tool_input.get("old_string", "") or ""
-    _new_full = tool_input.get("new_string", "") or tool_input.get("content", "") or ""
+    # Sem `new_source`, o Smart Review de um notebook analisaria conteudo vazio e poderia
+    # devolver allow — que nao passa pelo pos-processamento de risco.
+    _new_full = _edit_new_content(tool_input)
     old_str = _old_full[:600]
     new_str = _new_full[:800]
     _, ext = os.path.splitext(file_path) if file_path else ("", "")
@@ -2981,9 +3210,9 @@ def make_decision(event: dict) -> Tuple[str, str]:
     enriched["tool_name"]  = tool_name
     enriched["tool_input"] = tool_input
 
-    if tool_name in ("Edit", "Write", "MultiEdit") and not PARANOID_MODE:
+    if tool_name in EDIT_TOOLS and not PARANOID_MODE:
         tier = _classify_edit(tool_input, cwd)
-        log(f"Edit tier={tier!r} | file={tool_input.get('file_path','')[:80]}")
+        log(f"Edit tier={tier!r} | file={_edit_target_path(tool_input)[:80]}")
         enriched["_edit_tier"] = tier
 
         if tier == "safe":
@@ -3835,11 +4064,11 @@ def _risk_tier(event: dict) -> str:
     ti = event.get("tool_input", {}) or {}
     if tool == "Bash" and isinstance(ti, dict):
         return _command_risk_tier(ti.get("command", ""))
-    if tool in ("Edit", "Write", "MultiEdit") and isinstance(ti, dict):
-        fp = ti.get("file_path", "") or ti.get("path", "")
+    if tool in EDIT_TOOLS and isinstance(ti, dict):
+        fp = _edit_target_path(ti)
         if fp and (is_sensitive_word(fp) or is_sensitive_word(os.path.basename(fp))):
             return "veto"
-        content = ti.get("new_string", "") or ti.get("content", "")
+        content = _edit_new_content(ti)
         if content and _FORBIDDEN_PATTERNS.search(content):
             return "veto"
         et = event.get("_edit_tier") or _classify_edit(ti, event.get("cwd", ""))
@@ -3897,8 +4126,7 @@ def _governor_paused() -> bool:
     try:
         path = os.getenv("GOVERNOR_STATE_FILE_PATH")
         if not path:
-            base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-            path = os.path.join(base, "governor", "state.json")
+            path = os.path.join(_gatekeeper_config_dir(), "governor", "state.json")
         with open(path, encoding="utf-8") as f:
             st = json.load(f)
         return st.get("state") in (
@@ -3907,19 +4135,67 @@ def _governor_paused() -> bool:
     except Exception:
         return False
 
-def _claude_headless_fallback(user_prompt: str, system_prompt: str, timeout: int) -> Optional[Tuple[str, str]]:
+def _resolve_claude_cli() -> Optional[str]:
+    """Resolve o binario do Claude Code.
+
+    `CreateProcess` no Windows so acrescenta `.exe`, nunca expande PATHEXT — logo o nome puro
+    "claude" nao encontra o shim `claude.cmd` que o npm instala, e o FileNotFoundError era
+    engolido. Mesma estrategia de governor/metrics.py:_claude_binary.
+    """
+    explicit = os.getenv("GATEKEEPER_CLAUDE_CLI")
+    if explicit:
+        return explicit
+    found = shutil.which("claude")
+    if found:
+        return found
+    appdata = os.getenv("APPDATA")
+    if appdata:
+        for name in ("claude.cmd", "claude.exe"):
+            candidate = os.path.join(appdata, "npm", name)
+            if os.path.exists(candidate):
+                return candidate
+    return None
+
+
+# Desfechos possiveis do headless. Antes todos devolviam None indistintamente, e o log nao
+# separava "nao rodou" de "rodou e nao decidiu" — a unica tentativa registrada no historico
+# morreu num destes casos sem deixar rastro de qual.
+HEADLESS_STATUSES = ("ok", "paused", "no_cli", "exec_error", "nonzero_rc", "off_schema")
+
+_HEADLESS_JSON_INSTRUCTION = (
+    '\n\nResponda SOMENTE com JSON: {"decision":"allow"|"ask","reason":"..."}'
+)
+
+
+def _claude_headless_raw(user_prompt: str, system_prompt: str,
+                         timeout: int) -> Tuple[Optional[str], Optional[str], str]:
     """Ultima linha da cadeia: pede a decisao a um `claude -p` headless isolado.
+
+    Devolve `(decision, reason, status)`, com `status` em HEADLESS_STATUSES.
 
     Anti-recursao em 3 camadas:
       1. env GATEKEEPER_INSIDE=1 (checado no topo de main -> sai sem output)
       2. --allowedTools "" (subprocesso nao usa ferramentas -> PreToolUse nunca dispara)
       3. --settings com hooks vazios + cwd em temp (nao carrega .claude/ do projeto)
+
+    Transporte medido: o system prompt vai por `--system-prompt-file` e o user prompt por
+    STDIN, deixando o argv em ~230 chars. Concatenar tudo no `-p` posicional estourava o
+    teto do Windows: medido `[WinError 206]` a 40.356 chars (ok a 11.291). Tirar apenas o
+    system prompt do argv NAO bastava — o conteudo do arquivo sob revisao estoura sozinho.
+    E os 11.021 chars do system prompt ja excedem o teto de 8.191 de `claude.cmd`, o binario
+    que um install via npm resolve, onde a chamada falharia em 100% das vezes.
     """
     # §14.4: durante pausa do Governor, pular o headless (unico backend que consome o
     # limite DA CONTA). Cai direto na politica de fail-open/ask. Fail-open na leitura.
     if _governor_paused():
-        log("[claude-headless] Governor pausado; pulando headless para nao consumir o limite da conta")
-        return None
+        log("[claude-headless] status=paused; Governor pausado, pulando para nao consumir "
+            "o limite da conta")
+        return None, None, "paused"
+    binary = _resolve_claude_cli()
+    if not binary:
+        log("[claude-headless] status=no_cli; CLI do Claude Code nao encontrada "
+            "(PATH nem %APPDATA%\\npm)")
+        return None, None, "no_cli"
     import subprocess
     empty_settings = os.path.join(tempfile.gettempdir(), "qg_empty_settings.json")
     try:
@@ -3928,27 +4204,43 @@ def _claude_headless_fallback(user_prompt: str, system_prompt: str, timeout: int
     except OSError:
         empty_settings = None
 
-    combined = redact(
-        system_prompt + "\n\n" + user_prompt +
-        '\n\nResponda SOMENTE com JSON: {"decision":"allow"|"ask","reason":"..."}'
-    )
+    system_text = redact(system_prompt)
+    stdin_text = redact(user_prompt + _HEADLESS_JSON_INSTRUCTION)
+    system_file = os.path.join(tempfile.gettempdir(), "qg_headless_system.txt")
+    try:
+        with open(system_file, "w", encoding="utf-8") as f:
+            f.write(system_text)
+    except OSError as e:
+        # Degradacao para a forma antiga: cabe no argv quando o prompt e pequeno.
+        log(f"[claude-headless] system prompt em arquivo falhou ({type(e).__name__}); "
+            "usando o posicional, sujeito ao teto de argv")
+        system_file = None
+
     env = {**os.environ, "GATEKEEPER_INSIDE": "1"}
-    cmd = [CLAUDE_CLI_PATH, "-p", combined,
-           "--model", CLAUDE_HEADLESS_MODEL,
-           "--output-format", "json", "--allowedTools", ""]
+    if system_file:
+        # A ordem e carregada: `-p` sem valor seguido de `--system-prompt-file` foi a forma
+        # medida como funcional (o `--` impede que `-p` consuma o proximo token).
+        cmd = [binary, "-p", "--system-prompt-file", system_file]
+        stdin_arg = stdin_text
+    else:
+        cmd = [binary, "-p", system_text + "\n\n" + stdin_text]
+        stdin_arg = None
+    cmd += ["--model", CLAUDE_HEADLESS_MODEL,
+            "--output-format", "json", "--allowedTools", ""]
     if empty_settings:
         cmd += ["--settings", empty_settings]
     try:
         r = subprocess.run(
-            cmd, env=env, cwd=tempfile.gettempdir(),
-            capture_output=True, text=True, timeout=timeout,
+            cmd, env=env, cwd=tempfile.gettempdir(), input=stdin_arg,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
-        log(f"[claude-headless] erro de execucao: {type(e).__name__}: {e}")
-        return None
+        log(f"[claude-headless] status=exec_error; {type(e).__name__}: {e}")
+        return None, None, "exec_error"
     if r.returncode != 0:
-        log(f"[claude-headless] rc={r.returncode}: {(r.stderr or '')[:200]}")
-        return None
+        # Onde caem falha de autenticacao e limite de conta atingido.
+        log(f"[claude-headless] status=nonzero_rc rc={r.returncode}: {(r.stderr or '')[:200]}")
+        return None, None, "nonzero_rc"
     out = (r.stdout or "").strip()
     inner = out
     try:
@@ -3959,11 +4251,35 @@ def _claude_headless_fallback(user_prompt: str, system_prompt: str, timeout: int
         pass
     if not isinstance(inner, str):
         inner = json.dumps(inner)
-    decision, reason = _parse_llm_response(inner, "ask")
+    # Sentinela vazia como fallback, deliberadamente: `_parse_llm_response` devolve o proprio
+    # fallback quando nada parseia e tambem quando a decisao e invalida. Com "ask" ali, uma
+    # resposta ilegivel virava uma decisao `ask` FABRICADA que o log reportava como real
+    # ("decidiu: ask") e que a cadeia devolvia como se o headless tivesse decidido — o branch
+    # de fora-de-schema era inalcancavel. "" nao pertence a VALID_DECISIONS nem a
+    # DECISIONS_WITH_DENY, entao o desfecho fica visivel. O resultado para o usuario nao muda:
+    # a cadeia cai no seu proprio fail-open, que tambem e `ask`, mas com motivo verdadeiro.
+    decision, reason = _parse_llm_response(inner, "")
     if decision in VALID_DECISIONS:
-        log(f"[claude-headless] decidiu: {decision}")
-        return decision, reason
-    return None
+        log(f"[claude-headless] status=ok; decidiu: {decision}")
+        return decision, reason, "ok"
+    # Antes este caminho saia sem logar: era o unico desfecho invisivel do headless, e foi
+    # onde a unica tentativa registrada no historico terminou.
+    log(f"[claude-headless] status=off_schema; resposta fora do schema "
+        f"(decision={decision!r}); descartada")
+    return None, None, "off_schema"
+
+
+def _claude_headless_fallback(user_prompt: str, system_prompt: str,
+                              timeout: int) -> Optional[Tuple[str, str]]:
+    """Adaptador de 2-tupla sobre `_claude_headless_raw`.
+
+    Preserva o contrato do call site da cadeia e do monkeypatch do harness, que substitui
+    esta funcao por uma que devolve 2-tupla.
+    """
+    decision, reason, _status = _claude_headless_raw(user_prompt, system_prompt, timeout)
+    if decision is None:
+        return None
+    return decision, reason or ""
 
 def query_llm(
     event: dict,
@@ -4068,7 +4384,12 @@ def query_llm(
     # Risco alto (nao-veto): ultima tentativa de decisao REAL via headless claude -p
     # antes de pedir confirmacao. Veto nunca chega aqui a allow.
     remaining = deadline - time.time()
-    if CLAUDE_HEADLESS_FALLBACK and remaining > 25 and tier != "veto":
+    if CLAUDE_HEADLESS_FALLBACK and tier != "veto" and remaining <= CLAUDE_HEADLESS_MIN_BUDGET:
+        # Antes o gate era `> 25`, o que iniciava chamadas que nao tinham como terminar:
+        # queimava o resto do deadline e devolvia None.
+        log(f"[CHAIN] headless pulado: restam {int(remaining)}s, "
+            f"minimo {CLAUDE_HEADLESS_MIN_BUDGET}s")
+    if CLAUDE_HEADLESS_FALLBACK and remaining > CLAUDE_HEADLESS_MIN_BUDGET and tier != "veto":
         log(f"[CHAIN] risco={tier}; tentando fallback headless claude -p")
         try:
             res = _claude_headless_fallback(
@@ -4117,13 +4438,16 @@ _FLOOR_ALIASES = {
 _FLOOR_LEGEND = {
     "strict":   "resolve o rotineiro; para em exfiltracao, segredos, sudo/sistema e destruicao fora do projeto",
     "balanced": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
-    "open":     "resolve tudo, sem freio deterministico -- use com consciencia",
+    "open":     "resolve tudo, exceto mudanca no estado do proprio guard -- use com consciencia",
 }
 # Categorias que cada piso NUNCA resolve (hard-stop → mantém ask/deny/remoto).
+# `guard_state` esta nos tres: nenhum piso resolve mudanca no estado do proprio guard, senao o
+# modo autonomo poderia desativar o proprio freio. Isto mantem ask/deny — o dono ainda pode
+# aprovar pelo Telegram; e escalonamento, nao bloqueio determinístico.
 _FLOOR_BLOCKS = {
-    "strict":   {"exfil", "destroy_outside", "privilege_system", "secrets", "unparseable"},
-    "balanced": {"exfil", "destroy_outside"},
-    "open":     set(),
+    "strict":   {"exfil", "destroy_outside", "privilege_system", "secrets", "unparseable", "guard_state"},
+    "balanced": {"exfil", "destroy_outside", "guard_state"},
+    "open":     {"guard_state"},
 }
 
 def _normalize_floor(value) -> str:
@@ -4185,14 +4509,18 @@ def _floor_categories(event: dict) -> set:
             cats.add("privilege_system")
         if feats.get("touches_sensitive"):
             cats.add("secrets")
+        if _command_touches_guard_state(cmd, cwd):
+            cats.add("guard_state")
         if feats.get("has_eval_exec") or feats.get("obfuscation_score") or feats.get("pipe_to_shell"):
             cats.add("eval_obfusc_pipe")
         if feats.get("has_rm") or feats.get("has_rm_recursive"):
             cats.add("destroy_inside" if _rm_target_scope(cmd, cwd) == "inside" else "destroy_outside")
-    elif tn in ("Edit", "Write", "MultiEdit") and isinstance(ti, dict):
-        fp = ti.get("file_path") or ti.get("path") or ""
+    elif tn in EDIT_TOOLS and isinstance(ti, dict):
+        fp = _edit_target_path(ti)
         if fp and is_sensitive_word(fp):
             cats.add("secrets")
+        if fp and _is_guard_state_path(os.path.join(cwd, fp) if not os.path.isabs(fp) else fp):
+            cats.add("guard_state")
         try:
             absf = os.path.normpath(os.path.join(cwd, fp)) if fp else ""
             if absf and not _is_within_project(absf, cwd):
@@ -4425,8 +4753,612 @@ def _tg_api(method: str, params: dict, timeout: int) -> dict:
     data = json.loads(body)
     return data if isinstance(data, dict) else {}
 
+def _remote_ask_ttl() -> float:
+    """Janela em que um pedido remoto ainda e considerado vivo p/ reaproveitamento."""
+    return max(60.0, REMOTE_TIMEOUT * 2.0)
+
+
+def _remote_ask_entry(key: str) -> Tuple[Optional[dict], bool]:
+    """Retorna (registro, ainda_vivo). O registro expirado ainda serve p/ limpar o teclado."""
+    if not key:
+        return None, False
+    try:
+        with open(REMOTE_ASK_FILE, "r", encoding="utf-8") as f:
+            store = json.load(f)
+        entry = store.get(key)
+        if isinstance(entry, dict):
+            return entry, (time.time() - float(entry.get("ts", 0))) < _remote_ask_ttl()
+    except FileNotFoundError:
+        return None, False
+    except Exception as e:
+        log(f"AVISO remote-ask read: {e}")
+    return None, False
+
+
+def _remote_ask_pending(key: str) -> Optional[dict]:
+    entry, alive = _remote_ask_entry(key)
+    return entry if alive else None
+
+
+def _remote_ask_write(mutate) -> None:
+    try:
+        os.makedirs(os.path.dirname(REMOTE_ASK_FILE), exist_ok=True)
+        store: dict = {}
+        if os.path.exists(REMOTE_ASK_FILE):
+            try:
+                with open(REMOTE_ASK_FILE, "r", encoding="utf-8") as f:
+                    store = json.load(f)
+            except Exception:
+                store = {}
+        if not isinstance(store, dict):
+            store = {}
+        now = time.time()
+        ttl = _remote_ask_ttl()
+        store = {
+            k: v for k, v in store.items()
+            if isinstance(v, dict) and (now - float(v.get("ts", 0))) < ttl
+        }
+        mutate(store, now)
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=os.path.dirname(REMOTE_ASK_FILE), delete=False,
+            encoding="utf-8", suffix=".tmp",
+        ) as tmp:
+            json.dump(store, tmp, ensure_ascii=False, indent=2)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, REMOTE_ASK_FILE)
+    except Exception as e:
+        log(f"AVISO remote-ask write: {e}")
+
+
+def _remote_ask_store(key: str, nonce: str, message_id: object) -> None:
+    if not key:
+        return
+    _remote_ask_write(lambda store, now: store.__setitem__(
+        key, {"nonce": nonce, "message_id": message_id, "ts": now}
+    ))
+
+
+def _remote_ask_clear(key: str) -> None:
+    if not key:
+        return
+    _remote_ask_write(lambda store, _now: store.pop(key, None))
+
+
+_REMOTE_OUTCOME = {
+    "a": "✅ Aprovado por você",
+    "d": "❌ Negado por você",
+    "l": "🤔 Você pediu decisao local",
+    "A": "🤖 Aprovado + modo autonomo ATIVADO",
+}
+
+
+def _remote_clear_keyboard(message_id: object) -> None:
+    """Remove os botoes de uma pergunta que nao pode mais ser respondida."""
+    if not message_id:
+        return
+    try:
+        _tg_api("editMessageReplyMarkup", {
+            "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
+            "reply_markup": {"inline_keyboard": []},
+        }, 10)
+    except Exception as e:
+        log(f"[REMOTE] limpeza de teclado falhou: {type(e).__name__}: {e}")
+
+
+def _remote_resolve_message(message_id: object, base_text: str, outcome: str) -> None:
+    """Registra o resultado na propria mensagem e retira os botoes.
+
+    Puramente cosmetico: cliques posteriores ja sao rejeitados pelo nonce/marcador, e
+    qualquer falha aqui nao altera a decisao.
+    """
+    if not message_id:
+        return
+    payload = {
+        "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
+        "reply_markup": {"inline_keyboard": []},
+    }
+    text = (str(base_text or "").strip() + f"\n\n{outcome}").strip()
+    try:
+        _tg_api("editMessageText", dict(payload, text=text), 10)
+    except Exception as e:
+        log(f"[REMOTE] editMessageText falhou: {type(e).__name__}: {e}")
+        _remote_clear_keyboard(message_id)
+
+
+QUESTION_TOOL = "AskUserQuestion"
+# Rotulo de botao: o limite real nao e documentado, entao encurtamos por escolha e
+# mantemos o texto completo na mensagem.
+QUESTION_BTN_MAX = 40
+QUESTION_TEXT_MAX = 3500  # margem sob o limite de 4096 caracteres do sendMessage
+
+
+def _html_escape(value: object) -> str:
+    """HTML exige escapar apenas 3 caracteres (MarkdownV2 exigiria 18)."""
+    return (str(value or "")
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def _question_list(event: dict) -> List[dict]:
+    _tn, tool_input = _resolve_tool_info(event)
+    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    return [q for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
+
+
+def _question_options(question: dict) -> List[dict]:
+    options = question.get("options")
+    if not isinstance(options, list):
+        return []
+    return [o for o in options if isinstance(o, dict) and o.get("label")]
+
+
+def _question_answers(questions: List[dict], chosen: dict) -> dict:
+    """Monta o mapa `answers` (pergunta -> label, ou lista quando multiSelect).
+
+    `chosen` mapeia indice da pergunta -> lista de indices de opcao.
+    """
+    answers: dict = {}
+    for index, question in enumerate(questions):
+        options = _question_options(question)
+        picks = [options[i]["label"] for i in chosen.get(index, []) if 0 <= i < len(options)]
+        if not picks:
+            continue
+        answers[str(question.get("question", ""))] = picks if question.get("multiSelect") else picks[0]
+    return answers
+
+
+def _question_describe(questions: List[dict]) -> str:
+    return "; ".join(
+        f"{q.get('header') or '?'}={len(_question_options(q))}op"
+        + ("/multi" if q.get("multiSelect") else "")
+        for q in questions
+    )
+
+
+def _question_message(question: dict, index: int, total: int, options: List[dict],
+                      done: Optional[List[str]] = None) -> str:
+    header = _html_escape(question.get("header") or "Decisão")
+    lines = ["<b>Claude precisa de uma decisão</b>"]
+    if total > 1:
+        lines.append(f"Pergunta {index + 1} de {total}")
+    for entry in (done or []):
+        lines.append(f"✓ {entry}")
+    lines.append("")
+    lines.append(f"<b>{header}</b> — {_html_escape(question.get('question'))}")
+    details = []
+    for position, option in enumerate(options, start=1):
+        label = _html_escape(option.get("label"))
+        description = _html_escape(option.get("description"))
+        details.append(f"{position}. <b>{label}</b>" + (f" — {description}" if description else ""))
+    if details:
+        # Blockquote expansível mantém descrições longas sem poluir a tela.
+        lines += ["", "<blockquote expandable>" + "\n".join(details) + "</blockquote>"]
+    if question.get("multiSelect"):
+        lines += ["", "<i>Marque quantas quiser e toque em Confirmar.</i>"]
+    text = "\n".join(lines)
+    return text if len(text) <= QUESTION_TEXT_MAX else text[:QUESTION_TEXT_MAX] + "…"
+
+
+def _question_summary(questions: List[dict], chosen: dict) -> str:
+    """Texto final da mensagem única, com o que foi escolhido em cada pergunta."""
+    lines = ["<b>Decisão respondida</b>", ""]
+    for index, question in enumerate(questions):
+        options = _question_options(question)
+        picks = [str(options[i].get("label")) for i in chosen.get(index, []) if 0 <= i < len(options)]
+        header = _html_escape(question.get("header") or f"Pergunta {index + 1}")
+        lines.append(f"✓ <b>{header}</b>: {_html_escape(', '.join(picks))}")
+    return "\n".join(lines)
+
+
+def _question_button(label: object, selected: Optional[bool] = None) -> str:
+    text = str(label or "")
+    if len(text) > QUESTION_BTN_MAX:
+        text = text[:QUESTION_BTN_MAX - 1] + "…"
+    if selected is None:
+        return text
+    return ("☑ " if selected else "☐ ") + text
+
+
+def _question_keyboard(question: dict, token: str, index: int,
+                       options: List[dict], selected: set) -> dict:
+    """Teclado da pergunta. `callback_data` cabe nos 64 bytes: 't:<tok>:<q>:<o>'."""
+    multi = bool(question.get("multiSelect"))
+    rows = [
+        [{
+            "text": _question_button(option.get("label"), (position in selected) if multi else None),
+            "callback_data": f"t:{token}:{index}:{position}",
+        }]
+        for position, option in enumerate(options)
+    ]
+    footer = []
+    if multi:
+        footer.append({"text": "✔ Confirmar", "callback_data": f"k:{token}:{index}", "style": "success"})
+    footer.append({"text": "✖ Terminal", "callback_data": f"x:{token}", "style": "danger"})
+    rows.append(footer)
+    return {"inline_keyboard": rows}
+
+
+def _question_ack(query: dict, text: str = "", alert: bool = False) -> None:
+    """Obrigatorio a cada toque: sem isto o cliente fica com spinner infinito."""
+    params: dict = {"callback_query_id": query.get("id")}
+    if text:
+        params["text"] = text[:200]
+    if alert:
+        params["show_alert"] = True
+    try:
+        _tg_api("answerCallbackQuery", params, 10)
+    except Exception as e:
+        log(f"[QUESTION] answerCallbackQuery falhou: {type(e).__name__}: {e}")
+
+
+def _question_finish(message_id: object, text_html: str, outcome: str = "") -> None:
+    if not message_id:
+        return
+    text = text_html if not outcome else f"{text_html}\n\n<b>{_html_escape(outcome)}</b>"
+    try:
+        _tg_api("editMessageText", {
+            "chat_id": REMOTE_CHAT_ID, "message_id": message_id, "text": text,
+            "parse_mode": "HTML", "reply_markup": {"inline_keyboard": []},
+        }, 10)
+    except Exception as e:
+        log(f"[QUESTION] editMessageText falhou: {type(e).__name__}: {e}")
+        _remote_clear_keyboard(message_id)
+
+
+def _question_lease():
+    """Serializa o polling: getUpdates e uma fila compartilhada com o ask de permissao."""
+    try:
+        from suite_core.locks import FileLease
+        lease = FileLease("telegram-poll", stale_after=max(120.0, REMOTE_TIMEOUT + 60.0))
+        return lease if lease.acquire(timeout=min(5.0, max(1.0, REMOTE_TIMEOUT / 4.0))) else None
+    except Exception as e:
+        log(f"[QUESTION] lease indisponivel: {type(e).__name__}: {e}")
+        return None
+
+
+def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dict]:
+    """Conduz o formulario no Telegram.
+
+    Retorna {indice_da_pergunta: [indices_de_opcao]} quando TODAS forem respondidas, ou
+    None em cancelamento/prazo/erro — nesse caso a decisao segue para o terminal.
+    """
+    if not (REMOTE_TOKEN and REMOTE_CHAT_ID):
+        return None
+    lease = _question_lease()
+    if lease is None:
+        log("[QUESTION] fila do Telegram ocupada; decisao fica no terminal")
+        return None
+    token = secrets.token_hex(3)
+    chosen: dict = {}
+    # Uma unica mensagem conduz o formulario inteiro, reescrita a cada pergunta: o chat
+    # nao acumula mensagens e o teclado antigo nunca fica ativo em paralelo.
+    message_id: object = None
+    last_text = ""
+    done: List[str] = []
+    try:
+        offset = 0
+        try:
+            first = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
+            if first.get("ok") and first.get("result"):
+                offset = first["result"][-1]["update_id"] + 1
+        except Exception as e:
+            log(f"[QUESTION] getUpdates inicial falhou: {type(e).__name__}: {e}")
+            return None
+
+        total = len(questions)
+        for index, question in enumerate(questions):
+            options = _question_options(question)
+            if not options:
+                return None
+            multi = bool(question.get("multiSelect"))
+            selected: set = set()
+            text = _question_message(question, index, total, options, done)
+            keyboard = _question_keyboard(question, token, index, options, selected)
+            try:
+                if message_id is None:
+                    sent = _tg_api("sendMessage", {
+                        "chat_id": REMOTE_CHAT_ID, "text": text, "parse_mode": "HTML",
+                        "reply_markup": keyboard,
+                        "link_preview_options": {"is_disabled": True},
+                    }, 15)
+                    if not sent.get("ok"):
+                        log(f"[QUESTION] sendMessage falhou: {str(sent)[:150]}")
+                        return None
+                    result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
+                    message_id = result.get("message_id")
+                else:
+                    _tg_api("editMessageText", {
+                        "chat_id": REMOTE_CHAT_ID, "message_id": message_id, "text": text,
+                        "parse_mode": "HTML", "reply_markup": keyboard,
+                        "link_preview_options": {"is_disabled": True},
+                    }, 15)
+            except Exception as e:
+                log(f"[QUESTION] envio falhou: {type(e).__name__}: {e}")
+                return None
+            last_text = text
+            rendered = keyboard
+            answered = False
+
+            while not answered:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    log("[QUESTION] prazo esgotado; decisao fica no terminal")
+                    return None
+                wait = int(min(25, max(1, remaining)))
+                try:
+                    updates = _tg_api("getUpdates", {
+                        "offset": offset, "timeout": wait,
+                        "allowed_updates": ["callback_query"],
+                    }, wait + 10)
+                except Exception as e:
+                    log(f"[QUESTION] getUpdates erro: {type(e).__name__}: {e}")
+                    time.sleep(1)
+                    continue
+                if not updates.get("ok"):
+                    time.sleep(1)
+                    continue
+                for update in updates.get("result", []):
+                    offset = max(offset, update.get("update_id", 0) + 1)
+                    query = update.get("callback_query")
+                    if not isinstance(query, dict):
+                        continue
+                    if str((query.get("from") or {}).get("id", "")) != str(REMOTE_CHAT_ID):
+                        log("[QUESTION] toque de chat nao autorizado; ignorando")
+                        continue
+                    parts = str(query.get("data", "")).split(":")
+                    if len(parts) < 2 or parts[1] != token:
+                        _question_ack(query, "Esta decisao nao esta mais aberta.", alert=True)
+                        continue
+                    action = parts[0]
+                    if action == "x":
+                        _question_ack(query, "Combinado: decida no terminal.")
+                        log("[QUESTION] dono escolheu decidir no terminal")
+                        return None
+                    if action == "t" and len(parts) == 4 and parts[2] == str(index):
+                        try:
+                            position = int(parts[3])
+                        except ValueError:
+                            continue
+                        if not 0 <= position < len(options):
+                            continue
+                        label = str(options[position].get("label"))
+                        if not multi:
+                            _question_ack(query, f"✓ {label}")
+                            chosen[index] = [position]
+                            done.append(f"{question.get('header') or ''}: {label}".strip(": "))
+                            answered = True
+                            break
+                        if position in selected:
+                            selected.discard(position)
+                            _question_ack(query, f"☐ {label}")
+                        else:
+                            selected.add(position)
+                            _question_ack(query, f"☑ {label}")
+                        updated = _question_keyboard(question, token, index, options, selected)
+                        if updated != rendered:
+                            # Editar markup identico devolve 400 "message is not modified".
+                            try:
+                                _tg_api("editMessageReplyMarkup", {
+                                    "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
+                                    "reply_markup": updated,
+                                }, 10)
+                                rendered = updated
+                            except Exception as e:
+                                log(f"[QUESTION] edicao de teclado falhou: {type(e).__name__}: {e}")
+                        continue
+                    if action == "k" and len(parts) == 3 and parts[2] == str(index) and multi:
+                        if not selected:
+                            _question_ack(query, "Marque ao menos uma opção.", alert=True)
+                            continue
+                        picks = sorted(selected)
+                        labels = ", ".join(str(options[i].get("label")) for i in picks)
+                        _question_ack(query, f"✓ {len(picks)} selecionada(s)")
+                        chosen[index] = picks
+                        done.append(f"{question.get('header') or ''}: {labels}".strip(": "))
+                        answered = True
+                        break
+
+        resolved = len(chosen) == total
+        return chosen if resolved else None
+    finally:
+        if message_id is not None:
+            if len(chosen) == len(questions):
+                _question_finish(message_id, _question_summary(questions, chosen), "")
+            else:
+                # Formulario incompleto: retira os botoes, a decisao volta ao terminal.
+                _question_finish(message_id, last_text, "⌨️ Respondido no terminal")
+        try:
+            lease.release()
+        except Exception:
+            pass
+
+
+ELICITATION_FIELD_KEYS = ("requestedSchema", "requested_schema", "schema", "fields", "properties")
+
+
+def _elicitation_text(event: dict) -> str:
+    elicitation = event.get("elicitation") if isinstance(event.get("elicitation"), dict) else {}
+    for candidate in ("message", "prompt", "title", "description"):
+        value = elicitation.get(candidate)
+        if value:
+            return str(value)
+    server = event.get("server") or "servidor MCP"
+    return f"{server} pediu confirmação para {event.get('tool_name') or 'uma ação'}"
+
+
+def _elicitation_has_fields(event: dict) -> bool:
+    """Formulário com campos não pode ser preenchido às cegas pelo Telegram."""
+    elicitation = event.get("elicitation") if isinstance(event.get("elicitation"), dict) else {}
+    return any(elicitation.get(key) for key in ELICITATION_FIELD_KEYS)
+
+
+def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Optional[int]:
+    """Manda uma pergunta simples e devolve o índice tocado (ou None)."""
+    if not (REMOTE_TOKEN and REMOTE_CHAT_ID) or not labels:
+        return None
+    lease = _question_lease()
+    if lease is None:
+        log("[ELICIT] fila do Telegram ocupada; decisão fica no terminal")
+        return None
+    token = secrets.token_hex(3)
+    message_id: object = None
+    picked: Optional[int] = None
+    try:
+        offset = 0
+        try:
+            first = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
+            if first.get("ok") and first.get("result"):
+                offset = first["result"][-1]["update_id"] + 1
+            keyboard = {"inline_keyboard": [
+                [{"text": _question_button(label), "callback_data": f"t:{token}:0:{position}"}]
+                for position, label in enumerate(labels)
+            ] + [[{"text": "⌨️ Terminal", "callback_data": f"x:{token}", "style": "danger"}]]}
+            sent = _tg_api("sendMessage", {
+                "chat_id": REMOTE_CHAT_ID, "text": prompt_html, "parse_mode": "HTML",
+                "reply_markup": keyboard, "link_preview_options": {"is_disabled": True},
+            }, 15)
+        except Exception as e:
+            log(f"[ELICIT] envio falhou: {type(e).__name__}: {e}")
+            return None
+        if not sent.get("ok"):
+            log(f"[ELICIT] sendMessage falhou: {str(sent)[:150]}")
+            return None
+        result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
+        message_id = result.get("message_id")
+        while picked is None:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                log("[ELICIT] prazo esgotado; decisão fica no terminal")
+                return None
+            wait = int(min(25, max(1, remaining)))
+            try:
+                updates = _tg_api("getUpdates", {
+                    "offset": offset, "timeout": wait, "allowed_updates": ["callback_query"],
+                }, wait + 10)
+            except Exception as e:
+                log(f"[ELICIT] getUpdates erro: {type(e).__name__}: {e}")
+                time.sleep(1)
+                continue
+            if not updates.get("ok"):
+                time.sleep(1)
+                continue
+            for update in updates.get("result", []):
+                offset = max(offset, update.get("update_id", 0) + 1)
+                query = update.get("callback_query")
+                if not isinstance(query, dict):
+                    continue
+                if str((query.get("from") or {}).get("id", "")) != str(REMOTE_CHAT_ID):
+                    continue
+                parts = str(query.get("data", "")).split(":")
+                if len(parts) < 2 or parts[1] != token:
+                    _question_ack(query, "Esta decisão não está mais aberta.", alert=True)
+                    continue
+                if parts[0] == "x":
+                    _question_ack(query, "Combinado: decida no terminal.")
+                    return None
+                if parts[0] == "t" and len(parts) == 4:
+                    try:
+                        position = int(parts[3])
+                    except ValueError:
+                        continue
+                    if 0 <= position < len(labels):
+                        _question_ack(query, f"✓ {labels[position]}")
+                        picked = position
+                        break
+        return picked
+    finally:
+        if message_id is not None:
+            outcome = f"✓ {labels[picked]}" if picked is not None else "⌨️ Respondido no terminal"
+            _question_finish(message_id, prompt_html, outcome)
+        try:
+            lease.release()
+        except Exception:
+            pass
+
+
+def _handle_elicitation_event(event: dict) -> None:
+    """Elicitação de servidor MCP. Sem output = diálogo normal no terminal."""
+    if _elicitation_has_fields(event):
+        # Preencher campos arbitrários pelo Telegram exigiria conhecer o schema.
+        log("[ELICIT] elicitação com campos; mantendo no terminal")
+        sys.exit(0)
+    prompt = (
+        "<b>Um servidor MCP pede confirmação</b>\n"
+        f"Servidor: {_html_escape(event.get('server'))}\n"
+        f"Ferramenta: {_html_escape(event.get('tool_name'))}\n\n"
+        f"{_html_escape(_elicitation_text(event))}"
+    )
+    picked = None
+    if REMOTE_ENABLED:
+        try:
+            picked = _remote_choice(prompt, ["✔ Aceitar", "✖ Recusar"], time.time() + REMOTE_TIMEOUT)
+        except Exception as e:
+            log(f"[ELICIT] fluxo remoto falhou: {type(e).__name__}: {e}")
+    if picked is None:
+        sys.exit(0)
+    action = "accept" if picked == 0 else "decline"
+    log(f"[ELICIT] {action} pelo dono via Telegram")
+    output = {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": action}}
+    try:
+        print(json.dumps(output, ensure_ascii=False))
+    except (UnicodeEncodeError, OSError):
+        print(json.dumps(output, ensure_ascii=True))
+    sys.exit(0)
+
+
+def _handle_question_event(event: dict) -> None:
+    """Decisoes interativas do Claude. Resolve e encerra o processo.
+
+    `AskUserQuestion` nao altera nada no sistema, entao nao passa pela analise de risco:
+    o default e liberar de imediato, sem custo de LLM. O envio ao Telegram entra aqui.
+    """
+    hook_event = event.get("hook_event_name", "PreToolUse")
+    questions = _question_list(event)
+    updated_input: Optional[dict] = None
+    reason = "[QUESTION] decisao interativa liberada (sem efeito colateral)"
+
+    # O mesmo AskUserQuestion chega como PreToolUse e como PermissionRequest. Só o
+    # primeiro conduz o formulário: o segundo repetiria as mensagens no Telegram, e
+    # `updatedInput` não faz parte do schema de PermissionRequest.
+    if hook_event != "PreToolUse":
+        log(f"[QUESTION] {hook_event}: liberando sem repetir o formulario")
+        output = build_output(hook_event, "allow", reason, None)
+        if output:
+            try:
+                print(json.dumps(output, ensure_ascii=False))
+            except (UnicodeEncodeError, OSError):
+                print(json.dumps(output, ensure_ascii=True))
+        sys.exit(0)
+
+    log(f"[QUESTION] {len(questions)} pergunta(s) | {_question_describe(questions)}")
+    if REMOTE_ENABLED and questions:
+        try:
+            chosen = _question_ask_remote(questions, time.time() + REMOTE_TIMEOUT)
+        except Exception as e:
+            log(f"[QUESTION] fluxo remoto falhou: {type(e).__name__}: {e}")
+            chosen = None
+        # Resposta parcial confundiria o Claude: só assume o formulario completo.
+        if chosen and len(chosen) == len(questions):
+            answers = _question_answers(questions, chosen)
+            if len(answers) == len(questions):
+                _tn, tool_input = _resolve_tool_info(event)
+                updated_input = dict(tool_input)
+                updated_input["answers"] = answers
+                reason = "[QUESTION] respondido pelo dono via Telegram"
+                log(f"[QUESTION] respondido remotamente: {answers}")
+
+    output = build_output("PreToolUse", "allow", reason, updated_input)
+    try:
+        print(json.dumps(output, ensure_ascii=False))
+    except (UnicodeEncodeError, OSError):
+        print(json.dumps(output, ensure_ascii=True))
+    sys.exit(0)
+
+
 def remote_ask(event: dict, tool_name: str, tool_input: dict,
-               tier: str, reason: str) -> Tuple[str, str]:
+               tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
 
     Seguranca: valida chat_id do respondente (allowlist), nonce one-shot por
@@ -4445,47 +5377,77 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
     else:
         detail = ""
 
-    nonce = secrets.token_hex(4)
-    text = (
-        "🛡 Guardian pede confirmacao\n"
-        f"Ferramenta: {tool_name}\n"
-        f"Risco: {tier}\n"
-        f"Motivo: {reason[:300]}\n\n"
-        f"{detail}"
-    )
-    keyboard = {"inline_keyboard": [
-        [
-            {"text": "✅ Allow", "callback_data": f"a:{nonce}"},
-            {"text": "❌ Deny",  "callback_data": f"d:{nonce}"},
-            {"text": "🤔 Local", "callback_data": f"l:{nonce}"},
-        ],
-        # Opção a mais: aprova E ativa o modo autônomo p/ o resto da sessão
-        # (risco alto/vetado continua pedindo). Equivale a "gk auto on" + allow.
-        [{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}],
-    ]}
-
-    # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
-    offset = 0
-    try:
-        upd = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
-        if upd.get("ok") and upd.get("result"):
-            offset = upd["result"][-1]["update_id"] + 1
-        sent = _tg_api("sendMessage", {
-            "chat_id": REMOTE_CHAT_ID, "text": text, "reply_markup": keyboard,
-        }, 15)
-        if not sent.get("ok"):
-            log(f"[REMOTE] sendMessage falhou: {str(sent)[:150]}; ask local")
+    # Pedido ainda vivo p/ este mesmo tool call: reaproveita a mensagem já enviada em
+    # vez de mandar outra. Sem isto, o PermissionRequest que segue um PreToolUse sem
+    # resposta gera uma segunda pergunta e invalida o nonce da primeira.
+    pending = _remote_ask_pending(cache_key)
+    # REMOTE_TIMEOUT e o prazo do dono responder, contado do envio da mensagem — nao um
+    # prazo novo por evento de hook. O mesmo tool call chega como PreToolUse e depois
+    # como PermissionRequest; reiniciar o relogio dobrava a espera antes do prompt local.
+    deadline = time.time() + REMOTE_TIMEOUT
+    if pending and pending.get("nonce"):
+        nonce = str(pending["nonce"])
+        # Sem descartar updates: o dono pode ter respondido depois do timeout anterior.
+        offset = 0
+        try:
+            deadline = float(pending.get("ts", 0)) + REMOTE_TIMEOUT
+        except (TypeError, ValueError):
+            pass
+        if time.time() >= deadline:
+            log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
             return "ask", reason
-    except Exception as e:
-        log(f"[REMOTE] envio falhou: {type(e).__name__}: {e}; ask local")
-        return "ask", reason
+        log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")
+    else:
+        # Pedido anterior venceu sem resposta: retira os botoes da mensagem antiga antes
+        # de perguntar de novo, para nao deixar dois teclados ativos no chat.
+        _expired, _ = _remote_ask_entry(cache_key)
+        if _expired:
+            _remote_clear_keyboard(_expired.get("message_id"))
+        nonce = secrets.token_hex(4)
+        text = (
+            "🛡 Guardian pede confirmacao\n"
+            f"Ferramenta: {tool_name}\n"
+            f"Risco: {tier}\n"
+            f"Motivo: {reason[:300]}\n\n"
+            f"{detail}"
+        )
+        keyboard = {"inline_keyboard": [
+            [
+                {"text": "✅ Allow", "callback_data": f"a:{nonce}"},
+                {"text": "❌ Deny",  "callback_data": f"d:{nonce}"},
+                {"text": "🤔 Local", "callback_data": f"l:{nonce}"},
+            ],
+            # Opção a mais: aprova E ativa o modo autônomo p/ o resto da sessão
+            # (risco alto/vetado continua pedindo). Equivale a "gk auto on" + allow.
+            [{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}],
+        ]}
+
+        # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
+        offset = 0
+        try:
+            upd = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
+            if upd.get("ok") and upd.get("result"):
+                offset = upd["result"][-1]["update_id"] + 1
+            sent = _tg_api("sendMessage", {
+                "chat_id": REMOTE_CHAT_ID, "text": text, "reply_markup": keyboard,
+            }, 15)
+            if not sent.get("ok"):
+                log(f"[REMOTE] sendMessage falhou: {str(sent)[:150]}; ask local")
+                return "ask", reason
+        except Exception as e:
+            log(f"[REMOTE] envio falhou: {type(e).__name__}: {e}; ask local")
+            return "ask", reason
+        _sent_result = sent.get("result")
+        _remote_ask_store(
+            cache_key, nonce,
+            _sent_result.get("message_id") if isinstance(_sent_result, dict) else None,
+        )
 
     _MAP = {
         "a": ("allow", "[REMOTE] aprovado remotamente pelo dono"),
         "d": ("deny",  "[REMOTE] negado remotamente pelo dono"),
         "l": ("ask",   "[REMOTE] dono pediu decisao local"),
     }
-    deadline = time.time() + REMOTE_TIMEOUT
     while time.time() < deadline:
         wait = int(min(25, max(1, deadline - time.time())))
         try:
@@ -4520,6 +5482,11 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
             except Exception:
                 pass
             code = data.split(":", 1)[0]
+            _msg = cq.get("message") or {}
+            _remote_resolve_message(
+                _msg.get("message_id"), _msg.get("text"),
+                _REMOTE_OUTCOME.get(code, "Resolvido"),
+            )
             if code == "A":
                 # Allow + ativar modo autonomo p/ a sessao (nao cobre risco alto/vetado)
                 try:
@@ -4527,9 +5494,11 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
                     log(f"[REMOTE] {_amsg}")
                 except Exception as e:
                     log(f"[REMOTE] falha ao ativar autonomo: {e}")
+                _remote_ask_clear(cache_key)
                 return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
             dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
             log(f"[REMOTE] decisao remota autenticada: {dec}")
+            _remote_ask_clear(cache_key)
             return dec, rs
 
     log("[REMOTE] timeout sem resposta; ask local")
@@ -4613,11 +5582,25 @@ def _help_report() -> str:
     return "\n".join(lines)
 
 
-def _cli_dispatch(argv: List[str]) -> None:
+_AUTONOMOUS_MUTATING = ("on", "enable", "true", "1", "off", "disable", "false", "0")
+
+
+def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
+    """Executa um comando de CLI. `inside` = rodando sob GATEKEEPER_INSIDE=1.
+
+    Consulta continua permitida sob `inside`; ALTERAR o modo autonomo, nao. Um subagente
+    disparado por este proprio hook nao deve poder mexer no freio do guardiao — e a mesma
+    invariante que o piso `guard_state` ja aplica a escrita nos arquivos de estado.
+    """
     cmd = (argv[0] if argv else "").lower()
 
     if cmd in ("autonomous", "auto"):
         sub = (argv[1] if len(argv) > 1 else "status").lower()
+        if inside and sub in _AUTONOMOUS_MUTATING:
+            print("[BLOQUEADO] alteracao do modo autonomo recusada: este processo roda dentro "
+                  "de um subagente do proprio gatekeeper (GATEKEEPER_INSIDE=1). "
+                  "Consulta com 'autonomous status' continua disponivel.")
+            return
         print(_apply_autonomous(None, sub))
         return
 
@@ -4647,7 +5630,7 @@ def _fetch_oauth_usage(timeout: int = 10) -> dict:
     (endpoint interno nao-documentado). NUNCA loga o token. Retorna o JSON ou
     {'error': ...}."""
     try:
-        cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        cfg = _gatekeeper_config_dir()
         with open(os.path.join(cfg, ".credentials.json"), encoding="utf-8") as f:
             tok = (json.load(f).get("claudeAiOauth") or {}).get("accessToken")
         if not tok:
@@ -4724,18 +5707,29 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
 
 # ─── Entrada principal ───────────────────────────────────────────────────────
 def main() -> None:
-    # Guarda anti-recursao (Fase 5C): se rodando DENTRO de um subagente claude -p
-    # disparado por este proprio hook, sair imediatamente sem output (= default CC).
-    if os.getenv("GATEKEEPER_INSIDE") == "1":
-        sys.exit(0)
+    inside = os.getenv("GATEKEEPER_INSIDE") == "1"
 
-    # CLI: `python gatekeeper.py autonomous on|off|status` (toggle mid-sessao)
+    # CLI: `python gatekeeper.py autonomous on|off|status` (toggle mid-sessao).
+    # Vem ANTES da guarda anti-recursao porque invocacao de CLI nao e invocacao de hook: nao
+    # le stdin, nao emite decisao e nao pode disparar recursao. Com a guarda na frente, todo
+    # comando rodado com a variavel herdada saia 0 sem executar nada e sem dizer por que — e
+    # `install.py` trata rc=0 como sucesso, entao imprimia "configuration validated" tendo
+    # validado coisa nenhuma. A alteracao de estado continua recusada sob `inside`.
     if len(sys.argv) > 1:
-        _cli_dispatch(sys.argv[1:])
+        _cli_dispatch(sys.argv[1:], inside=inside)
         return
 
+    # Guarda anti-recursao (Fase 5C): se rodando DENTRO de um subagente claude -p
+    # disparado por este proprio hook, sair imediatamente sem output (= default CC).
+    if inside:
+        sys.exit(0)
+
     try:
-        event = json.loads(sys.stdin.read())
+        # O payload do hook e JSON UTF-8. Ler pelo buffer binario e decodificar
+        # explicitamente: no Windows o stdin de texto usa cp1252 e corromperia
+        # acentos em perguntas, caminhos e comandos.
+        raw = sys.stdin.buffer.read()
+        event = json.loads(raw.decode("utf-8", errors="replace"))
     except Exception as e:
         log(f"ERRO ao ler stdin: {e}")
         sys.exit(0)
@@ -4759,6 +5753,18 @@ def main() -> None:
     hook_event = event.get("hook_event_name", "PreToolUse")
     tool_name  = event.get("tool_name", "?")
     log(f"→ {hook_event} | {tool_name} | {event.get('cwd', '')}")
+
+    # Decisoes interativas seguem por caminho proprio: nao sao pedidos de permissao.
+    if hook_event == "Elicitation":
+        _handle_elicitation_event(event)
+    if tool_name == QUESTION_TOOL:
+        _handle_question_event(event)
+    if tool_name == "ExitPlanMode":
+        # Sondagem: apenas registra o formato. Devolver 'allow' aqui aprovaria o plano
+        # sozinho, tirando de voce a decisao — por isso sai sem emitir output.
+        log(f"[PLAN] {hook_event} | campos={sorted(event.keys())} "
+            f"| input={sorted((_resolve_tool_info(event)[1] or {}).keys())}")
+        sys.exit(0)
 
     key = make_cache_key(event)
     cached = cache_get(key)
@@ -4794,7 +5800,7 @@ def main() -> None:
         if decision == "ask":
             if REMOTE_ENABLED:
                 try:
-                    rdecision, rreason = remote_ask(ev_risk, _tn, _ti, tier, reason)
+                    rdecision, rreason = remote_ask(ev_risk, _tn, _ti, tier, reason, key)
                     if rdecision in ("allow", "ask", "deny"):
                         decision, reason = rdecision, rreason
                 except Exception as e:
