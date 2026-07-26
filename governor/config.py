@@ -1,22 +1,20 @@
-"""
-governor.config — parâmetros centralizados (GOVERNOR_PLAN.md §7).
-
-Todos os valores vêm de env `GOVERNOR_*` com defaults conservadores.
-Nenhum valor mágico deve ser espalhado pelos outros módulos: importar daqui.
-Base de caminhos respeita CLAUDE_CONFIG_DIR (senão ~/.claude), igual ao Claude Code.
-"""
+"""Centralized Governor configuration sourced from environment variables."""
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
 
+try:
+    from suite_core.secrets import load_secrets_into_environ
+    load_secrets_into_environ()
+except Exception:
+    pass
+
+from suite_core.paths import config_base_dir as _shared_config_base_dir
+
 
 def config_base_dir() -> str:
-    """Diretório base do Claude Code (CLAUDE_CONFIG_DIR ou ~/.claude)."""
-    override = os.getenv("CLAUDE_CONFIG_DIR")
-    if override:
-        return os.path.abspath(os.path.expanduser(override))
-    return os.path.abspath(os.path.expanduser(os.path.join("~", ".claude")))
+    return str(_shared_config_base_dir())
 
 
 def _governor_dir() -> str:
@@ -52,7 +50,6 @@ def _env_path(name: str, default_filename: str) -> str:
 
 @dataclass(frozen=True)
 class GovernorConfig:
-    # --- monitor / decisão ---
     monitoring_interval_ms: int
     safety_margin_ms: int
     maximum_usage_percentage: float
@@ -60,69 +57,49 @@ class GovernorConfig:
     burn_rate_window_ms: int
     minimum_samples_for_prediction: int
     maximum_estimated_usage_per_in_flight_request: float
-    # --- barreira ---
     hook_wait_timeout_ms: int
     reset_check_interval_ms: int
-    # --- detecção de reset ---
     reset_min_utilization_drop: float
-    # --- notificação remota ---
     heartbeat_interval_ms: int
-    # --- in-flight (chamadas em andamento) ---
     inflight_dir_path: str
     inflight_ttl_ms: int
-    # --- métricas ---
     metrics_cache_ttl_ms: int
     metrics_http_timeout_ms: int
-    # --- caminhos ---
+    metrics_failopen_after_ms: int
     state_file_path: str
     checkpoint_path: str
     lock_file_path: str
     log_file_path: str
-    # --- misc ---
     state_change_notification_mode: str
 
 
 def load_config() -> GovernorConfig:
-    """Lê a configuração do ambiente. Chamável a cada uso (barato)."""
     return GovernorConfig(
-        monitoring_interval_ms=_env_int("GOVERNOR_MONITORING_INTERVAL_MS", 30_000),
-        safety_margin_ms=_env_int("GOVERNOR_SAFETY_MARGIN_MS", 120_000),
-        maximum_usage_percentage=_env_float("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", 95.0),
-        minimum_available_percentage_to_resume=_env_float(
-            "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME", 50.0
-        ),
-        burn_rate_window_ms=_env_int("GOVERNOR_BURN_RATE_WINDOW_MS", 600_000),
-        minimum_samples_for_prediction=_env_int(
-            "GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION", 3
-        ),
-        maximum_estimated_usage_per_in_flight_request=_env_float(
-            # % de janela consumida por chamada em andamento — estimativa conservadora.
-            "GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST", 1.0
-        ),
-        # teto seguro < timeout do hook (21600s → 21_600_000ms). Default 21_000_000ms.
-        hook_wait_timeout_ms=_env_int("GOVERNOR_HOOK_WAIT_TIMEOUT_MS", 21_000_000),
-        reset_check_interval_ms=_env_int("GOVERNOR_RESET_CHECK_INTERVAL_MS", 15_000),
-        # queda mínima de utilization (pontos %) p/ considerar reset por queda de uso
-        reset_min_utilization_drop=_env_float("GOVERNOR_RESET_MIN_UTILIZATION_DROP", 20.0),
-        # intervalo do heartbeat "aguardando reset" enviado ao canal remoto (não spammar)
-        heartbeat_interval_ms=_env_int("GOVERNOR_HEARTBEAT_INTERVAL_MS", 900_000),
-        # diretório de markers de chamadas em andamento + TTL para podar markers órfãos
+        monitoring_interval_ms=max(1_000, _env_int("GOVERNOR_MONITORING_INTERVAL_MS", 30_000)),
+        safety_margin_ms=max(0, _env_int("GOVERNOR_SAFETY_MARGIN_MS", 120_000)),
+        maximum_usage_percentage=min(100.0, max(1.0, _env_float("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", 95.0))),
+        minimum_available_percentage_to_resume=min(100.0, max(0.0, _env_float("GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME", 50.0))),
+        burn_rate_window_ms=max(60_000, _env_int("GOVERNOR_BURN_RATE_WINDOW_MS", 600_000)),
+        minimum_samples_for_prediction=max(2, _env_int("GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION", 3)),
+        maximum_estimated_usage_per_in_flight_request=max(0.0, _env_float("GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST", 1.0)),
+        hook_wait_timeout_ms=max(1_000, _env_int("GOVERNOR_HOOK_WAIT_TIMEOUT_MS", 21_000_000)),
+        reset_check_interval_ms=max(250, _env_int("GOVERNOR_RESET_CHECK_INTERVAL_MS", 15_000)),
+        reset_min_utilization_drop=max(0.0, _env_float("GOVERNOR_RESET_MIN_UTILIZATION_DROP", 20.0)),
+        heartbeat_interval_ms=max(0, _env_int("GOVERNOR_HEARTBEAT_INTERVAL_MS", 900_000)),
         inflight_dir_path=_env_path("GOVERNOR_INFLIGHT_DIR_PATH", "inflight"),
-        inflight_ttl_ms=_env_int("GOVERNOR_INFLIGHT_TTL_MS", 300_000),
-        metrics_cache_ttl_ms=_env_int("GOVERNOR_METRICS_CACHE_TTL_MS", 15_000),
-        metrics_http_timeout_ms=_env_int("GOVERNOR_METRICS_HTTP_TIMEOUT_MS", 12_000),
+        inflight_ttl_ms=max(1_000, _env_int("GOVERNOR_INFLIGHT_TTL_MS", 300_000)),
+        metrics_cache_ttl_ms=max(0, _env_int("GOVERNOR_METRICS_CACHE_TTL_MS", 15_000)),
+        metrics_http_timeout_ms=max(1_000, _env_int("GOVERNOR_METRICS_HTTP_TIMEOUT_MS", 12_000)),
+        metrics_failopen_after_ms=max(0, _env_int("GOVERNOR_METRICS_FAILOPEN_AFTER_MS", 1_800_000)),
         state_file_path=_env_path("GOVERNOR_STATE_FILE_PATH", "state.json"),
         checkpoint_path=_env_path("GOVERNOR_CHECKPOINT_PATH", "checkpoint.json"),
         lock_file_path=_env_path("GOVERNOR_LOCK_FILE_PATH", "monitor.lock"),
         log_file_path=_env_path("GOVERNOR_LOG_FILE_PATH", "governor.log"),
-        state_change_notification_mode=os.getenv(
-            "GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE", "polling"
-        ),
+        state_change_notification_mode=os.getenv("GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE", "polling"),
     )
 
 
 def ensure_governor_dir() -> str:
-    """Garante que o diretório do governor exista. Retorna o caminho."""
-    d = _governor_dir()
-    os.makedirs(d, exist_ok=True)
-    return d
+    directory = _governor_dir()
+    os.makedirs(directory, exist_ok=True)
+    return directory

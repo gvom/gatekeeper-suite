@@ -1,15 +1,4 @@
-"""
-governor.monitor — daemon externo de monitoramento (GOVERNOR_PLAN.md §5, §6).
-
-Loop: coleta métricas → amostra burn rate → decide pausa → atualiza estado atômico →
-continua durante a pausa → detecta reset → sinaliza RESUMING→RUNNING.
-Single-instance via lockfile + PID (cross-platform). Lançado por SessionStart hook.
-
-FORA do caminho crítico: só o daemon faz rede (§14.3). A barreira apenas lê state.json.
-Fail-open por ciclo: erro de métrica/rede → loga e continua, NUNCA pausa por defeito próprio.
-
-Rodar como módulo (imports relativos):  python -m governor.monitor
-"""
+"""Detached usage monitor with persisted pause window and safe missing-data handling."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
+from suite_core.support import rotate_log
 from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
 from .config import GovernorConfig, ensure_governor_dir, load_config
 from .decision import PauseDecisionEngine
@@ -31,66 +21,67 @@ from .remote import RemoteInteractionBridge, combined_notifier
 from .reset_detector import ResetDetector
 from .state_store import GlobalPauseStateStore
 
+try:
+    from suite_core.telemetry import record_event
+except Exception:
+    def record_event(*_args, **_kwargs):
+        return None
 
-def _log(config: GovernorConfig, msg: str) -> None:
-    """Log simples e à prova de falha. NUNCA inclui token/segredo."""
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_iso(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
     try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+
+
+def _log(config: GovernorConfig, message: str) -> None:
+    try:
+        rotate_log(config.log_file_path)
         os.makedirs(os.path.dirname(config.log_file_path), exist_ok=True)
-        with open(config.log_file_path, "a", encoding="utf-8") as f:
-            ts = datetime.now(timezone.utc).isoformat()
-            f.write(f"{ts} [monitor pid={os.getpid()}] {msg}\n")
+        with open(config.log_file_path, "a", encoding="utf-8") as handle:
+            handle.write(f"{_now_iso()} [monitor pid={os.getpid()}] {message}\n")
     except Exception:
         pass
 
 
-# --------------------------------------------------------------------------
-# Single-instance lock
-# --------------------------------------------------------------------------
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if os.name == "nt":
         try:
             import ctypes
-
-            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            STILL_ACTIVE = 259
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
             if not handle:
                 return False
-            try:
-                code = ctypes.c_ulong()
-                if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                    return code.value == STILL_ACTIVE
-                return True
-            finally:
-                kernel32.CloseHandle(handle)
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
         except Exception:
             return False
-    else:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return False
+    try:
+        os.kill(pid, 0)
         return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 class SingleInstanceLock:
-    """Lock por arquivo com PID. Assume o lock se o PID gravado não estiver vivo (stale)."""
-
     def __init__(self, path: str):
         self._path = path
         self._acquired = False
 
     def existing_pid(self) -> Optional[int]:
         try:
-            with open(self._path, "r", encoding="utf-8") as f:
-                return int(f.read().strip())
+            with open(self._path, encoding="utf-8") as handle:
+                return int(handle.read().strip())
         except (OSError, ValueError):
             return None
 
@@ -102,17 +93,15 @@ class SingleInstanceLock:
         if self.is_another_instance_running():
             return False
         os.makedirs(os.path.dirname(self._path), exist_ok=True)
-        tmp = f"{self._path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(str(os.getpid()))
-        os.replace(tmp, self._path)
+        temp = f"{self._path}.{os.getpid()}.tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            handle.write(str(os.getpid()))
+        os.replace(temp, self._path)
         self._acquired = True
         return True
 
     def release(self) -> None:
-        if not self._acquired:
-            return
-        if self.existing_pid() == os.getpid():
+        if self._acquired and self.existing_pid() == os.getpid():
             try:
                 os.unlink(self._path)
             except OSError:
@@ -120,26 +109,13 @@ class SingleInstanceLock:
         self._acquired = False
 
 
-# --------------------------------------------------------------------------
-# Monitor
-# --------------------------------------------------------------------------
 class Monitor:
-    def __init__(
-        self,
-        config: Optional[GovernorConfig] = None,
-        provider: Optional[UsageMetricsProvider] = None,
-        store: Optional[GlobalPauseStateStore] = None,
-        burn: Optional[UsageBurnRateCalculator] = None,
-        predictor: Optional[UsageLimitPredictor] = None,
-        engine: Optional[PauseDecisionEngine] = None,
-        recovery: Optional[SessionRecoveryManager] = None,
-        remote: Optional[RemoteInteractionBridge] = None,
-        inflight: Optional[InflightTracker] = None,
-        clock=time.monotonic,
-    ):
+    def __init__(self, config: Optional[GovernorConfig] = None, provider: Optional[UsageMetricsProvider] = None, store: Optional[GlobalPauseStateStore] = None, burn: Optional[UsageBurnRateCalculator] = None, predictor: Optional[UsageLimitPredictor] = None, engine: Optional[PauseDecisionEngine] = None, recovery: Optional[SessionRecoveryManager] = None, remote: Optional[RemoteInteractionBridge] = None, inflight: Optional[InflightTracker] = None, clock=time.monotonic):
         self._config = config or load_config()
         self._clock = clock
         self._last_heartbeat: Optional[float] = None
+        self._last_successful_metrics = self._clock()
+        self._pause_started_at: Optional[float] = None
         self._inflight = inflight or InflightTracker(self._config)
         self._provider = provider or UsageMetricsProvider(self._config)
         self._store = store or GlobalPauseStateStore(self._config)
@@ -147,182 +123,160 @@ class Monitor:
         self._predictor = predictor or UsageLimitPredictor(self._config)
         self._engine = engine or PauseDecisionEngine(self._config)
         self._remote = remote or RemoteInteractionBridge(self._config)
-        self._recovery = recovery or SessionRecoveryManager(
-            self._config, notifier=combined_notifier(self._remote)
-        )
+        self._recovery = recovery or SessionRecoveryManager(self._config, notifier=combined_notifier(self._remote))
         self._detectors: Dict[str, ResetDetector] = {}
-        self._pause_window_name: Optional[str] = None
         self._stop = False
 
-    def _notify(self, text: str) -> None:
+    def _notify(self, text: str, event: str, critical: bool = False) -> None:
         try:
-            self._remote.notify(text)
+            self._remote.notify(text, event=event, critical=critical)
+        except TypeError:
+            try:
+                self._remote.notify(text)
+            except Exception:
+                pass
         except Exception:
-            pass  # aviso remoto nunca quebra o loop (fail-open)
+            pass
 
     def _detector(self, name: str) -> ResetDetector:
-        det = self._detectors.get(name)
-        if det is None:
-            det = ResetDetector(self._config)
-            self._detectors[name] = det
-        return det
+        if name not in self._detectors:
+            self._detectors[name] = ResetDetector(self._config)
+        return self._detectors[name]
 
     @staticmethod
     def _pressure_window(snapshot: UsageSnapshot) -> Optional[str]:
-        best_name, best_util = None, -1.0
-        for name, w in snapshot.windows.items():
-            if w.utilization is not None and w.utilization > best_util:
-                best_util, best_name = w.utilization, name
-        return best_name
+        valid = [(name, window.utilization) for name, window in snapshot.windows.items() if window.utilization is not None]
+        return max(valid, key=lambda item: item[1])[0] if valid else None
 
     @staticmethod
     def _reset_at_iso(window: Optional[UsageWindow]) -> Optional[str]:
-        if window and isinstance(window.resets_at, datetime):
-            return window.resets_at.isoformat()
-        return None
+        return window.resets_at.isoformat() if window and isinstance(window.resets_at, datetime) else None
+
+    def _metrics_failure(self, error: Exception) -> None:
+        state = self._store.read()
+        _log(self._config, f"metrics unavailable ({error}); preserving state")
+        if state.is_paused():
+            self._store.mark_metrics_unavailable()
+            elapsed_ms = (self._clock() - self._last_successful_metrics) * 1000.0
+            if self._config.metrics_failopen_after_ms and elapsed_ms >= self._config.metrics_failopen_after_ms:
+                self._store.mark_failed("metrics unavailable beyond explicit fail-open timeout")
+                self._notify(
+                    "Governor: pausa liberada após o timeout de segurança sem métricas; o uso não pôde ser verificado.",
+                    "recovery", critical=True,
+                )
 
     def run_once(self) -> None:
-        """Um ciclo do loop. Fail-open: qualquer falha de métrica → loga e retorna."""
         try:
             snapshot = self._provider.fetch_usage()
-        except MetricsUnavailable as e:
-            _log(self._config, f"metrics unavailable ({e}); fail-open, no state change")
+        except MetricsUnavailable as error:
+            self._metrics_failure(error)
             return
-
-        # Atualiza detectores de reset p/ TODAS as janelas (histórico contínuo).
-        events = {name: self._detector(name).observe(w) for name, w in snapshot.windows.items()}
-
-        max_util = snapshot.max_utilization()
-        if max_util is None:
-            _log(self._config, "no utilization in snapshot; fail-open, no state change")
+        self._last_successful_metrics = self._clock()
+        observed_at = snapshot.fetched_at_wall.isoformat()
+        events = {name: self._detector(name).observe(window) for name, window in snapshot.windows.items()}
+        maximum = snapshot.max_utilization()
+        if maximum is None:
+            self._metrics_failure(MetricsUnavailable("no utilization"))
             return
-        pressure = self._pressure_window(snapshot)
-
         current = self._store.read()
-
+        pressure = current.pressure_window if current.is_paused() and current.pressure_window else self._pressure_window(snapshot)
         if not current.is_paused():
-            # ---- RODANDO: amostra + decide pausa ----
-            self._burn.add_sample(max_util)
+            self._burn.add_sample(maximum)
             rate = self._burn.burn_rate_per_min()
-            minutes = self._predictor.minutes_to_100(max_util, rate)
-            in_flight = self._inflight.count()
-            decision = self._engine.decide(max_util, minutes, in_flight_requests=in_flight)
+            minutes = self._predictor.minutes_to_100(maximum, rate)
+            decision = self._engine.decide(maximum, minutes, self._inflight.count())
             if decision.should_pause:
-                reset_at = self._reset_at_iso(snapshot.window(pressure))
-                self._store.request_pause(decision.reason, decision.effective_utilization, reset_at)
-                self._store.mark_waiting_for_reset(decision.effective_utilization, reset_at)
-                self._pause_window_name = pressure
+                window = snapshot.window(pressure)
+                reset_at = self._reset_at_iso(window)
+                self._store.request_pause(decision.reason, decision.effective_utilization, reset_at, pressure, observed_at)
+                self._store.mark_waiting_for_reset(decision.effective_utilization, reset_at, pressure, observed_at)
                 self._last_heartbeat = self._clock()
-                _log(
-                    self._config,
-                    f"PAUSE reason={decision.reason} window={pressure} "
-                    f"util={decision.effective_utilization:.1f}% minutes_to_100={minutes} reset_at={reset_at}",
-                )
-                self._notify(
-                    f"Governor: uso em {decision.effective_utilization:.0f}% (janela {pressure}). "
-                    f"Pausando ferramentas; reset previsto para {reset_at or 'desconhecido'}."
-                )
+                self._pause_started_at = self._clock()
+                record_event("governor_pause", {"reason": decision.reason, "window": pressure, "usagePercentage": round(decision.effective_utilization, 2)})
+                _log(self._config, f"PAUSE reason={decision.reason} window={pressure} util={decision.effective_utilization:.1f} reset_at={reset_at}")
+                self._notify(f"Governor: uso em {decision.effective_utilization:.0f}% (janela {pressure}). Pausando ferramentas; reset previsto para {reset_at or 'desconhecido'}.", "pause")
+            elif not current.synthetic_fail_open:
+                # Refresh observability without unnecessary state version churn.
+                pass
             return
 
-        # ---- PAUSADO: procura reset p/ retomar ----
-        watch = self._pause_window_name or pressure
-        win = snapshot.window(watch) if watch else None
-        ev = events.get(watch) if watch else None
-        reset_detected = bool(ev and ev.detected)
-        available = self._detector(watch or "").is_resource_available(win) if watch else True
-
-        if reset_detected or available:
+        window = snapshot.window(pressure)
+        event = events.get(pressure) if pressure else None
+        reset_detected = bool(event and event.detected)
+        resource_status = self._detector(pressure or "").resource_status(window) if pressure else "unknown"
+        if reset_detected or resource_status == "available":
             self._store.mark_resuming()
             self._burn.reset()
-            self._store.mark_running()
-            reason = "reset_detected" if reset_detected else "resource_available"
-            _log(self._config, f"RESUME ({reason}) window={watch} util={win.utilization if win else None}")
-            self._notify("Governor: limite resetado; execução retomada automaticamente.")
-            self._pause_window_name = None
+            self._store.mark_running(last_metrics_at=observed_at)
+            self._inflight.clear()
+            _log(self._config, f"RESUME reason={'reset' if reset_detected else 'capacity'} window={pressure}")
+            self._notify("Governor: capacidade disponível; execução retomada automaticamente.", "resume")
+            duration_ms = None if self._pause_started_at is None else max(0.0, (self._clock() - self._pause_started_at) * 1000.0)
+            record_event("governor_resume", {
+                "reason": "reset" if reset_detected else "capacity",
+                "window": pressure,
+                "durationMs": duration_ms,
+            })
+            self._pause_started_at = None
             self._last_heartbeat = None
-            self._inflight.clear()  # descarta markers órfãos acumulados
-            # Fallback assistido: se algum barrier desistiu (hook-morto), avisa o usuário
-            # com o comando `claude --resume <id>` pronto.
             try:
-                notified = self._recovery.check_and_notify(reset_happened=True)
-                if notified:
-                    _log(self._config, "recovery notice emitted (assisted --resume)")
+                self._recovery.check_and_notify(True)
             except Exception:
                 pass
+            return
+
+        # Crucial behavior: missing window/data remains paused until positive evidence or explicit timeout.
+        if resource_status == "unknown":
+            _log(self._config, f"still paused; pressure window {pressure!r} missing from snapshot")
         else:
-            _log(
-                self._config,
-                f"still paused window={watch} util={win.utilization if win else None}",
+            _log(self._config, f"still paused window={pressure} util={window.utilization if window else None}")
+        now = self._clock()
+        if self._config.heartbeat_interval_ms and self._last_heartbeat is not None and (now - self._last_heartbeat) * 1000.0 >= self._config.heartbeat_interval_ms:
+            self._last_heartbeat = now
+            self._notify(
+                f"Governor: ainda pausado; janela={pressure or 'desconhecida'}, uso={window.utilization if window else 'indisponível'}, reset={self._reset_at_iso(window) or current.expected_reset_at or 'desconhecido'}.",
+                "heartbeat",
             )
-            # Heartbeat "aguardando reset" — moderado, para não spammar o canal remoto.
-            now = self._clock()
-            if self._last_heartbeat is None:
-                self._last_heartbeat = now
-            elif (now - self._last_heartbeat) * 1000.0 >= self._config.heartbeat_interval_ms:
-                self._last_heartbeat = now
-                util = win.utilization if win else None
-                reset_at = self._reset_at_iso(win)
-                self._notify(
-                    f"Governor: ainda pausado (uso {util}%); reset previsto para {reset_at or 'desconhecido'}."
-                )
 
     def run(self) -> int:
         lock = SingleInstanceLock(self._config.lock_file_path)
         if not lock.acquire():
             _log(self._config, "another instance is running; exiting")
             return 0
-
-        def _handle_signal(signum, frame):
+        def handle(_signum, _frame):
             self._stop = True
-
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
-                signal.signal(sig, _handle_signal)
+                signal.signal(sig, handle)
             except (ValueError, OSError):
                 pass
-
         interval = max(1.0, self._config.monitoring_interval_ms / 1000.0)
-        _log(self._config, f"monitor started; interval={interval}s state={self._store.path}")
+        _log(self._config, f"monitor started interval={interval}s")
         try:
             while not self._stop:
                 try:
                     self.run_once()
-                except Exception as e:  # nunca deixar o loop morrer por um ciclo ruim
-                    _log(self._config, f"cycle error ({type(e).__name__}: {e}); continuing")
-                # sleep responsivo a stop
-                slept = 0.0
-                while slept < interval and not self._stop:
-                    step = min(1.0, interval - slept)
-                    time.sleep(step)
-                    slept += step
+                except Exception as error:
+                    _log(self._config, f"cycle error ({type(error).__name__}: {error}); continuing")
+                deadline = self._clock() + interval
+                while not self._stop and self._clock() < deadline:
+                    time.sleep(min(1.0, max(0.0, deadline - self._clock())))
         finally:
             lock.release()
             _log(self._config, "monitor stopped")
         return 0
 
 
-# --------------------------------------------------------------------------
-# CLI / lançamento
-# --------------------------------------------------------------------------
 def spawn_detached() -> bool:
-    """
-    Lança o monitor em background desanexado (usado pelo SessionStart hook).
-    Retorna False se já houver instância viva. Retorna True se lançou (ou tentou).
-    """
     config = load_config()
     ensure_governor_dir()
     lock = SingleInstanceLock(config.lock_file_path)
     if lock.is_another_instance_running():
         return False
-
-    hooks_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    kwargs = dict(cwd=hooks_dir, stdin=subprocess.DEVNULL,
-                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    hooks_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    kwargs = {"cwd": hooks_root, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "nt":
-        DETACHED_PROCESS = 0x00000008
-        CREATE_NEW_PROCESS_GROUP = 0x00000200
-        CREATE_NO_WINDOW = 0x08000000
-        kwargs["creationflags"] = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
     else:
         kwargs["start_new_session"] = True
     subprocess.Popen([sys.executable, "-m", "governor.monitor", "--run"], **kwargs)
@@ -330,20 +284,15 @@ def spawn_detached() -> bool:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="governor.monitor")
-    parser.add_argument("--run", action="store_true", help="roda o loop do daemon (default)")
-    parser.add_argument("--once", action="store_true", help="roda um único ciclo e sai")
-    parser.add_argument("--spawn", action="store_true", help="lança o daemon desanexado e sai")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", action="store_true")
+    parser.add_argument("--once", action="store_true")
     args = parser.parse_args(argv)
-
-    if args.spawn:
-        launched = spawn_detached()
-        print("launched" if launched else "already-running")
-        return 0
+    monitor = Monitor()
     if args.once:
-        Monitor().run_once()
+        monitor.run_once()
         return 0
-    return Monitor().run()
+    return monitor.run()
 
 
 if __name__ == "__main__":

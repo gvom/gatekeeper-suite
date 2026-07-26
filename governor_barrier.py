@@ -1,21 +1,11 @@
-#!/usr/bin/env python
-"""
-governor_barrier.py — barreira universal PreToolUse (GOVERNOR_PLAN.md §5).
-
-Registrar (quando ativar) com matcher `*` ANTES do gatekeeper (§14.2) e timeout alto.
-Só LÊ o state.json local (microssegundos, ZERO rede — §14.3). Quando pausado, segura
-(sleep) a MESMA chamada e a libera após o reset. NUNCA exit 2, prompt "continue",
-/compact, resumo do modelo, nem cancela a chamada.
-
-FAIL-OPEN em tudo: qualquer erro → exit 0 (libera a ferramenta).
-"""
+#!/usr/bin/env python3
+"""Universal PreToolUse barrier with concurrent recovery records."""
 from __future__ import annotations
 
 import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -25,161 +15,149 @@ if HOOKS_DIR not in sys.path:
     sys.path.insert(0, HOOKS_DIR)
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
 def _git(cwd: str, *args: str) -> Optional[str]:
     try:
-        out = subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, timeout=5, text=True
-        )
-        if out.returncode == 0:
-            return out.stdout.strip()
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=5, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
-        pass
-    return None
-
-
-def _repo_info(cwd: Optional[str]) -> dict:
-    if not cwd or not os.path.isdir(cwd):
-        return {"path": cwd, "branch": None, "commit": None, "dirty": None}
-    branch = _git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-    commit = _git(cwd, "rev-parse", "HEAD")
-    status = _git(cwd, "status", "--porcelain")
-    return {
-        "path": cwd,
-        "branch": branch,
-        "commit": commit,
-        "dirty": (bool(status) if status is not None else None),
-    }
-
-
-def write_checkpoint(config, data: dict, tool_name: str) -> None:
-    """
-    Checkpoint MECÂNICO (só dados de runtime, sem análise semântica).
-    agentId/toolUseId NÃO existem no PreToolUse → omitidos. Best-effort, fail-open.
-    """
-    try:
-        payload = {
-            "sessionId": data.get("session_id"),
-            "transcriptPath": data.get("transcript_path"),
-            "pausedAt": _now_iso(),
-            "pauseReason": "usage_limit",
-            "status": "waiting",  # waiting|abandoned|resumed (governor.recovery)
-            "repository": _repo_info(data.get("cwd")),
-            "blockedExecutions": [{"tool": tool_name, "status": "waiting"}],
-        }
-        path = config.checkpoint_path
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ckpt-", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except Exception:
-        pass  # checkpoint é best-effort; nunca falha o guard
-
-
-def _recovery_manager(config):
-    try:
-        from governor.recovery import SessionRecoveryManager
-
-        return SessionRecoveryManager(config)
-    except Exception:
         return None
 
 
-def _record_inflight_start(config) -> None:
-    """Marca que a ferramenta vai executar agora (contagem in-flight). Fail-open."""
+def _repo_info(cwd: Optional[str]) -> dict:
+    cwd = os.fspath(cwd) if cwd is not None else None
+    if not cwd or not os.path.isdir(cwd):
+        return {"path": cwd, "branch": None, "commit": None, "dirty": None}
+    status = _git(cwd, "status", "--porcelain")
+    return {
+        "path": cwd,
+        "branch": _git(cwd, "rev-parse", "--abbrev-ref", "HEAD"),
+        "commit": _git(cwd, "rev-parse", "HEAD"),
+        "dirty": bool(status) if status is not None else None,
+    }
+
+
+def _write_legacy_checkpoint(config, record, data: dict, tool_name: str) -> None:
+    """Maintain the historical checkpoint.json as a latest-record compatibility mirror."""
+    if record is None:
+        return
+    try:
+        from suite_core.paths import atomic_write_json
+        payload = {
+            "recordId": record.record_id,
+            "sessionId": record.session_id,
+            "transcriptPath": record.transcript_path,
+            "pausedAt": record.paused_at,
+            "pauseReason": record.pause_reason,
+            "status": record.status,
+            "repository": record.repository or {},
+            "blockedExecutions": [{"tool": tool_name, "status": record.status}],
+        }
+        atomic_write_json(config.checkpoint_path, payload, mode=0o600)
+    except Exception:
+        pass
+
+
+def write_checkpoint(config, data: dict, tool_name: str) -> None:
+    """Backward-compatible checkpoint API backed by the concurrent journal."""
+    _create_recovery(data, tool_name, config=config)
+
+
+def _record_start(config) -> None:
     try:
         from governor.inflight import InflightTracker
-
         InflightTracker(config).record_start()
     except Exception:
         pass
 
 
-def run(
-    data: dict,
-    *,
-    env: Optional[dict] = None,
-    store=None,
-    config=None,
-    recovery=None,
-    sleep_fn: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-) -> int:
-    """
-    Núcleo da barreira. Retorna o exit code (sempre 0 — fail-open ou liberação).
-    Deps injetáveis para teste (env, store, config, sleep_fn, clock).
-    """
-    env = env if env is not None else os.environ
+def _create_recovery(data: dict, tool: str, config=None):
+    try:
+        from suite_core.recovery_journal import RecoveryJournal
+        record = RecoveryJournal().create(
+            session_id=data.get("session_id"),
+            transcript_path=data.get("transcript_path"),
+            tool=tool,
+            repository=_repo_info(data.get("cwd")),
+        )
+        if config is not None:
+            _write_legacy_checkpoint(config, record, data, tool)
+        return record
+    except Exception:
+        return None
 
-    # Anti-recursão: subagente headless (claude -p) do gatekeeper não deve ser barrado.
+
+def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, recovery=None, sleep_fn: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> int:
+    env = os.environ if env is None else env
     if env.get("GATEKEEPER_INSIDE") == "1":
         return 0
-
-    # Import + leitura de estado, tudo fail-open.
     try:
         if config is None or store is None:
             from governor.config import load_config
             from governor.state_store import GlobalPauseStateStore
-
             config = config or load_config()
             store = store or GlobalPauseStateStore(config)
         state = store.read()
     except Exception:
-        return 0  # fail-open: sem estado legível → libera
-
-    if state.allows_execution():
-        _record_inflight_start(config)  # tool vai rodar agora
         return 0
-
-    # Pausado: registra checkpoint mecânico e segura a MESMA chamada.
-    tool_name = data.get("tool_name", "unknown")
-    write_checkpoint(config, data, tool_name)
+    if state.allows_execution():
+        _record_start(config)
+        return 0
+    record = None
+    if recovery is not None:
+        try:
+            existing = recovery.read_checkpoint()
+            if existing and existing.get("status") == "waiting":
+                record = existing
+        except Exception:
+            record = None
+    if record is None:
+        created = _create_recovery(data, str(data.get("tool_name") or "unknown"), config=config)
+        record_id = created.record_id if created else None
+    else:
+        record_id = record.get("recordId") if isinstance(record, dict) else None
     if recovery is None:
-        recovery = _recovery_manager(config)
-
+        try:
+            from governor.recovery import SessionRecoveryManager
+            recovery = SessionRecoveryManager(config, record_id=record_id)
+        except Exception:
+            recovery = None
+    elif record_id:
+        try:
+            recovery.attach(record_id)
+        except Exception:
+            pass
     interval = max(0.001, config.reset_check_interval_ms / 1000.0)
-    cap_seconds = config.hook_wait_timeout_ms / 1000.0
+    cap = config.hook_wait_timeout_ms / 1000.0
     started = clock()
-
     while state.is_paused():
-        if (clock() - started) >= cap_seconds:
-            # Teto seguro atingido antes do reset → fail-open + marca hook-morto (recovery).
-            if recovery is not None:
-                try:
+        if clock() - started >= cap:
+            try:
+                if recovery:
                     recovery.mark_abandoned()
-                except Exception:
-                    pass
+            except Exception:
+                pass
             return 0
         sleep_fn(interval)
         try:
             state = store.read()
         except Exception:
-            return 0  # fail-open
-
-    # reset detectado (RUNNING/RESUMING) → libera a MESMA chamada
-    if recovery is not None:
-        try:
+            return 0
+    try:
+        if recovery:
             recovery.mark_resumed()
-        except Exception:
-            pass
-    _record_inflight_start(config)  # tool vai rodar agora (após a pausa)
+    except Exception:
+        pass
+    _record_start(config)
     return 0
 
 
 def main() -> int:
     try:
-        raw = sys.stdin.read()
-        data = json.loads(raw) if raw and raw.strip() else {}
+        payload = json.loads(sys.stdin.read() or "{}")
     except Exception:
-        return 0  # fail-open
-    if not isinstance(data, dict):
         return 0
-    return run(data)
+    return run(payload if isinstance(payload, dict) else {})
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

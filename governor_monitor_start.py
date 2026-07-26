@@ -1,8 +1,5 @@
-#!/usr/bin/env python
-"""
-SessionStart hook — lança o daemon governor.monitor em background (single-instance).
-Rápido e fail-open: qualquer erro é engolido para NUNCA quebrar o início da sessão.
-"""
+#!/usr/bin/env python3
+"""SessionStart hook that launches the Governor daemon once."""
 import os
 import sys
 
@@ -14,15 +11,11 @@ if HOOKS_DIR not in sys.path:
 def main() -> int:
     try:
         from governor.monitor import spawn_detached
-
-        launched = spawn_detached()
-        # stdout do SessionStart não bloqueia nada; só informativo.
-        print("governor monitor:", "launched" if launched else "already running")
+        spawn_detached()
     except Exception:
-        # fail-open absoluto: início de sessão jamais pode falhar por causa do governor.
         pass
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

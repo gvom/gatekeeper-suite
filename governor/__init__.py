@@ -1,16 +1,5 @@
-"""
-governor — monitor de limite de uso do Claude Code com pausa/retomada automática.
-Ver GOVERNOR_PLAN.md. Fail-open é regra de ouro em todo o pacote.
-"""
+"""Governor usage-limit protection package."""
 __all__ = [
-    "config",
-    "metrics",
-    "state_store",
-    "burn_rate",
-    "decision",
-    "reset_detector",
-    "monitor",
-    "recovery",
-    "remote",
-    "inflight",
+    "burn_rate", "config", "decision", "inflight", "metrics", "monitor",
+    "recovery", "remote", "reset_detector", "state_store",
 ]

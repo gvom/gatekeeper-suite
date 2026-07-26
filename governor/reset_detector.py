@@ -1,9 +1,6 @@
-"""
-governor.reset_detector — detecção de reset real da janela (GOVERNOR_PLAN.md §5).
+"""Positive-evidence reset detection.
 
-Reset real = `resets_at` avançou para o futuro (sinal forte/definitivo)
-             E/OU utilization caiu significativamente para um patamar baixo.
-NÃO retomar por queda momentânea (ruído). Stateful: observa janelas em sequência.
+Missing data is UNKNOWN, never equivalent to available capacity.
 """
 from __future__ import annotations
 
@@ -18,7 +15,7 @@ from .metrics import UsageWindow
 @dataclass(frozen=True)
 class ResetEvent:
     detected: bool
-    reason: str  # "resets_at_advanced" | "utilization_dropped" | "none"
+    reason: str
 
 
 class ResetDetector:
@@ -30,42 +27,36 @@ class ResetDetector:
     def previous(self) -> Optional[UsageWindow]:
         return self._prev
 
-    def is_resource_available(self, window: Optional[UsageWindow]) -> bool:
-        """True se a capacidade disponível atinge o mínimo p/ retomar (§7)."""
+    def resource_status(self, window: Optional[UsageWindow]) -> str:
         if window is None or window.utilization is None:
-            return True  # sem dado → não travar (fail-open)
+            return "unknown"
         available = 100.0 - window.utilization
-        return available >= self._config.minimum_available_percentage_to_resume
+        return "available" if available >= self._config.minimum_available_percentage_to_resume else "exhausted"
+
+    def is_resource_available(self, window: Optional[UsageWindow]) -> bool:
+        """Legacy fail-open compatibility helper.
+
+        New pause/resume code must use ``resource_status`` so unknown metrics remain
+        distinguishable from confirmed capacity. Older callers historically treated
+        missing utilization as available, which is preserved here.
+        """
+        return self.resource_status(window) != "exhausted"
 
     def observe(self, window: Optional[UsageWindow]) -> ResetEvent:
-        """Compara com a observação anterior e decide se houve reset."""
-        prev = self._prev
-        # Atualiza o baseline sempre ao fim.
+        previous = self._prev
         try:
-            if window is None:
+            if window is None or previous is None:
                 return ResetEvent(False, "none")
-            if prev is None:
-                return ResetEvent(False, "none")
-
-            # Sinal forte: janela de reset avançou para um novo horário futuro.
             if (
-                window.resets_at is not None
-                and prev.resets_at is not None
-                and isinstance(window.resets_at, datetime)
-                and isinstance(prev.resets_at, datetime)
-                and window.resets_at > prev.resets_at
+                window.resets_at is not None and previous.resets_at is not None
+                and isinstance(window.resets_at, datetime) and isinstance(previous.resets_at, datetime)
+                and window.resets_at > previous.resets_at
             ):
                 return ResetEvent(True, "resets_at_advanced")
-
-            # Sinal secundário: utilization caiu bastante E chegou a patamar baixo.
-            if window.utilization is not None and prev.utilization is not None:
-                drop = prev.utilization - window.utilization
-                low_enough = window.utilization <= (
-                    100.0 - self._config.minimum_available_percentage_to_resume
-                )
-                if drop >= self._config.reset_min_utilization_drop and low_enough:
+            if window.utilization is not None and previous.utilization is not None:
+                drop = previous.utilization - window.utilization
+                if drop >= self._config.reset_min_utilization_drop and self.resource_status(window) == "available":
                     return ResetEvent(True, "utilization_dropped")
-
             return ResetEvent(False, "none")
         finally:
             self._prev = window
