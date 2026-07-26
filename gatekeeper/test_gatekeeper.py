@@ -672,11 +672,11 @@ def _remote(tg_api, token="fake", chat="123", timeout=2, nonce_cap=None):
 _d, _ = _remote(None, token="", chat="")
 chk("remoto sem credenciais → ask", _d, "ask")
 # sendMessage falha → ask local
-_d, _ = _remote(lambda m, p, t: {"ok": False, "description": "Unauthorized"})
+_d, _ = _remote(lambda m, p, t, **_kw: {"ok": False, "description": "Unauthorized"})
 chk("remoto sendMessage falha → ask", _d, "ask")
 # resposta autenticada allow → allow
 _st = {"n": None}
-def _tg_ok(m, p, t):
+def _tg_ok(m, p, t, **_kw):
     if m == "sendMessage":
         return {"ok": True}
     if m == "getUpdates":
@@ -689,7 +689,7 @@ _d, _ = _remote(_tg_ok, nonce_cap=_st)
 chk("remoto allow autenticado → allow", _d, "allow")
 # chat não autorizado → ignora → timeout ask
 _st2 = {"n": None}
-def _tg_bad(m, p, t):
+def _tg_bad(m, p, t, **_kw):
     if m == "sendMessage":
         return {"ok": True}
     if m == "getUpdates":
@@ -815,7 +815,7 @@ def _cap_A(n):
         _stA["n"] = v
     return v
 qg.secrets.token_hex = _cap_A
-def _tg_A(m, p, t):
+def _tg_A(m, p, t, **_kw):
     if m == "sendMessage":
         return {"ok": True}
     if m == "getUpdates":
@@ -860,7 +860,7 @@ qg.REMOTE_TIMEOUT = 1
 qg.REMOTE_ASK_FILE = _tmp_asks
 _sent = {"n": 0}
 _reply = {"data": None}
-def _tg_dedup(m, p, t):
+def _tg_dedup(m, p, t, **_kw):
     if m == "sendMessage":
         _sent["n"] += 1
         return {"ok": True, "result": {"message_id": 42}}
@@ -877,18 +877,22 @@ try:
     _d1, _ = qg.remote_ask(_ev_pre, "Bash", _ev_pre["tool_input"], "high", "motivo", _key)
     chk("1a passagem sem resposta -> ask", _d1, "ask")
     chk("1a passagem enviou 1 mensagem", str(_sent["n"]), "1")
-    _pending = qg._remote_ask_pending(_key)
-    chk("pedido remoto registrado", "ok" if _pending and _pending.get("nonce") else "fail", "ok")
+    _pnonce, _pending = qg._remote_ask_active(_key)
+    chk("pedido remoto registrado", "ok" if _pnonce and _pending else "fail", "ok")
     # 2a passagem (PermissionRequest): reaproveita a mensagem viva, sem reenviar. O prazo
     # conta do envio (nao por evento), e a 1a passagem já o consumiu — logo devolve 'ask'
     # de imediato, sem uma segunda espera. O clique tardio é tratado no bloco de deadline.
-    _reply["data"] = f"a:{_pending['nonce']}"
+    _reply["data"] = f"a:{_pnonce}"
     _d2, _ = qg.remote_ask(_ev_perm, "Bash", _ev_perm["decision_context"]["tool_input"],
                            "high", "motivo", _key)
     chk("2a passagem sem prazo restante -> ask", _d2, "ask")
     chk("2a passagem nao reenviou mensagem", str(_sent["n"]), "1")
-    chk("marcador preservado p/ limpeza posterior",
-        "ok" if qg._remote_ask_pending(_key) is not None else "fail", "ok")
+    # O registro sobrevive ao prazo, agora com estado explicito, para que o teclado ainda
+    # possa ser retirado e um callback tardio seja reconhecido e recusado.
+    _e2 = qg._remote_ask_by_nonce(_pnonce)
+    chk("registro preservado p/ limpeza posterior", "ok" if _e2 else "fail", "ok")
+    chk("registro expirado nao fica pendente",
+        "ok" if _e2 and _e2.get("state") != qg.ASK_PENDING else "fail", "ok")
     # Comando diferente continua recebendo o proprio pedido.
     _reply["data"] = None
     qg.remote_ask(_ev_other, "Bash", _ev_other["tool_input"], "high", "motivo",
@@ -925,7 +929,7 @@ def _remote_with_recorder(reply_code, *, edit_text_fails=False, preset=None, tim
         os.makedirs(os.path.dirname(tmp), exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as fh:
             _json.dump(preset, fh)
-    def _api(m, p, t):
+    def _api(m, p, t, **_kw):
         calls.append((m, p))
         if m == "sendMessage":
             return {"ok": True, "result": {"message_id": 500}}
@@ -988,11 +992,23 @@ chk("expirado -> teclado antigo limpo",
     "ok" if any(p.get("message_id") == 77 for p in _markups) else "fail", "ok")
 chk("expirado -> nova mensagem enviada", str(len(_find(_calls, "sendMessage"))), "1")
 
-# timeout sem resposta → NAO mexe na mensagem (segue viva p/ reaproveitamento)
+# INVARIANTE TROCADA DE PROPOSITO. Antes este caso exigia que o timeout NAO tocasse a
+# mensagem, para ela "seguir viva p/ reaproveitamento". Isso era a causa do defeito relatado:
+# depois do prazo o teclado continuava clicavel, e a limpeza só ocorria se um pedido novo com a
+# MESMA cache_key aparecesse — o que quase nunca acontece, porque a chave é o fingerprint do
+# tool call. O reaproveitamento nao precisa do teclado vivo: o ramo de reuso devolve `ask` sem
+# rede, e a janela anti-reenvio impede a pergunta dupla.
 _dec, _calls = _remote_with_recorder(None)
 chk("timeout -> ask local", _dec, "ask")
-chk("timeout -> mensagem intacta",
-    "ok" if not _find(_calls, "editMessageText") and not _find(_calls, "editMessageReplyMarkup") else "fail", "ok")
+_exp_edits = _find(_calls, "editMessageText")
+chk("timeout -> mensagem finalizada", "ok" if _exp_edits else "fail", "ok")
+chk("timeout -> teclado removido",
+    "ok" if _exp_edits and _exp_edits[-1].get("reply_markup") == {"inline_keyboard": []}
+    else "fail", "ok")
+chk("timeout -> mensagem diz para responder no terminal",
+    "ok" if _exp_edits and "Expirada" in _exp_edits[-1].get("text", "") else "fail", "ok")
+chk("timeout -> contexto original preservado para auditoria",
+    "ok" if _exp_edits and "Ferramenta: Bash" in _exp_edits[-1].get("text", "") else "fail", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Deadline compartilhado: REMOTE_TIMEOUT conta do envio, nao por evento de hook
@@ -1011,7 +1027,7 @@ def _remote_reuse(ts_offset, reply=True, timeout=2):
     os.makedirs(os.path.dirname(tmp), exist_ok=True)
     with open(tmp, "w", encoding="utf-8") as fh:
         _json.dump({key: {"nonce": "n0", "message_id": 900, "ts": _time.time() + ts_offset}}, fh)
-    def _api(m, p, t):
+    def _api(m, p, t, **_kw):
         calls.append((m, p))
         if m == "getUpdates" and reply:
             return {"ok": True, "result": [{"update_id": 21, "callback_query": {
@@ -1025,7 +1041,8 @@ def _remote_reuse(ts_offset, reply=True, timeout=2):
     started = _time.time()
     try:
         dec, _ = qg.remote_ask(ev, "Bash", ev["tool_input"], "high", "motivo", key)
-        return dec, calls, _time.time() - started, qg._remote_ask_pending(key)
+        _n, _e = qg._remote_ask_active(key)
+        return dec, calls, _time.time() - started, _e
     finally:
         (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT, qg._tg_api, qg.REMOTE_ASK_FILE) = saved
 
@@ -1034,8 +1051,8 @@ _dec, _calls, _el, _left = _remote_reuse(-0.2)
 chk("prazo restante -> honra clique", _dec, "allow")
 chk("prazo restante -> nao reenviou mensagem",
     "ok" if not [1 for (m, _p) in _calls if m == "sendMessage"] else "fail", "ok")
-chk("prazo restante -> marcador limpo apos decisao",
-    "ok" if _left is None else "fail", "ok")
+chk("prazo restante -> registro sai de pendente apos decisao",
+    "ok" if _left is None or _left.get("state") != qg.ASK_PENDING else "fail", "ok")
 
 # marcador cujo prazo do envio original ja venceu → nao espera de novo
 _dec, _calls, _el, _left = _remote_reuse(-30, reply=False)
@@ -1115,7 +1132,7 @@ def _run_form(questions, taps, timeout=5, lease_ok=True):
         def release(self): pass
     qg._question_lease = (lambda: _Lease()) if lease_ok else (lambda: None)
     state = {"token": None, "update_id": 100}
-    def _api(m, p, t):
+    def _api(m, p, t, **_kw):
         calls.append((m, p))
         if m == "sendMessage":
             kb = p.get("reply_markup", {}).get("inline_keyboard") or []
@@ -1213,7 +1230,7 @@ def _run_question_hook(hook_event):
     calls = []
     saved = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ENABLED)
     qg.REMOTE_TOKEN = "fake"; qg.REMOTE_CHAT_ID = "123"; qg.REMOTE_ENABLED = True
-    qg._tg_api = lambda m, p, t: (calls.append((m, p)), {"ok": True, "result": []})[1]
+    qg._tg_api = lambda m, p, t, **_kw: (calls.append((m, p)), {"ok": True, "result": []})[1]
     buf = _io.StringIO()
     try:
         with _ctx.redirect_stdout(buf):
@@ -1258,7 +1275,7 @@ def _run_choice(taps, timeout=5):
         def release(self): pass
     qg._question_lease = lambda: _L()
     state = {"token": None, "uid": 200}
-    def _api(m, p, t):
+    def _api(m, p, t, **_kw):
         calls.append((m, p))
         if m == "sendMessage":
             kb = p.get("reply_markup", {}).get("inline_keyboard") or []
@@ -1708,6 +1725,96 @@ chk("prefixo sk_ ainda redigido",
 # Coberto agora por uma regra propria, e nao por afrouxar a generica.
 chk("sk_live_ (formato real do Stripe) redigido",
     "ok" if _redacted("sk_live_abcdefghijklmnopqrstuvwx") else "fail", "ok")
+
+# TRAVA contra a armadilha que deixou um teste verde sem provar nada: `_tg_api` ganhou o
+# parametro `wall_clock`, e um duble de assinatura rigida faz a chamada estourar TypeError —
+# que os helpers de finalizacao capturam e tratam como "nao confirmado". O teste continuava
+# verde afirmando que a mensagem ficara intacta, quando na verdade a chamada nem tinha
+# acontecido. Este caso falha se qualquer duble do harness voltar a nao aceitar kwargs.
+import re as _re_guard
+_harness_src = open(__file__, encoding="utf-8").read()
+# Padrao montado por concatenacao para o literal nao aparecer no fonte e a trava nao
+# casar consigo mesma.
+_sig = r"\(m, p, t\)"
+_rigid = _re_guard.findall(
+    r"def [_A-Za-z]*tg[_A-Za-z]*" + _sig + r"|def _api" + _sig
+    + r"|" + "lam" + "bda m, p, t:", _harness_src)
+chk("nenhum duble de _tg_api com assinatura rigida",
+    "ok" if not _rigid else f"fail ({_rigid})", "ok")
+
+# ═══════════════════════════════════════════════════════════════════════════
+# _tg_api: erro do Telegram legivel e teto de tempo de parede
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── _tg_api: classificacao e teto ──")
+
+# `urlopen` levanta HTTPError em qualquer 4xx/5xx e DESCARTA o corpo JSON. Sem o corpo nao se
+# distingue sucesso idempotente de irrecuperavel, nem se le `retry_after` — entao "nova
+# tentativa controlada" nao teria dado nenhum para decidir.
+_TG_CASES = [
+    ("message is not modified", 400, None, "benign"),
+    ("message to edit not found", 400, None, "terminal"),
+    ("message can't be edited", 400, None, "terminal"),
+    ("Too Many Requests", 429, {"retry_after": 7}, "retry"),
+    ("Conflict: terminated by other getUpdates request", 409, None, "conflict"),
+    ("Internal Server Error", 500, None, "unknown"),
+]
+for _desc, _code, _params, _want in _TG_CASES:
+    _resp = {"ok": False, "error_code": _code, "description": _desc}
+    if _params:
+        _resp["parameters"] = _params
+    chk(f"classifica {_code} '{_desc[:26]}'", qg._tg_classify(_resp)[0], _want)
+chk("ok=True classifica como ok", qg._tg_classify({"ok": True, "result": {}})[0], "ok")
+chk("429 devolve o retry_after do Telegram",
+    str(qg._tg_classify({"ok": False, "error_code": 429,
+                         "parameters": {"retry_after": 7}})[1]), "7.0")
+chk("resposta nao-dict nao explode", qg._tg_classify(None)[0], "unknown")
+
+def _tg_with(transport):
+    saved = (qg._http_post_json_urllib, qg.REMOTE_TOKEN)
+    qg._http_post_json_urllib = transport
+    qg.REMOTE_TOKEN = "t"
+    try:
+        return qg._tg_api("editMessageText", {}, 5)
+    finally:
+        (qg._http_post_json_urllib, qg.REMOTE_TOKEN) = saved
+
+# HTTPError com corpo: o dict do Telegram tem de chegar ao chamador, nao a excecao.
+import urllib.error as _uerr, io as _io2
+def _raise_http(*_a, **_k):
+    body = _json.dumps({"ok": False, "error_code": 400,
+                        "description": "Bad Request: message is not modified"}).encode()
+    raise _uerr.HTTPError("http://x", 400, "Bad Request", {}, _io2.BytesIO(body))
+_r = _tg_with(_raise_http)
+chk("HTTPError -> dict em vez de excecao", "ok" if isinstance(_r, dict) else "fail", "ok")
+chk("HTTPError preserva error_code", str(_r.get("error_code")), "400")
+chk("HTTPError preserva description e classifica",
+    qg._tg_classify(_r)[0], "benign")
+
+# HTTPError sem corpo JSON: nao pode explodir, e cai em unknown.
+def _raise_empty(*_a, **_k):
+    raise _uerr.HTTPError("http://x", 502, "Bad Gateway", {}, _io2.BytesIO(b"<html>"))
+_r = _tg_with(_raise_empty)
+chk("HTTPError sem JSON -> dict", str(_r.get("error_code")), "502")
+chk("HTTPError sem JSON -> unknown", qg._tg_classify(_r)[0], "unknown")
+
+# Teto de parede: o `timeout` do urlopen e por operacao de socket e o getaddrinfo roda fora
+# dele — medido, um timeout=2 retornou em 59,2s. Onde o usuario espera, o teto e este.
+def _slow(*_a, **_k):
+    _t.sleep(30)
+    return "{}", False
+_saved = (qg._http_post_json_urllib, qg.REMOTE_TOKEN)
+qg._http_post_json_urllib = _slow
+qg.REMOTE_TOKEN = "t"
+try:
+    _t0 = _t.time()
+    _r = qg._tg_api("editMessageText", {}, 30, wall_clock=1.0)
+    _elapsed = _t.time() - _t0
+finally:
+    (qg._http_post_json_urllib, qg.REMOTE_TOKEN) = _saved
+chk("teto de parede respeitado", "ok" if _elapsed < 3.0 else f"fail ({_elapsed:.1f}s)", "ok")
+chk("teto de parede devolve ok=False", str(_r.get("ok")), "False")
+chk("estouro de teto nao vira benigno nem terminal",
+    "ok" if qg._tg_classify(_r)[0] in ("unknown",) else "fail", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # CLAUDE_CONFIG_DIR: o estado do guardiao segue o diretorio de configuracao

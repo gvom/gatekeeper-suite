@@ -73,6 +73,7 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.error
 import urllib.request
 from datetime import datetime
 from typing import List, Optional, Tuple
@@ -4745,84 +4746,507 @@ def _validate_config_once() -> None:
         log(f"[CONFIG] {w}")
 
 # ─── Ask remoto via Telegram (Fase 5B) ───────────────────────────────────────
-def _tg_api(method: str, params: dict, timeout: int) -> dict:
+# Classes de desfecho de uma chamada ao Telegram. Sem elas nao existe "nova tentativa
+# controlada": `message is not modified` e SUCESSO idempotente, `message to edit not found` e
+# irrecuperavel, 429 pede espera e 409 significa outro poller no mesmo token.
+TG_OK = "ok"
+TG_BENIGN = "benign"
+TG_TERMINAL = "terminal"
+TG_RETRY = "retry"
+TG_CONFLICT = "conflict"
+TG_UNKNOWN = "unknown"
+
+_TG_BENIGN_MARKS = ("message is not modified",)
+_TG_TERMINAL_MARKS = (
+    "message to edit not found", "message_id_invalid", "message can't be edited",
+    "message to delete not found", "chat not found", "bot was blocked by the user",
+)
+
+
+def _tg_classify(resp: dict) -> Tuple[str, float]:
+    """Classifica a resposta do Telegram em (classe, segundos de espera sugeridos)."""
+    if not isinstance(resp, dict):
+        return TG_UNKNOWN, 0.0
+    if resp.get("ok"):
+        return TG_OK, 0.0
+    code = resp.get("error_code")
+    desc = str(resp.get("description") or "").lower()
+    if any(m in desc for m in _TG_BENIGN_MARKS):
+        return TG_BENIGN, 0.0
+    if code == 429:
+        try:
+            wait = float((resp.get("parameters") or {}).get("retry_after") or 1.0)
+        except (TypeError, ValueError):
+            wait = 1.0
+        return TG_RETRY, max(0.0, wait)
+    if code == 409:
+        return TG_CONFLICT, 0.0
+    if any(m in desc for m in _TG_TERMINAL_MARKS):
+        return TG_TERMINAL, 0.0
+    return TG_UNKNOWN, 0.0
+
+
+def _tg_send(method: str, params: dict, timeout: int,
+             wall_clock: Optional[float] = None) -> dict:
+    """Chama `_tg_api` preservando a forma de 3 argumentos quando nao ha teto de parede.
+
+    `_tg_api` e contrato entre modulos — `governor/remote.py` a resolve por `getattr` e a
+    chama com tres argumentos — e varios dubles de teste tem a assinatura de tres. Passar um
+    kwarg novo sem necessidade quebraria todos eles.
+    """
+    if wall_clock:
+        return _tg_api(method, params, timeout, wall_clock=wall_clock)
+    return _tg_api(method, params, timeout)
+
+
+def _tg_api(method: str, params: dict, timeout: int,
+            wall_clock: Optional[float] = None) -> dict:
+    """Chama a Bot API e devolve SEMPRE um dict.
+
+    Em erro HTTP devolve o corpo do proprio Telegram (`ok`, `error_code`, `description`,
+    `parameters`) em vez de propagar: `urlopen` levanta `HTTPError` em qualquer 4xx/5xx e
+    descarta o corpo, e sem ele o chamador nao distingue sucesso idempotente de irrecuperavel
+    nem le `retry_after`.
+
+    `wall_clock`, quando dado, e um teto de ESPERA de tempo de parede. O `timeout` do
+    `urlopen` e por operacao de socket e o `getaddrinfo` roda fora dele: medido, um
+    `timeout=2` retornou em 59,2s contra um servidor lento. Onde a latencia e visivel para o
+    usuario, esse teto e o que limita de fato. A requisicao pode seguir viva numa thread
+    daemon; o processo do hook nao espera por ela.
+    """
     url = f"https://api.telegram.org/bot{REMOTE_TOKEN}/{method}"
-    body, _ = _http_post_json_urllib(
-        url, params, {"Content-Type": "application/json"}, timeout, "POST"
-    )
-    data = json.loads(body)
-    return data if isinstance(data, dict) else {}
 
-def _remote_ask_ttl() -> float:
-    """Janela em que um pedido remoto ainda e considerado vivo p/ reaproveitamento."""
-    return max(60.0, REMOTE_TIMEOUT * 2.0)
+    def _call() -> dict:
+        try:
+            body, _ = _http_post_json_urllib(
+                url, params, {"Content-Type": "application/json"}, timeout, "POST"
+            )
+        except urllib.error.HTTPError as e:
+            try:
+                raw = e.read().decode("utf-8", errors="replace")
+            except Exception:
+                raw = ""
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {}
+            if not isinstance(parsed, dict):
+                parsed = {}
+            parsed.setdefault("ok", False)
+            parsed.setdefault("error_code", getattr(e, "code", None))
+            parsed.setdefault("description", str(e))
+            return parsed
+        data = json.loads(body)
+        return data if isinstance(data, dict) else {}
+
+    if not wall_clock or wall_clock <= 0:
+        return _call()
+
+    import threading
+    box: dict = {}
+
+    def _runner() -> None:
+        try:
+            box["r"] = _call()
+        except Exception as e:
+            box["e"] = e
+
+    th = threading.Thread(target=_runner, daemon=True)
+    th.start()
+    th.join(wall_clock)
+    if "r" in box:
+        return box["r"]
+    if "e" in box:
+        raise box["e"]
+    return {"ok": False, "error_code": None,
+            "description": f"local wall-clock ceiling of {wall_clock}s exceeded"}
+
+# ─── Ciclo de vida de um pedido remoto ───────────────────────────────────────
+# Estados. `deciding` nao existe de proposito: ha um so consumidor em processo sob o lease de
+# polling, e o CAS a partir de `pending` E a reivindicacao — um callback duplicado encontra
+# `answered_remote` e e respondido idempotentemente sem agir. `answered_terminal` tambem nao
+# existe: o Claude Code nao informa ao hook o que o usuario escolheu no prompt local.
+ASK_PENDING = "pending"
+ASK_ANSWERED = "answered_remote"
+ASK_EXPIRED = "expired"          # prazo vencido, teclado ainda por remover
+ASK_CLEANED = "cleaned"          # remocao confirmada (ok ou "message is not modified")
+ASK_UNRECOVERABLE = "unrecoverable"   # Telegram diz que a mensagem nao e editavel
+ASK_CANCELLED = "cancelled"
+# Estados em que nada mais precisa ser feito com a mensagem.
+_ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED)
+
+# TRES janelas, nao uma. Colapsa-las foi a origem do defeito: a poda por `2*REMOTE_TIMEOUT`
+# levava o `message_id` embora e o teclado ficava orfao para sempre.
+#   espera      = ts + REMOTE_TIMEOUT  (o dono responder)
+#   anti-reenvio = 2 * REMOTE_TIMEOUT  (nao perguntar duas vezes o mesmo tool call)
+#   tumulo      = 25h                  (invalidar callback tardio; updates duram 24h)
+ASK_TOMB_TTL = 25 * 3600.0
+ASK_STORE_CAP = 200
 
 
-def _remote_ask_entry(key: str) -> Tuple[Optional[dict], bool]:
-    """Retorna (registro, ainda_vivo). O registro expirado ainda serve p/ limpar o teclado."""
-    if not key:
-        return None, False
+def _remote_ask_deadline(entry: dict) -> float:
+    try:
+        return float(entry.get("ts", 0)) + REMOTE_TIMEOUT
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _remote_ask_resend_block(entry: dict) -> float:
+    """Ate quando um novo envio para a mesma cache_key fica suprimido."""
+    try:
+        return float(entry.get("ts", 0)) + max(60.0, REMOTE_TIMEOUT * 2.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _remote_ask_load() -> dict:
+    """Le a store no formato novo, migrando o antigo. Nunca levanta."""
+    raw: dict = {}
     try:
         with open(REMOTE_ASK_FILE, "r", encoding="utf-8") as f:
-            store = json.load(f)
-        entry = store.get(key)
-        if isinstance(entry, dict):
-            return entry, (time.time() - float(entry.get("ts", 0))) < _remote_ask_ttl()
+            raw = json.load(f)
     except FileNotFoundError:
-        return None, False
+        return {"asks": {}, "active": {}}
     except Exception as e:
         log(f"AVISO remote-ask read: {e}")
-    return None, False
-
-
-def _remote_ask_pending(key: str) -> Optional[dict]:
-    entry, alive = _remote_ask_entry(key)
-    return entry if alive else None
-
-
-def _remote_ask_write(mutate) -> None:
-    try:
-        os.makedirs(os.path.dirname(REMOTE_ASK_FILE), exist_ok=True)
-        store: dict = {}
-        if os.path.exists(REMOTE_ASK_FILE):
-            try:
-                with open(REMOTE_ASK_FILE, "r", encoding="utf-8") as f:
-                    store = json.load(f)
-            except Exception:
-                store = {}
-        if not isinstance(store, dict):
-            store = {}
-        now = time.time()
-        ttl = _remote_ask_ttl()
-        store = {
-            k: v for k, v in store.items()
-            if isinstance(v, dict) and (now - float(v.get("ts", 0))) < ttl
+        return {"asks": {}, "active": {}}
+    if not isinstance(raw, dict):
+        return {"asks": {}, "active": {}}
+    if isinstance(raw.get("asks"), dict):
+        raw.setdefault("active", {})
+        if not isinstance(raw["active"], dict):
+            raw["active"] = {}
+        return raw
+    # Formato antigo: {cache_key: {nonce, message_id, ts}}. Migra indexando por nonce, porque
+    # indexar por cache_key destruia o tumulo quando o mesmo comando repetia.
+    asks: dict = {}
+    active: dict = {}
+    for key, entry in raw.items():
+        if not isinstance(entry, dict):
+            continue
+        nonce = str(entry.get("nonce") or "")
+        if not nonce:
+            continue
+        try:
+            age = time.time() - float(entry.get("ts", 0) or 0)
+        except (TypeError, ValueError):
+            age = 0.0
+        # Estado pela idade, nao `pending` sempre: um registro antigo cujo prazo ja venceu tem
+        # de entrar na fila de limpeza, senao seria tratado como reaproveitavel e o teclado
+        # dele nunca sairia.
+        state = ASK_PENDING if age < REMOTE_TIMEOUT else ASK_EXPIRED
+        asks[nonce] = {
+            "cache_key": key,
+            "message_id": entry.get("message_id"),
+            "ts": entry.get("ts", 0),
+            "state": state,
+            "text": "",
+            "attempts": 0,
         }
-        mutate(store, now)
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=os.path.dirname(REMOTE_ASK_FILE), delete=False,
-            encoding="utf-8", suffix=".tmp",
-        ) as tmp:
-            json.dump(store, tmp, ensure_ascii=False, indent=2)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, REMOTE_ASK_FILE)
-    except Exception as e:
-        log(f"AVISO remote-ask write: {e}")
+        if state == ASK_PENDING:
+            active[key] = nonce
+    if asks:
+        log(f"[REMOTE] store migrada do formato antigo: {len(asks)} registro(s)")
+    return {"asks": asks, "active": active}
 
 
-def _remote_ask_store(key: str, nonce: str, message_id: object) -> None:
-    if not key:
-        return
-    _remote_ask_write(lambda store, now: store.__setitem__(
-        key, {"nonce": nonce, "message_id": message_id, "ts": now}
-    ))
+def _remote_ask_prune(store: dict, now: float) -> None:
+    """Poda ciente de estado: um registro com limpeza pendente NAO e descartado por idade.
+
+    A poda por idade unica era o que apagava o `message_id` de uma mensagem cujo teclado
+    nunca havia sido removido — e sem `message_id` aquele teclado fica inapagavel.
+    """
+    asks = store.get("asks") or {}
+    keep: dict = {}
+    for nonce, entry in asks.items():
+        if not isinstance(entry, dict):
+            continue
+        state = str(entry.get("state") or ASK_PENDING)
+        try:
+            age = now - float(entry.get("ts", 0))
+        except (TypeError, ValueError):
+            age = 0.0
+        if state in _ASK_SETTLED and age >= ASK_TOMB_TTL:
+            continue
+        keep[nonce] = entry
+    if len(keep) > ASK_STORE_CAP:
+        # Só evicta o que ja esta resolvido, do mais antigo para o mais novo. Um pendente ou
+        # um `expired` com limpeza a fazer nunca e descartado pelo teto.
+        settled = sorted(
+            (n for n, e in keep.items() if str(e.get("state")) in _ASK_SETTLED),
+            key=lambda n: float(keep[n].get("ts", 0) or 0),
+        )
+        for nonce in settled[: len(keep) - ASK_STORE_CAP]:
+            keep.pop(nonce, None)
+    store["asks"] = keep
+    store["active"] = {
+        k: v for k, v in (store.get("active") or {}).items()
+        if v in keep and str(keep[v].get("state")) == ASK_PENDING
+    }
 
 
-def _remote_ask_clear(key: str) -> None:
-    if not key:
-        return
-    _remote_ask_write(lambda store, _now: store.pop(key, None))
+def _remote_ask_lease():
+    """Lease dedicado da store. Nome distinto do `telegram-poll` porque FileLease NAO e
+    reentrante: adquirir o mesmo nome de dentro de `remote_ask` auto-bloquearia."""
+    try:
+        from suite_core.locks import FileLease
+        return FileLease("remote-asks", stale_after=10.0)
+    except Exception:
+        return None
+
+
+def _remote_ask_write(mutate) -> bool:
+    """Transacao read-modify-write da store. Devolve o resultado do `mutate`.
+
+    `os.replace` e atomico para o ARQUIVO, nao para a transacao: sem lock, dois processos leem
+    o mesmo estado e o ultimo a escrever apaga a transicao do outro — perda de atualizacao
+    medida. Por isso leitura, mutacao e troca ficam dentro de um lease dedicado.
+
+    Falha de escrita conta como transacao PERDIDA (`False`), nunca como sucesso: quem chama
+    decide sobre uma decisao, e agir sobre um CAS que talvez nao tenha sido gravado seria
+    criar duas autoridades sobre a mesma permissao.
+    """
+    lease = _remote_ask_lease()
+    held = False
+    try:
+        if lease is not None:
+            try:
+                held = lease.acquire(timeout=3.0)
+            except Exception:
+                held = False
+            if not held:
+                log("[REMOTE] lease da store ocupado; transacao nao aplicada")
+                return False
+        try:
+            os.makedirs(os.path.dirname(REMOTE_ASK_FILE), exist_ok=True)
+            store = _remote_ask_load()
+            now = time.time()
+            _remote_ask_prune(store, now)
+            outcome = mutate(store, now)
+            if outcome is False:
+                return False
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=os.path.dirname(REMOTE_ASK_FILE), delete=False,
+                encoding="utf-8", suffix=".tmp",
+            ) as tmp:
+                json.dump(store, tmp, ensure_ascii=False, indent=2)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, REMOTE_ASK_FILE)
+            # A store passa a guardar o texto da mensagem (comando/caminho redigidos), entao
+            # deixa de ser apenas metadado.
+            try:
+                from suite_core.paths import secure_permissions
+                secure_permissions(REMOTE_ASK_FILE)
+            except Exception:
+                pass
+            return True if outcome is None else bool(outcome)
+        except Exception as e:
+            log(f"AVISO remote-ask write: {e}")
+            return False
+    finally:
+        if held and lease is not None:
+            try:
+                lease.release()
+            except Exception:
+                pass
+
+
+def _remote_ask_by_nonce(nonce: str) -> Optional[dict]:
+    if not nonce:
+        return None
+    entry = (_remote_ask_load().get("asks") or {}).get(nonce)
+    return entry if isinstance(entry, dict) else None
+
+
+def _remote_ask_active(cache_key: str) -> Tuple[Optional[str], Optional[dict]]:
+    """Devolve (nonce, registro) do pedido corrente desta cache_key, em qualquer estado."""
+    if not cache_key:
+        return None, None
+    store = _remote_ask_load()
+    nonce = (store.get("active") or {}).get(cache_key)
+    if not nonce:
+        # Sem indice: procura o mais recente desta chave (registro migrado ou indice podado).
+        cands = [
+            (n, e) for n, e in (store.get("asks") or {}).items()
+            if isinstance(e, dict) and e.get("cache_key") == cache_key
+        ]
+        if not cands:
+            return None, None
+        nonce, entry = max(cands, key=lambda p: float(p[1].get("ts", 0) or 0))
+        return str(nonce), entry
+    entry = (store.get("asks") or {}).get(nonce)
+    return (str(nonce), entry) if isinstance(entry, dict) else (None, None)
+
+
+def _remote_ask_cas(nonce: str, expected: Tuple[str, ...], new_state: str,
+                    **fields) -> bool:
+    """Transicao atomica: aplica `new_state` somente se o estado atual estiver em `expected`.
+
+    E o unico portao de "uma decisao vencedora". A comparacao e a escrita acontecem no MESMO
+    closure de mutacao, sob o lease — ler, decidir e escrever em etapas separadas teria janela.
+    """
+    if not nonce:
+        return False
+
+    def _mutate(store: dict, now: float) -> bool:
+        entry = (store.get("asks") or {}).get(nonce)
+        if not isinstance(entry, dict):
+            return False
+        current = str(entry.get("state") or ASK_PENDING)
+        if current not in expected:
+            return False
+        entry["state"] = new_state
+        entry.update(fields)
+        entry["state_ts"] = now
+        if new_state != ASK_PENDING:
+            (store.get("active") or {}).pop(str(entry.get("cache_key") or ""), None)
+        return True
+
+    ok = _remote_ask_write(_mutate)
+    if ok:
+        log(f"[REMOTE] {nonce}: {'/'.join(expected)} -> {new_state}")
+    return ok
+
+
+def _remote_ask_open(cache_key: str, nonce: str, text: str) -> bool:
+    """Abre o registro `pending` ANTES do `sendMessage`.
+
+    Gravar depois do envio deixava um buraco: se o `sendMessage` sucedia no servidor mas a
+    leitura HTTP levantava, existia mensagem com teclado vivo e NENHUM registro — orfao que
+    nem dava para invalidar por nonce. O `message_id` entra depois, por `_remote_ask_sent`.
+    """
+    if not nonce:
+        return False
+
+    def _mutate(store: dict, now: float) -> bool:
+        (store.setdefault("asks", {}))[nonce] = {
+            "cache_key": cache_key,
+            "message_id": None,
+            "ts": now,
+            "state": ASK_PENDING,
+            "state_ts": now,
+            "text": text,
+            "attempts": 0,
+        }
+        if cache_key:
+            (store.setdefault("active", {}))[cache_key] = nonce
+        return True
+
+    return _remote_ask_write(_mutate)
+
+
+def _remote_ask_sent(nonce: str, message_id: object) -> bool:
+    """Completa o registro com o `message_id` devolvido pelo Telegram."""
+    if not nonce:
+        return False
+
+    def _mutate(store: dict, _now: float) -> bool:
+        entry = (store.get("asks") or {}).get(nonce)
+        if not isinstance(entry, dict):
+            return False
+        entry["message_id"] = message_id
+        return True
+
+    return _remote_ask_write(_mutate)
+
+
+# Teto de parede da finalizacao. Ela roda no instante em que o prazo venceu e o usuario ja
+# esta esperando o prompt local aparecer, entao vale mais desistir do que atrasar: uma unica
+# chamada, sem segunda tentativa aqui (a varredura cuida do resto).
+ASK_EXPIRE_WALL_CLOCK = 2.0
+ASK_EXPIRED_LABEL = "⏳ Expirada — responda no terminal"
+
+
+def _remote_ask_expire(nonce: str, message_id: object = None) -> str:
+    """Marca o pedido como expirado e retira os botoes. Devolve a classe do desfecho.
+
+    Com o texto guardado, reescreve a mensagem com o rotulo de expiracao; sem ele (registro
+    migrado do formato antigo), retira so o teclado — `editMessageText` exige o texto completo
+    e a Bot API nao tem `getMessage` para relê-lo.
+    """
+    entry = _remote_ask_by_nonce(nonce)
+    if entry is None:
+        return TG_TERMINAL
+    state = str(entry.get("state") or ASK_PENDING)
+    if state in _ASK_SETTLED:
+        return TG_OK
+    if state == ASK_PENDING and not _remote_ask_cas(nonce, (ASK_PENDING,), ASK_EXPIRED):
+        # Perdeu a corrida para um callback que acabou de vencer: nada a fazer.
+        return TG_OK
+    mid = entry.get("message_id") or message_id
+    if not mid:
+        _remote_ask_cas(nonce, (ASK_EXPIRED,), ASK_UNRECOVERABLE)
+        log("[REMOTE] expiracao sem message_id; teclado nao pode ser retirado")
+        return TG_TERMINAL
+    text = str(entry.get("text") or "")
+    if text:
+        kind = _remote_resolve_message(mid, text, ASK_EXPIRED_LABEL,
+                                       wall_clock=ASK_EXPIRE_WALL_CLOCK)
+    else:
+        kind = _remote_clear_keyboard(mid, wall_clock=ASK_EXPIRE_WALL_CLOCK)
+    if kind in (TG_OK, TG_BENIGN):
+        _remote_ask_cas(nonce, (ASK_EXPIRED,), ASK_CLEANED)
+    elif kind == TG_TERMINAL:
+        _remote_ask_cas(nonce, (ASK_EXPIRED,), ASK_UNRECOVERABLE)
+    else:
+        # Fica em `expired` de proposito: e o que mantem o registro fora da poda e na fila da
+        # varredura, com o `message_id` preservado.
+        _remote_ask_write(lambda store, now: _remote_ask_bump(store, nonce, now))
+    return kind
+
+
+ASK_SWEEP_BACKOFF = 60.0
+ASK_SWEEP_MAX_ATTEMPTS = 5
+
+
+def _remote_ask_sweep(limit: int = 1, skip_nonce: Optional[str] = None) -> int:
+    """Retira o teclado de pedidos que venceram e cuja limpeza nao foi confirmada.
+
+    E o backstop do `finally`: ele nao roda quando o processo morre por SIGKILL — timeout de
+    420s do hook ou Esc do usuario. Deliberadamente limitada: no maximo `limit` edicoes por
+    invocacao, com backoff por registro, porque isto vive no caminho de uma chamada de
+    ferramenta. Um registro classificado como irrecuperavel nunca e retentado.
+    """
+    now = time.time()
+    fila = []
+    for nonce, entry in (_remote_ask_load().get("asks") or {}).items():
+        if not isinstance(entry, dict) or nonce == skip_nonce:
+            continue
+        if str(entry.get("state")) != ASK_EXPIRED:
+            continue
+        if not entry.get("message_id"):
+            continue
+        if int(entry.get("attempts") or 0) >= ASK_SWEEP_MAX_ATTEMPTS:
+            continue
+        try:
+            if now - float(entry.get("fail_ts") or 0) < ASK_SWEEP_BACKOFF:
+                continue
+        except (TypeError, ValueError):
+            pass
+        fila.append((float(entry.get("ts") or 0), nonce))
+    if not fila:
+        return 0
+    fila.sort()
+    feitos = 0
+    for _ts, nonce in fila[:max(1, limit)]:
+        try:
+            _remote_ask_expire(nonce)
+            feitos += 1
+        except Exception as e:
+            log(f"[REMOTE] varredura falhou em {nonce}: {type(e).__name__}: {e}")
+    if feitos:
+        log(f"[REMOTE] varredura finalizou {feitos} pedido(s) pendente(s) de limpeza")
+    return feitos
+
+
+def _remote_ask_bump(store: dict, nonce: str, now: float) -> bool:
+    entry = (store.get("asks") or {}).get(nonce)
+    if not isinstance(entry, dict):
+        return False
+    entry["attempts"] = int(entry.get("attempts") or 0) + 1
+    entry["fail_ts"] = now
+    return True
 
 
 _REMOTE_OUTCOME = {
@@ -4833,37 +5257,62 @@ _REMOTE_OUTCOME = {
 }
 
 
-def _remote_clear_keyboard(message_id: object) -> None:
-    """Remove os botoes de uma pergunta que nao pode mais ser respondida."""
-    if not message_id:
-        return
-    try:
-        _tg_api("editMessageReplyMarkup", {
-            "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
-            "reply_markup": {"inline_keyboard": []},
-        }, 10)
-    except Exception as e:
-        log(f"[REMOTE] limpeza de teclado falhou: {type(e).__name__}: {e}")
+def _remote_clear_keyboard(message_id: object,
+                           wall_clock: Optional[float] = None) -> str:
+    """Remove os botoes de uma pergunta que nao pode mais ser respondida.
 
-
-def _remote_resolve_message(message_id: object, base_text: str, outcome: str) -> None:
-    """Registra o resultado na propria mensagem e retira os botoes.
-
-    Puramente cosmetico: cliques posteriores ja sao rejeitados pelo nonce/marcador, e
-    qualquer falha aqui nao altera a decisao.
+    Devolve a classe do desfecho (`TG_*`). `editMessageReplyMarkup` exige apenas o
+    `message_id` — nao o texto, que a Bot API nao permite reler (nao existe `getMessage`).
     """
     if not message_id:
-        return
+        return TG_TERMINAL
+    try:
+        resp = _tg_send("editMessageReplyMarkup", {
+            "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
+            "reply_markup": {"inline_keyboard": []},
+        }, 10, wall_clock)
+    except Exception as e:
+        log(f"[REMOTE] limpeza de teclado falhou: {type(e).__name__}: {e}")
+        return TG_UNKNOWN
+    kind, wait = _tg_classify(resp)
+    if kind not in (TG_OK, TG_BENIGN):
+        # Antes um 4xx virava excecao e era logado; agora `_tg_api` devolve o corpo, entao a
+        # falha precisa ser lida do dict — senao passaria por sucesso em silencio.
+        log(f"[REMOTE] limpeza de teclado nao confirmada ({kind}"
+            f"{f', retry_after={wait}' if wait else ''}): "
+            f"{str(resp.get('description'))[:120]}")
+    return kind
+
+
+def _remote_resolve_message(message_id: object, base_text: str, outcome: str,
+                            wall_clock: Optional[float] = None) -> str:
+    """Registra o resultado na propria mensagem e retira os botoes. Devolve a classe.
+
+    `editMessageText` exige o texto COMPLETO, e o texto so esta disponivel quando vem do
+    callback. Sem ele, o chamador deve usar `_remote_clear_keyboard`.
+    """
+    if not message_id:
+        return TG_TERMINAL
     payload = {
         "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
         "reply_markup": {"inline_keyboard": []},
     }
     text = (str(base_text or "").strip() + f"\n\n{outcome}").strip()
     try:
-        _tg_api("editMessageText", dict(payload, text=text), 10)
+        resp = _tg_send("editMessageText", dict(payload, text=text), 10,
+                        wall_clock)
     except Exception as e:
         log(f"[REMOTE] editMessageText falhou: {type(e).__name__}: {e}")
-        _remote_clear_keyboard(message_id)
+        return _remote_clear_keyboard(message_id, wall_clock=wall_clock)
+    kind, _wait = _tg_classify(resp)
+    if kind in (TG_OK, TG_BENIGN):
+        return kind
+    log(f"[REMOTE] editMessageText nao confirmado ({kind}): "
+        f"{str(resp.get('description'))[:120]}")
+    if kind == TG_TERMINAL:
+        # Mensagem inexistente ou nao editavel: tirar o teclado tambem falharia.
+        return kind
+    return _remote_clear_keyboard(message_id, wall_clock=wall_clock)
 
 
 QUESTION_TOOL = "AskUserQuestion"
@@ -4998,13 +5447,23 @@ def _question_finish(message_id: object, text_html: str, outcome: str = "") -> N
         return
     text = text_html if not outcome else f"{text_html}\n\n<b>{_html_escape(outcome)}</b>"
     try:
-        _tg_api("editMessageText", {
+        resp = _tg_api("editMessageText", {
             "chat_id": REMOTE_CHAT_ID, "message_id": message_id, "text": text,
             "parse_mode": "HTML", "reply_markup": {"inline_keyboard": []},
         }, 10)
     except Exception as e:
         log(f"[QUESTION] editMessageText falhou: {type(e).__name__}: {e}")
         _remote_clear_keyboard(message_id)
+        return
+    kind, _wait = _tg_classify(resp)
+    if kind in (TG_OK, TG_BENIGN, TG_TERMINAL):
+        # TERMINAL: mensagem inexistente ou nao editavel — retirar o teclado falharia igual.
+        if kind == TG_TERMINAL:
+            log(f"[QUESTION] mensagem nao editavel: {str(resp.get('description'))[:100]}")
+        return
+    log(f"[QUESTION] editMessageText nao confirmado ({kind}): "
+        f"{str(resp.get('description'))[:120]}")
+    _remote_clear_keyboard(message_id)
 
 
 def _question_lease():
@@ -5380,35 +5839,52 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
     # Pedido ainda vivo p/ este mesmo tool call: reaproveita a mensagem já enviada em
     # vez de mandar outra. Sem isto, o PermissionRequest que segue um PreToolUse sem
     # resposta gera uma segunda pergunta e invalida o nonce da primeira.
-    pending = _remote_ask_pending(cache_key)
+    _active_nonce, _active = _remote_ask_active(cache_key)
     # REMOTE_TIMEOUT e o prazo do dono responder, contado do envio da mensagem — nao um
     # prazo novo por evento de hook. O mesmo tool call chega como PreToolUse e depois
     # como PermissionRequest; reiniciar o relogio dobrava a espera antes do prompt local.
     deadline = time.time() + REMOTE_TIMEOUT
-    if pending and pending.get("nonce"):
-        nonce = str(pending["nonce"])
+    # `decided`/`message_id` alimentam o `finally` de finalizacao no fim da funcao. Sao locais
+    # de proposito: o finally nao pode fazer I/O para descobrir se houve decisao.
+    decided = False
+    message_id: object = None
+    nonce = ""
+    _reused = False
+
+    if _active and str(_active.get("state")) == ASK_PENDING:
+        nonce = str(_active_nonce or "")
+        message_id = _active.get("message_id")
+        _reused = True
         # Sem descartar updates: o dono pode ter respondido depois do timeout anterior.
         offset = 0
-        try:
-            deadline = float(pending.get("ts", 0)) + REMOTE_TIMEOUT
-        except (TypeError, ValueError):
-            pass
+        deadline = _remote_ask_deadline(_active)
         if time.time() >= deadline:
+            # Prazo vencido no reaproveitamento: marca expirado e deixa o `finally` retirar o
+            # teclado. Antes este ramo devolvia "ask" SEM tocar na mensagem, e era um dos dois
+            # pontos em que o teclado ficava vivo para sempre.
             log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
             return "ask", reason
         log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")
     else:
-        # Pedido anterior venceu sem resposta: retira os botoes da mensagem antiga antes
-        # de perguntar de novo, para nao deixar dois teclados ativos no chat.
-        _expired, _ = _remote_ask_entry(cache_key)
-        if _expired:
-            _remote_clear_keyboard(_expired.get("message_id"))
+        # Janela anti-reenvio: um pedido desta cache_key que ja venceu suprime um envio novo
+        # dentro de 2*REMOTE_TIMEOUT. Sem isso, o PermissionRequest que chega logo depois do
+        # prazo mandaria uma segunda mensagem e o dono esperaria o dobro por duas perguntas.
+        if _active and time.time() < _remote_ask_resend_block(_active):
+            log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
+            return "ask", reason
+        # Varredura ancorada AQUI e so aqui: este ramo ja fala com o Telegram (getUpdates +
+        # sendMessage), entao o custo marginal e de um request. Nao pode ir para o ramo de
+        # reaproveitamento, que tem teste exigindo zero rede, nem para o UserPromptSubmit,
+        # cujo hook tem timeout de 10s contra os 420s deste.
+        _remote_ask_sweep(limit=1, skip_nonce=None)
         nonce = secrets.token_hex(4)
         text = (
             "🛡 Guardian pede confirmacao\n"
             f"Ferramenta: {tool_name}\n"
             f"Risco: {tier}\n"
-            f"Motivo: {reason[:300]}\n\n"
+            # `reason` vem do LLM e pode ecoar o comando; sem redact() ele ia em claro para o
+            # Telegram e, agora que a store guarda o texto, tambem para o disco.
+            f"Motivo: {redact(str(reason))[:300]}\n\n"
             f"{detail}"
         )
         keyboard = {"inline_keyboard": [
@@ -5422,6 +5898,10 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
             [{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}],
         ]}
 
+        # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
+        # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
+        _remote_ask_open(cache_key, nonce, text)
+
         # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
         offset = 0
         try:
@@ -5433,76 +5913,119 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
             }, 15)
             if not sent.get("ok"):
                 log(f"[REMOTE] sendMessage falhou: {str(sent)[:150]}; ask local")
+                _remote_ask_cas(nonce, (ASK_PENDING,), ASK_CANCELLED)
                 return "ask", reason
         except Exception as e:
             log(f"[REMOTE] envio falhou: {type(e).__name__}: {e}; ask local")
+            # Nao cancela: o envio pode ter chegado ao servidor e o registro e a unica pista
+            # que permite retirar aquele teclado depois.
             return "ask", reason
         _sent_result = sent.get("result")
-        _remote_ask_store(
-            cache_key, nonce,
-            _sent_result.get("message_id") if isinstance(_sent_result, dict) else None,
-        )
+        message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
+        _remote_ask_sent(nonce, message_id)
 
     _MAP = {
         "a": ("allow", "[REMOTE] aprovado remotamente pelo dono"),
         "d": ("deny",  "[REMOTE] negado remotamente pelo dono"),
         "l": ("ask",   "[REMOTE] dono pediu decisao local"),
     }
-    while time.time() < deadline:
-        wait = int(min(25, max(1, deadline - time.time())))
-        try:
-            upd = _tg_api("getUpdates", {
-                "offset": offset, "timeout": wait,
-                "allowed_updates": ["callback_query"],
-            }, wait + 10)
-        except Exception as e:
-            log(f"[REMOTE] getUpdates erro: {type(e).__name__}: {e}")
-            time.sleep(1)
-            continue
-        if not upd.get("ok"):
-            time.sleep(1)
-            continue
-        for u in upd.get("result", []):
-            offset = max(offset, u.get("update_id", 0) + 1)
-            cq = u.get("callback_query")
-            if not isinstance(cq, dict):
-                continue
-            frm = str(cq.get("from", {}).get("id", ""))
-            data = str(cq.get("data", ""))
-            if frm != str(REMOTE_CHAT_ID):
-                log(f"[REMOTE] resposta de chat nao autorizado ({frm}); ignorando")
-                continue
-            if not data.endswith(f":{nonce}"):
-                log("[REMOTE] nonce nao confere; ignorando (possivel replay)")
-                continue
+    try:
+        while True:
+            # O prazo e conferido ANTES de abrir o poll. Um callback que chegue no lote de um
+            # poll iniciado dentro do prazo e honrado mesmo que o prazo venca durante o
+            # processamento — a regra e "poll iniciado a tempo", e o CAS decide o vencedor.
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            wait = int(min(25, max(1, remaining)))
             try:
-                _tg_api("answerCallbackQuery", {
-                    "callback_query_id": cq.get("id"), "text": "Recebido pelo Guardian",
-                }, 10)
-            except Exception:
-                pass
-            code = data.split(":", 1)[0]
-            _msg = cq.get("message") or {}
-            _remote_resolve_message(
-                _msg.get("message_id"), _msg.get("text"),
-                _REMOTE_OUTCOME.get(code, "Resolvido"),
-            )
-            if code == "A":
-                # Allow + ativar modo autonomo p/ a sessao (nao cobre risco alto/vetado)
+                upd = _tg_api("getUpdates", {
+                    "offset": offset, "timeout": wait,
+                    "allowed_updates": ["callback_query"],
+                }, wait + 10)
+            except Exception as e:
+                log(f"[REMOTE] getUpdates erro: {type(e).__name__}: {e}")
+                time.sleep(1)
+                continue
+            if not upd.get("ok"):
+                _kind, _wait_s = _tg_classify(upd)
+                if _kind == TG_CONFLICT:
+                    # Outro poller no mesmo token. Antes isto virava sleep(1)+continue e
+                    # queimava o prazo em silencio, sem o dono saber por que nada chegou.
+                    log("[REMOTE] getUpdates em conflito (409): outro poller no mesmo token")
+                    break
+                if _kind == TG_RETRY and _wait_s:
+                    time.sleep(min(_wait_s, max(0.0, deadline - time.time())))
+                    continue
+                time.sleep(1)
+                continue
+            for u in upd.get("result", []):
+                offset = max(offset, u.get("update_id", 0) + 1)
+                cq = u.get("callback_query")
+                if not isinstance(cq, dict):
+                    continue
+                frm = str(cq.get("from", {}).get("id", ""))
+                data = str(cq.get("data", ""))
+                if frm != str(REMOTE_CHAT_ID):
+                    log(f"[REMOTE] resposta de chat nao autorizado ({frm}); ignorando")
+                    continue
+                if not data.endswith(f":{nonce}"):
+                    log("[REMOTE] nonce nao confere; ignorando (possivel replay)")
+                    continue
+                code = data.split(":", 1)[0]
+                # CAS antes de agir: e o portao de uma decisao vencedora. Um callback
+                # duplicado, ou um que chegue depois de o prazo ter marcado `expired`,
+                # encontra estado diferente de `pending` e nao produz decisao nenhuma.
+                if not _remote_ask_cas(nonce, (ASK_PENDING,), ASK_ANSWERED, outcome=code):
+                    log("[REMOTE] pedido ja resolvido; callback ignorado (idempotente)")
+                    try:
+                        _tg_api("answerCallbackQuery", {
+                            "callback_query_id": cq.get("id"),
+                            "text": "Já resolvida", "show_alert": False,
+                        }, 10)
+                    except Exception:
+                        pass
+                    continue
+                decided = True
                 try:
-                    _amsg = _apply_autonomous(event.get("session_id", ""), "on")
-                    log(f"[REMOTE] {_amsg}")
-                except Exception as e:
-                    log(f"[REMOTE] falha ao ativar autonomo: {e}")
-                _remote_ask_clear(cache_key)
-                return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
-            dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
-            log(f"[REMOTE] decisao remota autenticada: {dec}")
-            _remote_ask_clear(cache_key)
-            return dec, rs
+                    _tg_api("answerCallbackQuery", {
+                        "callback_query_id": cq.get("id"), "text": "Recebido pelo Guardian",
+                    }, 10)
+                except Exception:
+                    pass
+                _msg = cq.get("message") or {}
+                _remote_resolve_message(
+                    _msg.get("message_id") or message_id, _msg.get("text"),
+                    _REMOTE_OUTCOME.get(code, "Resolvido"),
+                )
+                if code == "A":
+                    # Allow + ativar modo autonomo p/ a sessao (nao cobre risco alto/vetado)
+                    try:
+                        _amsg = _apply_autonomous(event.get("session_id", ""), "on")
+                        log(f"[REMOTE] {_amsg}")
+                    except Exception as e:
+                        log(f"[REMOTE] falha ao ativar autonomo: {e}")
+                    return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
+                dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
+                log(f"[REMOTE] decisao remota autenticada: {dec}")
+                return dec, rs
 
-    log("[REMOTE] timeout sem resposta; ask local")
-    return "ask", reason
+        log("[REMOTE] timeout sem resposta; ask local")
+        return "ask", reason
+    finally:
+        # Finalizacao no padrao do `_question_ask_remote`: a mensagem NUNCA fica com teclado
+        # vivo quando o terminal assume. Antes os dois pontos de saida por prazo esgotado
+        # devolviam "ask" sem tocar na mensagem, e a limpeza so acontecia se um pedido novo
+        # com a MESMA cache_key aparecesse — o que quase nunca acontece.
+        #
+        # Blindado por completo: uma excecao aqui descartaria o valor de retorno, e o chamador
+        # (`:5803` na origem deste bug) trata excecao mantendo `ask` — um `deny` explicito do
+        # dono viraria `ask` em silencio.
+        if not decided and nonce:
+            try:
+                _remote_ask_expire(nonce, message_id)
+            except Exception as e:
+                log(f"[REMOTE] finalizacao da expiracao falhou: {type(e).__name__}: {e}")
 
 # ─── CLI (toggle mid-sessao, sem stdin) ──────────────────────────────────────
 def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None) -> str:
