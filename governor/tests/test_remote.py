@@ -1,7 +1,15 @@
+import json
 import os
+import sys
+import types
 import unittest
 from datetime import timedelta
+from pathlib import Path
 
+from suite_core.locks import FileLease
+from suite_core.notifications import NotificationPreferenceStore
+from suite_core.paths import suite_dir
+from governor import remote as remote_module
 from governor.remote import RemoteInteractionBridge, combined_notifier
 from governor.monitor import Monitor
 from governor.state_store import GlobalPauseStateStore
@@ -98,6 +106,131 @@ class TestMonitorRemoteEvents(GovernorTestCase):
         self.assertEqual(hb(), 1)
         t["v"] = 102.5; fp.set(96.0, base); m.run_once()   # +interval → 2º heartbeat
         self.assertEqual(hb(), 2)
+
+
+class ConfigIsolationTestCase(GovernorTestCase):
+    """Governor tests must not share suite state with the installed runtime.
+
+    `ask` serializes on a `telegram-poll` lease and the bridge reads notification
+    preferences; without an isolated CLAUDE_CONFIG_DIR both resolve to the real
+    ~/.claude, so a live Gatekeeper approval makes these tests fail, and the user's
+    saved preferences decide whether notifications are emitted.
+    """
+
+    def _root(self):
+        return Path(self.tmpdir).resolve()
+
+    def test_suite_dir_is_isolated(self):
+        self.assertTrue(suite_dir().is_relative_to(self._root()))
+
+    def test_telegram_lease_is_isolated(self):
+        lease = FileLease("telegram-poll")
+        self.assertTrue(lease.path.is_relative_to(self._root()))
+
+    def test_ask_serializes_on_the_isolated_lease(self):
+        lease = FileLease("telegram-poll")
+        self.assertTrue(lease.acquire())
+        try:
+            bridge = RemoteInteractionBridge(
+                self.cfg, enabled=True, transport=TelegramRecorder(), chat_id=CHAT, timeout=1
+            )
+            self.assertIsNone(bridge.ask("Q", [("A", "a")]))
+        finally:
+            lease.release()
+
+    def test_notification_preferences_are_isolated(self):
+        self.assertTrue(NotificationPreferenceStore().path.is_relative_to(self._root()))
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TransportResolutionTestCase(GovernorTestCase):
+    """Governor must reach Telegram without depending on the Gatekeeper module."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.pop, "GATEKEEPER_REMOTE_TOKEN", None)
+        self._saved_module = sys.modules.get("gatekeeper")
+        self.addCleanup(self._restore_module)
+        sys.modules.pop("gatekeeper", None)
+
+    def _restore_module(self):
+        if self._saved_module is None:
+            sys.modules.pop("gatekeeper", None)
+        else:
+            sys.modules["gatekeeper"] = self._saved_module
+
+    def _install_fake_gatekeeper(self, with_api=True):
+        module = types.ModuleType("gatekeeper")
+        if with_api:
+            module._tg_api = lambda method, params, timeout: {"ok": True, "via": "gatekeeper"}
+        sys.modules["gatekeeper"] = module
+        return module
+
+    def _patch_urlopen(self, payload=None, recorder=None):
+        def fake(request, timeout=None):
+            if recorder is not None:
+                recorder.append((request.full_url, json.loads(request.data.decode("utf-8")), timeout))
+            return _FakeResponse(payload if payload is not None else {"ok": True})
+        saved = remote_module._urlopen
+        remote_module._urlopen = fake
+        self.addCleanup(setattr, remote_module, "_urlopen", saved)
+
+    def test_reuses_already_imported_gatekeeper_transport(self):
+        self._install_fake_gatekeeper()
+        transport = remote_module._lazy_transport()
+        self.assertIsNotNone(transport)
+        self.assertEqual(transport("sendMessage", {}, 5).get("via"), "gatekeeper")
+
+    def test_namespace_package_falls_back_to_builtin(self):
+        # Regression: running from the repo root resolves `gatekeeper` to a namespace
+        # package with no _tg_api, which previously made notify() fail silently.
+        self._install_fake_gatekeeper(with_api=False)
+        os.environ["GATEKEEPER_REMOTE_TOKEN"] = "123:abc"
+        self._patch_urlopen()
+        transport = remote_module._lazy_transport()
+        self.assertIsNotNone(transport)
+        self.assertTrue(transport("sendMessage", {"chat_id": CHAT}, 5).get("ok"))
+
+    def test_builtin_transport_posts_to_telegram(self):
+        os.environ["GATEKEEPER_REMOTE_TOKEN"] = "999:xyz"
+        calls = []
+        self._patch_urlopen(recorder=calls)
+        result = remote_module._builtin_transport("sendMessage", {"chat_id": CHAT, "text": "oi"}, 15)
+        self.assertTrue(result.get("ok"))
+        url, body, timeout = calls[-1]
+        self.assertEqual(url, "https://api.telegram.org/bot999:xyz/sendMessage")
+        self.assertEqual(body["chat_id"], CHAT)
+        self.assertEqual(timeout, 15)
+
+    def test_no_transport_without_module_or_token(self):
+        self.assertIsNone(remote_module._lazy_transport())
+
+    def test_notify_without_gatekeeper_module(self):
+        # Governor-only installations never receive gatekeeper.py (install.py copies it
+        # only when the Gatekeeper component is selected).
+        os.environ["GATEKEEPER_REMOTE_TOKEN"] = "123:abc"
+        calls = []
+        self._patch_urlopen(recorder=calls)
+        bridge = RemoteInteractionBridge(self.cfg, enabled=True, chat_id=CHAT)
+        self.assertTrue(bridge.notify("governor pausou", event="pause"))
+        self.assertEqual(json.loads(json.dumps(calls[-1][1]))["text"], "governor pausou")
+
+    def test_transport_available_reports_env_token(self):
+        self.assertFalse(remote_module.transport_available({}))
+        self.assertTrue(remote_module.transport_available({"GATEKEEPER_REMOTE_TOKEN": "1:a"}))
 
 
 if __name__ == "__main__":

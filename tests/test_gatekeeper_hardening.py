@@ -1,0 +1,237 @@
+import ast
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+from harden_gatekeeper import _replace_once_after, harden_text
+
+PER_BACKEND_CALLS = ("_backend_circuit_success", "_backend_circuit_failure")
+
+
+def _bound_names(node):
+    """Names bound directly inside a function body (arguments, loops, assignments)."""
+    names = {argument.arg for argument in node.args.args}
+    names.update(argument.arg for argument in node.args.kwonlyargs)
+    for child in ast.walk(node):
+        if isinstance(child, ast.For) and isinstance(child.target, ast.Name):
+            names.add(child.target.id)
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            names.add(child.id)
+    return names
+
+
+class HardenedSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (ROOT / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        cls.hardened = harden_text(cls.source)
+        cls.tree = ast.parse(cls.hardened)
+        cls.parents = {}
+        for parent in ast.walk(cls.tree):
+            for child in ast.iter_child_nodes(parent):
+                cls.parents[child] = parent
+
+    def _enclosing_functions(self, node):
+        chain = []
+        current = self.parents.get(node)
+        while current is not None:
+            if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                chain.append(current)
+            current = self.parents.get(current)
+        return chain
+
+    def test_hardened_source_compiles(self):
+        compile(self.hardened, "gatekeeper-hardened", "exec")
+
+    def test_per_backend_circuit_calls_always_have_backend_in_scope(self):
+        """Regression: the injection used to land in _call_sr, raising NameError."""
+        checked = 0
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id not in PER_BACKEND_CALLS:
+                continue
+            passes_backend = any(
+                isinstance(argument, ast.Name) and argument.id == "backend"
+                for argument in node.args
+            )
+            if not passes_backend:
+                continue
+            checked += 1
+            enclosing = self._enclosing_functions(node)
+            self.assertTrue(
+                any("backend" in _bound_names(function) for function in enclosing),
+                f"{node.func.id}(backend) at line {node.lineno} has no binding for `backend`",
+            )
+        self.assertGreaterEqual(checked, 2)
+
+    def test_smart_review_keeps_the_global_circuit_breaker(self):
+        # _call_sr has no per-backend context, so it must retain the global breaker.
+        call_sr = next(
+            node for node in ast.walk(self.tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_call_sr"
+        )
+        called = {
+            node.func.id for node in ast.walk(call_sr)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertIn("_circuit_success", called)
+        self.assertIn("_circuit_failure", called)
+        self.assertFalse(called.intersection(PER_BACKEND_CALLS))
+
+    def test_chain_loop_uses_the_per_backend_breaker(self):
+        loop_index = self.hardened.find("    for backend in _chain:")
+        self.assertGreater(loop_index, 0)
+        tail = self.hardened[loop_index:]
+        self.assertIn("_backend_circuit_success(backend)", tail)
+        self.assertIn("_backend_circuit_failure(backend)", tail)
+
+    def test_hardening_is_idempotent(self):
+        self.assertEqual(harden_text(self.hardened), self.hardened)
+
+    def test_project_cwd_setter_is_injected(self):
+        # Regression: the anchor tracked `sys.stdin.read()`. When the payload read changed to
+        # `sys.stdin.buffer.read()` the guard skipped the injection in silence, leaving the two
+        # readers without a setter, so the project policy resolved from the process cwd.
+        self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
+        self.assertEqual(self.hardened.count('os.environ["GATEKEEPER_PROJECT_CWD"]'), 1)
+        readers = self.hardened.count('os.getenv("GATEKEEPER_PROJECT_CWD")')
+        self.assertEqual(readers, 2, "policy and floor readers must both be present")
+
+    def test_remote_ask_wrapper_is_injected_once(self):
+        self.assertEqual(self.hardened.count("_gatekeeper_remote_ask_impl = remote_ask"), 1)
+
+    def test_marker_is_not_duplicated_as_a_literal(self):
+        # The marker used to be hardcoded inside `helper`, so bumping it broke the
+        # `MARKER in source` short-circuit and re-hardening raised.
+        from harden_gatekeeper import MARKER
+        self.assertIn(MARKER, self.hardened)
+        self.assertEqual(self.hardened.count(MARKER), 1)
+
+    def test_project_policy_file_is_protected(self):
+        # This injection is anchored on the sensitive-state pattern list; it used to be
+        # skipped silently whenever that list changed, leaving the policy file writable.
+        self.assertIn(".gatekeeper-suite", self.hardened)
+        self.assertIn("remote_asks", self.hardened)
+
+    STATE_FILES = (
+        "gatekeeper.log", "gatekeeper_session.json", "gatekeeper_cache.json",
+        "gatekeeper_remote_asks.json", "gatekeeper_failopen.json", "gatekeeper_cb.json",
+        "gatekeeper_http_cache.json", "gatekeeper_secret.key",
+    )
+
+    def test_state_paths_honour_the_config_dir_override(self):
+        # Every guard state file must resolve through _gatekeeper_path, including the
+        # pending remote-ask markers.
+        for name in self.STATE_FILES:
+            self.assertIn(f'_gatekeeper_path("{name}")', self.hardened)
+        self.assertNotIn('os.path.expanduser("~/.claude/', self.hardened)
+
+    def test_the_source_itself_resolves_through_the_helper(self):
+        # The resolution used to be injected only at install time, so running the repo
+        # source directly — CLI, test harness, checkout — wrote to the home directory even
+        # with CLAUDE_CONFIG_DIR pointing elsewhere. An isolated test then mutated real state.
+        for name in self.STATE_FILES:
+            self.assertIn(f'_gatekeeper_path("{name}")', self.source)
+        self.assertNotIn('os.path.expanduser("~/.claude/', self.source)
+        self.assertIn("def _gatekeeper_config_dir", self.source)
+
+    def test_the_helper_is_not_defined_twice(self):
+        # It lives in the source now; injecting it again would shadow it.
+        self.assertEqual(self.hardened.count("def _gatekeeper_config_dir"), 1)
+        self.assertEqual(self.hardened.count("def _gatekeeper_path"), 1)
+
+    def test_a_hardcoded_state_path_fails_the_hardening(self):
+        # The eight rewrites used to be blind `str.replace` calls: a new path added without
+        # the helper would ship with `~/.claude` fixed and nothing would say so.
+        broken = self.source.replace(
+            '_gatekeeper_path("gatekeeper_session.json")',
+            'os.path.expanduser("~/.claude/gatekeeper_session.json")',
+        )
+        self.assertNotEqual(broken, self.source)
+        with self.assertRaises(RuntimeError):
+            harden_text(broken)
+
+    def test_decision_telemetry_is_injected(self):
+        self.assertIn("gatekeeper_decision", self.hardened)
+
+    def test_git_add_is_not_treated_as_read_only(self):
+        marker = self.hardened.index("GIT_READ_ONLY")
+        block = self.hardened[marker:marker + 400]
+        self.assertNotIn('"add",', block)
+
+
+class StdinEncodingTests(unittest.TestCase):
+    """The hook payload is UTF-8; Windows text stdin defaults to cp1252."""
+
+    PAYLOAD = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "AskUserQuestion",
+        "cwd": "/p",
+        "session_id": "enc",
+        "tool_input": {"questions": [{
+            "question": "Configuração da notificação já está ação?",
+            "header": "Acentuação",
+            "multiSelect": False,
+            "options": [{"label": "Opção não-ASCII ✅", "description": "descrição"}],
+        }]},
+    }
+
+    def test_accents_survive_the_hook_boundary(self):
+        import subprocess
+        import tempfile
+        # The hardened copy resolves state through CLAUDE_CONFIG_DIR, so the run stays
+        # inside a throwaway directory and the log can be inspected.
+        hardened = harden_text((ROOT / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="gk-enc-") as temp:
+            script = Path(temp) / "gatekeeper.py"
+            script.write_text(hardened, encoding="utf-8", newline="\n")
+            environment = {
+                **os.environ,
+                "CLAUDE_CONFIG_DIR": temp,
+                "GATEKEEPER_REMOTE": "",       # no Telegram round trip in this test
+                "GATEKEEPER_LOG_ENABLED": "true",
+                "PYTHONPATH": str(ROOT),
+            }
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                input=json.dumps(self.PAYLOAD, ensure_ascii=False).encode("utf-8"),
+                capture_output=True, env=environment, timeout=120,
+            )
+            stdout = result.stdout.decode("utf-8", errors="replace")
+            self.assertTrue(stdout.strip(), f"no output; stderr={result.stderr[:400]!r}")
+            self.assertEqual(
+                json.loads(stdout)["hookSpecificOutput"]["permissionDecision"], "allow"
+            )
+            log = (Path(temp) / "gatekeeper.log").read_text(encoding="utf-8")
+        # The header travels from the JSON payload into the log through the decode path.
+        self.assertIn("Acentuação", log)
+        self.assertNotIn("AcentuaÃ§Ã£o", log)
+
+
+class ReplaceOnceAfterTests(unittest.TestCase):
+    SOURCE = "alpha\n    hit()\nanchor\n    hit()\n"
+
+    def test_replaces_only_after_the_anchor(self):
+        result = _replace_once_after(self.SOURCE, "anchor", "    hit()", "    patched()", "test")
+        self.assertEqual(result, "alpha\n    hit()\nanchor\n    patched()\n")
+
+    def test_missing_anchor_fails_loudly(self):
+        with self.assertRaises(RuntimeError):
+            _replace_once_after(self.SOURCE, "absent", "    hit()", "    patched()", "test")
+
+    def test_missing_target_after_anchor_fails_loudly(self):
+        with self.assertRaises(RuntimeError):
+            _replace_once_after(self.SOURCE, "anchor", "    absent()", "    patched()", "test")
+
+
+if __name__ == "__main__":
+    unittest.main()
