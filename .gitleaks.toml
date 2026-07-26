@@ -1,6 +1,11 @@
 # Configuração do gitleaks para o gatekeeper-suite.
 # Estende as regras padrão e libera APENAS segredos falsos usados em testes
 # (fixtures que existem para validar a própria lógica de redação/detecção).
+#
+# Deliberadamente ENUMERADO por valor, e não liberado por caminho: um allowlist de
+# `paths` sobre gatekeeper/test_gatekeeper.py silenciaria também um segredo real colado
+# ali por acidente. Enumerar falha alto — um fixture novo quebra o job `secret-scan` até
+# ser adicionado aqui, que é o comportamento desejado.
 title = "gatekeeper-suite"
 
 [extend]
@@ -8,7 +13,37 @@ useDefault = true
 
 [allowlist]
 description = "Dummy/test-only fake secrets (not real credentials)"
-# Chave sintética usada em gatekeeper/test_gatekeeper.py para testar a redação.
 regexes = [
-  '''sk-abcdef0123456789abcdef''',
+  '''0759030425:QYFNythRv4j3D_3uLl\-UOIa8p24ME1N_Gdz''',
+  '''123456789012:prod\-payments\-settlement\-queue''',
+  '''7341484905:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL''',
+  '''AIzaVP1h8EwmbXvYv0MllcWoljVvueER7WvBC21''',
+  '''AIzalu7DRu8ymoUxQj\-VgO\-S6jpsBENVWsPhyG\-''',
+  '''AKIA1VF38N70ISAO58AJ''',
+  '''ASIAFYP3GHXYS6RSEP3S''',
+  '''PMAK\-65f1a2b3c4d5e6f70819a2b3\-c4d5e6f708192a3b4c5d6e7f80''',
+  '''SG\.2024\-01\-15\-database\.backup\-full\-snapshot''',
+  '''SG\.XsqmIsNwFXqDZKB9wCcn14\.hzDTt2r34pM8MeYte2pYxHWpWo8f9zbIv8m2RXd''',
+  '''dp\.st\.stg\.9C6B3iutAyaFXx45bJrHfuufjkGg6GI4WgxB5l5YeBS''',
+  '''ghp_Q0OOqBu3W8aU055B7iraBQOA7RGsi59fHjCa''',
+  '''ghp_aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4''',
+  '''github_pat_9UrMCTUhpdySZo5SS4phOw_Ru60Zov0cnBCelzBClvKrjNIi05tifYtE8my''',
+  '''gldt\-cAeNUi8bNyp5mDAiAfyVxK2p''',
+  '''glpat\-iiO2V6UtNMEHjNEu''',
+  '''glpat\-xJ3kL9mN2pQ5rS8tU1vW''',
+  '''glptt\-9ff109779a1b2c3d4e5f6071''',
+  '''glrt\-jfadRxKITSsM1_Z4FUnFxK2p''',
+  '''hf_QwErTyUiOpAsDfGhJkLzXcVbNmQwErTy''',
+  '''npm_aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4''',
+  '''sk\-abcdef0123456789abcdef''',
+  '''sk\-admin\-8SVpVqIm1235xDIRsMaREb4FhNs_GSgfnl2StXOXowtssxL03MtYoaF9gEzhDm6XUVt''',
+  '''sk\-ant\-api03\-gxY35YuoShDXNN7ILAfnKAn0J7QbfwWne\-GopBnHnZQp2hiU48Bwg''',
+  '''sk\-proj\-T3BlbkFJqQ7vZmR2xN8pL4wS6yH1cD9gK5tA0eU3iO7bV2nM8jX4''',
+  '''sk_live_abcdefghijklmnopqrstuvwx''',
+  '''sk_live_xRQGUVhfeZwCBaq11cbCcQ92''',
+  '''sk_test_51HxYzAbCdEfGhIjKlMnOp''',
+  '''whsec_MZOxRuNwyzE7T4eXH9ihj29LO1EbZ3u3''',
+  '''xoxb\-03723415159\-008018472912\-FpQJw1SXRQHzH2udqjcZoXq1''',
+  '''xoxb\-492084742204\-dRJmKEoye9VrL2\-ghp_Q0OOqBu3W8aU055B7iraBQOA7RGsi59fHjCa''',
+  '''xoxd\-15tI\-vQc_W8B78sGOsMoO0qz13tyodIdkAzimF3a9XShg''',
 ]
