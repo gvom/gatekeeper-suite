@@ -2,6 +2,7 @@
 .credentials.json
 .env
 *.env
+.npmrc
 *_secret*
 *secret*.json
 *.key
@@ -23,7 +24,9 @@ monitor.lock
 *.log
 *.bak
 *.tmp
+*.tgz
 .jqwik-database
+npm-debug.log*
 
 # ── Python ────────────────────────────────────────────────────────────────
 __pycache__/
@@ -36,6 +39,9 @@ venv/
 build/
 dist/
 *.egg-info/
+
+# ── Node / npm ────────────────────────────────────────────────────────────
+node_modules/
 
 # ── SO / editores ─────────────────────────────────────────────────────────
 .DS_Store

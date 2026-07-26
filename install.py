@@ -1,28 +1,67 @@
 #!/usr/bin/env python
-"""
-gatekeeper-suite — instalador idempotente e cross-platform.
+"""gatekeeper-suite installer.
 
-- Detecta ~/.claude (respeita CLAUDE_CONFIG_DIR).
-- Copia gatekeeper, o pacote governor e os hooks standalone para <config>/hooks/.
-- pip install -r requirements.txt (best-effort).
-- Merge SEGURO dos blocos de hook no settings.json (não apaga hooks do usuário,
-  não toca em envs/keys existentes; escrita atômica com backup .bak).
+Interactive terminals get a guided setup wizard. Automation keeps the original
+idempotent behavior through ``--non-interactive``.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from suite_core.diff import InstallationDiff, compute_env_diff
+from suite_core.drafts import DraftStore, SetupDraft
+from suite_core.manifest import ManifestStore
+from suite_core.paths import atomic_write_json as shared_atomic_write_json, suite_dir as shared_suite_dir
+from suite_core.profiles import ProfileStore
+from suite_core.providers import probe_chain
+from suite_core.secrets import SecretStore, is_secret_name, split_secret_env
+from suite_core.transaction import InstallationTransaction
+from suite_core.telemetry import record_event
+from scripts.harden_gatekeeper import harden_file as harden_gatekeeper_file
+
+from installer_wizard import (
+    COMPONENT_GATEKEEPER,
+    COMPONENT_GOVERNOR,
+    MANAGED_ENV_KEYS,
+    VALID_COMPONENTS,
+    InstallPlan,
+    Prompt,
+    UserCancelled,
+    VisualUIUnavailable,
+    build_interactive_plan,
+    create_prompt,
+    component_selection,
+    existing_settings_env,
+    backend_diagnostics,
+    configure_gatekeeper,
+    configure_governor,
+    configure_telegram,
+    ollama_diagnostic,
+    recommended_plan,
+    telegram_diagnostic,
+    print_preflight,
+    run_preflight,
+)
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable or "python"
+MANAGED_SCRIPTS = (
+    "gatekeeper.py",
+    "governor_barrier.py",
+    "governor_monitor_start.py",
+    "governor_inflight_end.py",
+)
 
-# Console Windows (cp1252) não encoda alguns caracteres; força UTF-8 se possível.
 try:
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
@@ -33,152 +72,872 @@ def config_dir() -> str:
     return os.path.abspath(base)
 
 
-def _copy_file(src: str, dst: str) -> None:
+def _copy_file(src: str, dst: str, prompt: Optional[Prompt] = None) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
-    print(f"  copiado: {os.path.relpath(dst, config_dir())}")
+    (prompt or Prompt()).write(f"  copied: {os.path.relpath(dst, config_dir())}")
 
 
-def _copy_package(src_dir: str, dst_dir: str) -> None:
-    for root, _dirs, files in os.walk(src_dir):
-        if "__pycache__" in root:
-            continue
+def _copy_package(src_dir: str, dst_dir: str, prompt: Optional[Prompt] = None) -> None:
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [name for name in dirs if name != "__pycache__" and name != "tests"]
         for name in files:
-            if name.endswith(".pyc"):
+            if name.endswith((".pyc", ".pyo")):
                 continue
-            s = os.path.join(root, name)
-            rel = os.path.relpath(s, src_dir)
-            _copy_file(s, os.path.join(dst_dir, rel))
+            src = os.path.join(root, name)
+            rel = os.path.relpath(src, src_dir)
+            _copy_file(src, os.path.join(dst_dir, rel), prompt)
 
 
-def copy_code(hooks_dir: str) -> None:
-    print("Copiando código para", hooks_dir)
-    _copy_file(os.path.join(REPO, "gatekeeper", "gatekeeper.py"), os.path.join(hooks_dir, "gatekeeper.py"))
-    _copy_package(os.path.join(REPO, "governor"), os.path.join(hooks_dir, "governor"))
-    _copy_file(os.path.join(REPO, "governor_barrier.py"), os.path.join(hooks_dir, "governor_barrier.py"))
-    _copy_file(os.path.join(REPO, "governor_monitor_start.py"), os.path.join(hooks_dir, "governor_monitor_start.py"))
-    _copy_file(os.path.join(REPO, "governor_inflight_end.py"), os.path.join(hooks_dir, "governor_inflight_end.py"))
+def validate_source_layout(components: Iterable[str] = VALID_COMPONENTS) -> None:
+    selected = set(components)
+    required = [
+        os.path.join(REPO, "suite_core", "__init__.py"),
+        os.path.join(REPO, "suite_cli.py"),
+    ]
+    if COMPONENT_GATEKEEPER in selected:
+        required.append(os.path.join(REPO, "gatekeeper", "gatekeeper.py"))
+    if COMPONENT_GOVERNOR in selected:
+        required.extend([
+            os.path.join(REPO, "governor", "__init__.py"),
+            os.path.join(REPO, "governor_barrier.py"),
+            os.path.join(REPO, "governor_monitor_start.py"),
+            os.path.join(REPO, "governor_inflight_end.py"),
+        ])
+    missing = [path for path in required if not os.path.isfile(path)]
+    if missing:
+        rel = ", ".join(os.path.relpath(path, REPO) for path in missing)
+        raise FileNotFoundError(f"incomplete repository checkout; missing: {rel}")
 
 
-def install_deps() -> None:
+def _copy_with_transaction(src: str, dst: str, ui: Prompt, transaction: Optional[InstallationTransaction]) -> None:
+    if transaction is None:
+        _copy_file(src, dst, ui)
+    else:
+        transaction.copy_file(src, dst)
+        ui.write(f"  copied: {os.path.relpath(dst, config_dir())}")
+
+
+def _copy_package_transactional(src_dir: str, dst_dir: str, ui: Prompt, transaction: Optional[InstallationTransaction]) -> List[str]:
+    copied: List[str] = []
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [name for name in dirs if name != "__pycache__" and name != "tests"]
+        for name in files:
+            if name.endswith((".pyc", ".pyo")):
+                continue
+            src = os.path.join(root, name)
+            rel = os.path.relpath(src, src_dir)
+            dst = os.path.join(dst_dir, rel)
+            _copy_with_transaction(src, dst, ui, transaction)
+            copied.append(dst)
+    return copied
+
+
+def copy_code(
+    hooks_dir: str,
+    components: Iterable[str] = VALID_COMPONENTS,
+    prompt: Optional[Prompt] = None,
+    transaction: Optional[InstallationTransaction] = None,
+) -> List[str]:
+    selected = set(components)
+    validate_source_layout(selected)
+    ui = prompt or Prompt()
+    ui.section("Install runtime")
+    ui.info(f"Copying runtime code to {hooks_dir}")
+    copied: List[str] = []
+    # Shared core is needed by Governor and the administrative CLI.
+    copied.extend(_copy_package_transactional(os.path.join(REPO, "suite_core"), os.path.join(hooks_dir, "suite_core"), ui, transaction))
+    if COMPONENT_GATEKEEPER in selected:
+        dst = os.path.join(hooks_dir, "gatekeeper.py")
+        _copy_with_transaction(os.path.join(REPO, "gatekeeper", "gatekeeper.py"), dst, ui, transaction)
+        # Remove runtime package installation and normalize state paths on the installed copy.
+        harden_gatekeeper_file(__import__("pathlib").Path(dst))
+        copied.append(dst)
+    if COMPONENT_GOVERNOR in selected:
+        copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(hooks_dir, "governor"), ui, transaction))
+        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py"):
+            dst = os.path.join(hooks_dir, name)
+            _copy_with_transaction(os.path.join(REPO, name), dst, ui, transaction)
+            copied.append(dst)
+    # A stable installed copy supports `doctor` even if the original checkout is removed.
+    admin_dir = str(shared_suite_dir())
+    for name in ("suite_cli.py", "install.py", "installer_wizard.py", "uninstall.py", "requirements-ui.txt"):
+        source = os.path.join(REPO, name)
+        if os.path.isfile(source):
+            destination = os.path.join(admin_dir, name)
+            _copy_with_transaction(source, destination, ui, transaction)
+            copied.append(destination)
+    requirements = os.path.join(REPO, "requirements.txt")
+    if os.path.isfile(requirements):
+        destination = os.path.join(admin_dir, "requirements.txt")
+        _copy_with_transaction(requirements, destination, ui, transaction)
+        copied.append(destination)
+    copied.extend(_copy_package_transactional(os.path.join(REPO, "suite_core"), os.path.join(admin_dir, "suite_core"), ui, transaction))
+    copied.extend(_copy_package_transactional(os.path.join(REPO, "scripts"), os.path.join(admin_dir, "scripts"), ui, transaction))
+    # Keep a self-contained repair source beside the administrative CLI. This is
+    # intentionally a source copy, not the active hook runtime.
+    if COMPONENT_GATEKEEPER in selected:
+        copied.extend(_copy_package_transactional(os.path.join(REPO, "gatekeeper"), os.path.join(admin_dir, "gatekeeper"), ui, transaction))
+    if COMPONENT_GOVERNOR in selected:
+        copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(admin_dir, "governor"), ui, transaction))
+        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py"):
+            destination = os.path.join(admin_dir, name)
+            _copy_with_transaction(os.path.join(REPO, name), destination, ui, transaction)
+            copied.append(destination)
+    return copied
+
+
+def install_deps(prompt: Optional[Prompt] = None) -> bool:
     req = os.path.join(REPO, "requirements.txt")
     if not os.path.exists(req):
-        return
-    print("Instalando dependências (gatekeeper)...")
+        return True
+    ui = prompt or Prompt()
+    ui.section("Dependencies")
     try:
-        subprocess.run([PY, "-m", "pip", "install", "-r", req], check=False)
-    except Exception as e:  # noqa: BLE001
-        print(f"  aviso: pip falhou ({e}); instale manualmente: pip install -r requirements.txt")
+        with ui.status("Installing Gatekeeper dependencies..."):
+            kwargs = {"check": False}
+            if ui.visual:
+                kwargs.update({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True})
+            result = subprocess.run([PY, "-m", "pip", "install", "-r", req], **kwargs)
+    except Exception as exc:  # installer must provide remediation instead of crashing
+        ui.warning(f"pip failed ({exc})")
+        ui.write(f'Run manually: "{PY}" -m pip install -r "{req}"')
+        return False
+    if result.returncode != 0:
+        ui.warning(f"pip exited with code {result.returncode}.")
+        output = getattr(result, "stdout", "") or ""
+        if output:
+            ui.write(output.strip())
+        ui.write(f'Run manually: "{PY}" -m pip install -r "{req}"')
+        return False
+    ui.success("Gatekeeper dependencies installed.")
+    return True
 
 
 def _cmd(hooks_dir: str, script: str) -> str:
-    return f'{PY} "{os.path.join(hooks_dir, script)}"'
+    return f'"{PY}" "{os.path.join(hooks_dir, script)}"'
 
 
-def _hook_specs(hooks_dir: str):
-    """(evento, script_basename, bloco, prepend?)."""
-    barrier = {
-        "matcher": "*",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "governor_barrier.py"), "timeout": 21600}],
-    }
-    gk_bash = {
-        "matcher": "Bash",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
-    }
-    gk_edit = {
-        "matcher": "Write|Edit|MultiEdit",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
-    }
-    gk_perm = {
-        "matcher": ".*",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
-    }
-    gk_prompt = {
-        "matcher": ".*",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 10}],
-    }
-    monitor = {
-        "matcher": ".*",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "governor_monitor_start.py"),
-                   "timeout": 10, "statusMessage": "Starting governor monitor..."}],
-    }
-    inflight_end = {
-        "matcher": "*",
-        "hooks": [{"type": "command", "command": _cmd(hooks_dir, "governor_inflight_end.py"), "timeout": 10}],
-    }
-    return [
-        ("PreToolUse", "governor_barrier.py", barrier, True),
-        ("PreToolUse", "gatekeeper.py::Bash", gk_bash, False),
-        ("PreToolUse", "gatekeeper.py::Edit", gk_edit, False),
-        ("PermissionRequest", "gatekeeper.py", gk_perm, False),
-        ("UserPromptSubmit", "gatekeeper.py", gk_prompt, False),
-        ("SessionStart", "governor_monitor_start.py", monitor, False),
-        ("PostToolUse", "governor_inflight_end.py", inflight_end, False),
-    ]
+def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
+    selected = set(components)
+    specs = []
+    if COMPONENT_GOVERNOR in selected:
+        specs.extend([
+            (
+                "PreToolUse",
+                "governor_barrier.py",
+                {
+                    "matcher": "*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "governor_barrier.py"),
+                        "timeout": 21600,
+                        "statusMessage": "Governor paused this tool until usage capacity is available...",
+                    }],
+                },
+                True,
+            ),
+            (
+                "SessionStart",
+                "governor_monitor_start.py",
+                {
+                    "matcher": ".*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "governor_monitor_start.py"),
+                        "timeout": 10,
+                        "statusMessage": "Starting governor monitor...",
+                    }],
+                },
+                False,
+            ),
+            (
+                "PostToolUse",
+                "governor_inflight_end.py",
+                {
+                    "matcher": "*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "governor_inflight_end.py"),
+                        "timeout": 10,
+                    }],
+                },
+                False,
+            ),
+        ])
+    if COMPONENT_GATEKEEPER in selected:
+        specs.extend([
+            (
+                "PreToolUse",
+                "gatekeeper.py::Bash",
+                {
+                    "matcher": "Bash",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                },
+                False,
+            ),
+            (
+                "PreToolUse",
+                "gatekeeper.py::Edit",
+                {
+                    "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                },
+                False,
+            ),
+            (
+                # Interactive decisions Claude raises for the user, relayed to Telegram so
+                # they can be answered without returning to the terminal.
+                "PreToolUse",
+                "gatekeeper.py::Question",
+                {
+                    "matcher": "AskUserQuestion",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                },
+                False,
+            ),
+            (
+                # MCP servers asking the user to confirm mid-call.
+                "Elicitation",
+                "gatekeeper.py::Elicitation",
+                {
+                    "matcher": ".*",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                },
+                False,
+            ),
+            (
+                # Observation only: plan approval is the user's call, so this hook records
+                # the payload shape and never returns a decision.
+                "PreToolUse",
+                "gatekeeper.py::Plan",
+                {
+                    "matcher": "ExitPlanMode",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 30}],
+                },
+                False,
+            ),
+            (
+                "PermissionRequest",
+                "gatekeeper.py",
+                {
+                    "matcher": ".*",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                },
+                False,
+            ),
+            (
+                "UserPromptSubmit",
+                "gatekeeper.py",
+                {
+                    "matcher": ".*",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 10}],
+                },
+                False,
+            ),
+        ])
+    return specs
 
 
-def _block_present(existing_blocks, script: str, matcher: str) -> bool:
-    base = script.split("::", 1)[0]
-    for blk in existing_blocks:
-        if matcher and blk.get("matcher") != matcher:
-            continue
-        for h in blk.get("hooks", []):
-            if base in str(h.get("command", "")):
-                return True
-    return False
+def _is_managed_block(block: object) -> bool:
+    if not isinstance(block, dict):
+        return False
+    hook_items = block.get("hooks", [])
+    if not isinstance(hook_items, list):
+        return False
+    commands = " ".join(
+        str(item.get("command", "")) for item in hook_items if isinstance(item, dict)
+    )
+    return any(script in commands for script in MANAGED_SCRIPTS)
 
 
-def merge_settings(hooks_dir: str) -> None:
-    settings_path = os.path.join(config_dir(), "settings.json")
-    data = {}
-    if os.path.exists(settings_path):
-        try:
-            with open(settings_path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            print("  aviso: settings.json ilegível; criando estrutura mínima (backup em .bak)")
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    hooks = data.setdefault("hooks", {})
-    added = 0
-    for event, script, block, prepend in _hook_specs(hooks_dir):
-        blocks = hooks.setdefault(event, [])
-        if _block_present(blocks, script, block["matcher"]):
-            continue
-        if prepend:
-            blocks.insert(0, block)
-        else:
-            blocks.append(block)
-        added += 1
-        print(f"  + hook {event} [{block['matcher']}] ({script})")
-    if os.path.exists(settings_path):
-        shutil.copy2(settings_path, settings_path + ".bak")
-    _atomic_write_json(settings_path, data)
-    print(f"settings.json atualizado ({added} bloco(s) novo(s); backup .bak salvo).")
+def _secure_backup(path: str, transaction: Optional[InstallationTransaction] = None) -> None:
+    backup = path + ".bak"
+    if transaction is not None:
+        transaction.copy_file(path, backup)
+    else:
+        shutil.copy2(path, backup)
+    try:
+        os.chmod(backup, 0o600)
+    except OSError:
+        pass
 
 
 def _atomic_write_json(path: str, data: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
-def main() -> int:
+def _load_settings(settings_path: str, prompt: Optional[Prompt] = None) -> dict:
+    if not os.path.exists(settings_path):
+        return {}
+    try:
+        with open(settings_path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        (prompt or Prompt()).warning(
+            "settings.json is unreadable; a minimal structure will be created after backup."
+        )
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def merge_settings(
+    hooks_dir: str,
+    components: Iterable[str] = VALID_COMPONENTS,
+    env_updates: Optional[Dict[str, str]] = None,
+    replace_managed_env: bool = False,
+    prompt: Optional[Prompt] = None,
+    transaction: Optional[InstallationTransaction] = None,
+) -> Tuple[int, int, int]:
+    """Reconcile suite hooks and configuration while preserving all user-owned data.
+
+    Returns ``(hooks_added, hooks_removed, env_changed)``.
+    """
+    ui = prompt or Prompt()
+    settings_path = os.path.join(config_dir(), "settings.json")
+    data = _load_settings(settings_path, ui)
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        hooks = {}
+        data["hooks"] = hooks
+
+    removed = 0
+    for event, blocks in list(hooks.items()):
+        if not isinstance(blocks, list):
+            continue
+        kept = []
+        for block in blocks:
+            if _is_managed_block(block):
+                removed += 1
+            else:
+                kept.append(block)
+        hooks[event] = kept
+
+    added = 0
+    for event, script, block, prepend in _hook_specs(hooks_dir, components):
+        blocks = hooks.setdefault(event, [])
+        if not isinstance(blocks, list):
+            blocks = []
+            hooks[event] = blocks
+        if prepend:
+            blocks.insert(0, block)
+        else:
+            blocks.append(block)
+        added += 1
+        ui.write(f"  + hook {event} [{block['matcher']}] ({script})")
+
+    env_changed = 0
+    if env_updates is not None or replace_managed_env:
+        settings_env = data.setdefault("env", {})
+        if not isinstance(settings_env, dict):
+            settings_env = {}
+            data["env"] = settings_env
+        if replace_managed_env:
+            for key in list(settings_env):
+                if key in MANAGED_ENV_KEYS and (is_secret_name(key) or key not in (env_updates or {})):
+                    del settings_env[key]
+                    env_changed += 1
+        for key, value in (env_updates or {}).items():
+            if key not in MANAGED_ENV_KEYS or is_secret_name(key):
+                continue
+            normalized = str(value).strip()
+            if not normalized:
+                if key in settings_env:
+                    del settings_env[key]
+                    env_changed += 1
+            elif settings_env.get(key) != normalized:
+                settings_env[key] = normalized
+                env_changed += 1
+
+    if os.path.exists(settings_path):
+        _secure_backup(settings_path, transaction=transaction)
+    if transaction is not None:
+        transaction.write_bytes(settings_path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    else:
+        _atomic_write_json(settings_path, data)
+    ui.success(
+        f"settings.json updated: {added} hook(s) enabled, {removed} old suite hook(s) replaced, "
+        f"{env_changed} configuration value(s) changed."
+    )
+    return added, removed, env_changed
+
+
+def parse_components(value: str) -> Tuple[str, ...]:
+    if value == "both":
+        return VALID_COMPONENTS
+    if value == COMPONENT_GATEKEEPER:
+        return (COMPONENT_GATEKEEPER,)
+    if value == COMPONENT_GOVERNOR:
+        return (COMPONENT_GOVERNOR,)
+    raise ValueError(f"unsupported components value: {value}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Install and configure gatekeeper-suite.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interactive", action="store_true", help="force the guided setup wizard")
+    mode.add_argument("--non-interactive", action="store_true", help="install without prompts and preserve current config")
+    parser.add_argument(
+        "--components",
+        choices=("both", COMPONENT_GATEKEEPER, COMPONENT_GOVERNOR),
+        default=None,
+        help="components to enable; the wizard asks when omitted",
+    )
+    parser.add_argument("--check", action="store_true", help="run prerequisite checks and exit")
+    parser.add_argument("--configure-only", action="store_true", help="update hooks/config without copying code or installing deps")
+    parser.add_argument("--skip-deps", action="store_true", help="do not run pip install")
+    parser.add_argument("--no-config", action="store_true", help="skip the configuration wizard and preserve environment settings")
+    parser.add_argument("--force", action="store_true", help="continue even when a required preflight check fails")
+    parser.add_argument(
+        "--ui",
+        choices=("auto", "visual", "plain"),
+        default="auto",
+        help="terminal interface: auto bootstraps the visual UI and falls back to plain text",
+    )
+    parser.add_argument(
+        "--skip-ui-bootstrap",
+        action="store_true",
+        help="do not install optional InquirerPy/Rich dependencies automatically",
+    )
+    parser.add_argument("-y", "--yes", action="store_true", help="apply the reviewed interactive plan without final confirmation")
+    parser.add_argument("--preset", choices=("recommended", "private", "custom"), default=None, help="use a simplified setup preset")
+    parser.add_argument("--profile", help="apply a saved non-secret profile")
+    parser.add_argument("--dry-run", action="store_true", help="show the complete installation diff without writing")
+    parser.add_argument("--resume-draft", action="store_true", help="resume a saved non-secret setup draft")
+    parser.add_argument("--discard-draft", action="store_true", help="discard any saved setup draft before starting")
+    parser.add_argument("--ascii", action="store_true", help="use ASCII-only terminal symbols")
+    parser.add_argument("--accessibility", action="store_true", help="force plain, ASCII, no-color, no-spinner output suitable for assistive terminals")
+    parser.add_argument("--no-color", action="store_true", help="disable terminal colors")
+    parser.add_argument("--no-spinner", action="store_true", help="disable animated progress indicators")
+    provider_validation = parser.add_mutually_exclusive_group()
+    provider_validation.add_argument(
+        "--validate-providers",
+        action="store_true",
+        help="query provider model-list endpoints before applying configuration",
+    )
+    provider_validation.add_argument(
+        "--skip-provider-validation",
+        action="store_true",
+        help="skip the optional interactive provider reachability/model validation",
+    )
+    parser.add_argument("--origin", choices=("python", "npm", "git"), default=os.getenv("GATEKEEPER_SUITE_LAUNCHED_BY", "python"), help=argparse.SUPPRESS)
+    return parser
+
+
+def _is_interactive(args: argparse.Namespace) -> bool:
+    if args.interactive:
+        return True
+    if args.non_interactive:
+        return False
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _validate_installed_gatekeeper(hooks_dir: str, prompt: Optional[Prompt] = None) -> bool:
+    ui = prompt or Prompt()
+    command = [PY, os.path.join(hooks_dir, "gatekeeper.py"), "validate"]
+    try:
+        with ui.status("Validating Gatekeeper configuration..."):
+            kwargs = {"check": False}
+            if ui.visual:
+                kwargs.update({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True})
+            result = subprocess.run(command, **kwargs)
+    except Exception as exc:
+        ui.warning(f"validation could not run: {exc}")
+        return False
+    if result.returncode != 0:
+        ui.warning(f"validation exited with code {result.returncode}.")
+        output = getattr(result, "stdout", "") or ""
+        if output:
+            ui.write(output.strip())
+        return False
+    ui.success("Gatekeeper configuration validated.")
+    return True
+
+
+def build_installation_diff(hooks_dir: str, plan: InstallPlan, existing_env: Dict[str, str], configure_only: bool = False) -> InstallationDiff:
+    added, changed, removed = compute_env_diff(existing_env, plan.env, MANAGED_ENV_KEYS, plan.replace_managed_env)
+    diff = InstallationDiff(env_added=added, env_changed=changed, env_removed=removed)
+    diff.hooks_added = [f"{event}:{block['matcher']}:{script}" for event, script, block, _prepend in _hook_specs(hooks_dir, plan.components)]
+    settings = _load_settings(os.path.join(config_dir(), "settings.json"))
+    hooks = settings.get("hooks", {}) if isinstance(settings, dict) else {}
+    if isinstance(hooks, dict):
+        for event, blocks in hooks.items():
+            for block in blocks if isinstance(blocks, list) else []:
+                if _is_managed_block(block):
+                    diff.hooks_removed.append(f"{event}:{block.get('matcher', '*')}")
+    if not configure_only:
+        diff.files_written.append("hooks/suite_core/**")
+        diff.files_written.append("gatekeeper-suite/{suite_cli,install,installer_wizard,uninstall,suite_core,scripts}")
+        if plan.gatekeeper_enabled:
+            diff.files_written.append("hooks/gatekeeper.py")
+            if plan.install_dependencies:
+                diff.dependencies.append("requirements.txt")
+        if plan.governor_enabled:
+            diff.files_written.extend(["hooks/governor/**", "hooks/governor_barrier.py", "hooks/governor_monitor_start.py", "hooks/governor_inflight_end.py"])
+    return diff
+
+
+def render_installation_diff(prompt: Prompt, diff: InstallationDiff) -> None:
+    prompt.section("Complete change review")
+    for title, values in (
+        ("Hooks added", diff.hooks_added), ("Hooks removed/replaced", diff.hooks_removed),
+        ("Configuration added", diff.env_added), ("Configuration changed", diff.env_changed),
+        ("Configuration removed", diff.env_removed), ("Files written", diff.files_written),
+        ("Dependencies", diff.dependencies),
+    ):
+        prompt.write(f"  {title}: {', '.join(values) if values else '(none)'}")
+    if diff.env_added or diff.env_changed:
+        prompt.write("  Secret values are intentionally hidden from this review.")
+
+
+def _plan_from_draft(draft: SetupDraft) -> InstallPlan:
+    return InstallPlan(
+        components=tuple(draft.components) or VALID_COMPONENTS,
+        env=dict(draft.env),
+        install_dependencies=COMPONENT_GATEKEEPER in draft.components,
+        replace_managed_env=True,
+    )
+
+
+def _plan_from_profile(name: str) -> InstallPlan:
+    profile = ProfileStore().load(name)
+    if not profile:
+        raise FileNotFoundError(f"profile {name!r} was not found")
+    return InstallPlan(
+        components=tuple(profile.components) or VALID_COMPONENTS,
+        env=dict(profile.env),
+        install_dependencies=COMPONENT_GATEKEEPER in profile.components,
+        replace_managed_env=True,
+    )
+
+
+def review_and_edit_plan(prompt: Prompt, plan: InstallPlan, existing_env: Dict[str, str], progress=None) -> InstallPlan:
+    """Allow revisiting sections without discarding the entire wizard."""
+    if not getattr(prompt, "visual", False):
+        return plan
+    while True:
+        action = prompt.choose(
+            "Review or edit a configuration section",
+            (
+                "Continue to final change review",
+                "Edit components",
+                "Edit Gatekeeper and backends",
+                "Edit Governor limits",
+                "Edit Telegram and notifications",
+            ),
+            default=1,
+        )
+        if action == 1:
+            return plan
+        components = tuple(plan.components)
+        env = dict(plan.env)
+        if action == 2:
+            components = component_selection(prompt)
+            if COMPONENT_GATEKEEPER not in components:
+                env = {k: v for k, v in env.items() if not k.startswith("GATEKEEPER_") and k not in {"OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"}}
+            if COMPONENT_GOVERNOR not in components:
+                env = {k: v for k, v in env.items() if not k.startswith("GOVERNOR_")}
+        elif action == 3:
+            if COMPONENT_GATEKEEPER not in components:
+                prompt.warning("Enable Gatekeeper before configuring its providers.")
+                continue
+            env.update(configure_gatekeeper(prompt, {**existing_env, **env}))
+        elif action == 4:
+            if COMPONENT_GOVERNOR not in components:
+                prompt.warning("Enable Governor before configuring its limits.")
+                continue
+            env.update(configure_governor(prompt))
+        elif action == 5:
+            env.update(configure_telegram(prompt, {**existing_env, **env}))
+        plan = InstallPlan(
+            components=components, env=env,
+            install_dependencies=COMPONENT_GATEKEEPER in components,
+            replace_managed_env=True,
+        )
+        if progress is not None:
+            progress("review", tuple(plan.components), dict(plan.env))
+        prompt.render_plan(plan)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    started_at = time.monotonic()
+    args = build_parser().parse_args(argv)
     cfg = config_dir()
     hooks_dir = os.path.join(cfg, "hooks")
-    print(f"Config dir: {cfg}")
-    copy_code(hooks_dir)
-    install_deps()
-    merge_settings(hooks_dir)
-    print("\n[OK] Instalado. Proximos passos:")
-    print("  1. cp .env.example .env  e preencha as chaves desejadas (ou use Ollama sem chave).")
-    print(f'  2. Validar:  {PY} "{os.path.join(hooks_dir, "gatekeeper.py")}" validate')
-    print("  3. No Claude Code:  gk status")
-    print("  O monitor do Governor sobe no próximo SessionStart. A barreira já vale.")
-    return 0
+    interactive = _is_interactive(args)
+    if args.accessibility:
+        args.ascii = True
+        args.no_color = True
+        args.no_spinner = True
+        if args.ui == "auto":
+            args.ui = "plain"
+    draft_store = DraftStore()
+    if args.ascii:
+        os.environ["GATEKEEPER_SUITE_ASCII"] = "1"
+    if args.no_color:
+        os.environ["GATEKEEPER_SUITE_NO_COLOR"] = "1"
+    if args.no_spinner:
+        os.environ["GATEKEEPER_SUITE_NO_SPINNER"] = "1"
+    if args.discard_draft:
+        draft_store.clear()
+
+    try:
+        prompt = create_prompt(
+            mode=args.ui if interactive else "plain",
+            repo_dir=REPO,
+            bootstrap=interactive and not args.skip_ui_bootstrap,
+        )
+    except VisualUIUnavailable as exc:
+        print(f"[ERROR] {exc}")
+        return 2
+
+    try:
+        prompt.banner(
+            "gatekeeper-suite setup",
+            "Configure permission guardrails and Claude usage-limit protection.",
+        )
+        prompt.info(f"Claude config directory: {cfg}")
+        settings_file = os.path.join(cfg, "settings.json")
+        existing_env = existing_settings_env(settings_file)
+        def save_progress(step, components, env):
+            draft_store.save(SetupDraft(
+                step=step,
+                mode=setup_mode or args.preset or "custom",
+                components=components,
+                env=env,
+            ))
+
+        if args.check:
+            selected = parse_components(args.components) if args.components else VALID_COMPONENTS
+            required_ok = print_preflight(run_preflight(cfg, selected), prompt)
+            return 0 if required_ok else 2
+
+        plan: InstallPlan
+        setup_mode = args.preset
+        if args.profile:
+            plan = _plan_from_profile(args.profile)
+            setup_mode = "profile"
+        elif args.resume_draft:
+            draft = draft_store.load()
+            if not draft:
+                prompt.error("No saved setup draft exists.")
+                return 1
+            plan = _plan_from_draft(draft)
+            setup_mode = draft.mode
+            prompt.info(f"Resumed setup draft saved at {draft.updated_at or 'unknown time'}.")
+            if interactive and draft.step != "review":
+                plan = build_interactive_plan(
+                    prompt,
+                    existing_env=existing_env,
+                    components=tuple(plan.components),
+                    initial_env=dict(plan.env),
+                    start_step=draft.step,
+                    progress=save_progress,
+                )
+                prompt.render_plan(plan)
+                plan = review_and_edit_plan(prompt, plan, existing_env, progress=save_progress)
+        elif args.preset in {"recommended", "private"}:
+            selected = parse_components(args.components) if args.components else VALID_COMPONENTS
+            plan = recommended_plan(args.preset, existing_env=existing_env, components=selected)
+        elif interactive and not args.no_config:
+            if setup_mode is None:
+                mode_choice = prompt.choose(
+                    "Choose the setup experience",
+                    (
+                        "Recommended: detect available services and apply safe defaults",
+                        "Private/local: prefer Ollama and minimize third-party data sharing",
+                        "Custom: configure every component and provider",
+                    ),
+                    default=1,
+                )
+                setup_mode = ("recommended", "private", "custom")[mode_choice - 1]
+            if setup_mode in {"recommended", "private"}:
+                selected = parse_components(args.components) if args.components else VALID_COMPONENTS
+                plan = recommended_plan(setup_mode, existing_env=existing_env, components=selected)
+                prompt.info("A complete review is shown before any persistent change.")
+            else:
+                components = parse_components(args.components) if args.components else component_selection(prompt)
+                plan = build_interactive_plan(prompt, existing_env=existing_env, components=components, progress=save_progress)
+                prompt.render_plan(plan)
+                plan = review_and_edit_plan(prompt, plan, existing_env, progress=save_progress)
+            draft_store.save(SetupDraft(
+                step="review", mode=setup_mode or "custom", components=plan.components, env=plan.env,
+            ))
+        else:
+            components = parse_components(args.components) if args.components else VALID_COMPONENTS
+            plan = InstallPlan(
+                components=components,
+                env={},
+                install_dependencies=COMPONENT_GATEKEEPER in components,
+                replace_managed_env=False,
+            )
+            prompt.info("Non-interactive mode: preserving existing environment configuration.")
+
+        checks = run_preflight(cfg, plan.components)
+        required_ok = print_preflight(checks, prompt)
+        if not required_ok and not args.force:
+            if not interactive or not prompt.confirm("Required checks failed. Continue anyway?", default=False):
+                prompt.warning("Installation cancelled. Fix the errors above or rerun with --force.")
+                return 2
+
+        provider_checks = backend_diagnostics(plan.env)
+        if provider_checks:
+            print_preflight(provider_checks, prompt)
+        live_provider_checks = args.validate_providers
+        if (
+            interactive
+            and plan.gatekeeper_enabled
+            and not args.validate_providers
+            and not args.skip_provider_validation
+        ):
+            live_provider_checks = prompt.confirm(
+                "Validate provider credentials and discover available models now?", default=True
+            )
+        if live_provider_checks and plan.gatekeeper_enabled:
+            with prompt.status("Validating provider connectivity and models..."):
+                probes = probe_chain({**existing_env, **plan.env})
+            live_checks = []
+            from installer_wizard import CheckResult
+            for probe in probes:
+                ok = probe.reachable and probe.selected_available is not False
+                detail = probe.detail
+                if probe.latency_ms is not None:
+                    detail += f" ({probe.latency_ms:.0f} ms)"
+                live_checks.append(CheckResult(
+                    f"{probe.backend} live check", False, ok, detail, probe.remediation or ""
+                ))
+            if live_checks:
+                print_preflight(live_checks, prompt)
+        if plan.env.get("GATEKEEPER_REMOTE") == "telegram":
+            send_test = interactive and prompt.confirm("Send a Telegram test message now?", default=True)
+            print_preflight([telegram_diagnostic(plan.env, send_test=send_test)], prompt)
+
+        prompt.render_plan(plan)
+        diff = build_installation_diff(hooks_dir, plan, existing_env, args.configure_only)
+        render_installation_diff(prompt, diff)
+        if args.dry_run:
+            prompt.success("Dry run completed; no files or settings were changed.")
+            record_event("setup_dry_run", {
+                "durationMs": (time.monotonic() - started_at) * 1000.0,
+                "components": list(plan.components),
+                "mode": setup_mode or args.preset or "non-interactive",
+                "ui": args.ui,
+            })
+            return 0
+        if interactive and not args.yes and not prompt.confirm("Apply this installation plan?", default=True):
+            prompt.warning("Setup cancelled before making persistent changes. The non-secret draft was preserved.")
+            return 0
+
+        if args.configure_only:
+            expected = []
+            if plan.gatekeeper_enabled:
+                expected.append(os.path.join(hooks_dir, "gatekeeper.py"))
+            if plan.governor_enabled:
+                expected.extend(os.path.join(hooks_dir, name) for name in (
+                    "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
+                ))
+                expected.append(os.path.join(hooks_dir, "governor", "__init__.py"))
+            missing = [path for path in expected if not os.path.isfile(path)]
+            if missing:
+                prompt.error("--configure-only requires an existing installation.")
+                prompt.write("Missing: " + ", ".join(os.path.relpath(path, cfg) for path in missing))
+                return 1
+
+        deps_ok = True
+        if plan.gatekeeper_enabled and plan.install_dependencies and not args.skip_deps and not args.configure_only:
+            # Dependencies are resolved before the filesystem transaction, so a failed pip
+            # operation cannot leave partially registered hooks.
+            deps_ok = install_deps(prompt)
+            if not deps_ok:
+                prompt.error("Dependency installation failed before activation; no hooks were changed.")
+                return 1
+
+        installed_files: List[str] = []
+        prompt.section("Apply atomically")
+        try:
+            with InstallationTransaction() as transaction:
+                if not args.configure_only:
+                    installed_files = copy_code(hooks_dir, plan.components, prompt, transaction)
+                _public_env, _secret_env = split_secret_env(plan.env)
+                SecretStore().merge(_secret_env, replace_managed=plan.replace_managed_env, transaction=transaction)
+                merge_settings(
+                    hooks_dir,
+                    components=plan.components,
+                    env_updates=_public_env if plan.replace_managed_env else None,
+                    replace_managed_env=plan.replace_managed_env,
+                    prompt=prompt,
+                    transaction=transaction,
+                )
+                validation_ok = True
+                if plan.gatekeeper_enabled and not args.configure_only:
+                    validation_ok = _validate_installed_gatekeeper(hooks_dir, prompt)
+                if not validation_ok:
+                    raise RuntimeError("Gatekeeper validation failed; rolling back installation files and settings")
+                if not installed_files:
+                    for path in (
+                        os.path.join(hooks_dir, "gatekeeper.py"),
+                        os.path.join(hooks_dir, "governor_barrier.py"),
+                        os.path.join(hooks_dir, "governor_monitor_start.py"),
+                        os.path.join(hooks_dir, "governor_inflight_end.py"),
+                        os.path.join(hooks_dir, "suite_core", "__init__.py"),
+                    ):
+                        if os.path.isfile(path):
+                            installed_files.append(path)
+                manifest = ManifestStore().create(
+                    plan.components,
+                    installed_files,
+                    origin=args.origin,
+                    settings_backup=settings_file + ".bak" if os.path.isfile(settings_file + ".bak") else None,
+                    active_profile=args.profile,
+                    transaction=transaction,
+                )
+        except (OSError, FileNotFoundError, RuntimeError) as exc:
+            prompt.error(str(exc))
+            prompt.warning("The installation transaction was rolled back.")
+            return 1
+
+        draft_store.clear()
+
+        prompt.section("Completed")
+        prompt.success(f"gatekeeper-suite {manifest.version} setup completed.")
+        prompt.info("Enabled components: " + " + ".join(name.capitalize() for name in plan.components))
+        if plan.governor_enabled:
+            prompt.info("Governor starts on the next Claude Code session; the barrier is registered now.")
+        if plan.gatekeeper_enabled:
+            prompt.info("In Claude Code, run: gk status")
+        admin_cli = os.path.join(str(shared_suite_dir()), "suite_cli.py")
+        prompt.info(f'Diagnose: "{PY}" "{admin_cli}" doctor')
+        prompt.info("Reconfigure: gatekeeper-suite configure")
+        prompt.info("Rollback: gatekeeper-suite rollback")
+        record_event("setup_completed", {
+            "durationMs": (time.monotonic() - started_at) * 1000.0,
+            "components": list(plan.components),
+            "mode": setup_mode or args.preset or "non-interactive",
+            "ui": args.ui,
+            "origin": args.origin,
+        })
+        return 0
+    except UserCancelled:
+        prompt.warning("Setup cancelled. A non-secret draft is preserved when configuration had started.")
+        record_event("setup_cancelled", {
+            "durationMs": (time.monotonic() - started_at) * 1000.0,
+            "ui": args.ui,
+            "origin": args.origin,
+        })
+        return 130
 
 
 if __name__ == "__main__":

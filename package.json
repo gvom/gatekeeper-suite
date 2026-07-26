@@ -1,0 +1,67 @@
+{
+  "name": "@gvom/gatekeeper-suite",
+  "version": "2.0.0",
+  "description": "Thin npm launcher for gatekeeper-suite's Python installer, Gatekeeper permission guard, and Governor usage-limit monitor for Claude Code.",
+  "license": "MIT",
+  "author": "Gabriel Meneses",
+  "type": "commonjs",
+  "bin": {
+    "gatekeeper-suite": "bin/gatekeeper-suite.js",
+    "gk-suite": "bin/gatekeeper-suite.js"
+  },
+  "files": [
+    "bin/",
+    "install.py",
+    "installer_wizard.py",
+    "scripts/*.py",
+    "scripts/*.js",
+    "suite_core/*.py",
+    "suite_cli.py",
+    "uninstall.py",
+    "requirements.txt",
+    "requirements-ui.txt",
+    "gatekeeper/gatekeeper.py",
+    "governor/*.py",
+    "governor_barrier.py",
+    "governor_monitor_start.py",
+    "governor_inflight_end.py",
+    ".env.example",
+    "settings.example.json",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "docs/"
+  ],
+  "scripts": {
+    "test": "node --test tests-node/*.test.js",
+    "test:npm": "node --test tests-node/*.test.js",
+    "verify:package": "node scripts/verify-npm-package.js",
+    "prepack": "node scripts/verify-npm-package.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gvom/gatekeeper-suite.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gvom/gatekeeper-suite/issues"
+  },
+  "homepage": "https://github.com/gvom/gatekeeper-suite#readme",
+  "keywords": [
+    "claude-code",
+    "ai-agent",
+    "guardrails",
+    "permissions",
+    "usage-limit",
+    "terminal",
+    "installer",
+    "doctor",
+    "recovery",
+    "policy-simulation"
+  ]
+}

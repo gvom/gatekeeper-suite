@@ -1,0 +1,292 @@
+"""Unified, redacted health report for the suite."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterable, Optional
+
+from .backend_health import BackendCircuitStore
+from .constants import TELEGRAM_CHAT_ID_REGEX
+from .manifest import ManifestStore
+from .paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
+from .recovery_journal import RecoveryJournal
+from .secrets import SecretStore
+
+CHAT_ID_PATTERN = re.compile(TELEGRAM_CHAT_ID_REGEX)
+
+
+@dataclass
+class HealthItem:
+    key: str
+    status: str
+    summary: str
+    remediation: Optional[str] = None
+    details: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+@dataclass
+class SuiteHealthReport:
+    generated_at: str
+    overall: str
+    items: list[HealthItem]
+
+    def to_dict(self) -> dict:
+        return {
+            "generatedAt": self.generated_at,
+            "overall": self.overall,
+            "items": [asdict(item) for item in self.items],
+        }
+
+    def item(self, key: str) -> Optional[HealthItem]:
+        return next((item for item in self.items if item.key == key), None)
+
+
+MANAGED_SCRIPTS = (
+    "gatekeeper.py",
+    "governor_barrier.py",
+    "governor_monitor_start.py",
+    "governor_inflight_end.py",
+)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_settings() -> dict:
+    data = load_json(settings_path(), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _hook_commands(settings: dict) -> list[str]:
+    commands = []
+    hooks = settings.get("hooks") or {}
+    if not isinstance(hooks, dict):
+        return commands
+    for blocks in hooks.values():
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            for hook in block.get("hooks") or []:
+                if isinstance(hook, dict):
+                    commands.append(str(hook.get("command") or ""))
+    return commands
+
+
+def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
+    now = time.time() if now is None else now
+    items: list[HealthItem] = []
+    cfg = config_base_dir()
+    settings = _read_settings()
+    env = dict(settings.get("env")) if isinstance(settings.get("env"), dict) else {}
+    env.update(SecretStore().read())
+
+    writable = os.access(cfg, os.W_OK) if cfg.exists() else os.access(cfg.parent, os.W_OK)
+    items.append(HealthItem(
+        "config_dir", "ok" if writable else "error", str(cfg),
+        None if writable else "Grant write permission or set CLAUDE_CONFIG_DIR.",
+    ))
+
+    commands = _hook_commands(settings)
+    manifest_store = ManifestStore()
+    manifest = manifest_store.read()
+    components = set(manifest.components) if manifest else set()
+    if not components:
+        if any("gatekeeper.py" in command for command in commands):
+            components.add("gatekeeper")
+        if any("governor_" in command for command in commands):
+            components.add("governor")
+    expected_hooks = []
+    if "gatekeeper" in components:
+        expected_hooks.append("gatekeeper.py")
+    if "governor" in components:
+        expected_hooks.extend(("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py"))
+    missing_hooks = [name for name in expected_hooks if not any(name in cmd for cmd in commands)]
+    existing_runtime = [name for name in expected_hooks if (hooks_dir() / name).is_file()]
+    missing_runtime = [name for name in expected_hooks if name not in existing_runtime]
+    if not expected_hooks:
+        hook_status = "warning"
+        hook_summary = "suite hooks are not installed"
+        hook_remediation = "Run `gatekeeper-suite install`."
+    elif missing_hooks or missing_runtime:
+        hook_status = "error" if missing_hooks and not existing_runtime else "warning"
+        parts = []
+        if missing_hooks:
+            parts.append("hook registrations")
+        if missing_runtime:
+            parts.append("runtime files")
+        hook_summary = "missing selected " + " and ".join(parts)
+        hook_remediation = "Run `gatekeeper-suite repair`."
+    else:
+        hook_status = "ok"
+        hook_summary = "all selected hooks and runtime files are present"
+        hook_remediation = None
+    items.append(HealthItem(
+        "hooks", hook_status, hook_summary, hook_remediation,
+        {"expected": expected_hooks, "missingRegistrations": missing_hooks, "missingRuntime": missing_runtime, "runtimeFiles": existing_runtime},
+    ))
+
+    drift = manifest_store.drift(manifest)
+    if not manifest:
+        items.append(HealthItem("manifest", "warning", "installation manifest is missing", "Run repair or reinstall."))
+    elif drift["missing"] or drift["modified"]:
+        items.append(HealthItem("manifest", "warning", "installed files differ from the manifest", "Run `gatekeeper-suite repair`.", drift))
+    else:
+        from .constants import SUITE_VERSION
+        version_status = "ok" if manifest.version == SUITE_VERSION else "warning"
+        items.append(HealthItem(
+            "manifest", version_status, f"installed {manifest.version}; bundled CLI {SUITE_VERSION}",
+            "Run `gatekeeper-suite update --apply` or reinstall." if version_status == "warning" else None,
+            {"origin": manifest.origin, "components": list(manifest.components)},
+        ))
+
+    lock = cfg / "governor" / "monitor.lock"
+    pid = None
+    try:
+        pid = int(lock.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pass
+    daemon_alive = bool(pid and _pid_alive(pid))
+    governor_selected = any("governor_monitor_start.py" in cmd for cmd in commands)
+    items.append(HealthItem(
+        "governor_daemon",
+        "ok" if daemon_alive or not governor_selected else "warning",
+        f"running (pid {pid})" if daemon_alive else ("not enabled" if not governor_selected else "not running"),
+        "Start a Claude Code session or run repair." if governor_selected and not daemon_alive else None,
+    ))
+
+    state = load_json(cfg / "governor" / "state.json", {})
+    if isinstance(state, dict) and state:
+        updated = state.get("updatedAt")
+        governor_state_name = str(state.get("state", "unknown"))
+        governor_state_status = "error" if governor_state_name == "FAILED" else "ok"
+        items.append(HealthItem("governor_state", governor_state_status, governor_state_name,
+            "Review Governor logs and run doctor." if governor_state_status == "error" else None, details={
+            "usagePercentage": state.get("usagePercentage"),
+            "expectedResetAt": state.get("expectedResetAt"),
+            "pressureWindow": state.get("pressureWindow"),
+            "updatedAt": updated,
+        }))
+    elif governor_selected:
+        items.append(HealthItem("governor_state", "warning", "state has not been initialized", "Start a Claude Code session."))
+
+    chain = [part.strip() for part in str(env.get("GATEKEEPER_BACKEND_CHAIN") or env.get("GATEKEEPER_BACKEND") or "").split(",") if part.strip()]
+    if any("gatekeeper.py" in cmd for cmd in commands):
+        items.append(HealthItem(
+            "gatekeeper_backends", "ok" if chain else "warning",
+            ", ".join(chain) if chain else "no configured backend",
+            None if chain else "Run `gatekeeper-suite configure`.",
+        ))
+
+    failopen = load_json(cfg / "gatekeeper_failopen.json", {})
+    count = int(failopen.get("count", 0)) if isinstance(failopen, dict) else 0
+    items.append(HealthItem(
+        "fail_open", "warning" if count >= 20 else "ok",
+        f"{count} fail-open decision(s) in the current counter window",
+        "Check backend health and credentials." if count >= 20 else None,
+    ))
+
+    backend_states = BackendCircuitStore(cfg / "gatekeeper_cb.json").read()
+    open_backends = {
+        name: state for name, state in backend_states.items()
+        if float(state.get("openUntil", 0) or 0) > now
+    }
+    items.append(HealthItem(
+        "circuit_breaker", "warning" if open_backends else "ok",
+        ("open for " + ", ".join(sorted(open_backends))) if open_backends else "all configured backends closed",
+        "Check only the affected provider connectivity; healthy backends remain available." if open_backends else None,
+        {"backends": backend_states},
+    ))
+
+    # Use the runtime tracker instead of counting marker files directly.  The
+    # tracker applies the configured TTL and removes stale markers left behind
+    # when PostToolUse was not delivered (for example after a terminated test or
+    # Claude Code session).
+    try:
+        from governor.config import load_config as load_governor_config
+        from governor.inflight import InflightTracker
+
+        inflight = InflightTracker(load_governor_config()).count()
+    except Exception:
+        # Health reporting must remain fail-open even in a partial installation.
+        inflight_dir = cfg / "governor" / "inflight"
+        try:
+            inflight = len([path for path in inflight_dir.iterdir() if path.is_file()])
+        except OSError:
+            inflight = 0
+    items.append(HealthItem("inflight", "ok", f"{inflight} tool call(s) tracked"))
+
+    pending = RecoveryJournal().pending()
+    items.append(HealthItem(
+        "recovery", "warning" if pending else "ok",
+        f"{len(pending)} pending recovery record(s)",
+        "Run `gatekeeper-suite recovery list`." if pending else None,
+    ))
+
+    remote = str(env.get("GATEKEEPER_REMOTE") or "").lower() == "telegram"
+    chat_id = str(env.get("GATEKEEPER_REMOTE_CHAT_ID") or "").strip()
+    remote_configured = bool(env.get("GATEKEEPER_REMOTE_TOKEN") and chat_id)
+    if remote:
+        if not remote_configured:
+            items.append(HealthItem(
+                "telegram", "error", "enabled but incomplete",
+                "Run configure and validate the bot token/chat ID.",
+            ))
+        elif not CHAT_ID_PATTERN.match(chat_id):
+            # A bot @username is the most common wrong value, and Telegram rejects it
+            # without a local error, so every notification disappears silently.
+            items.append(HealthItem(
+                "telegram", "error", "chat ID is not numeric",
+                "Use the numeric chat ID, not the bot @username. Run configure to detect it.",
+            ))
+        else:
+            items.append(HealthItem("telegram", "ok", "configured"))
+
+    severity = {"ok": 0, "warning": 1, "error": 2}
+    maximum = max((severity.get(item.status, 1) for item in items), default=0)
+    overall = ("ok", "warning", "error")[maximum]
+    return SuiteHealthReport(datetime.now(timezone.utc).isoformat(), overall, items)
+
+
+def render_health(report: SuiteHealthReport, *, color: bool = True) -> str:
+    labels = {"ok": "OK", "warning": "WARN", "error": "ERROR"}
+    lines = [f"gatekeeper-suite health: {report.overall.upper()}"]
+    for item in report.items:
+        lines.append(f"[{labels.get(item.status, item.status.upper()):5}] {item.key}: {item.summary}")
+        if item.remediation:
+            lines.append(f"        -> {item.remediation}")
+    return "\n".join(lines)

@@ -1,36 +1,21 @@
-#!/usr/bin/env python
-"""
-gatekeeper-suite — desinstalador. Remove os arquivos de hook copiados e os blocos
-de hook da suíte no settings.json, deixando intactos os demais hooks, envs e o .env.
-Não apaga chaves nem dados do usuário.
-"""
+#!/usr/bin/env python3
+"""Remove gatekeeper-suite hooks with explicit preservation controls."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
+import signal
 import sys
-import tempfile
+from pathlib import Path
 
-SCRIPTS = ("gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py")
+from installer_wizard import MANAGED_ENV_KEYS
+from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, load_json, suite_dir
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8")
-except Exception:
-    pass
-
-
-def config_dir() -> str:
-    override = os.getenv("CLAUDE_CONFIG_DIR")
-    base = os.path.expanduser(override) if override else os.path.expanduser(os.path.join("~", ".claude"))
-    return os.path.abspath(base)
-
-
-def _atomic_write_json(path: str, data: dict) -> None:
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+SCRIPTS = (
+    "gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
+)
 
 
 def _strip_blocks(hooks: dict) -> int:
@@ -39,48 +24,102 @@ def _strip_blocks(hooks: dict) -> int:
         if not isinstance(blocks, list):
             continue
         kept = []
-        for blk in blocks:
-            cmds = " ".join(str(h.get("command", "")) for h in blk.get("hooks", []))
-            if any(s in cmds for s in SCRIPTS):
+        for block in blocks:
+            items = block.get("hooks", []) if isinstance(block, dict) else []
+            commands = " ".join(str(item.get("command", "")) for item in items if isinstance(item, dict))
+            if any(script in commands for script in SCRIPTS):
                 removed += 1
             else:
-                kept.append(blk)
+                kept.append(block)
         hooks[event] = kept
     return removed
 
 
-def main() -> int:
-    cfg = config_dir()
-    hooks_dir = os.path.join(cfg, "hooks")
+def _stop_monitor(cfg: Path) -> None:
+    lock = cfg / "governor" / "monitor.lock"
+    try:
+        pid = int(lock.read_text(encoding="utf-8").strip())
+        os.kill(pid, signal.SIGTERM)
+        print(f"  stopped Governor monitor pid {pid}")
+    except (OSError, ValueError, ProcessLookupError):
+        pass
 
-    # remove arquivos copiados
-    for s in SCRIPTS:
-        p = os.path.join(hooks_dir, s)
-        if os.path.exists(p):
-            os.remove(p)
-            print(f"  removido: {s}")
-    gov = os.path.join(hooks_dir, "governor")
-    if os.path.isdir(gov):
-        shutil.rmtree(gov, ignore_errors=True)
-        print("  removido: governor/")
 
-    # limpa settings.json
-    settings_path = os.path.join(cfg, "settings.json")
-    if os.path.exists(settings_path):
-        try:
-            with open(settings_path, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("hooks"), dict):
-                shutil.copy2(settings_path, settings_path + ".bak")
-                n = _strip_blocks(data["hooks"])
-                _atomic_write_json(settings_path, data)
-                print(f"settings.json limpo ({n} bloco(s) removido(s); backup .bak).")
-        except (OSError, ValueError):
-            print("  aviso: settings.json ilegível; não modificado.")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Uninstall gatekeeper-suite managed runtime and hooks.")
+    parser.add_argument("--purge-state", action="store_true", help="also remove Governor/runtime state, profiles, logs, and recovery records")
+    parser.add_argument("--purge-config", action="store_true", help="also remove suite-managed environment values from settings.json")
+    parser.add_argument("-y", "--yes", action="store_true", help="do not ask before purge operations")
+    return parser
 
-    print("\n[OK] Desinstalado. Seu .env e suas chaves foram preservados.")
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    cfg = config_base_dir()
+    hooks = hooks_dir()
+    if (args.purge_state or args.purge_config) and not args.yes and sys.stdin.isatty():
+        answer = input("Purge requested data in addition to runtime hooks? [y/N]: ").strip().lower()
+        if answer not in {"y", "yes", "s", "sim"}:
+            print("Uninstall cancelled.")
+            return 0
+
+    _stop_monitor(cfg)
+    for script in SCRIPTS:
+        path = hooks / script
+        if path.exists():
+            path.unlink()
+            print(f"  removed: {script}")
+    for directory in (hooks / "governor", hooks / "suite_core"):
+        if directory.is_dir():
+            shutil.rmtree(directory, ignore_errors=True)
+            print(f"  removed: {directory.name}/")
+
+    settings = cfg / "settings.json"
+    if settings.exists():
+        data = load_json(settings)
+        if isinstance(data, dict):
+            backup = settings.with_suffix(settings.suffix + ".bak")
+            shutil.copy2(settings, backup)
+            removed = _strip_blocks(data.get("hooks", {})) if isinstance(data.get("hooks"), dict) else 0
+            removed_env = 0
+            if args.purge_config and isinstance(data.get("env"), dict):
+                for key in list(data["env"]):
+                    if key in MANAGED_ENV_KEYS:
+                        del data["env"][key]
+                        removed_env += 1
+            atomic_write_json(settings, data)
+            print(f"settings.json cleaned ({removed} hook block(s), {removed_env} env value(s); backup saved).")
+        else:
+            print("  WARNING: settings.json is unreadable and was not modified.")
+
+    admin = suite_dir()
+    for path in (
+        admin / "suite_cli.py", admin / "install.py", admin / "installer_wizard.py",
+        admin / "uninstall.py", admin / "requirements.txt", admin / "requirements-ui.txt",
+        admin / "suite_core", admin / "scripts", admin / "gatekeeper", admin / "governor",
+        admin / "governor_barrier.py", admin / "governor_monitor_start.py", admin / "governor_inflight_end.py",
+        admin / "installation.json",
+    ):
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    if args.purge_state:
+        shutil.rmtree(cfg / "governor", ignore_errors=True)
+        shutil.rmtree(admin, ignore_errors=True)
+        for name in (
+            # The HMAC key is `gatekeeper_secret.key`; the previous `.json` name never
+            # existed, so the secret survived every purge.
+            "gatekeeper.log", "gatekeeper_session.json", "gatekeeper_secret.key",
+            "gatekeeper_cb.json", "gatekeeper_failopen.json", "gatekeeper_cache.json",
+            "gatekeeper_http_cache.json", "gatekeeper_remote_asks.json",
+        ):
+            (cfg / name).unlink(missing_ok=True)
+        print("  purged runtime state, logs, profiles, transactions, and recovery records")
+
+    print("\n[OK] Uninstalled. Secrets and profiles were preserved unless purge flags were used.")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

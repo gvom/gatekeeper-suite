@@ -1,0 +1,5 @@
+# Optional dependencies for the modern interactive terminal installer.
+# install.py bootstraps these automatically in an interactive terminal and
+# falls back to the standard-library text wizard when installation is unavailable.
+InquirerPy>=0.3.4,<0.4
+rich>=15.0,<16
