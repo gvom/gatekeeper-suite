@@ -1,41 +1,190 @@
 # Security
 
-## Fail-open is the golden rule
+## Security model
 
-Every guard failure path releases the tool. A bug in the gatekeeper or governor must never trap your
-session or lose a pending call. Concretely:
+gatekeeper-suite is a workflow guard and continuity layer, not an operating-system security boundary.
+Use containers, VMs, least-privilege credentials, and filesystem/network restrictions when strong
+containment is required.
 
-- Governor barrier: unreadable/corrupt `state.json`, import error, or safe-cap timeout → release the call.
-- Governor state `FAILED` (monitor fatal error) → `allows_execution()` returns true.
-- Metrics endpoint down / 401 / 429 / 5xx → the daemon logs and continues; it does **not** pause.
+## Fail-open behavior
+
+Availability is the governing rule: internal guard failure must not permanently trap a Claude Code
+session. Important consequences:
+
+- unreadable or unknown Governor state releases execution;
+- a fatal monitor state releases execution;
+- provider failure can permit low-risk Gatekeeper actions according to the configured fail-open ceiling;
+- the Governor can release after the explicit prolonged-metrics-failure timeout;
+- the barrier releases when its hook wait cap is reached and records assisted recovery.
+
+These choices should be evaluated against the sensitivity of the environment.
 
 ## Secrets
 
-- The code reads **all** secrets from environment variables. Nothing is hardcoded.
-- Never commit `.env`, `.credentials.json`, real `settings.json`, or any state file. The provided
-  `.gitignore` covers these; a pre-commit `gitleaks` hook and a CI scan are included.
-- The OAuth access token is read only to call the usage endpoint and is **never logged**.
-- Remote (Telegram): only the configured `chat_id` is accepted; each ask uses a one-shot nonce
-  (anti-replay); silence/error/unauthorized responder falls back to a local decision.
+The guided installer separates secrets from normal Claude Code settings:
 
-## The internal endpoint disclaimer
+```text
+<CLAUDE_CONFIG_DIR>/gatekeeper-suite/secrets.json
+```
 
-The Governor reads account usage from `https://api.anthropic.com/api/oauth/usage` with the
-`anthropic-beta: oauth-2025-04-20` header — an **internal, undocumented** Claude Code endpoint. It
-may change, break, or be blocked without notice. This is accepted deliberately: fail-open guarantees
-that if the endpoint breaks, tools keep working (they are not trapped). Use at your own risk.
+Restrictive permissions are applied where supported. `settings.json`, profiles, drafts, manifests,
+diffs, status output, telemetry, and default support bundles do not contain secret values. Migration
+moves recognized legacy credentials out of `settings.json`.
 
-## Barrier and the hook timeout
+For higher-assurance deployments, prefer externally managed environment variables or a system keyring.
+The JSON secret store is local protection against accidental disclosure, not encryption against a user
+or process with access to the same account.
 
-The barrier holds a call by sleeping inside the hook. It relies on Claude Code honoring a high hook
-`timeout`. Measured behavior (Claude Code v2.1.x): the hook is not killed and the tool executes after
-the hook returns. If a future version kills long hooks earlier, the barrier gives up at
-`GOVERNOR_HOOK_WAIT_TIMEOUT_MS` (fail-open) and assisted recovery provides `claude --resume`.
+## Provider privacy
 
-## Threat model notes
+Local Ollama and owner-controlled custom endpoints may receive the full context needed for a decision.
+Third-party providers receive a minimal/redacted payload by default. Provider validation uses model-list
+or metadata endpoints and intentionally does not submit source code, commands, or inference prompts.
 
-- The barrier does no network I/O — it cannot be a data-exfiltration vector.
-- The daemon's only outbound calls are the usage endpoint and (if enabled) Telegram.
-- Input from the remote channel is authenticated (chat allowlist + nonce) before affecting decisions.
+## Runtime dependency safety
 
-Report vulnerabilities privately to the maintainer before public disclosure.
+The installed Gatekeeper never invokes `pip`. Missing optional dependencies cause a standard-library
+fallback or an actionable doctor result. Package installation is confined to the explicit setup flow.
+
+## Project policy
+
+The nearest `.gatekeeper-suite.json` may define project-specific floor, autonomy, or profile behavior.
+The installed Gatekeeper classifies this file as sensitive so a normal agent tool action cannot silently
+weaken the policy.
+
+## Telegram
+
+Remote decisions require:
+
+- the configured chat ID;
+- a one-shot nonce;
+- a matching callback;
+- serialized polling so concurrent sessions do not consume one another's updates.
+
+Buttons are cleared after handling where possible. Telegram is an external service; command summaries
+should not be treated as confidential transport.
+
+## Recovery data
+
+Recovery records contain session ID, transcript path, repository path/branch/commit metadata, tool name,
+and timestamps. They do not contain tool input or source contents. Dismiss or prune old records when no
+longer needed.
+
+## Logs, telemetry, and support bundles
+
+Local telemetry records operational labels, timings, and outcomes only. It excludes prompts, commands,
+source code, file contents, and credentials.
+
+Default support bundles include summarized diagnostic counters rather than raw logs. Full redacted logs
+require `--include-logs` because operational text may still reveal project context even after secret
+redaction.
+
+### Redaction is deliberately blunt, and incomplete
+
+`redact()` feeds the log, the prompt sent to third-party providers, the headless fallback and the
+Telegram message. It errs toward destroying text.
+
+**Known issue — long paths are redacted.** Any run of 60+ characters from `[A-Za-z0-9+/]` becomes
+`[BASE64_LIKE_REDACTED]`, and a deep source path such as
+`src/main/java/com/example/application/service/PaymentApplicationService.java` matches. The path
+therefore reaches the reviewing model unreadable. Two attempts to exempt paths were measured against
+the live function and both made the guard *less* safe, so the blunt rule stays:
+
+- A path whitelist (known extension + at least two slashes + identifier-shaped segments) gave a
+  **100% deterministic bypass**: any secret re-encoded in base62, sliced into short segments, joined
+  with `/` and suffixed `.java` passed through in clear (500/500, including an AWS secret key, an RSA
+  body and a database URI). Worse, **3.56%** of ordinary `b64encode(urandom(48))` values satisfied
+  the three conditions by chance, with no attacker involved — and the exemption still destroyed
+  63.7% of the legitimate paths that match, so it did not even solve the problem.
+- A PEM rule placed before the base64 rule regressed the anchored rules: an `-----END-----` footer
+  positioned between an anchor and its value made the match consume `password=` / `Bearer` /
+  `://user:`, leaving the value in clear (200/200). Ending the match at end-of-string also turned
+  into an **evasion channel** — a single comment line containing `-----BEGIN` erased the rest of a
+  command (86.5% of the text on average), hiding `rm -rf` from both the guard and the approval
+  request sent to the owner.
+
+Three regression tests lock those two shapes out. They assert the **absence of the secret**, not the
+presence of a redaction marker, because `"REDACTED" in output` passes trivially when the output is
+`[PEM_REDACTED]`.
+
+### Provider formats are matched by prefix, after the generic rules
+
+Prefix-anchored rules cover the common provider formats — AWS (`AKIA` and the short-term
+`ASIA`/`AROA` STS credentials), Slack, Google, Anthropic, OpenAI, Stripe keys and the `whsec_`
+webhook signing secret, GitHub, GitLab, npm, HuggingFace, Doppler, SendGrid, Twilio, JWTs, and the
+Telegram bot token in both its bare and `https://api.telegram.org/bot<TOKEN>/…` forms. These cover
+the range the entropy rule cannot reach by construction: a 32-byte key in base64 is 43-44
+characters, and the `base64url` alphabet breaks a contiguous run on `-`/`_`.
+
+Two ordering constraints are load-bearing, both learned from measured failures:
+
+- **Every prefix-anchored rule runs before the entropy rule, and a tail sweep runs last.** The
+  order was measured in both directions. With entropy first, it consumes the *head* of a secret
+  and the anchor then finds a marker where it expected the body: for a real RS256 JWT that erased
+  the header and payload and left the **signature** — the only secret part — verbatim in 60.7% of
+  samples, and left 38-95 character tails of `sk-proj-` keys in 13%. With anchors first, both drop
+  to 0%. The reverse case, a prefix followed by a *standard-base64* body that makes an anchor stop
+  at the first `+` or `/`, is covered by the final sweep, which only matches text glued directly to
+  an already-inserted marker — that adjacency requirement is what keeps it at zero false positives.
+  No real provider format has that shape; the fixture that originally motivated a different
+  ordering was synthetic.
+- **No anchor may consume a kebab-case tail.** The prefix is chosen by whoever writes the command,
+  so a generic `sk-` rule redacted `https://sk-<attacker-host>` and hid the destination of a
+  `git remote add` from the guard and from the approval request. An AWS account id is exactly 12
+  digits, so the Telegram rule erased the target of 93% of realistic `aws sqs purge-queue`
+  commands. Both are the guard-blindness failure mode, not cosmetic.
+
+False positives after those constraints: 0 in 923,279 lines of real code across 30 repositories.
+
+**Known issue — what still escapes.** A secret with no provider prefix and no textual anchor
+escapes when it is shorter than the 60-character floor — a 32-byte base64 key (43-44 chars), or an
+Azure DevOps PAT (52 lowercase alphanumerics, nothing to anchor on). A word character immediately
+before a prefix defeats every anchor, and a secret split across lines cannot be matched at all,
+which is routine for the 164-character `sk-proj-` and the 350-character `AWS_SESSION_TOKEN` through
+editor wrap or a `\` continuation in a `.env`. The 32-hex rule also matches standardized non-secret
+fields (W3C trace ids, Gravatar URLs, ETags, MD5 sidecars); that is near-zero in source code but
+common in header and log text. Treat logs, support bundles and provider payloads as potentially
+containing credentials.
+
+## Protecting the guard's own state
+
+No execution floor resolves a change to the guard's own state, so autonomous mode cannot
+disable its own brake. The classification covers the state files (`gatekeeper_*.json`,
+`gatekeeper_secret.key`, `gatekeeper.log`), the installed hooks, `settings*.json` under the
+configuration directory, and `.gatekeeper-suite.json` at any level. The request is kept as
+`ask`/`deny` and escalates to the owner — it is not a hard block.
+
+For a stronger, code-free layer, Claude Code's own `permissions.deny` takes precedence over
+`allow`:
+
+```json
+"deny": [
+  "Edit(~/.claude/gatekeeper_*)",
+  "Edit(~/.claude/hooks/gatekeeper.py)",
+  "Edit(~/.claude/hooks/governor_*.py)",
+  "Edit(~/.claude/hooks/governor/**)",
+  "Edit(~/.claude/hooks/suite_core/**)",
+  "Read(~/.claude/gatekeeper_secret.key)"
+]
+```
+
+Only `Edit(path)` and `Read(path)` rules are matched for file operations; `Write(path)` is
+accepted but never matched. Rules apply from the next session start. The installer keeps
+working because it writes those files in-process rather than through a tool.
+
+**Declared residuals.** An agent with shell access as the same operating-system user is not
+contained by any of this: `Bash` reading a protected file is only scored, not blocked; the
+`env` block of a project's `.claude/settings.json` can disable the hook entirely; and a
+rollback that restores an older `settings.json` silently drops the `deny` entries. Treat these
+layers as speed bumps with an audit trail, not as a security boundary.
+
+## Internal usage endpoint
+
+Governor reads Claude account usage through an internal, undocumented OAuth endpoint. It may change,
+return incomplete data, or stop working. Missing metrics are never interpreted as positive reset evidence;
+behavior is controlled by `GOVERNOR_METRICS_FAILOPEN_AFTER_MS`.
+
+## Reporting
+
+Do not publish real tokens, `.credentials.json`, `secrets.json`, `settings.json`, raw transcripts, or
+support bundles without reviewing their contents. Report vulnerabilities privately to the maintainer.

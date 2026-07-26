@@ -1,0 +1,54 @@
+# npm launcher
+
+The package `@gvom/gatekeeper-suite` is a zero-dependency Node.js launcher for the existing Python
+installer. It does not duplicate Gatekeeper or Governor logic in JavaScript.
+
+## User commands
+
+```bash
+npx @gvom/gatekeeper-suite install
+npx @gvom/gatekeeper-suite configure
+npx @gvom/gatekeeper-suite check
+npx @gvom/gatekeeper-suite uninstall
+npx @gvom/gatekeeper-suite status
+npx @gvom/gatekeeper-suite doctor --repair
+npx @gvom/gatekeeper-suite providers check
+npx @gvom/gatekeeper-suite recovery list
+```
+
+Arguments are forwarded to the corresponding Python command, including uninstall purge flags. Python installer flags are forwarded after `install`, `configure`, or `check`. The launcher searches
+for `python3`, `python`, and Windows `py -3`, requiring Python 3.9 or newer. Set
+`GATEKEEPER_SUITE_PYTHON` to an exact interpreter path when needed.
+
+## Package contents
+
+`package.json` publishes the launcher plus the Python installer and runtime files required by
+`install.py`. The `prepack` script fails when a required file is absent, preventing an incomplete npm
+release. No npm runtime dependency is installed.
+
+## Maintainer verification
+
+```bash
+npm test
+npm pack --dry-run
+```
+
+To test the exact tarball locally:
+
+```bash
+npm pack
+npm install --global ./gvom-gatekeeper-suite-<version>.tgz
+gatekeeper-suite --version
+gatekeeper-suite install --help
+```
+
+## Publishing
+
+1. Confirm that the npm account or organization owns the `@gvom` scope. Change `package.json` if a
+   different scope will be used.
+2. Keep the npm version synchronized with `CHANGELOG.md`.
+3. Authenticate with `npm login`.
+4. Run `npm publish --access public`.
+
+For CI publishing, store an npm automation token as a repository secret and publish only from a
+reviewed release/tag workflow. Do not commit npm tokens or a user `.npmrc`.

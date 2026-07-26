@@ -1,60 +1,116 @@
 # Architecture
 
-## Two guards, one PreToolUse chain
+## Runtime chain
 
-Both guards run as PreToolUse hooks. Order matters: the **governor barrier** is registered
-first (matcher `*`), so if a pause is active it holds the call *before* the gatekeeper spends
-any static/LLM analysis on a tool that shouldn't run.
+The suite installs two independent Claude Code hook layers:
 
+```text
+PreToolUse -> Governor barrier -> Gatekeeper -> tool execution
+PostToolUse -------------------------------> in-flight completion
+SessionStart ------------------------------> Governor monitor daemon
 ```
-tool call → [governor_barrier] → [gatekeeper] → tool runs
-              (hold if paused)     (allow/ask/deny)
+
+The Governor barrier is registered first. It performs no network request: it reads the
+atomic Governor state and either releases the tool immediately or holds the same pending
+call until positive reset/capacity evidence is observed. Gatekeeper runs only after the
+barrier releases the call.
+
+## Shared operational core
+
+Version 2 adds dependency-free `suite_core` modules shared by the installer, administrative
+CLI, Governor, and the installed Gatekeeper compatibility entry point:
+
+- `paths`: canonical `CLAUDE_CONFIG_DIR` paths and atomic JSON writes;
+- `secrets`: restricted credential store outside `settings.json`;
+- `transaction`: installation journal and rollback;
+- `manifest`: version, component, origin, file hash, and drift metadata;
+- `health`: unified doctor/status model;
+- `recovery_journal`: one recovery record per blocked execution;
+- `backend_health`: circuit breaker state isolated by provider;
+- `providers`: model-list based provider validation without inference requests;
+- `profiles`, `drafts`, and `project_policy`: reusable non-secret configuration;
+- `notifications`, `locks`, `telemetry`, and `support`: operational services.
+
+The source Gatekeeper remains a single-file hook for upstream portability. During installation,
+`scripts/harden_gatekeeper.py` transforms the installed copy so it delegates operational concerns
+to `suite_core` without changing the hook protocol.
+
+## Governor state machine
+
+```text
+RUNNING
+  -> PAUSE_REQUESTED
+  -> PAUSED_WAITING_FOR_RESET
+  -> RESUMING
+  -> RUNNING
+
+FAILED -> execution allowed (fail-open)
 ```
 
-## Governor
+The persisted state contains the pressure window that triggered the pause. A missing usage window
+or temporarily unavailable metrics is treated as **unknown**, not as available capacity. The pause
+is retained until one of these occurs:
 
-Four moving parts:
+1. reset time advances;
+2. utilization drops enough and reaches the configured available-capacity threshold;
+3. the explicit metrics-unavailable fail-open timeout is reached.
 
-1. **Monitor daemon** (`governor/monitor.py`) — the only component that touches the network.
-   Launched once per install via a `SessionStart` hook (single-instance lock + PID). Each cycle it:
-   fetches usage → samples burn rate → decides pause/resume → writes `state.json` atomically →
-   detects real resets → signals `RESUMING → RUNNING`.
+The third rule is an availability escape hatch, not reset evidence. Set
+`GOVERNOR_METRICS_FAILOPEN_AFTER_MS=0` to preserve the pause indefinitely when metrics are unavailable.
 
-2. **Barrier** (`governor_barrier.py`) — runs on *every* tool call. It **only reads the local
-   `state.json`** (microseconds, zero network). If the state is paused, it writes a mechanical
-   checkpoint and `sleep`s, re-checking until the state clears, then releases the *same* call.
-   It never exits with code 2, never prompts "continue", never calls the model.
+## Concurrent recovery
 
-3. **State machine** (`governor/state_store.py`):
-   `RUNNING → PAUSE_REQUESTED → WAITING_FOR_AGENTS → PAUSED_WAITING_FOR_RESET → RESUMING → RUNNING`,
-   plus `FAILED`. Writes are atomic (`tmp` + `os.replace`) and versioned. `allows_execution()` is
-   **fail-open**: a missing/corrupt state, or `FAILED`, releases tools.
+Every blocked execution receives a unique recovery record. Records are stored independently and
+transition through `waiting`, `abandoned`, `notified`, `resumed`, or `dismissed`. This prevents one
+Claude session or subagent from replacing another session's checkpoint.
 
-4. **Assisted recovery** (`governor/recovery.py`) — if the hook can't outlast the reset (safe cap
-   reached, or the session restarted), the checkpoint is marked `abandoned`; on the next reset the
-   monitor emits a ready `claude --resume <session_id>` (locally and, if enabled, over Telegram).
-   It never kills or respawns processes.
+`checkpoint.json` remains as a latest-record compatibility mirror for existing integrations. New
+administrative flows use the recovery journal:
 
-### Decision engine
+```bash
+gatekeeper-suite recovery list
+gatekeeper-suite recovery commands
+gatekeeper-suite recovery resume <record-id>
+```
 
-`decision.py` pauses when either:
-- **threshold**: effective utilization ≥ `MAXIMUM_USAGE_PERCENTAGE`
-  (effective = current + in-flight estimate), or
-- **predictive**: estimated minutes-to-100% ≤ safety margin (only when enough burn-rate samples).
+## In-flight accounting
 
-`reset_detector.py` treats a reset as real only when `resets_at` advances into the future, or
-utilization drops by a significant margin to a low level — never on a momentary dip.
+PreToolUse does not expose a stable identifier that can be paired with PostToolUse on every supported
+Claude Code version. Governor therefore creates unique marker files at release and removes the oldest
+marker at completion. TTL pruning prevents orphaned markers from growing indefinitely. The count is a
+conservative estimate included in effective utilization.
 
-## Gatekeeper
+## Gatekeeper decision path
 
-An ordered chain of decision backends (`GATEKEEPER_BACKEND_CHAIN`): the first backend that returns a
-valid `allow/ask/deny` wins. The final fallback is a headless `claude -p` (isolated, no tools, empty
-settings, anti-recursion via `GATEKEEPER_INSIDE=1`).
+```text
+static classification
+  -> cached decision, when valid
+  -> ordered provider chain
+  -> optional isolated claude -p fallback
+  -> calibrated fail-open / local confirmation
+  -> optional autonomous approve, rewrite, or stop
+  -> optional authenticated Telegram decision
+```
 
-## The integration
+Provider circuit breakers are isolated. A failing Gemini backend does not disable a healthy Ollama or
+OpenRouter backend. Project policy may override the execution floor and autonomous flag through the
+nearest protected `.gatekeeper-suite.json`.
 
-The headless `claude -p` backend is the *only* gatekeeper backend that consumes your **account**
-limit (Gemini/Cerebras/Ollama don't). So while the governor is paused, the gatekeeper reads the
-governor `state.json` and **skips the headless backend**, falling through to its fail-open/ask policy.
-This stops the security guard itself from burning the limit during a pause. Fail-open: if it can't
-read the governor state, it behaves as usual.
+## Installation architecture
+
+Installation is staged through `InstallationTransaction`:
+
+1. compute a complete diff;
+2. save a non-secret draft, when interactive;
+3. validate source layout and selected providers;
+4. journal every target before modification;
+5. copy runtime and administrative self-repair sources;
+6. reconcile managed hooks and non-secret environment values;
+7. store credentials separately;
+8. harden the installed Gatekeeper;
+9. validate runtime;
+10. write the installation manifest in the same transaction;
+11. commit, or roll back all changed targets on failure.
+
+The npm package is only a launcher. Node locates Python 3.9+ and delegates every command to the same
+Python implementation.

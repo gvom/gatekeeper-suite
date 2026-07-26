@@ -1,93 +1,184 @@
 # Configuration
 
-All configuration is via environment variables. Nothing is hardcoded.
+All runtime configuration is exposed to the hooks as environment variables. The guided installer writes non-secret values into Claude Code's `settings.json` `env` block and keeps credentials in `<config>/gatekeeper-suite/secrets.json`, loaded before runtime configuration is evaluated. Manual alternatives are shell exports or another mechanism that places variables in the hook process environment.
 
-## Gatekeeper (permission guard)
+> A `.env` file in the repository is an example only. The copied hooks do not automatically load it.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `GATEKEEPER_BACKEND` | `ollama` | Primary LLM backend. |
-| `GATEKEEPER_BACKEND_CHAIN` | — | Ordered CSV chain, e.g. `gemini,ollama`. Overrides the single backend. |
-| `GATEKEEPER_FALLBACK_BACKEND` | `ollama` | Backend used when the chain is exhausted. |
-| `GATEKEEPER_FALLBACK_ENABLED` | `true` | Enable the fallback backend. |
-| `GATEKEEPER_CEREBRAS_API_KEY` | — | Cerebras key (free tier available). |
-| `GATEKEEPER_GEMINI_API_KEY` | — | Google Gemini key (free tier available). |
-| `OPENROUTER_API_KEY` | — | OpenRouter key (has free models). |
-| `GATEKEEPER_CUSTOM_URL` / `_API_KEY` / `_MODEL` | — | OpenAI-compatible custom endpoint. |
-| `GATEKEEPER_CLAUDE_HEADLESS` | `true` | Allow the headless `claude -p` fallback (consumes account limit). |
-| `GATEKEEPER_SMART_REVIEW` | `true` | Enable smarter static+LLM review. |
-| `GATEKEEPER_FAILOPEN_MAX_RISK` | `medium` | Max risk tier auto-allowed on guard failure. |
-| `GATEKEEPER_AUTO_FLOOR` | `strict` | Autonomous execution floor: `strict` \| `balanced` \| `open` (aliases: `1/2/3`, `safe`, `yolo`/`unsafe`). Unset/invalid → `strict`. |
-| `GATEKEEPER_AUTONOMOUS_TTL` | `3600` | Seconds the autonomous flag stays valid (0 = no expiry). |
-
-### Getting free keys
-
-- **Gemini**: https://aistudio.google.com/apikey
-- **Cerebras**: https://cloud.cerebras.ai (free tier)
-- **OpenRouter**: https://openrouter.ai/keys (free models like `:free`)
-- **Ollama** (fully local, no key): https://ollama.com
-
-## Remote (Telegram) — shared by gatekeeper & governor
+## Gatekeeper backend selection
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GATEKEEPER_REMOTE` | — | Set to `telegram` to enable remote ask/notify. |
-| `GATEKEEPER_REMOTE_TOKEN` | — | Telegram bot token. |
-| `GATEKEEPER_REMOTE_CHAT_ID` | — | Authorized chat id (the only accepted responder). |
-| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds to wait for a remote answer. |
+| `GATEKEEPER_BACKEND` | `ollama` | Primary backend when no explicit chain is supplied. |
+| `GATEKEEPER_BACKEND_CHAIN` | — | Ordered CSV chain, for example `ollama,gemini`. |
+| `GATEKEEPER_FALLBACK_BACKEND` | — | Legacy fallback backend when no explicit chain is set. |
+| `GATEKEEPER_FALLBACK_ENABLED` | `false` in code | Enables the legacy fallback backend. The wizard uses an explicit chain. |
+| `GATEKEEPER_PER_BACKEND_TIMEOUT` | `20` | Maximum seconds spent on each backend before trying the next one. |
 
-Create a bot with @BotFather, get your chat id (e.g. via @userinfobot), then set the three vars.
+Backends without the minimum credential are skipped. Ollama remains in the chain without a key and is
+checked for reachability when used.
 
-## Governor (usage-limit monitor)
+## Provider variables
+
+| Backend | Variables | Wizard defaults |
+|---------|-----------|-----------------|
+| Ollama | `GATEKEEPER_OLLAMA_URL`, `GATEKEEPER_MODEL` | `http://localhost:11434/api/chat`, `qwen2.5` |
+| Gemini | `GATEKEEPER_GEMINI_API_KEY`, `GATEKEEPER_GEMINI_MODEL`, optional `GATEKEEPER_GEMINI_URL` | `gemini-flash-latest` |
+| Cerebras | `GATEKEEPER_CEREBRAS_API_KEY`, `GATEKEEPER_CEREBRAS_MODEL`, optional `GATEKEEPER_CEREBRAS_URL` | `gpt-oss-120b` |
+| OpenRouter | `OPENROUTER_API_KEY`, `GATEKEEPER_OPENROUTER_MODEL` | `openai/gpt-oss-120b:free` |
+| OpenAI | `OPENAI_API_KEY`, `GATEKEEPER_OPENAI_MODEL`, `GATEKEEPER_OPENAI_BASE_URL` | `gpt-4o-mini`, `https://api.openai.com/v1` |
+| Anthropic API | `ANTHROPIC_API_KEY`, `GATEKEEPER_CLAUDE_MODEL` | `claude-haiku-4-5-20251001` |
+| Custom | `GATEKEEPER_CUSTOM_URL`, `GATEKEEPER_CUSTOM_API_KEY`, `GATEKEEPER_CUSTOM_MODEL` | no default endpoint/model |
+
+## Gatekeeper policy
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GATEKEEPER_SMART_REVIEW` | `false` in code | Enables deeper static+LLM review. Wizard presets enable it. |
+| `GATEKEEPER_FAILOPEN_MAX_RISK` | `medium` | Highest risk tier automatically allowed when all guard backends fail: `off`, `zero`, `low`, `medium`. |
+| `GATEKEEPER_AUTO_FLOOR` | `strict` | Autonomous floor: `strict`, `balanced`, or `open`. |
+| `GATEKEEPER_THIRD_PARTY_MINIMAL` | `true` | Sends a minimal/redacted payload to non-local providers. |
+| `GATEKEEPER_CLAUDE_HEADLESS` | `true` | Allows isolated `claude -p` fallback; consumes the Claude account limit. |
+| `GATEKEEPER_CLAUDE_HEADLESS_MODEL` | `haiku` | Model alias for the headless fallback. |
+| `GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT` | `180` | Headless fallback timeout in seconds. One measured call costs 94-118 s of wall clock on Windows, of which ~56-60 s is fixed CLI startup, so the previous `90` killed every attempt before it answered. |
+| `GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET` | `100` | Minimum remaining chain budget before the headless fallback is attempted at all. Below it the call cannot finish, so it is skipped instead of burning the rest of the deadline. |
+| `GATEKEEPER_CLAUDE_CLI` | resolved | Explicit path to the Claude Code binary. When unset it is resolved through `PATH` and then `%APPDATA%\npm\claude.cmd\|.exe`, because Windows `CreateProcess` only appends `.exe` and never finds the npm shim from the bare name. |
+| `GATEKEEPER_AUTONOMOUS_TTL` | `3600` | Autonomous-state TTL; `0` disables expiry. |
+
+### Wizard presets
+
+| Preset | Floor | Smart review | Fail-open ceiling |
+|--------|-------|--------------|-------------------|
+| Balanced | `strict` | on | `medium` |
+| Conservative | `strict` | on | `low` |
+| Balanced automation policy | `balanced` | on | `medium` |
+
+Presets configure policy defaults; they do not automatically enable autonomous mode for a session. Use `gk auto on` in Claude Code or a protected per-project `.gatekeeper-suite.json` policy.
+
+## Remote Telegram channel
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GATEKEEPER_REMOTE` | — | Set to `telegram` to enable remote approval/notification. |
+| `GATEKEEPER_REMOTE_TOKEN` | — | Bot token. Entered with hidden terminal input by the wizard. |
+| `GATEKEEPER_REMOTE_CHAT_ID` | — | The only chat ID authorized to answer. Numeric, e.g. `1234567890`; negative for groups. |
+| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. |
+
+Governor reuses these variables for pause, heartbeat, resume, and recovery notifications.
+
+The chat ID is **not** the bot `@username`: Telegram refuses delivery for a non-numeric value
+without returning a local error, so the channel goes quiet. `doctor` reports
+`telegram: chat ID is not numeric` in that case.
+
+To let the wizard discover it, answer yes to *Detect the chat ID from the Telegram /start
+message?*. It reads the bot username, prints the `t.me` link, and polls until you send
+`/start` (up to 90 seconds). The poll deliberately sends no `offset`, because confirming
+updates would delete the approval callbacks Gatekeeper reads from the same queue. A bot
+cannot open a conversation, so `/start` is required for delivery regardless of how the ID
+is obtained.
+
+Pending remote approvals are tracked in `<config>/gatekeeper_remote_asks.json` for
+`GATEKEEPER_REMOTE_TIMEOUT × 2` seconds. A tool call evaluated twice (as `PreToolUse` and
+then as `PermissionRequest`) reuses the message already sent instead of asking again, and
+the answer deadline is shared: it counts from the moment the message was sent, so the wait
+happens once per tool call rather than once per hook event.
+
+### Interactive decisions
+
+Besides tool permissions, the channel also carries the decisions Claude raises for you:
+
+| Kind | Hook | Answerable from Telegram |
+|------|------|--------------------------|
+| `AskUserQuestion` (option lists) | `PreToolUse` matcher `AskUserQuestion` | Yes — the answer is returned through `updatedInput.answers`, so the terminal prompt never appears |
+| MCP elicitation (a server asking for confirmation) | `Elicitation` | Yes for plain confirmations; a form with a field schema stays in the terminal |
+| Plan approval (`ExitPlanMode`) | `PreToolUse` matcher `ExitPlanMode` | No — the hook only records the payload shape and returns no decision, because approving a plan is your call |
+
+One message conducts the whole form: it is rewritten for each question, keeps answered
+ones marked with `✓` at the top, and ends as a summary without buttons. Single-choice
+questions resolve on the first tap; multi-choice ones accumulate `☐`/`☑` toggles until you
+tap **Confirmar**. The red **⌨️ Terminal** button hands the decision back to the terminal
+immediately, and the same happens when `GATEKEEPER_REMOTE_TIMEOUT` expires.
+
+`AskUserQuestion` never changes anything on the system, so it skips risk analysis entirely
+and costs no model call.
+
+### Relationship with the terminal prompt
+
+The hook must return its decision before Claude Code can render the interactive prompt, so
+the two channels are sequential, not simultaneous:
+
+- Answer in Telegram within `GATEKEEPER_REMOTE_TIMEOUT` and the decision is applied
+  directly — the terminal prompt never appears.
+- Let the deadline pass and the guard falls back to a local `ask`, so the prompt appears in
+  the terminal. From that moment the request must be answered in the terminal: Claude Code
+  exposes no mechanism for any external process to answer or dismiss a prompt that is
+  already on screen, so a later tap in Telegram cannot resolve it.
+
+Raising `GATEKEEPER_REMOTE_TIMEOUT` widens the window for answering from the phone and
+delays the terminal prompt by the same amount; lowering it does the opposite.
+
+## Governor
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GOVERNOR_MONITORING_INTERVAL_MS` | `30000` | Daemon polling interval. |
-| `GOVERNOR_MAXIMUM_USAGE_PERCENTAGE` | `95` | Pause when usage reaches this %. |
-| `GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME` | `50` | Min free capacity to resume (or a real reset). |
-| `GOVERNOR_SAFETY_MARGIN_MS` | `120000` | Predictive safety margin. |
-| `GOVERNOR_BURN_RATE_WINDOW_MS` | `600000` | Moving window for burn-rate. |
-| `GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION` | `3` | Below this, predictive rule is skipped. |
-| `GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST` | `1.0` | Conservative % per in-flight call. |
-| `GOVERNOR_RESET_MIN_UTILIZATION_DROP` | `20.0` | Min utilization drop (pts) to count as a reset. |
-| `GOVERNOR_HEARTBEAT_INTERVAL_MS` | `900000` | Min interval between "still paused" heartbeat notifications (remote). |
-| `GOVERNOR_INFLIGHT_DIR_PATH` | `<config>/governor/inflight` | Dir of in-flight tool-call markers. |
-| `GOVERNOR_INFLIGHT_TTL_MS` | `300000` | Max marker age before it's pruned (orphan cleanup). |
-| `GOVERNOR_HOOK_WAIT_TIMEOUT_MS` | `21000000` | Barrier safe cap (< the hook `timeout`). |
-| `GOVERNOR_RESET_CHECK_INTERVAL_MS` | `15000` | Barrier re-check interval while paused. |
-| `GOVERNOR_METRICS_CACHE_TTL_MS` | `15000` | Usage metrics cache TTL. |
-| `GOVERNOR_STATE_FILE_PATH` | `<config>/governor/state.json` | State file path. |
-| `GOVERNOR_CHECKPOINT_PATH` | `<config>/governor/checkpoint.json` | Checkpoint path. |
-| `GOVERNOR_LOCK_FILE_PATH` | `<config>/governor/monitor.lock` | Daemon single-instance lock. |
+| `GOVERNOR_MAXIMUM_USAGE_PERCENTAGE` | `95` | Pause threshold. |
+| `GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME` | `50` | Minimum free capacity before resume, unless a real reset is detected. |
+| `GOVERNOR_SAFETY_MARGIN_MS` | `120000` | Predictive time-to-100% margin. |
+| `GOVERNOR_BURN_RATE_WINDOW_MS` | `600000` | Moving burn-rate window. |
+| `GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION` | `3` | Minimum samples before predictive pausing. |
+| `GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST` | `1.0` | Conservative percentage estimate per active tool call. |
+| `GOVERNOR_RESET_MIN_UTILIZATION_DROP` | `20.0` | Minimum utilization drop considered as reset evidence. |
+| `GOVERNOR_HEARTBEAT_INTERVAL_MS` | `900000` | Minimum interval between remote "still paused" messages. |
+| `GOVERNOR_INFLIGHT_DIR_PATH` | `<config>/governor/inflight` | In-flight marker directory. |
+| `GOVERNOR_INFLIGHT_TTL_MS` | `300000` | Orphan marker age limit. |
+| `GOVERNOR_HOOK_WAIT_TIMEOUT_MS` | `21000000` | Barrier safe cap; must remain below the hook timeout. |
+| `GOVERNOR_RESET_CHECK_INTERVAL_MS` | `15000` | Barrier state recheck interval while paused. |
+| `GOVERNOR_METRICS_CACHE_TTL_MS` | `15000` | Usage snapshot cache TTL. |
+| `GOVERNOR_METRICS_HTTP_TIMEOUT_MS` | `12000` | Usage endpoint timeout. |
+| `GOVERNOR_METRICS_FAILOPEN_AFTER_MS` | `1800000` | Explicit maximum time to preserve a pause while metrics remain unavailable; `0` disables timeout release. |
+| `GOVERNOR_STATE_FILE_PATH` | `<config>/governor/state.json` | State path. |
+| `GOVERNOR_CHECKPOINT_PATH` | legacy | Legacy single-checkpoint path; new installations use a per-execution recovery journal. |
+| `GOVERNOR_LOCK_FILE_PATH` | `<config>/governor/monitor.lock` | Single-instance lock path. |
 | `GOVERNOR_LOG_FILE_PATH` | `<config>/governor/governor.log` | Log path. |
 
-The hook `timeout` in `settings.json` (e.g. `21600` seconds) must stay **above**
-`GOVERNOR_HOOK_WAIT_TIMEOUT_MS / 1000` so the barrier gives up (fail-open) before Claude Code
-would kill the hook.
+### Wizard presets
 
-## In-chat commands (gatekeeper)
+| Preset | Pause | Resume free capacity | Safety margin | Polling |
+|--------|------:|---------------------:|--------------:|--------:|
+| Recommended | 95% | 50% | 120 s | 30 s |
+| Conservative | 90% | 60% | 300 s | 20 s |
+| Relaxed | 98% | 30% | 60 s | 30 s |
 
-- `gk help` — list commands + the execution-floor legend.
-- `gk status` — backend chain + 5h/7d usage % + reset time + autonomous state + active floor.
-- `gk auto on [strict|balanced|open]` — enable autonomous mode (default floor `strict`); `gk auto strict` is a shortcut for on+floor.
-- `gk auto off | status` — disable / query.
-- `gk floor [strict|balanced|open]` — show or change the execution floor (echoes the legend).
+The `settings.json` hook timeout is 21,600 seconds. Keep
+`GOVERNOR_HOOK_WAIT_TIMEOUT_MS / 1000` below that value so Governor releases fail-open before Claude
+Code can terminate the hook.
 
-See [the README](../README.md#autonomous-mode--execution-floors) for how the resolver and floors
-decide approve / rewrite / stop.
+## In-chat commands
 
-## Notes & known limitations
+- `gk help` — commands and floor legend.
+- `gk status` — backend chain, 5h/7d usage, reset times, autonomous state, active floor.
+- `gk auto on [strict|balanced|open]` — enable autonomous resolution.
+- `gk auto off|status` — disable or inspect autonomous mode.
+- `gk floor [strict|balanced|open]` — display or change the floor.
 
-- **Session state is per-install, not per-window.** The gatekeeper keeps a single
-  `gatekeeper_session.json` under the config dir, shared by all open Claude Code windows;
-  autonomous mode is therefore effectively per-install. For the Governor this is correct —
-  the usage limit is per-**account**, so global state is the right scope.
-- **In-flight consumption is fed to the decision engine.** A PreToolUse marker (written by the
-  barrier when a tool is released to run) and a PostToolUse hook (`governor_inflight_end.py`,
-  removes the oldest marker) maintain an approximate count of concurrently-running tool calls.
-  The daemon adds `count * GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST` to the effective
-  utilization. Markers older than `GOVERNOR_INFLIGHT_TTL_MS` are pruned (orphan cleanup). Since
-  PreToolUse has no `tool_use_id`, pairing is FIFO/best-effort — a deliberate approximation.
-- **Live end-to-end pause→resume and the subagent barrier** rely on Claude Code honoring a long
-  hook `timeout`; measured on v2.1.x (a 900s hold was not killed). Behavior may change in future
-  Claude Code versions — fail-open and assisted `--resume` are the safety nets.
+## Manual `settings.json` example
+
+```json
+{
+  "env": {
+    "GATEKEEPER_BACKEND_CHAIN": "ollama,gemini",
+    "GATEKEEPER_MODEL": "qwen2.5",
+    "GATEKEEPER_AUTO_FLOOR": "strict",
+    "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "95"
+  }
+}
+```
+
+Store API keys and Telegram tokens with the guided secret store, a system keyring/environment manager, or another restricted external mechanism. Never commit a real `settings.json`, `secrets.json`, token, or Claude credential file.
+
+## Known limitations
+
+- Gatekeeper session state is shared across Claude Code windows under the same config directory.
+- Governor in-flight pairing is FIFO/best-effort because PreToolUse does not expose a stable tool-use ID.
+- Live hold/resume relies on long hook timeouts supported by the installed Claude Code version.
+- Governor reads an internal, undocumented OAuth usage endpoint and therefore must remain fail-open.

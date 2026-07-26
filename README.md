@@ -9,115 +9,296 @@
 
 ## What is it
 
-A suite of two PreToolUse-based guards for Claude Code, usable together or separately:
+A suite of two hook-based guards for Claude Code, usable together or separately:
 
-- **Gatekeeper** — a permission guardian. Intercepts tool calls and returns *allow / ask / deny*
-  using a configurable chain of LLM backends, with an autonomous mode, remote approval over
-  Telegram, and in-chat commands (`gk status`, `gk auto on`).
-- **Governor** — a usage-limit monitor. Watches your account's rolling usage window and, before it
-  reaches 100%, **pauses all tools** by holding the current call inside the hook, then **resumes
-  automatically** after the limit resets — no lost context, no model calls, no `/compact`.
+- **Gatekeeper** — a permission guardian. It intercepts tool calls and returns *allow / ask / deny*
+  through static analysis plus an ordered LLM backend chain. It supports local Ollama, cloud providers,
+  custom OpenAI-compatible endpoints, autonomous execution floors, and authenticated Telegram approval.
+- **Governor** — a usage-limit monitor. It watches the account's rolling usage window and, before the
+  limit is exhausted, holds pending tool calls and resumes them after reset — without a new prompt,
+  model-generated summary, `/compact`, or intentionally discarding the active context.
 
-Both are **fail-open**: any error in a guard releases the tool. A guard bug must never trap your session.
+Both components are designed to be **fail-open**: an internal failure releases the tool instead of
+trapping the session. This favors availability and context preservation over hard security enforcement.
+
+## Why use this suite
+
+Claude Code already provides permission rules, automatic permission modes, and command/prompt/agent
+hooks. gatekeeper-suite packages a coordinated, ready-to-install policy and usage-management layer on
+top of those primitives:
+
+- **One installation covers safety and continuity.** Permission decisions and limit-aware pausing share
+  the same hook chain and remote notification channel.
+- **It protects the current execution, not only future prompts.** The Governor holds the same pending
+  call and releases it after reset; the agent does not need to reconstruct the task from a summary.
+- **It handles main agents and subagents.** The universal Governor matcher runs before every tool call.
+- **It is predictive, not only reactive.** Burn rate and in-flight estimates can pause before the raw
+  percentage reaches the configured ceiling.
+- **It avoids a single model dependency.** Gatekeeper can use an ordered local/cloud backend chain and
+  skip unavailable or unconfigured providers.
+- **It can keep source code local.** Ollama and custom self-hosted endpoints receive full context;
+  third-party providers use a minimal/redacted payload by default.
+- **It remains operable when integrations fail.** Atomic state, a single-instance monitor, fail-open
+  behavior, and assisted `claude --resume` recovery reduce the chance of a stuck session.
+
+## How it compares
+
+| Approach | Where gatekeeper-suite is stronger | Important trade-off |
+|---|---|---|
+| Native rules, auto mode, and generic hooks | Provides a maintained static classifier, ordered multi-provider/self-hosted backend chain, named execution floors, authenticated Telegram workflow, and Governor coordination in one installer. | Claude Code's native primitives are simpler and may be preferable for a small fixed policy; the suite still depends on their hook semantics. |
+| Prompt or instruction-only guardrails | Runs outside the agent's normal reasoning turn, before tools execute, so the policy is not merely a suggestion in the prompt. | The suite is fail-open by design and is not a hardened security boundary. |
+| Basic usage meters or status bars | Predicts exhaustion, blocks new tool calls across agents, holds the pending call, detects reset, and resumes automatically. | Governor uses an internal, undocumented usage endpoint that may change. |
+| A single cloud moderation model | Supports Ollama, Gemini, Cerebras, OpenRouter, OpenAI, Anthropic, custom endpoints, and fallback ordering. | External backends may add latency and may receive redacted metadata; use Ollama/self-hosting for maximum locality. |
+| Containers, VMs, OS sandboxes | Adds workflow-aware approvals and account-limit continuity that isolation tools do not provide. | It does **not** replace OS-level isolation. Use a container/VM when you need a real containment boundary. |
+
+The suite is therefore most useful when you want **adaptive agent policy plus automatic limit continuity**.
+For a small fixed allow/deny list, native permissions may be enough. For adversarial workloads, combine
+this suite with least-privilege credentials and OS/container isolation.
+
+## Prerequisites
+
+### Required
+
+- **Python 3.9 or newer** available as `python`/`python3`.
+- **Claude Code** installed with the `claude` CLI on `PATH` and hook support enabled.
+- Write access to `CLAUDE_CONFIG_DIR` or `~/.claude`.
+- For **Gatekeeper**: `pip`, or the packages from `requirements.txt` already installed.
+- For **Governor**: a Claude Code login that has created `~/.claude/.credentials.json`
+  (or the equivalent under `CLAUDE_CONFIG_DIR`).
+
+### Optional
+
+- **Node.js 18+ and npm** only when using the optional `npx` launcher. The Python installer itself does not require Node.js.
+- **Git** to clone the repository when not using npm; a downloaded source archive works too.
+- **InquirerPy + Rich** for the modern arrow-key/checkbox terminal UI. In an interactive terminal,
+  `install.py` installs these from `requirements-ui.txt` automatically. If installation is unavailable,
+  it falls back to the dependency-free numbered-menu wizard.
+- **Ollama** plus a local model for a no-key, local Gatekeeper backend.
+- API keys for Gemini, Cerebras, OpenRouter, OpenAI, Anthropic, or a custom endpoint.
+- A Telegram bot token and authorized chat ID for remote approvals and pause/resume notifications.
+- Internet access for cloud LLM backends, Telegram, dependency installation, and Governor usage polling.
+- `pre-commit` and `gitleaks` only for contributors/development.
+
+Governor itself uses only the Python standard library. Gatekeeper's optional parsing and HTTP packages
+are installed by the setup script.
+
+## Simplest installation with npm
+
+The npm package is a **thin launcher**: it bundles the same Python installer and runtime files, locates
+a compatible Python 3.9+ interpreter, and delegates to `install.py`. It does not reimplement the
+configuration logic in JavaScript and has no npm runtime dependencies.
+
+```bash
+npx @gvom/gatekeeper-suite install
+```
+
+The launcher supports the main lifecycle commands:
+
+```bash
+npx @gvom/gatekeeper-suite check
+npx @gvom/gatekeeper-suite configure
+npx @gvom/gatekeeper-suite uninstall
+npx @gvom/gatekeeper-suite status
+npx @gvom/gatekeeper-suite doctor --repair
+```
+
+All installer arguments are forwarded unchanged:
+
+```bash
+npx @gvom/gatekeeper-suite install --ui plain
+npx @gvom/gatekeeper-suite install --non-interactive --components governor
+npx @gvom/gatekeeper-suite configure --ui visual
+```
+
+It searches for `python3`, `python`, and—on Windows—`py -3`, and rejects interpreters older than
+Python 3.9. To select an exact interpreter, set `GATEKEEPER_SUITE_PYTHON`:
+
+```bash
+GATEKEEPER_SUITE_PYTHON=/opt/python3.12 npx @gvom/gatekeeper-suite install
+```
+
+A global installation is optional:
+
+```bash
+npm install --global @gvom/gatekeeper-suite
+gatekeeper-suite install
+gatekeeper-suite configure
+```
+
+The npm launcher simplifies distribution, but **Python 3.9+ and Claude Code remain required**.
+
+## Guided installation
+
+```bash
+git clone https://github.com/gvom/gatekeeper-suite.git
+cd gatekeeper-suite
+python install.py
+```
+
+In an interactive terminal, the installer first bootstraps a modern **InquirerPy + Rich** UI and then:
+
+1. displays a styled preflight table for Python, Claude Code, `pip`, config-directory access, and
+   Governor credentials;
+2. lets you enable Gatekeeper, Governor, or both;
+3. configures an ordered backend chain (Ollama, Gemini, Cerebras, OpenRouter, OpenAI, Anthropic, custom);
+4. offers Gatekeeper policy presets and advanced guard choices;
+5. configures Telegram without echoing the token;
+6. offers recommended, conservative, relaxed, or custom Governor thresholds;
+7. shows a final review table with secrets masked and asks for confirmation before changing files;
+8. shows a complete diff of hooks, files, dependencies, variables added/changed/removed, and keeps secrets masked;
+9. applies changes transactionally with rollback, stores credentials outside `settings.json`, and writes an installation manifest;
+10. validates the selected backends and optionally sends a Telegram test message.
+
+Useful setup commands:
+
+```bash
+python install.py --check                         # prerequisite report only
+python install.py --configure-only                # rerun menus without reinstalling files
+python install.py --ui visual                     # require the modern TUI
+python install.py --ui plain                      # force portable numbered menus
+python install.py --skip-ui-bootstrap             # do not auto-install optional UI packages
+python install.py --non-interactive               # automation; preserve current env configuration
+python install.py --preset recommended --dry-run        # show the exact diff only
+python install.py --resume-draft                       # continue a cancelled setup
+python install.py --accessibility                    # assistive/plain terminal mode
+python install.py --ascii --no-color --no-spinner      # individually control terminal effects
+python install.py --non-interactive --components governor
+python install.py --non-interactive --components gatekeeper --skip-deps
+```
+
+The default `--ui auto` mode uses the visual UI when available, attempts a best-effort install of
+`requirements-ui.txt` when it is missing, and falls back to the portable standard-library wizard if
+the terminal is unsupported or dependency installation fails. `--ui visual` is strict and reports an
+error instead of falling back.
+
+Run `python install.py --help` for all options. Manual environment-variable configuration remains
+available through [`.env.example`](.env.example) and [docs/CONFIGURATION.md](docs/CONFIGURATION.md),
+but a repository-local `.env` is **not loaded automatically** by copied hooks. Export the variables or
+place non-secret values in Claude Code's `settings.json` `env` block. The guided installer stores credentials in `<config>/gatekeeper-suite/secrets.json` with restrictive permissions.
+
+After installation, start a new Claude Code session and run:
+
+```text
+gk status
+```
+
+## Operate, diagnose, and recover
+
+```bash
+gatekeeper-suite status
+gatekeeper-suite doctor --repair
+gatekeeper-suite recovery list
+gatekeeper-suite rollback
+gatekeeper-suite explain "rm -rf build"
+gatekeeper-suite support-bundle
+```
+
+Additional commands manage profiles, project policies, notification preferences, local
+privacy-safe metrics, logs, secrets, migration, and updates. See
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Features
 
-- **Governor**
-  - Preemptive pause by usage threshold *and* by predicted time-to-100% (burn rate).
-  - Universal barrier (matcher `*`) covering every tool — main agent and subagents.
-  - Holds the *same* pending call and releases it after reset (no re-prompt, no model summary).
-  - Atomic, versioned state machine; single-instance background monitor daemon.
-  - Assisted fallback: if the hook can't outlast the reset, you get a ready `claude --resume <id>`.
-  - Optional remote notifications (pause / resume / recovery) over Telegram.
-- **Gatekeeper**
-  - Ordered LLM backend chain (Gemini, Cerebras, OpenRouter, custom, Ollama, headless `claude -p`).
-  - Autonomous mode per session; deny-with-alternative; remote authenticated ask (nonce, chat allowlist).
-  - `gk status` panel: active backend, 5h/7d usage %, reset time, autonomous state.
-- **Integration**: during a governor pause, the gatekeeper skips the only backend that consumes your
-  account limit (`claude -p`), closing the loop.
+### Governor
+
+- Pause by configured threshold **or** predicted time-to-100% from burn rate.
+- In-flight tool-call estimate to avoid crossing the limit while requests are already running.
+- Universal barrier covering the main agent and subagents.
+- Same-call hold/resume with no model turn or generated summary.
+- Atomic, versioned state machine and single-instance background monitor.
+- Real-reset detection rather than resuming on a small utilization fluctuation.
+- Assisted `claude --resume <session-id>` fallback if a long hook cannot survive until reset.
+- Optional Telegram pause, heartbeat, resume, and recovery notifications.
+
+### Gatekeeper
+
+- Static risk analysis before invoking an LLM.
+- Ordered backend chain with credential/reachability skipping.
+- Local Ollama, cloud providers, custom endpoints, and optional headless `claude -p` fallback.
+- Minimal/redacted third-party payload by default.
+- Autonomous resolver with `approve`, `rewrite`, and `stop` outcomes.
+- Deterministic `strict`, `balanced`, and `open` execution floors.
+- Authenticated Telegram approval using a chat allowlist and one-shot nonce.
+
+### Integration
+
+During a Governor pause, Gatekeeper skips the account-consuming headless `claude -p` fallback. The
+Governor barrier is registered first, so a paused call does not spend additional guard-model tokens.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
     A[Claude Code tool call] --> B[PreToolUse hooks]
-    B --> C{Governor barrier<br/>state.json?}
-    C -- paused --> D[sleep &amp; hold same call<br/>until reset]
-    C -- running / fail-open --> E{Gatekeeper<br/>allow / ask / deny}
+    B --> C{Governor barrier\nstate.json?}
+    C -- paused --> D[hold same call\nuntil reset]
+    C -- running / fail-open --> E{Gatekeeper\nallow / ask / deny}
     E -- allow --> F[Tool runs]
     E -- ask --> G[Local prompt or Telegram]
     D -- reset detected --> E
 
     subgraph daemon [Governor monitor daemon]
-      M[poll OAuth usage] --> N[burn rate + decision]
-      N --> O[write state.json atomically]
+      M[Poll OAuth usage] --> N[Burn rate + decision]
+      N --> O[Atomic state update]
       O -.-> C
     end
 ```
 
-The **barrier** never touches the network — it only reads a local `state.json` (microseconds).
-The **daemon** is the only component that polls the usage endpoint, off the critical path.
+The barrier performs no network I/O; it reads a local state file. The daemon is the only Governor
+component that polls usage. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the state machine,
+recovery path, and backend integration.
 
-## Quickstart
+## Autonomous mode and execution floors
 
-```bash
-git clone https://github.com/gvom/gatekeeper-suite.git
-cd gatekeeper-suite
-python install.py                 # copies hooks, installs deps, merges settings.json safely
-cp .env.example .env              # fill in your keys (all optional to start)
-python gatekeeper/gatekeeper.py validate   # sanity check
-```
+Enable autonomous resolution with `gk auto on` or `gk auto on <floor>`:
 
-Then in Claude Code, type `gk status` to see your current usage and backend.
-
-## Autonomous mode & execution floors
-
-Turn it on in chat with `gk auto on` (or `gk auto on <floor>`). While autonomous, any decision
-that would normally be `ask`/`deny` goes through a **resolver** that decides — with no human:
-
-- **approve** — the action is safe/aligned → allow.
-- **rewrite** — an equivalent, safer alternative exists → either rewrite the Bash command
-  *transparently* (via the hook's `updatedInput`, no extra model turn) or `deny` with the
-  alternative so the model self-corrects. Every rewrite is **re-validated** by the static risk
-  classifier before it can run.
-- **stop** — genuinely dangerous/irreversible with no safe alternative → `deny`.
-
-A **deterministic floor** hard-stops the non-negotiable categories *before* the resolver runs.
-Low/medium routine actions take the classic fast path (allow, no LLM). If the resolver is
-unavailable it **fails safe** back to `ask`. Type `gk help` any time.
-
-**Execution floors** (`gk floor <name>`, or `GATEKEEPER_AUTO_FLOOR`; default **`strict`**):
+- **approve** — the action is sufficiently safe and aligned;
+- **rewrite** — a safer equivalent is emitted through `updatedInput`, or returned as a deny alternative;
+- **stop** — an irreversible or dangerous action has no acceptable alternative.
 
 | Category | `strict` (default) | `balanced` | `open` |
 |---|:---:|:---:|:---:|
-| Exfiltration (outbound network/data egress) | 🛑 stop | 🛑 stop | resolver |
-| Destruction **outside** the project (`rm -rf ~`, `/`, abs. paths) | 🛑 stop | 🛑 stop | resolver |
-| `sudo` / system changes / dangerous PowerShell | 🛑 stop | resolver | resolver |
-| Secrets (`.env`, credentials) | 🛑 stop | resolver | resolver |
-| Non-parseable command (not statically verifiable) | 🛑 stop | resolver | resolver |
-| `eval`/`exec`, obfuscation, pipe-to-shell (in project) | resolver | resolver | resolver |
-| `rm` **inside** the project | resolver | resolver | resolver |
+| Changes to the guard's own state | stop | stop | stop |
+| Exfiltration | stop | stop | resolver |
+| Destruction outside the project | stop | stop | resolver |
+| `sudo`, system changes, dangerous PowerShell | stop | resolver | resolver |
+| Secrets and credentials | stop | resolver | resolver |
+| Non-parseable command | stop | resolver | resolver |
+| Obfuscation, `eval`/`exec`, pipe-to-shell | resolver | resolver | resolver |
+| Destructive operations inside the project | resolver | resolver | resolver |
 
-- **`strict`** — resolves routine work; stops on exfiltration, secrets, sudo/system and
-  destruction outside the project.
-- **`balanced`** — resolves more; stops only on exfiltration and destruction outside the project.
-- **`open`** — resolves everything, no deterministic floor. Use consciously.
+No floor resolves a change to the guard's own state — its state files, the installed hooks, the
+configuration directory's `settings*.json`, or a `.gatekeeper-suite.json` policy — otherwise
+autonomous mode could disable its own brake. The request is kept as `ask`/`deny`, so it
+escalates to you (including through Telegram); it is not a hard block.
 
-Aliases accepted: `1/2/3`, `safe`→`strict`, `yolo`/`unsafe`→`open`. Any unset/invalid value
-falls back to **`strict`**.
+Use `gk help`, `gk status`, `gk floor <name>`, and `gk auto on|off|status` inside Claude Code.
+
+## Security and limitations
+
+- Fail-open behavior prevents a broken guard from trapping work, but it also means the suite is not a
+  mandatory-access-control system.
+- API keys and Telegram tokens configured by the wizard are stored in `<config>/gatekeeper-suite/secrets.json`, not in Claude Code `settings.json`. Restrictive permissions are applied where supported; never commit or share this file.
+- The Governor calls an internal, undocumented Claude Code OAuth usage endpoint. Endpoint changes,
+  authorization failures, or rate limits cause monitoring to continue fail-open rather than pause.
+- Long call holding depends on Claude Code honoring the configured hook timeout. Assisted recovery is
+  the fallback if that behavior changes.
+- Telegram protects decisions with an authorized chat ID and nonce, but Telegram remains an external
+  service and should not be used for highly sensitive command contents.
+
+Read [docs/SECURITY.md](docs/SECURITY.md) before using the suite with privileged credentials.
 
 ## Documentation
 
-- [docs/INSTALL.md](docs/INSTALL.md) — install, verify, uninstall
-- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — every environment variable
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — decision chain & barrier internals
-- [docs/SECURITY.md](docs/SECURITY.md) — threat model, fail-open, the internal-endpoint disclaimer
+- [docs/INSTALL.md](docs/INSTALL.md) — wizard, automation, verification, upgrade, uninstall
+- [docs/NPM.md](docs/NPM.md) — npm launcher, local package verification, and publishing
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — all environment variables and presets
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — decision chain and barrier internals
+- [docs/SECURITY.md](docs/SECURITY.md) — threat model, fail-open behavior, endpoint disclaimer
+- [docs/BACKLOG_STATUS.md](docs/BACKLOG_STATUS.md) — implementation status for every audited backlog item
 
-## License & credits
+## License and credits
 
 MIT © 2026 Gabriel Meneses. The Governor's OAuth usage-reading method is adapted from
 [jens-duttke/usage-monitor-for-claude](https://github.com/jens-duttke/usage-monitor-for-claude) (MIT) —
 see [NOTICE](NOTICE).
-
-> ⚠️ The Governor uses an **internal, undocumented** Claude Code endpoint (`/api/oauth/usage`). It may
-> change or be blocked at any time. Fail-open ensures tools keep working if it breaks. Use at your own risk.
