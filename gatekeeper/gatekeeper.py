@@ -499,9 +499,8 @@ CB_RESET_SECONDS = int(os.getenv("GATEKEEPER_CB_RESET", "60"))
 # Cota/credencial nao se resolvem em 60s: o cooldown dessas classes e longo, e a
 # digital da credencial na chave garante que rotacionar a chave o limpe na hora.
 CB_PERMANENT_COOLDOWN = int(os.getenv("GATEKEEPER_CB_PERMANENT_COOLDOWN", "1800"))
-_CB_STATE_FILE   = _gatekeeper_path("gatekeeper_cb.json")
-_CB_FAILURES: int   = 0
-_CB_OPEN_UNTIL: float = 0.0
+# O estado vive em `suite_core.backend_health.BackendCircuitStore`, indexado por backend.
+# Nao ha mais contador agregado: um provedor em cooldown nao freia os outros.
 
 # --- HTTP no-stream cache (backends sem suporte a streaming) ------------------
 _HTTP_CACHE_PATH    = _gatekeeper_path("gatekeeper_http_cache.json")
@@ -1254,87 +1253,13 @@ def log(message: str) -> None:
     except Exception:
         pass
 
-# ─── Circuit Breaker helpers (estado persistido em disco) ────────────────────
-_CB_LOADED = False
-
-# O arquivo e COMPARTILHADO com o estado por backend. Antes cada lado escrevia a sua forma
-# sobre a do outro: uma escrita do contador global deixava `{"failures": n, "open_until": t}`,
-# cujos valores nao sao dicts, e todo cooldown por backend voltava vazio; uma escrita por
-# backend nao deixava `failures`, e o contador global voltava zero. Agora o esquema tem chaves
-# distintas (`global` e `backends`) e cada lado preserva a do outro.
-def _cb_read_payload() -> dict:
-    try:
-        with open(_CB_STATE_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError, TypeError):
-        return {}
-
-
-def _cb_load() -> None:
-    global _CB_FAILURES, _CB_OPEN_UNTIL, _CB_LOADED
-    if _CB_LOADED:
-        return
-    _CB_LOADED = True
-    payload = _cb_read_payload()
-    section = payload.get("global")
-    if not isinstance(section, dict):
-        # Forma antiga, plana: migra lendo do topo.
-        section = payload if ("failures" in payload or "open_until" in payload) else {}
-    try:
-        _CB_FAILURES = int(section.get("failures", 0) or 0)
-        _CB_OPEN_UNTIL = float(section.get("open_until", 0.0) or 0.0)
-    except (ValueError, TypeError):
-        _CB_FAILURES = 0
-        _CB_OPEN_UNTIL = 0.0
-
-
-def _cb_save() -> None:
-    payload = _cb_read_payload()
-    backends = payload.get("backends")
-    if not isinstance(backends, dict):
-        backends = {}
-    payload = {
-        "schemaVersion": 3,
-        "global": {"failures": _CB_FAILURES, "open_until": _CB_OPEN_UNTIL},
-        "backends": backends,
-    }
-    try:
-        os.makedirs(os.path.dirname(_CB_STATE_FILE), exist_ok=True)
-        # Escrita atomica: o arquivo agora carrega cooldowns de outro mecanismo, e uma
-        # escrita rasgada os perderia.
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=os.path.dirname(_CB_STATE_FILE), delete=False,
-            encoding="utf-8", suffix=".tmp",
-        ) as tmp:
-            json.dump(payload, tmp)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, _CB_STATE_FILE)
-    except OSError:
-        pass
-
-def _circuit_is_open() -> bool:
-    _cb_load()
-    return time.time() < _CB_OPEN_UNTIL
-
-def _circuit_failure() -> None:
-    global _CB_FAILURES, _CB_OPEN_UNTIL
-    _cb_load()
-    _CB_FAILURES += 1
-    if _CB_FAILURES >= CB_THRESHOLD:
-        _CB_OPEN_UNTIL = time.time() + CB_RESET_SECONDS
-        log(f"Circuit breaker ABERTO por {CB_RESET_SECONDS}s apos {_CB_FAILURES} falhas")
-    _cb_save()
-
-def _circuit_success() -> None:
-    global _CB_FAILURES, _CB_OPEN_UNTIL
-    _cb_load()
-    if _CB_FAILURES > 0:
-        log(f"Circuit breaker: resetando {_CB_FAILURES} falhas acumuladas")
-    _CB_FAILURES = 0
-    _CB_OPEN_UNTIL = 0.0
-    _cb_save()
+# ─── Circuit Breaker ─────────────────────────────────────────────────────────
+# O contador agregado que vivia aqui foi removido: a cadeia ja descarta o backend cujo
+# circuito esta aberto antes de tentar (`_backend_circuit_is_open`), entao um agregado so
+# conseguia frear provedores que NAO tinham falhado. Sem chamador, o que restava era pior
+# que inutil — o gravador fazia read-modify-write sem o lease no mesmo arquivo que a store
+# por backend possui, e o leitor limitava retries de HTTP a partir de estado que ninguem
+# mantinha. Ver `suite_core.backend_health.BackendCircuitStore`.
 
 # ─── Cache com lock cooperativo ──────────────────────────────────────────────
 class _CacheLock:
@@ -3995,8 +3920,6 @@ def _http_post_json_httpx(
 ) -> Tuple[str, bool]:
     _load_http_cache_once()
     effective_retries = HTTP_MAX_RETRIES
-    if _circuit_is_open():
-        effective_retries = min(HTTP_MAX_RETRIES, 1)
 
     start = time.time()
     last_exc: Optional[Exception] = None
@@ -5136,9 +5059,9 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
         return None
     chain = [b for b in _build_backend_chain() if not _backend_circuit_is_open(b)]
     if not chain:
-        # Antes: `if not chain or _circuit_is_open()`. O contador global era alimentado por
-        # falhas de backends DIFERENTES, entao tres falhas quaisquer desligavam o resolvedor
-        # autonomo inteiro por 60s — o acoplamento cruzado que o cooldown por backend elimina.
+        # Havia aqui um segundo teste, contra o contador agregado, alimentado por falhas de
+        # backends DIFERENTES: tres falhas quaisquer desligavam o resolvedor autonomo inteiro
+        # por 60s. E o acoplamento cruzado que o cooldown por backend elimina.
         return None
     # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
     # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.

@@ -104,10 +104,11 @@ except Exception:
     # Verificacao fail-loud no lugar das oito substituicoes cegas. Um `str.replace` que nao
     # encontra o literal nao reclama, entao um caminho novo adicionado ao gatekeeper.py sem
     # passar por `_gatekeeper_path` seria instalado com `~/.claude` fixo e ninguem saberia.
+    # `gatekeeper_cb.json` saiu da lista com o contador agregado: quem resolve o caminho agora
+    # e `suite_core.backend_health.default_path`, por `config_base_dir`.
     for _state_file in ("gatekeeper.log", "gatekeeper_session.json", "gatekeeper_cache.json",
                         "gatekeeper_remote_asks.json", "gatekeeper_failopen.json",
-                        "gatekeeper_cb.json", "gatekeeper_http_cache.json",
-                        "gatekeeper_secret.key"):
+                        "gatekeeper_http_cache.json", "gatekeeper_secret.key"):
         if f'_gatekeeper_path("{_state_file}")' not in updated:
             raise RuntimeError(
                 f"gatekeeper.py nao resolve {_state_file} por _gatekeeper_path; "

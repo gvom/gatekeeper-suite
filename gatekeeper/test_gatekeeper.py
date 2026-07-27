@@ -516,8 +516,11 @@ print("\n── v8.1: headless na cadeia (query_llm cauda) ──")
 
 def _run_chain(cmd):
     """Simula cadeia esgotada e conta se o headless foi alcançado."""
+    # O trio agregado (_circuit_is_open/_failure/_success) saiu com o contador global; o
+    # cooldown que a cadeia consulta agora e o por backend.
     saved = (qg._build_backend_chain, qg._call_openai_compat, qg._call_ollama_adapter,
-             qg._circuit_is_open, qg._circuit_failure, qg._circuit_success,
+             qg._backend_circuit_is_open, qg._backend_circuit_failure,
+             qg._backend_circuit_success,
              qg._claude_headless_fallback, qg.CLAUDE_HEADLESS_FALLBACK)
     calls = {"headless": 0}
     def boom(*a, **k): raise qg.ConnectionError("[HTTP] mock morto")
@@ -527,9 +530,9 @@ def _run_chain(cmd):
     qg._build_backend_chain = lambda: ["custom"]
     qg._call_openai_compat = boom
     qg._call_ollama_adapter = boom
-    qg._circuit_is_open = lambda: False
-    qg._circuit_failure = lambda: None
-    qg._circuit_success = lambda: None
+    qg._backend_circuit_is_open = lambda backend: False
+    qg._backend_circuit_failure = lambda backend, **k: None
+    qg._backend_circuit_success = lambda backend: None
     qg._claude_headless_fallback = fake_headless
     qg.CLAUDE_HEADLESS_FALLBACK = True
     try:
@@ -538,7 +541,8 @@ def _run_chain(cmd):
         return dec, calls["headless"]
     finally:
         (qg._build_backend_chain, qg._call_openai_compat, qg._call_ollama_adapter,
-         qg._circuit_is_open, qg._circuit_failure, qg._circuit_success,
+         qg._backend_circuit_is_open, qg._backend_circuit_failure,
+         qg._backend_circuit_success,
          qg._claude_headless_fallback, qg.CLAUDE_HEADLESS_FALLBACK) = saved
 
 _d, _h = _run_chain("rm file.txt")       # high não-veto → headless
@@ -1991,8 +1995,16 @@ finally:
 chk("nenhum caminho de estado ficou fora do helper",
     "ok" if all(_os.path.dirname(_os.path.abspath(p)) == qg._gatekeeper_config_dir()
                 for p in (qg.LOG_FILE, qg.SESSION_FILE, qg.CACHE_FILE, qg.REMOTE_ASK_FILE,
-                          qg._FAILOPEN_STATE, qg._CB_STATE_FILE, qg._HTTP_CACHE_PATH,
+                          qg._FAILOPEN_STATE, qg._HTTP_CACHE_PATH,
                           qg._SECRET_KEY_FILE)) else "fail", "ok")
+
+# gatekeeper_cb.json saiu desta lista com o contador agregado. Este harness carrega o
+# gatekeeper por caminho, sem `suite_core` no sys.path — e proposital —, entao aqui se afirma
+# so a metade negativa: o guardiao nao resolve mais esse caminho. Que o dono novo
+# (suite_core.backend_health.default_path) honra CLAUDE_CONFIG_DIR e verificado em
+# tests/test_gatekeeper_hardening.py.
+chk("guardiao nao resolve mais o arquivo de circuito",
+    "ok" if not hasattr(qg, "_CB_STATE_FILE") else "fail", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # GATEKEEPER_INSIDE: CLI antes da guarda anti-recursao

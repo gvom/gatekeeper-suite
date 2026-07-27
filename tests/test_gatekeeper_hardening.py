@@ -1,6 +1,7 @@
 import ast
 import json
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -143,9 +144,65 @@ class HardenedSourceTests(unittest.TestCase):
         self.assertIn(".gatekeeper-suite", self.hardened)
         self.assertIn("remote_asks", self.hardened)
 
+    CHAIN_WIDE_BREAKER = (
+        "_circuit_is_open", "_circuit_failure", "_circuit_success",
+        "_cb_save", "_cb_load", "_cb_read_payload",
+        "_CB_STATE_FILE", "_CB_FAILURES", "_CB_OPEN_UNTIL", "_CB_LOADED",
+    )
+
+    def test_the_chain_wide_breaker_is_gone(self):
+        # The per-backend cooldown superseded it: all three chain sites drop a backend whose
+        # circuit is open before attempting it, so the chain-wide counter could only ever
+        # throttle providers that had not failed. Its writers lost their last caller in that
+        # refactor, and what was left behind was worse than unused — `_cb_save` did an
+        # unleased read-modify-write on the very file the per-backend store owns, and
+        # `_circuit_is_open` capped HTTP retries from state nobody maintained.
+        # The surviving per-backend names contain the removed ones as substrings
+        # (`_backend_circuit_is_open`), so a plain `in` matches them and the guard would never
+        # go green. Plain booleans, not assertNotIn: a 300 KB source dumps the whole file.
+        for gone in self.CHAIN_WIDE_BREAKER:
+            pattern = re.compile(r"(?<!_backend)" + re.escape(gone))
+            self.assertFalse(pattern.search(self.source), f"{gone} still in the source")
+            self.assertFalse(pattern.search(self.hardened), f"{gone} still in the hardened copy")
+        # The per-backend names must survive the deletion; they share a suffix.
+        self.assertIn("_backend_circuit_is_open", self.source)
+        self.assertIn("_backend_circuit_failure", self.source)
+        self.assertIn("_backend_circuit_success", self.source)
+
+    def test_http_retries_are_no_longer_gated_on_the_dead_counter(self):
+        post = next(
+            node for node in ast.walk(self.tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_http_post_json_httpx"
+        )
+        called = {
+            node.func.id for node in ast.walk(post)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertNotIn("_circuit_is_open", called)
+
+    def test_the_circuit_file_still_resolves_through_the_config_dir(self):
+        # The literal left the guard with the chain-wide breaker; the invariant did not. The
+        # per-backend store owns the file now and resolves it through config_base_dir.
+        import tempfile
+        from suite_core.backend_health import default_path
+        previous = os.environ.get("CLAUDE_CONFIG_DIR")
+        with tempfile.TemporaryDirectory(prefix="gk-cbd-") as temp:
+            os.environ["CLAUDE_CONFIG_DIR"] = temp
+            try:
+                resolved = default_path()
+            finally:
+                if previous is None:
+                    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                else:
+                    os.environ["CLAUDE_CONFIG_DIR"] = previous
+            self.assertEqual(resolved.name, "gatekeeper_cb.json")
+            self.assertTrue(
+                str(resolved).startswith(temp), f"{resolved} escaped {temp}"
+            )
+
     STATE_FILES = (
         "gatekeeper.log", "gatekeeper_session.json", "gatekeeper_cache.json",
-        "gatekeeper_remote_asks.json", "gatekeeper_failopen.json", "gatekeeper_cb.json",
+        "gatekeeper_remote_asks.json", "gatekeeper_failopen.json",
         "gatekeeper_http_cache.json", "gatekeeper_secret.key",
     )
 

@@ -219,7 +219,6 @@ SESSION_FILE = _gatekeeper_path("gatekeeper_session.json")
 CACHE_FILE = _gatekeeper_path("gatekeeper_cache.json")
 REMOTE_ASK_FILE = _gatekeeper_path("gatekeeper_remote_asks.json")
 _FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
-_CB_STATE_FILE = _gatekeeper_path("gatekeeper_cb.json")
 _HTTP_CACHE_PATH = _gatekeeper_path("gatekeeper_http_cache.json")
 _SECRET_KEY_FILE = _gatekeeper_path("gatekeeper_secret.key")
 SENSITIVE_STATE = (
@@ -242,12 +241,12 @@ def _auto_floor(session_id="", data=None):
 def _provider_fixture(body):
     log(f"Ollama raw (stream): {body[:200]}")
 def smart_review(event):
+    # Sem `backend` no escopo: e exatamente a funcao onde a injecao por backend produzia
+    # NameError, e o fixture existe para provar que o hardener nao a alcanca.
     def _call_sr(full_p, min_p):
         try:
             content_str = _dispatch_backend(LLM_BACKEND, full_p, min_p, 30)
-            _circuit_success()
         except Exception:
-            _circuit_failure()
             return None
 def _backend_circuit_is_open(backend: str) -> bool:
     return False
@@ -310,7 +309,6 @@ def _apply_autonomous(sid, sub, floor=None):
         # variable, so patching it there would raise NameError at runtime.
         smart_review, chain = hardened.split("def query_llm(", 1)
         self.assertNotIn("_backend_circuit_success(backend)", smart_review)
-        self.assertIn("_circuit_success()", smart_review)
         self.assertIn("_backend_circuit_success(backend)", chain)
         self.assertIn("_backend_circuit_failure(backend)", chain)
         # Anchored injections that used to be skipped in silence.

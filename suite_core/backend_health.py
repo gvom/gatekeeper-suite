@@ -19,14 +19,18 @@ def default_path() -> Path:
 
 
 class BackendCircuitStore:
-    """Per-backend circuit state, sharing one file with the chain-wide counter.
+    """Per-backend circuit state: ``{"global": {...}, "backends": {...}}``.
 
-    Schema 3 keeps both under distinct keys: ``{"global": {...}, "backends": {...}}``.
-    Before that, the two mechanisms wrote incompatible shapes to the same path and erased
-    each other: a chain-wide write left ``{"failures": n, "open_until": t}``, whose values
-    are not dicts, so every per-backend cooldown read back as empty; and a per-backend write
-    left no ``failures`` key, so the chain-wide counter read back as zero. Each side now
-    preserves the other's key.
+    The two mechanisms used to write incompatible shapes to this one path and erase each
+    other: a chain-wide write left ``{"failures": n, "open_until": t}``, whose values are not
+    dicts, so every per-backend cooldown read back as empty; and a per-backend write left no
+    ``failures`` key, so the chain-wide counter read back as zero. Schema 3 split them into
+    distinct keys.
+
+    The chain-wide counter has since been removed from the guard — the chain skips a backend
+    whose own circuit is open, so an aggregate could only throttle providers that had not
+    failed. Nothing writes ``global`` any more; it is still read and preserved so a file
+    written by an older version survives a read-modify-write here intact.
     """
 
     def __init__(self, path: Optional[Path] = None) -> None:
@@ -91,20 +95,6 @@ class BackendCircuitStore:
             keep_global = self.read_global()
             callback(states)
             self._write(states, keep_global)
-        finally:
-            lease.release()
-        return True
-
-    def mutate_global(self, callback) -> bool:
-        """Updates the chain-wide counter without touching per-backend state."""
-        lease = self._lease()
-        if not lease.acquire(timeout=2.0):
-            return False
-        try:
-            states = self.read()
-            section = self.read_global()
-            callback(section)
-            self._write(states, section)
         finally:
             lease.release()
         return True
