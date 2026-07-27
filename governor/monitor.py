@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
+from suite_core.locks import pid_alive as _pid_alive
 from suite_core.support import rotate_log
 from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
 from .config import GovernorConfig, ensure_governor_dir, load_config
@@ -49,28 +50,6 @@ def _log(config: GovernorConfig, message: str) -> None:
             handle.write(f"{_now_iso()} [monitor pid={os.getpid()}] {message}\n")
     except Exception:
         pass
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        try:
-            import ctypes
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-            if not handle:
-                return False
-            ctypes.windll.kernel32.CloseHandle(handle)
-            return True
-        except Exception:
-            return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
 
 
 class SingleInstanceLock:

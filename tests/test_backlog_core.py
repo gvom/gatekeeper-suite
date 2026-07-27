@@ -2,7 +2,10 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -126,6 +129,35 @@ class CoreBacklogTest(unittest.TestCase):
         self.assertFalse(store.is_open("ollama"))
         store.success("gemini")
         self.assertFalse(store.is_open("gemini"))
+
+    def test_circuit_update_reports_when_the_lease_is_unavailable(self):
+        # Both mutators used to return None whether or not they wrote. Two concurrent hook
+        # processes therefore silently lost updates: a dropped success() keeps a recovered
+        # backend in cooldown for the whole window, a dropped failure() keeps retrying a
+        # dead one, and nothing anywhere recorded either.
+        from suite_core.locks import FileLease
+        store = BackendCircuitStore(self.temp / "cb.json")
+        self.assertTrue(store.failure("gemini", threshold=1, reset_seconds=60))
+        self.assertTrue(store.is_open("gemini"))
+        blocker = FileLease("gatekeeper-circuit-state", directory=self.temp, stale_after=30.0)
+        self.assertTrue(blocker.acquire())
+        try:
+            self.assertFalse(store.success("gemini"))
+            self.assertTrue(store.is_open("gemini"), "state must stay untouched when dropped")
+        finally:
+            blocker.release()
+        self.assertTrue(store.success("gemini"))
+        self.assertFalse(store.is_open("gemini"))
+
+    def test_circuit_update_survives_a_dead_lease_owner(self):
+        # The two defects compounded: a process that died holding the store lease made every
+        # other process's update vanish until the 30s age window elapsed.
+        store = BackendCircuitStore(self.temp / "cb.json")
+        (self.temp / "gatekeeper-circuit-state.lock").write_text(
+            json.dumps({"pid": _dead_pid(), "createdAt": time.time()}), encoding="utf-8"
+        )
+        self.assertTrue(store.failure("gemini", threshold=1, reset_seconds=60))
+        self.assertTrue(store.is_open("gemini"))
 
     def test_notification_preferences_persist_and_honor_quiet_hours(self):
         store = NotificationPreferenceStore(self.temp / "notifications.json")
@@ -343,6 +375,66 @@ class ProviderDiscoveryTests(unittest.TestCase):
         self.assertFalse(probe.configured)
         self.assertFalse(probe.reachable)
         self.assertIn("OPENROUTER_API_KEY", probe.detail)
+
+def _dead_pid() -> int:
+    """A pid that has certainly run and certainly exited."""
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
+class PidLivenessTests(unittest.TestCase):
+    """Regression: the probe answered True for every pid that had ever existed on Windows.
+
+    ``OpenProcess`` succeeds against an already-terminated process — the kernel keeps the
+    process object queryable — so a successful open proved nothing. That left
+    ``FileLease._stale`` with only its age branch, so an orphaned ``telegram-poll`` lease
+    held the remote-approval poller for its full 180s window, and
+    ``SingleInstanceLock.acquire`` refused to start a replacement governor after a crash.
+    """
+
+    def test_running_process_is_alive(self):
+        from suite_core.locks import pid_alive
+        self.assertTrue(pid_alive(os.getpid()))
+
+    def test_exited_process_is_not_alive(self):
+        from suite_core.locks import pid_alive
+        self.assertFalse(pid_alive(_dead_pid()))
+
+    def test_invalid_pids_are_not_alive(self):
+        from suite_core.locks import pid_alive
+        for pid in (0, -1, 999999):
+            self.assertFalse(pid_alive(pid), f"pid={pid}")
+
+    def test_every_caller_shares_one_implementation(self):
+        # It was copied verbatim into three modules, so fixing one left two broken.
+        import governor.monitor as monitor
+        import suite_core.health as health
+        from suite_core.locks import pid_alive
+        self.assertIs(health._pid_alive, pid_alive)
+        self.assertIs(monitor._pid_alive, pid_alive)
+
+    def test_lease_of_a_dead_owner_is_reclaimed_before_its_age_window(self):
+        from suite_core.locks import FileLease
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / "orphan.lock").write_text(
+                json.dumps({"pid": _dead_pid(), "createdAt": time.time()}), encoding="utf-8"
+            )
+            lease = FileLease("orphan", directory=directory, stale_after=3600.0)
+            self.assertTrue(lease.acquire())
+            lease.release()
+
+    def test_lease_of_a_live_owner_is_still_honoured(self):
+        from suite_core.locks import FileLease
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / "held.lock").write_text(
+                json.dumps({"pid": os.getpid(), "createdAt": time.time()}), encoding="utf-8"
+            )
+            lease = FileLease("held", directory=directory, stale_after=3600.0)
+            self.assertFalse(lease.acquire())
+
 
 class FileLeaseTests(unittest.TestCase):
     def test_lease_serializes_and_recovers_stale_file(self):

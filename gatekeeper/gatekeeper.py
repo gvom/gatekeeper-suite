@@ -378,7 +378,10 @@ def _backend_circuit_is_open(backend: str) -> bool:
 def _backend_circuit_success(backend: str) -> None:
     try:
         from suite_core.backend_health import BackendCircuitStore
-        BackendCircuitStore().success(_backend_identity(backend))
+        if not BackendCircuitStore().success(_backend_identity(backend)):
+            # Contention on the store lease. Left unsaid, the next process would keep a
+            # backend that just answered in cooldown for the rest of its window.
+            log(f"[CHAIN] estado de recuperacao de {backend} descartado: lease ocupado")
     except Exception:
         pass
 
@@ -387,11 +390,12 @@ def _backend_circuit_failure(backend: str, *, threshold: Optional[int] = None,
                              reset_seconds: Optional[int] = None) -> None:
     try:
         from suite_core.backend_health import BackendCircuitStore
-        BackendCircuitStore().failure(
+        if not BackendCircuitStore().failure(
             _backend_identity(backend),
             threshold=CB_THRESHOLD if threshold is None else threshold,
             reset_seconds=CB_RESET_SECONDS if reset_seconds is None else reset_seconds,
-        )
+        ):
+            log(f"[CHAIN] falha de {backend} nao contabilizada: lease ocupado")
     except Exception:
         pass
 

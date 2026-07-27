@@ -71,10 +71,21 @@ class BackendCircuitStore:
             mode=0o600,
         )
 
-    def _mutate(self, callback) -> None:
-        lease = FileLease("gatekeeper-circuit-state", directory=self.path.parent, stale_after=30.0)
+    def _lease(self) -> FileLease:
+        return FileLease(
+            "gatekeeper-circuit-state", directory=self.path.parent, stale_after=30.0
+        )
+
+    def _mutate(self, callback) -> bool:
+        """Applies ``callback`` under the lease. False means the update was dropped.
+
+        Both mutators used to return None whether or not they wrote, so two concurrent hook
+        processes lost updates in silence: a dropped ``success`` leaves a recovered backend in
+        cooldown for the whole window, and a dropped ``failure`` keeps a dead one in rotation.
+        """
+        lease = self._lease()
         if not lease.acquire(timeout=2.0):
-            return
+            return False
         try:
             states = self.read()
             keep_global = self.read_global()
@@ -82,12 +93,13 @@ class BackendCircuitStore:
             self._write(states, keep_global)
         finally:
             lease.release()
+        return True
 
-    def mutate_global(self, callback) -> None:
+    def mutate_global(self, callback) -> bool:
         """Updates the chain-wide counter without touching per-backend state."""
-        lease = FileLease("gatekeeper-circuit-state", directory=self.path.parent, stale_after=30.0)
+        lease = self._lease()
         if not lease.acquire(timeout=2.0):
-            return
+            return False
         try:
             states = self.read()
             section = self.read_global()
@@ -95,9 +107,10 @@ class BackendCircuitStore:
             self._write(states, section)
         finally:
             lease.release()
+        return True
 
     def reset(self, backend: Optional[str] = None) -> int:
-        """Clears cooldowns. Returns how many backend entries were removed."""
+        """Clears cooldowns. Returns how many backend entries were removed, -1 if dropped."""
         removed = 0
 
         def update(states: Dict[str, dict]) -> None:
@@ -109,15 +122,15 @@ class BackendCircuitStore:
                 states.pop(backend, None)
                 removed = 1
 
-        self._mutate(update)
-        return removed
+        # A dropped reset used to be indistinguishable from "there was nothing to clear".
+        return removed if self._mutate(update) else -1
 
-    def success(self, backend: str) -> None:
+    def success(self, backend: str) -> bool:
         def update(states: Dict[str, dict]) -> None:
             states[backend] = {"failures": 0, "openUntil": 0, "lastSuccessAt": time.time()}
-        self._mutate(update)
+        return self._mutate(update)
 
-    def failure(self, backend: str, *, threshold: int = 3, reset_seconds: int = 60) -> None:
+    def failure(self, backend: str, *, threshold: int = 3, reset_seconds: int = 60) -> bool:
         def update(states: Dict[str, dict]) -> None:
             state = states.get(backend, {})
             failures = int(state.get("failures", 0) or 0) + 1
@@ -126,4 +139,4 @@ class BackendCircuitStore:
                 state["openUntil"] = time.time() + max(1, reset_seconds)
                 state["failures"] = 0
             states[backend] = state
-        self._mutate(update)
+        return self._mutate(update)

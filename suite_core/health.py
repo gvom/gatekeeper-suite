@@ -17,6 +17,7 @@ from typing import Any, Dict, Iterable, Optional
 
 from .backend_health import BackendCircuitStore
 from .constants import TELEGRAM_CHAT_ID_REGEX
+from .locks import pid_alive as _pid_alive
 from .manifest import ManifestStore
 from .paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
 from .recovery_journal import RecoveryJournal
@@ -61,28 +62,6 @@ MANAGED_SCRIPTS = (
     "governor_monitor_start.py",
     "governor_inflight_end.py",
 )
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        try:
-            import ctypes
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-            if not handle:
-                return False
-            ctypes.windll.kernel32.CloseHandle(handle)
-            return True
-        except Exception:
-            return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
 
 
 def _read_settings() -> dict:
