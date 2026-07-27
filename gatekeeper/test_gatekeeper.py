@@ -18,6 +18,14 @@ for _name in [
 ] + ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "HUGGINGFACE_API_KEY"]:
     os.environ.pop(_name, None)
 
+# Limpar GATEKEEPER_* nao isola o ESTADO: sem CLAUDE_CONFIG_DIR o guardiao resolve tudo em
+# ~/.claude e este harness escrevia no log, na sessao e no cache de producao. Cada rodada
+# despejava ~1000 linhas do mock (getUpdates devolvendo chat 999) e ROTACIONAVA o log real,
+# apagando a evidencia necessaria para diagnosticar incidentes — foi o que aconteceu em
+# 27/07, quando o historico caiu de 3337 para 1081 linhas no meio de uma investigacao.
+import tempfile as _tempfile_iso
+os.environ["CLAUDE_CONFIG_DIR"] = _tempfile_iso.mkdtemp(prefix="gk-harness-")
+
 # ── Importar gatekeeper como módulo ──────────────────────────────────────
 spec = importlib.util.spec_from_file_location(
     "qg",
@@ -1472,10 +1480,14 @@ chk("predicado casa estado do guard", "ok" if qg._is_guard_state_path(_GK_STATE)
 chk("predicado casa o log", "ok" if qg._is_guard_state_path("~/.claude/gatekeeper.log") else "fail", "ok")
 chk("predicado casa politica de projeto",
     "ok" if qg._is_guard_state_path("/repo/.gatekeeper-suite.json") else "fail", "ok")
+# Contra o diretorio CONFIGURADO, nao contra ~/.claude fixo: estes dois casam por diretorio
+# (os de cima casam por nome de arquivo) e so passavam porque o harness vazava para a
+# instalacao real. Com o estado isolado, fixar o home testaria a maquina, nao o predicado.
+_CFG_DIR = qg._gatekeeper_config_dir()
 chk("predicado casa hooks/ sob a config",
-    "ok" if qg._is_guard_state_path(os.path.expanduser("~/.claude/hooks/x.py")) else "fail", "ok")
+    "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, "hooks", "x.py")) else "fail", "ok")
 chk("predicado casa settings.json da config",
-    "ok" if qg._is_guard_state_path(os.path.expanduser("~/.claude/settings.json")) else "fail", "ok")
+    "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, "settings.json")) else "fail", "ok")
 # o ponto central: segredo genérico NAO e estado do guard
 chk("token_service.ts NAO e estado do guard",
     "ok" if not qg._is_guard_state_path("/repo/src/auth/token_service.ts") else "fail", "ok")

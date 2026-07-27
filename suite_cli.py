@@ -24,6 +24,7 @@ from suite_core.providers import configured_chain, probe_chain, probe_provider
 from suite_core.profiles import ProfileStore
 from suite_core.recovery_journal import RecoveryJournal
 from suite_core.redaction import redact_object
+from suite_core.remote_health import RemoteUnconfigured, confirm_receipt, probe_remote
 from suite_core.notifications import NotificationPreferences, NotificationPreferenceStore
 from suite_core.support import create_support_bundle, rotate_log
 from suite_core.secrets import SecretStore
@@ -407,6 +408,43 @@ def command_providers(args: argparse.Namespace) -> int:
     return 2
 
 
+def command_remote(args: argparse.Namespace) -> int:
+    env = _settings_env()
+    # O token nao fica no settings.json; vem do cofre, como o guardiao faz no import.
+    env = {**SecretStore().read(), **env}
+    if getattr(args, "remote_command", None) in (None, "check"):
+        probe = probe_remote(env, timeout=getattr(args, "timeout", 20.0))
+        if getattr(args, "json", False):
+            _print_json(probe.to_dict())
+        else:
+            for step in probe.steps:
+                latency = "" if step.latency_ms is None else f" ({step.latency_ms:.0f} ms)"
+                print(f"[{'OK  ' if step.ok else 'FAIL'}] {step.name}: {step.detail}{latency}")
+            print()
+            print(("OK: " if probe.ok else "FALHA: ") + probe.detail)
+            if probe.remediation:
+                print("  ->", probe.remediation)
+            if probe.ok:
+                print("  O clique do dono nao e verificavel sem interacao; para cobri-lo, "
+                      "rode `gatekeeper-suite remote confirm`.")
+        return 0 if probe.ok else 1
+    if args.remote_command == "confirm":
+        try:
+            result = confirm_receipt(env, timeout=args.timeout)
+        except RemoteUnconfigured as exc:
+            print("FALHA:", exc)
+            return 1
+        if getattr(args, "json", False):
+            _print_json(result.to_dict())
+        else:
+            for step in result.steps:
+                print(f"[{'OK  ' if step.ok else 'FAIL'}] {step.name}: {step.detail}")
+            print()
+            print(("OK: " if result.confirmed else "FALHA: ") + result.detail)
+        return 0 if result.confirmed else 1
+    return 2
+
+
 def command_migrate(args: argparse.Namespace) -> int:
     result = migrate_installation(origin=os.getenv("GATEKEEPER_SUITE_LAUNCHED_BY", "python"))
     if args.json:
@@ -552,6 +590,19 @@ def build_parser() -> argparse.ArgumentParser:
     provcheck = provsub.add_parser("check"); provcheck.add_argument("--timeout", type=float, default=12.0); provcheck.add_argument("--json", action="store_true")
     provmodels = provsub.add_parser("models"); provmodels.add_argument("backend"); provmodels.add_argument("--timeout", type=float, default=12.0); provmodels.add_argument("--json", action="store_true")
     providers.set_defaults(func=command_providers, provider_command="list", json=False)
+
+    remote = sub.add_parser("remote", help="verify the Telegram approval path end to end")
+    remsub = remote.add_subparsers(dest="remote_command")
+    remcheck = remsub.add_parser(
+        "check", help="unattended: creates, edits and deletes a real message in the chat")
+    remcheck.add_argument("--timeout", type=float, default=20.0)
+    remcheck.add_argument("--json", action="store_true")
+    remconfirm = remsub.add_parser(
+        "confirm", help="one tap: proves the click round-trip the unattended check cannot")
+    remconfirm.add_argument("--timeout", type=float, default=300.0,
+                            help="segundos de espera pelo toque (default 300 = 5 min)")
+    remconfirm.add_argument("--json", action="store_true")
+    remote.set_defaults(func=command_remote, remote_command="check", timeout=20.0, json=False)
 
     metrics = sub.add_parser("metrics", help="show local privacy-safe usage and reliability metrics")
     metrics.add_argument("--limit", type=int, default=5000)

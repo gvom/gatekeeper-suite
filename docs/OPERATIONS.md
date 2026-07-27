@@ -110,3 +110,33 @@ gatekeeper-suite notifications show
 gatekeeper-suite notifications set --no-heartbeat --quiet-start 22 --quiet-end 7
 gatekeeper-suite notifications reset
 ```
+
+## Verifying the Telegram approval path
+
+Two checks, because they prove different things.
+
+```bash
+gatekeeper-suite remote check       # unattended, ~4s
+gatekeeper-suite remote confirm     # one tap, 5 minute window
+```
+
+`remote check` creates a real message in your chat, edits it, then deletes it. Passing means
+the token authenticates, the chat id is the right one, the bot is not blocked, the message
+actually materialises, and `editMessageText` works — the call the expiry path needs to
+retract a keyboard. It runs unattended, so put it in a health routine. Exit code is 0 only
+when delivery and polling are both fine; `--json` gives per-step latency.
+
+What it cannot prove is the click. Telegram offers no way to synthesise a `callback_query`,
+so the leg that carries your answer back is out of reach of any unattended check.
+`remote confirm` covers exactly that: one message, one button, and it reports the
+round-trip time. It takes the `telegram-poll` lease first, so it will not race the hooks.
+
+Reading a failure:
+
+| Symptom | Meaning |
+|---|---|
+| `getMe` fails with 401 in under a second | token revoked or wrong — reissue in @BotFather |
+| `getMe` succeeds, later calls hang then return 502 | authentication passed and the bot's backend is wedged; a Telegram-side fault specific to that bot, and a fresh token gets a different backend |
+| message created in a different chat id | `GATEKEEPER_REMOTE_CHAT_ID` is wrong |
+| `getUpdates` returns 409 | another process is long-polling the same bot |
+| `editMessageText` fails | expiry will not be able to retract keyboards |

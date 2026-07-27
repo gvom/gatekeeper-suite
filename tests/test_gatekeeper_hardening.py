@@ -247,6 +247,41 @@ class HardenedSourceTests(unittest.TestCase):
         self.assertNotIn('"add",', block)
 
 
+class HarnessIsolationTests(unittest.TestCase):
+    """The harness must not write to the real installation.
+
+    It cleared `GATEKEEPER_*` but never set `CLAUDE_CONFIG_DIR`, so every state path resolved
+    under `~/.claude`: each run appended ~1000 lines of its own mocked traffic to the
+    production log and rotated the real one away. On 27/07 that destroyed the history in the
+    middle of an incident investigation — the log went from 3337 to 1081 lines.
+    """
+
+    HARNESS = ROOT / "gatekeeper" / "test_gatekeeper.py"
+
+    def test_the_harness_isolates_state_before_importing_the_guard(self):
+        source = self.HARNESS.read_text(encoding="utf-8")
+        setter = source.find('os.environ["CLAUDE_CONFIG_DIR"]')
+        importer = source.find("spec.loader.exec_module")
+        self.assertGreater(setter, 0, "harness must set CLAUDE_CONFIG_DIR")
+        self.assertLess(setter, importer,
+                        "the guard reads its paths at import time, so the override must precede it")
+
+    def test_the_harness_leaves_the_real_log_untouched(self):
+        import subprocess
+        home = Path(os.path.expanduser("~/.claude"))
+        log = home / "gatekeeper.log"
+        before = log.stat().st_mtime_ns if log.is_file() else None
+        result = subprocess.run(
+            [sys.executable, str(self.HARNESS)],
+            capture_output=True, cwd=str(ROOT), timeout=900,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        tail = result.stdout.decode("utf-8", "replace")[-400:]
+        self.assertIn("0 FAIL", tail, tail)
+        after = log.stat().st_mtime_ns if log.is_file() else None
+        self.assertEqual(before, after, "the harness wrote to the production log")
+
+
 class StdinEncodingTests(unittest.TestCase):
     """The hook payload is UTF-8; Windows text stdin defaults to cp1252."""
 
