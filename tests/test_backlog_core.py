@@ -217,19 +217,27 @@ def smart_review(event):
         except Exception:
             _circuit_failure()
             return None
+def _backend_circuit_is_open(backend: str) -> bool:
+    return False
+def _backend_circuit_success(backend: str) -> None:
+    pass
+def _backend_circuit_failure(backend: str) -> None:
+    pass
 def query_llm(event):
     chain = ["ollama"]
     deadline = time.time() + 10
-    _chain = [] if _circuit_is_open() else chain
+    _chain = [backend for backend in chain if not _backend_circuit_is_open(backend)]
     for backend in _chain:
+        _backend_started_at = time.time()
         remaining = deadline - time.time()
         try:
             content_str = "{}"
-            _circuit_success()
+            _backend_circuit_success(backend)
             decision, reason = _parse_llm_response(content_str, _fallback)
+            globals()["_GATEKEEPER_LAST_BACKEND"] = backend
             return decision, f"[{backend}] {reason}"
         except Exception:
-            _circuit_failure()
+            _backend_circuit_failure(backend)
 def main():
     decision = "allow"
     try:

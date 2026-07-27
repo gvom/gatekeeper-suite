@@ -1743,6 +1743,146 @@ chk("nenhum duble de _tg_api com assinatura rigida",
     "ok" if not _rigid else f"fail ({_rigid})", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Encadeamento de backends: uma falha isolada nao pode esgotar a cadeia
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── cadeia de backends ──")
+
+def _chain_run(chain, behaviour, *, tier="high", headless=None, cooldown=(),
+               ollama_up=True, timeout=180, budget=None):
+    """Roda query_llm com a cadeia e o comportamento por backend controlados.
+
+    `behaviour[backend]` e um callable(que recebe o timeout) devolvendo a content string, ou
+    uma excecao a levantar. Devolve (decisao, motivo, backends realmente despachados).
+    """
+    dispatched = []
+    saved = {k: getattr(qg, k) for k in (
+        "_build_backend_chain_verbose", "_build_backend_chain", "_dispatch_backend",
+        "_backend_circuit_is_open", "_backend_circuit_success", "_backend_circuit_failure",
+        "_ollama_is_reachable", "_claude_headless_fallback", "CLAUDE_HEADLESS_FALLBACK",
+        "_risk_tier", "_failopen_allows", "HOOK_BUDGET", "_PROCESS_START",
+    )}
+    qg._build_backend_chain_verbose = lambda: (list(chain), [])
+    qg._build_backend_chain = lambda: list(chain)
+    qg._backend_circuit_is_open = lambda b: b in cooldown
+    qg._backend_circuit_success = lambda b: None
+    qg._backend_circuit_failure = lambda b, **k: None
+    qg._ollama_is_reachable = lambda *a, **k: ollama_up
+    qg._risk_tier = lambda ev: tier
+    qg._failopen_allows = lambda t: False
+    qg.CLAUDE_HEADLESS_FALLBACK = headless is not None
+    qg._claude_headless_fallback = (lambda p, s, t: headless) if headless else (lambda p, s, t: None)
+    if budget is not None:
+        qg.HOOK_BUDGET = budget
+    def _disp(backend, system, prompt, to):
+        dispatched.append(backend)
+        outcome = behaviour.get(backend)
+        if outcome is None:
+            raise qg.BackendFailure(qg.FAIL_UNAVAILABLE, detail="sem mock")
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome(to) if callable(outcome) else outcome
+    qg._dispatch_backend = _disp
+    try:
+        dec, why = qg.query_llm({"tool_name": "Bash", "tool_input": {"command": "ls"}},
+                                timeout=timeout)
+        return dec, why, dispatched
+    finally:
+        for k, v in saved.items():
+            setattr(qg, k, v)
+
+_GOOD = '{"decision":"allow","confidence":0.9,"reason":"ok"}'
+_402 = qg.BackendFailure(qg.FAIL_QUOTA, status=402, detail="payment required")
+_429Q = qg.BackendFailure(qg.FAIL_QUOTA, status=429, detail="RESOURCE_EXHAUSTED")
+
+# 1. primeiro backend 402 -> o segundo responde (o caso relatado pelo dono)
+_d, _r, _seq = _chain_run(["cerebras", "gemini"], {"cerebras": _402, "gemini": _GOOD})
+chk("402 no primeiro -> segundo responde", _d, "allow")
+chk("402 no primeiro -> ambos despachados", ",".join(_seq), "cerebras,gemini")
+
+# 2. primeiro 429 de cota -> ollama responde
+_d, _r, _seq = _chain_run(["gemini", "ollama"], {"gemini": _429Q, "ollama": _GOOD})
+chk("429 de cota -> ollama responde", _d, "allow")
+chk("429 de cota -> ollama foi alcancado", "ok" if "ollama" in _seq else "fail", "ok")
+
+# 3. remotos indisponiveis -> fallback do Claude Code responde
+_d, _r, _seq = _chain_run(
+    ["cerebras", "gemini"], {"cerebras": _402, "gemini": _402},
+    headless=("allow", "headless decidiu"))
+chk("remotos fora -> headless decide", _d, "allow")
+chk("remotos fora -> motivo cita headless",
+    "ok" if "headless" in _r else "fail", "ok")
+
+# 4. ollama configurado mas offline: pulado, e nao conta como falha do resto
+_d, _r, _seq = _chain_run(["ollama", "gemini"], {"gemini": _GOOD}, ollama_up=False)
+chk("ollama offline -> pulado", "ok" if "ollama" not in _seq else "fail", "ok")
+chk("ollama offline -> gemini responde", _d, "allow")
+
+# 5. resposta invalida: retry de correcao no mesmo backend, depois segue
+_d, _r, _seq = _chain_run(["cerebras", "gemini"],
+                          {"cerebras": "isto nao e json", "gemini": _GOOD})
+chk("resposta invalida -> cadeia continua", "ok" if "gemini" in _seq else "fail", "ok")
+
+# 6. todos falham -> trilha com TODOS os candidatos, nao so o ultimo erro
+_d, _r, _seq = _chain_run(["ollama", "gemini", "cerebras"],
+                          {"ollama": _402, "gemini": _429Q, "cerebras": _402})
+chk("todos falham -> ask", _d, "ask")
+for _b in ("ollama", "gemini", "cerebras"):
+    chk(f"trilha cita {_b}", "ok" if _b in _r else "fail", "ok")
+chk("trilha NAO expoe corpo do erro HTTP",
+    "ok" if "payment required" not in _r else "fail", "ok")
+
+# 7. deadline global expira: backends seguintes viram skip(budget), nao falha inventada
+_d, _r, _seq = _chain_run(["cerebras", "gemini"], {"cerebras": _GOOD}, timeout=1)
+chk("deadline curto -> nao despacha alem do orcamento",
+    "ok" if len(_seq) <= 1 else f"fail({_seq})", "ok")
+
+# 8. backend em cooldown e pulado, e o outro responde
+_d, _r, _seq = _chain_run(["cerebras", "gemini"], {"gemini": _GOOD}, cooldown=("cerebras",))
+chk("cooldown -> backend pulado", "ok" if "cerebras" not in _seq else "fail", "ok")
+chk("cooldown -> outro responde", _d, "allow")
+chk("cooldown aparece na trilha quando tudo falha",
+    "ok" if "cooldown" in _chain_run(["cerebras"], {}, cooldown=("cerebras",))[1] else "fail", "ok")
+
+# 9. mais de tres backends: todos elegiveis sao considerados
+_many = ["ollama", "gemini", "cerebras", "openrouter", "custom"]
+_d, _r, _seq = _chain_run(_many, {b: _402 for b in _many})
+chk("cinco backends -> todos despachados", str(len(_seq)), "5")
+
+# 10. a cadeia muda entre execucoes
+_d1, _, _s1 = _chain_run(["cerebras"], {"cerebras": _GOOD})
+_d2, _, _s2 = _chain_run(["ollama", "gemini"], {"ollama": _GOOD})
+chk("cadeia alterada entre execucoes e respeitada",
+    "ok" if _s1 == ["cerebras"] and _s2 == ["ollama"] else f"fail({_s1},{_s2})", "ok")
+
+# ── acrescentados pelo painel ──
+# A reserva de cauda: backends lentos nao podem comer o orcamento do headless.
+def _slow(_to):
+    _t.sleep(0.05)
+    raise qg.BackendFailure(qg.FAIL_LOCAL_TIMEOUT, detail="lento")
+_d, _r, _seq = _chain_run(["a", "b", "c"], {b: _slow for b in "abc"},
+                          headless=("allow", "headless alcancado"))
+chk("cadeia lenta AINDA alcanca o headless", _d, "allow")
+
+# Risco veto nao usa headless (por desenho) e nao reserva cauda para ele.
+_d, _r, _seq = _chain_run(["cerebras"], {"cerebras": _402}, tier="veto",
+                          headless=("allow", "nao deveria"))
+chk("veto nao usa headless", _d, "ask")
+
+# Decisao vinda de falha de infra nao e cacheada.
+chk("falha de infra reconhecida como tal",
+    "ok" if qg._is_infra_reason(_r) else "fail", "ok")
+
+# Cadeia sem candidato elegivel diz POR QUE, em vez de "nenhum backend configurado".
+_saved_v = qg._build_backend_chain_verbose
+qg._build_backend_chain_verbose = lambda: ([], [("openrouter", "sem credencial: defina OPENROUTER_API_KEY")])
+try:
+    _d, _r = qg.query_llm({"tool_name": "Bash", "tool_input": {"command": "ls"}}, timeout=5)
+finally:
+    qg._build_backend_chain_verbose = _saved_v
+chk("cadeia vazia explica o motivo",
+    "ok" if "OPENROUTER_API_KEY" in _r else "fail", "ok")
+
+# ═══════════════════════════════════════════════════════════════════════════
 # _tg_api: erro do Telegram legivel e teto de tempo de parede
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── _tg_api: classificacao e teto ──")

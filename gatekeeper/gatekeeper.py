@@ -40,6 +40,7 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
   DENY_AUTO             "true" habilita deny automático conservador (default true)
   FAILOPEN_MAX_RISK     risco máx. auto-aprovado se LLM cair: off|zero|low|medium (default medium)
   PER_BACKEND_TIMEOUT   timeout por backend na cadeia, seg (default 20)
+  PER_BACKEND_TIMEOUT_<BACKEND>  teto proprio de um backend (ex.: _OLLAMA=240)
   CLAUDE_HEADLESS       "true" habilita fallback `claude -p` p/ risco alto (default true)
   CLAUDE_HEADLESS_MODEL modelo do headless (default haiku)
   CLAUDE_HEADLESS_TIMEOUT  timeout do headless, seg
@@ -280,11 +281,54 @@ def _backend_has_credentials(backend: str) -> bool:
         return bool(GEMINI_API_KEY)
     return False
 
-def _build_backend_chain() -> List[str]:
-    """Monta a cadeia ordenada de backends, sem duplicatas, so com credenciais.
+_KNOWN_BACKENDS = ("ollama", "claude", "openai", "openrouter", "huggingface",
+                   "custom", "cerebras", "gemini")
 
-    Prioridade: GATEKEEPER_BACKEND_CHAIN se definida; senao
-    [LLM_BACKEND, LLM_FALLBACK_BACKEND (se habilitado)] + extras conhecidos.
+# Variavel que falta quando o backend nao tem credencial. Serve para o log dizer o que fazer
+# em vez de descartar o backend em silencio — os nomes sao inconsistentes de proposito
+# historico (OPENROUTER_API_KEY sem prefixo, GATEKEEPER_CEREBRAS_API_KEY com), o que faz
+# qualquer pessoa configurar a errada.
+_BACKEND_CRED_HINT = {
+    "claude": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "huggingface": "GATEKEEPER_HUGGINGFACE_MODEL_URL",
+    "custom": "GATEKEEPER_CUSTOM_URL",
+    "cerebras": "GATEKEEPER_CEREBRAS_API_KEY",
+    "gemini": "GATEKEEPER_GEMINI_API_KEY",
+}
+
+
+def _backend_identity(backend: str) -> str:
+    """Digital curta de (endpoint, credencial) do backend.
+
+    Compoe a chave de cooldown para que rotacionar a chave ou trocar o endpoint LIMPE o
+    cooldown sozinho: 402 e 401 sao falhas de credencial/conta, e um cooldown preso apenas ao
+    NOME do backend sobreviveria a correcao do problema. Precedente no proprio codigo:
+    `_HTTP_NO_STREAM_CACHE` chaveia por (provider, base_url).
+    """
+    parts = {
+        "claude": (ANTHROPIC_API_KEY, ""),
+        "openai": (OPENAI_API_KEY, OPENAI_BASE_URL),
+        "openrouter": (OPENROUTER_API_KEY, ""),
+        "huggingface": ("", HUGGINGFACE_MODEL_URL),
+        "custom": (CUSTOM_API_KEY, CUSTOM_API_URL),
+        "cerebras": (CEREBRAS_API_KEY, ""),
+        "gemini": (GEMINI_API_KEY, ""),
+        "ollama": ("", OLLAMA_URL),
+    }.get(backend, ("", ""))
+    seed = "\x1f".join(str(p or "") for p in parts)
+    if not seed.strip("\x1f"):
+        return backend
+    return f"{backend}:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
+    """Devolve (cadeia elegivel, descartados com motivo).
+
+    Antes o descarte era SILENCIOSO: um backend sem credencial ou com nome desconhecido saia
+    da cadeia sem uma linha de log, e com a cadeia vazia a mensagem final dizia "nenhum
+    backend LLM configurado" na cara de quem tinha configurado varios.
     """
     if _BACKEND_CHAIN_RAW:
         raw = [b.strip().lower() for b in _BACKEND_CHAIN_RAW.split(",") if b.strip()]
@@ -293,10 +337,63 @@ def _build_backend_chain() -> List[str]:
         if LLM_FALLBACK_ENABLED and LLM_FALLBACK_BACKEND:
             raw.append(LLM_FALLBACK_BACKEND)
     chain: List[str] = []
+    dropped: List[Tuple[str, str]] = []
     for b in raw:
-        if b and b not in chain and _backend_has_credentials(b):
-            chain.append(b)
-    return chain
+        if not b:
+            continue
+        if b in chain:
+            dropped.append((b, "duplicado na cadeia"))
+            continue
+        if b not in _KNOWN_BACKENDS:
+            dropped.append((b, "nome desconhecido; nao existe no dispatch"))
+            continue
+        if not _backend_has_credentials(b):
+            hint = _BACKEND_CRED_HINT.get(b)
+            dropped.append((b, f"sem credencial: defina {hint}" if hint else "sem credencial"))
+            continue
+        chain.append(b)
+    if dropped:
+        log("[CHAIN] descartados na construcao: "
+            + "; ".join(f"{b} ({why})" for b, why in dropped))
+    return chain, dropped
+
+
+def _build_backend_chain() -> List[str]:
+    """Monta a cadeia ordenada de backends, sem duplicatas, so com credenciais.
+
+    Prioridade: GATEKEEPER_BACKEND_CHAIN se definida; senao
+    [LLM_BACKEND, LLM_FALLBACK_BACKEND (se habilitado)] + extras conhecidos.
+    """
+    return _build_backend_chain_verbose()[0]
+
+
+def _backend_circuit_is_open(backend: str) -> bool:
+    try:
+        from suite_core.backend_health import BackendCircuitStore
+        return BackendCircuitStore().is_open(_backend_identity(backend))
+    except Exception:
+        return False
+
+
+def _backend_circuit_success(backend: str) -> None:
+    try:
+        from suite_core.backend_health import BackendCircuitStore
+        BackendCircuitStore().success(_backend_identity(backend))
+    except Exception:
+        pass
+
+
+def _backend_circuit_failure(backend: str, *, threshold: Optional[int] = None,
+                             reset_seconds: Optional[int] = None) -> None:
+    try:
+        from suite_core.backend_health import BackendCircuitStore
+        BackendCircuitStore().failure(
+            _backend_identity(backend),
+            threshold=CB_THRESHOLD if threshold is None else threshold,
+            reset_seconds=CB_RESET_SECONDS if reset_seconds is None else reset_seconds,
+        )
+    except Exception:
+        pass
 
 # --- Fail-open calibrado por risco (Fase 2) ---------------------------------
 # medium (default): auto-allow em erro de infra para risco baixo/medio.
@@ -308,6 +405,29 @@ _FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
 # Teto de tempo POR backend na cadeia: impede que um backend lento/pendurado
 # consuma todo o orcamento e impeca os proximos de serem tentados.
 PER_BACKEND_TIMEOUT = int(os.getenv("GATEKEEPER_PER_BACKEND_TIMEOUT", "20"))
+
+
+def _backend_timeout(backend: str) -> int:
+    """Teto por tentativa deste backend.
+
+    `GATEKEEPER_PER_BACKEND_TIMEOUT_<BACKEND>` sobrepoe o global. Existe porque um backend
+    LOCAL tem perfil de latencia diferente de um remoto: medido nesta maquina, o ollama com o
+    daemon vivo e o modelo ja baixado passa de 90s ate para um prompt de ~90 caracteres, ou
+    seja, o custo e do modelo e nao do payload. Dar folga a ele sem afrouxar os remotos exige
+    um teto por backend.
+
+    NAO e garantia de tempo: o valor efetivo continua limitado pelo que resta do orcamento da
+    cadeia, que por sua vez respeita a reserva de cauda do headless.
+    """
+    raw = os.getenv(f"GATEKEEPER_PER_BACKEND_TIMEOUT_{backend.upper()}")
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            log(f"[CHAIN] teto invalido para {backend}: {raw!r}; usando o global")
+    return PER_BACKEND_TIMEOUT
 
 # --- Ask remoto (Fase 5B): Telegram --------------------------------------------
 REMOTE_ENABLED = os.getenv("GATEKEEPER_REMOTE", "").lower() == "telegram"
@@ -343,6 +463,9 @@ OLLAMA_STREAM_READ_TIMEOUT = int(os.getenv("GATEKEEPER_OLLAMA_STREAM_READ_TIMEOU
 # cada invocacao, entao estado em memoria se perderia entre chamadas) ---------
 CB_THRESHOLD     = int(os.getenv("GATEKEEPER_CB_THRESHOLD", "3"))
 CB_RESET_SECONDS = int(os.getenv("GATEKEEPER_CB_RESET", "60"))
+# Cota/credencial nao se resolvem em 60s: o cooldown dessas classes e longo, e a
+# digital da credencial na chave garante que rotacionar a chave o limpe na hora.
+CB_PERMANENT_COOLDOWN = int(os.getenv("GATEKEEPER_CB_PERMANENT_COOLDOWN", "1800"))
 _CB_STATE_FILE   = _gatekeeper_path("gatekeeper_cb.json")
 _CB_FAILURES: int   = 0
 _CB_OPEN_UNTIL: float = 0.0
@@ -804,7 +927,10 @@ SECRET_REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
     # Google: SEM \b final. A chave usa alfabeto base64url e, com quantificador exato, o `\b`
     # falhava quando o 35o char do corpo era '-' — sem backtracking possivel. Medido: 283 em
     # 20.000 chaves passavam em claro, exatamente as 283 terminadas em '-'.
-    (re.compile(r'\bAIza[A-Za-z0-9_\-]{35}'),
+    # Faixa em vez de comprimento exato: `{35}` cobria so o formato de hoje e deixaria vazar
+    # inteiro um comprimento diferente. `AIza` e prefixo distintivo o bastante para nao custar
+    # falso-positivo.
+    (re.compile(r'\bAIza[A-Za-z0-9_\-]{30,}'),
      '[KEY_LIKE_REDACTED]'),
     # OpenAI/Anthropic. A forma classica exige corpo alfanumerico (sem '-') para nao engolir
     # hostname nem nome de recurso em kebab-case. `admin` e a Admin API key da OpenAI: nao
@@ -812,6 +938,15 @@ SECRET_REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r'\bsk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}'),
      '[KEY_LIKE_REDACTED]'),
     (re.compile(r'\bsk-[A-Za-z0-9]{32,}'),
+     '[KEY_LIKE_REDACTED]'),
+    # Chaves dos provedores que esta suite consome na propria cadeia de decisao. Vazavam em
+    # claro (medido), e o corpo de erro de um deles vai para o log, para o prompt de terceiros
+    # e — pela trilha — para a mensagem enviada ao dono.
+    (re.compile(r'\bcsk-[A-Za-z0-9]{20,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bsk-or-v1-[A-Za-z0-9]{20,}\b'),
+     '[KEY_LIKE_REDACTED]'),
+    (re.compile(r'\bgsk_[A-Za-z0-9]{20,}\b'),
      '[KEY_LIKE_REDACTED]'),
     # Stripe: o segundo '_' de live_/test_ quebra o quantificador da regra generica acima, que
     # exige alfanumericos contiguos. `whsec_` e o segredo de assinatura de webhook — permite
@@ -1089,25 +1224,60 @@ def log(message: str) -> None:
 # ─── Circuit Breaker helpers (estado persistido em disco) ────────────────────
 _CB_LOADED = False
 
+# O arquivo e COMPARTILHADO com o estado por backend. Antes cada lado escrevia a sua forma
+# sobre a do outro: uma escrita do contador global deixava `{"failures": n, "open_until": t}`,
+# cujos valores nao sao dicts, e todo cooldown por backend voltava vazio; uma escrita por
+# backend nao deixava `failures`, e o contador global voltava zero. Agora o esquema tem chaves
+# distintas (`global` e `backends`) e cada lado preserva a do outro.
+def _cb_read_payload() -> dict:
+    try:
+        with open(_CB_STATE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
 def _cb_load() -> None:
     global _CB_FAILURES, _CB_OPEN_UNTIL, _CB_LOADED
     if _CB_LOADED:
         return
     _CB_LOADED = True
+    payload = _cb_read_payload()
+    section = payload.get("global")
+    if not isinstance(section, dict):
+        # Forma antiga, plana: migra lendo do topo.
+        section = payload if ("failures" in payload or "open_until" in payload) else {}
     try:
-        with open(_CB_STATE_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-        if isinstance(d, dict):
-            _CB_FAILURES = int(d.get("failures", 0))
-            _CB_OPEN_UNTIL = float(d.get("open_until", 0.0))
-    except (OSError, ValueError, TypeError):
+        _CB_FAILURES = int(section.get("failures", 0) or 0)
+        _CB_OPEN_UNTIL = float(section.get("open_until", 0.0) or 0.0)
+    except (ValueError, TypeError):
         _CB_FAILURES = 0
         _CB_OPEN_UNTIL = 0.0
 
+
 def _cb_save() -> None:
+    payload = _cb_read_payload()
+    backends = payload.get("backends")
+    if not isinstance(backends, dict):
+        backends = {}
+    payload = {
+        "schemaVersion": 3,
+        "global": {"failures": _CB_FAILURES, "open_until": _CB_OPEN_UNTIL},
+        "backends": backends,
+    }
     try:
-        with open(_CB_STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump({"failures": _CB_FAILURES, "open_until": _CB_OPEN_UNTIL}, f)
+        os.makedirs(os.path.dirname(_CB_STATE_FILE), exist_ok=True)
+        # Escrita atomica: o arquivo agora carrega cooldowns de outro mecanismo, e uma
+        # escrita rasgada os perderia.
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=os.path.dirname(_CB_STATE_FILE), delete=False,
+            encoding="utf-8", suffix=".tmp",
+        ) as tmp:
+            json.dump(payload, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, _CB_STATE_FILE)
     except OSError:
         pass
 
@@ -1220,7 +1390,7 @@ def cache_set(key: str, decision: str, reason: str) -> None:
                     store = {}
             now = time.time()
             store = {k: v for k, v in store.items() if (now - v["ts"]) < CACHE_TTL}
-            store[key] = {"decision": decision, "reason": reason, "ts": now}
+            store[key] = {"decision": decision, "reason": redact(str(reason)), "ts": now}
             with tempfile.NamedTemporaryFile(
                 mode="w", dir=cache_dir, delete=False, encoding="utf-8", suffix=".tmp"
             ) as tmp:
@@ -3144,34 +3314,63 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             return min_p
         return full_p
 
+    sr_trail = _ChainTrail()
+
     def _call_sr(full_p: str, min_p: str) -> Optional[dict]:
-        try:
-            content_str = _dispatch_backend(
-                LLM_BACKEND, SMART_REVIEW_SYSTEM_PROMPT,
-                _sr_prompt(full_p, min_p, LLM_BACKEND), SMART_REVIEW_TIMEOUT
-            )
-            _circuit_success()
-        except Exception as e:
-            log(f"AVISO SR LLM: {e}")
-            _circuit_failure()
-            if LLM_FALLBACK_ENABLED and LLM_FALLBACK_BACKEND:
-                try:
-                    content_str = _dispatch_backend(
-                        LLM_FALLBACK_BACKEND, SMART_REVIEW_SYSTEM_PROMPT,
-                        _sr_prompt(full_p, min_p, LLM_FALLBACK_BACKEND), SMART_REVIEW_TIMEOUT
-                    )
-                    log(f"SR: fallback {LLM_FALLBACK_BACKEND} respondeu")
-                except Exception as fb_e:
-                    log(f"SR: fallback falhou: {fb_e}")
-                    return None
-            else:
-                return None
-        return _parse_smart_review_json(content_str)
+        """Percorre a MESMA cadeia de backends de `query_llm`.
+
+        Antes chamava so `LLM_BACKEND` e, apenas se `FALLBACK_ENABLED`, um segundo backend —
+        com o default `false`, era literalmente UM backend, e a falha dizia "LLM sem resposta"
+        sem nenhuma trilha. Este e o caminho vivo de Edit/Write em tier suspeito, e era onde
+        "tentar outra LLM" de fato nao acontecia.
+
+        Tambem elimina o terceiro alimentador do contador global: o cooldown aqui e por
+        backend, como no resto da cadeia.
+        """
+        chain, dropped = _build_backend_chain_verbose()
+        for b, why in dropped:
+            sr_trail.dropped.append((b, why))
+        deadline = _phase_deadline(SMART_REVIEW_TIMEOUT)
+        for backend in chain:
+            if _backend_circuit_is_open(backend):
+                sr_trail.skipped(backend, "cooldown")
+                continue
+            remaining = deadline - time.time()
+            if remaining < CHAIN_MIN_ATTEMPT:
+                sr_trail.skipped(backend, "budget")
+                continue
+            if backend == "ollama" and not _ollama_is_reachable():
+                sr_trail.skipped(backend, "health")
+                continue
+            started = time.time()
+            try:
+                content_str = _dispatch_backend(
+                    backend, SMART_REVIEW_SYSTEM_PROMPT,
+                    _sr_prompt(full_p, min_p, backend),
+                    max(CHAIN_MIN_ATTEMPT, int(min(remaining, _backend_timeout(backend)))),
+                )
+                _backend_circuit_success(backend)
+                parsed_local = _parse_smart_review_json(content_str)
+                if parsed_local is not None:
+                    return parsed_local
+                sr_trail.failed(backend, FAIL_INVALID, None, time.time() - started)
+                _backend_circuit_failure(backend)
+            except Exception as e:
+                kind, _wait = _classify_exception(e)
+                sr_trail.failed(backend, kind, getattr(e, "status", None),
+                                time.time() - started)
+                if kind in FAIL_PERMANENT:
+                    _backend_circuit_failure(backend, threshold=1,
+                                             reset_seconds=CB_PERMANENT_COOLDOWN)
+                else:
+                    _backend_circuit_failure(backend)
+                log(f"[SR] backend {backend!r} falhou ({kind}): {type(e).__name__}: {e}")
+        return None
 
     # Fase 1
     parsed = _call_sr(p1_full, p1_min)
     if parsed is None:
-        return fallback, "[Smart Review] LLM sem resposta"
+        return fallback, f"[Smart Review] sem resposta (candidatos: {sr_trail.summary()})"
 
     needs_ctx = parsed.get("needs_context") or []
     if (isinstance(needs_ctx, list) and needs_ctx and parsed.get("decision") is None
@@ -3501,8 +3700,224 @@ def _parse_stream_anthropic(lines) -> str:
     return "".join(parts)
 
 
+# Piso de tempo por tentativa: abaixo disso a chamada nao tem como completar e so consome o
+# orcamento reservado para a cauda (headless / pergunta ao dono).
+CHAIN_MIN_ATTEMPT = int(os.getenv("GATEKEEPER_CHAIN_MIN_ATTEMPT", "8"))
+
+# ─── Orcamento do processo ──────────────────────────────────────────────────
+# Um unico relogio para a invocacao inteira. Antes cada etapa tinha o seu: `query_llm` e o
+# resolvedor tinham deadline proprio, mas `_smart_review` NAO tinha nenhum — duas fases de
+# ate ~200s cada (uma tentativa pode gastar connect 10 + write 10 + read 120, e ainda
+# retentar) contra o timeout de 420s do hook. Estourar o hook descarta a decisao inteira do
+# guardiao, que e pior que qualquer decisao que ele tomasse.
+#
+# Ancorado no modulo, e nao propagado por parametro, de proposito: passar o deadline por
+# `make_decision -> _smart_review -> query_llm -> _resolver_llm_call -> remote_ask` mudaria
+# cinco assinaturas e quebraria os dubles de teste que as substituem.
+HOOK_BUDGET = int(os.getenv("GATEKEEPER_HOOK_BUDGET", "380"))  # 420 do hook menos margem
+_PROCESS_START = time.monotonic()
+
+
+def _hook_remaining() -> float:
+    """Segundos restantes do orcamento da invocacao. Nunca negativo."""
+    return max(0.0, HOOK_BUDGET - (time.monotonic() - _PROCESS_START))
+
+
+def _phase_deadline(want: float) -> float:
+    """Deadline absoluto para uma fase, limitado pelo que resta da invocacao."""
+    return time.time() + max(0.0, min(float(want), _hook_remaining()))
+
+
+# Marcas que identificam uma decisao originada de falha de infraestrutura, e nao do conteudo
+# do comando. Sao as unicas que `_infra_fallback`, o fail-open e a cauda da cadeia emitem.
+_INFRA_REASON_MARKS = ("[FAIL-OPEN]", "LLM indisponivel", "candidatos:",
+                       "nenhum backend LLM configurado", "cadeia pedida sem nenhum candidato")
+
+
+def _is_infra_reason(reason: object) -> bool:
+    text = str(reason or "")
+    return any(m in text for m in _INFRA_REASON_MARKS)
+
+
+class _ChainTrail:
+    """Trilha dos candidatos considerados numa passagem pela cadeia.
+
+    Existe porque a mensagem final expunha apenas `last_err` — o erro do ULTIMO backend. Com a
+    cadeia `ollama,gemini,cerebras`, um 402 na cerebras era a unica coisa visivel, e parecia
+    que uma falha isolada tinha esgotado tudo, quando os tres haviam sido tentados.
+
+    O resumo carrega classe, status e duracao; NUNCA o corpo da resposta. O corpo pode conter
+    credencial (medido: `csk-` da Cerebras passava em claro) e a trilha vai para canais que
+    nao redigem. O detalhe fica no log.
+    """
+
+    def __init__(self, dropped: Optional[List[Tuple[str, str]]] = None) -> None:
+        self.dropped = list(dropped or [])
+        self.entries: List[Tuple[str, str, float]] = []
+
+    def skipped(self, backend: str, why: str) -> None:
+        self.entries.append((backend, f"skip({why})", 0.0))
+
+    def failed(self, backend: str, kind: str, status: Optional[int],
+               seconds: float) -> None:
+        label = f"{kind}({status})" if status else kind
+        self.entries.append((backend, label, seconds))
+
+    def summary(self, limit: int = 190) -> str:
+        parts = [
+            f"{b} {label}" + (f" {secs:.1f}s" if secs else "")
+            for b, label, secs in self.entries
+        ]
+        parts += [f"{b} nao-elegivel" for b, _why in self.dropped]
+        if not parts:
+            return "nenhum candidato"
+        text = " | ".join(parts)
+        if len(text) <= limit:
+            return text
+        # Degrada para contagem por classe em vez de cortar no meio e perder a ultima
+        # entrada — que e justamente a que costuma importar.
+        tally: dict = {}
+        for _b, label, _s in self.entries:
+            tally[label.split("(")[0]] = tally.get(label.split("(")[0], 0) + 1
+        if self.dropped:
+            tally["nao-elegivel"] = len(self.dropped)
+        n = len(self.entries) + len(self.dropped)
+        return f"{n} candidatos: " + ", ".join(f"{k} x{v}" for k, v in sorted(tally.items()))
+
+    def no_candidates_reason(self) -> str:
+        if not self.dropped:
+            return "nenhum backend LLM configurado"
+        return ("cadeia pedida sem nenhum candidato elegivel: "
+                + "; ".join(f"{b} ({why})" for b, why in self.dropped))
+
+
+# ─── Taxonomia de falha de backend ──────────────────────────────────────────
+# Um 402 era retentado TRES vezes por acidente de hierarquia: 402 nao esta em RETRYABLE, entao
+# `_http_raise_for_status` levantava `ConnectionError` — que E subclasse de `OSError` — e o
+# `except (..., OSError)` do laco a capturava como retentavel. `BackendFailure` NAO herda de
+# OSError exatamente para que um erro permanente atravesse o laco sem ser retentado.
+FAIL_BAD_REQUEST = "bad_request"        # permanente, da requisicao
+FAIL_CREDENTIAL = "credential"          # permanente, da credencial
+FAIL_BACKEND = "backend"                # permanente, do backend
+FAIL_TEMPORARY = "temporary"            # recuperavel
+FAIL_UNAVAILABLE = "unavailable"        # nao alcancavel
+FAIL_QUOTA = "quota"                    # limite de cota
+FAIL_INVALID = "invalid_response"       # semanticamente invalida
+FAIL_CANCELLED = "cancelled"
+FAIL_LOCAL_TIMEOUT = "local_timeout"
+FAIL_GLOBAL_TIMEOUT = "global_timeout"
+
+# Classes que NAO devem ser retentadas no mesmo endpoint nem manter o backend elegivel.
+FAIL_PERMANENT = (FAIL_BAD_REQUEST, FAIL_CREDENTIAL, FAIL_BACKEND, FAIL_QUOTA)
+
+# Marcas de corpo que revelam cota esgotada por tras de um 429 — o Gemini devolve
+# RESOURCE_EXHAUSTED para cota diaria, permanente na pratica. Classificar 429 apenas pelo
+# status repetiria o bug do 402 com outro numero.
+_QUOTA_MARKS = (
+    "resource_exhausted", "quota", "insufficient_quota", "insufficient balance",
+    "payment_required", "payment required", "billing", "credit",
+    "exceeded your current", "out of credits",
+)
+
+
+class BackendFailure(Exception):
+    """Falha de um backend, ja classificada. Deliberadamente NAO herda de OSError."""
+
+    def __init__(self, kind: str, status: Optional[int] = None, detail: str = "",
+                 retry_after: float = 0.0) -> None:
+        self.kind = kind
+        self.status = status
+        self.detail = detail
+        self.retry_after = retry_after
+        label = f"HTTP {status}" if status else kind
+        super().__init__(f"[{kind}] {label}: {detail[:200]}" if detail else f"[{kind}] {label}")
+
+    @property
+    def permanent(self) -> bool:
+        return self.kind in FAIL_PERMANENT
+
+
+def _classify_http_status(status: int, body: str = "", retry_after=None) -> Tuple[str, float]:
+    """Classifica um status HTTP usando corpo e Retry-After, nao so o numero."""
+    low = (body or "").lower()
+    wait = 0.0
+    if retry_after is not None:
+        try:
+            wait = max(0.0, float(retry_after))
+        except (TypeError, ValueError):
+            wait = 0.0
+    if status == 402:
+        return FAIL_QUOTA, 0.0
+    if status in (401, 403):
+        return FAIL_CREDENTIAL, 0.0
+    if status == 429:
+        # Com Retry-After o provedor esta pedindo espera; sem ele, e com corpo de cota, o
+        # limite e da conta e retentar so queima orcamento.
+        if wait > 0:
+            return FAIL_TEMPORARY, wait
+        if any(m in low for m in _QUOTA_MARKS):
+            return FAIL_QUOTA, 0.0
+        return FAIL_TEMPORARY, 0.0
+    if status in (408, 425):
+        return FAIL_TEMPORARY, wait
+    if status in (404, 501):
+        return FAIL_BACKEND, 0.0
+    if status >= 500:
+        return FAIL_TEMPORARY, wait
+    if status >= 400:
+        if any(m in low for m in _QUOTA_MARKS):
+            return FAIL_QUOTA, 0.0
+        return FAIL_BAD_REQUEST, 0.0
+    return FAIL_TEMPORARY, wait
+
+
+def _classify_exception(exc: BaseException) -> Tuple[str, float]:
+    """Classifica uma excecao de transporte."""
+    if isinstance(exc, BackendFailure):
+        return exc.kind, exc.retry_after
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            body = ""
+        return _classify_http_status(int(getattr(exc, "code", 0) or 0), body,
+                                     exc.headers.get("retry-after") if exc.headers else None)
+    if isinstance(exc, urllib.error.URLError):
+        return FAIL_UNAVAILABLE, 0.0
+    if HAS_HTTPX and httpx is not None:
+        if isinstance(exc, httpx.TimeoutException):
+            return FAIL_LOCAL_TIMEOUT, 0.0
+        if isinstance(exc, httpx.ConnectError):
+            return FAIL_UNAVAILABLE, 0.0
+        if isinstance(exc, (httpx.ReadError, httpx.RemoteProtocolError)):
+            return FAIL_TEMPORARY, 0.0
+    if isinstance(exc, (ConnectionRefusedError, socket.gaierror)):
+        return FAIL_UNAVAILABLE, 0.0
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return FAIL_LOCAL_TIMEOUT, 0.0
+    if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+        return FAIL_TEMPORARY, 0.0
+    if isinstance(exc, (json.JSONDecodeError, ValueError)):
+        return FAIL_INVALID, 0.0
+    if isinstance(exc, OSError):
+        return FAIL_TEMPORARY, 0.0
+    return FAIL_TEMPORARY, 0.0
+
+
+def _http_status_is_retryable(status: int, body: str = "", retry_after=None) -> bool:
+    """Decide retry pela CLASSE, nao pelo numero do status.
+
+    `_http_should_retry` olha so o status, entao um 429 de cota esgotada (o Gemini devolve
+    RESOURCE_EXHAUSTED para limite diario) era retentado tres vezes — o mesmo desperdicio do
+    402, com outro numero.
+    """
+    kind, _wait = _classify_http_status(status, body, retry_after)
+    return kind not in FAIL_PERMANENT
+
+
 def _http_raise_for_status(status: int, body: str) -> None:
-    raise ConnectionError(f"HTTP {status}: {body[:300]}")
+    kind, wait = _classify_http_status(status, body)
+    raise BackendFailure(kind, status=status, detail=body[:300], retry_after=wait)
 
 
 def _http_post_json_urllib(
@@ -3514,8 +3929,24 @@ def _http_post_json_urllib(
 ) -> Tuple[str, bool]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=total_timeout) as resp:
-        body = resp.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(req, timeout=total_timeout) as resp:
+            body = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        # Antes este caminho nao classificava nada: `urlopen` levantava `HTTPError` — que
+        # tambem e `OSError` — e o status nunca era extraido, entao a taxonomia cobriria
+        # apenas metade dos transportes. `_ensure_httpx` pode falhar offline, o que torna
+        # este caminho alcancavel em producao.
+        try:
+            raw = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            raw = ""
+        status = int(getattr(e, "code", 0) or 0)
+        kind, wait = _classify_http_status(
+            status, raw, e.headers.get("retry-after") if e.headers else None)
+        raise BackendFailure(kind, status=status, detail=raw[:300], retry_after=wait) from e
+    except urllib.error.URLError as e:
+        raise BackendFailure(FAIL_UNAVAILABLE, detail=str(e.reason)[:200]) from e
     return body, False
 
 
@@ -3587,7 +4018,10 @@ def _http_post_json_httpx(
                                 if _is_streaming_not_supported_error(resp.status_code, body):
                                     _mark_no_stream(provider_key[0], provider_key[1])
                                     use_stream = False
-                                elif _http_should_retry(resp.status_code):
+                                elif _http_status_is_retryable(
+                                    resp.status_code, body,
+                                    resp.headers.get("retry-after"),
+                                ):
                                     raise _HttpRetryError(
                                         resp.status_code, body,
                                         resp.headers.get("retry-after"),
@@ -3617,7 +4051,9 @@ def _http_post_json_httpx(
                     resp = client.request(method, url, content=req_data, headers=headers)
                     body = resp.content.decode("utf-8", errors="replace")
                     if resp.status_code >= 400:
-                        if _http_should_retry(resp.status_code):
+                        if _http_status_is_retryable(
+                            resp.status_code, body, resp.headers.get("retry-after")
+                        ):
                             raise _HttpRetryError(
                                 resp.status_code, body,
                                 resp.headers.get("retry-after"),
@@ -3662,8 +4098,12 @@ def _http_post_json_httpx(
                     break
                 time.sleep(delay)
 
-    raise ConnectionError(
-        f"[HTTP] Todas as {effective_retries + 1} tentativas falharam: {last_exc}"
+    _kind, _wait = _classify_exception(last_exc) if last_exc else (FAIL_TEMPORARY, 0.0)
+    raise BackendFailure(
+        _kind,
+        status=getattr(last_exc, "status", None),
+        detail=f"{effective_retries + 1} tentativa(s): {last_exc}",
+        retry_after=_wait,
     ) from last_exc
 
 
@@ -4320,29 +4760,55 @@ def query_llm(
             return _prompt_minimal
         return prompt
 
-    chain = _build_backend_chain()
+    chain, _dropped = _build_backend_chain_verbose()
+    trail = _ChainTrail(_dropped)
     if not chain:
-        return _infra_fallback(event, _fallback, "nenhum backend LLM configurado")
+        # Antes esta mensagem dizia "nenhum backend LLM configurado" mesmo para quem tinha
+        # configurado varios — o descarte por falta de credencial era invisivel.
+        return _infra_fallback(event, _fallback, trail.no_candidates_reason())
 
-    deadline = time.time() + _timeout
-    last_err: Optional[Exception] = None
+    # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
+    # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.
+    deadline = _phase_deadline(_timeout)
+    tier = _risk_tier(event)
+    # RESERVA DE CAUDA: o fallback headless so e tentado com `remaining` acima de
+    # CLAUDE_HEADLESS_MIN_BUDGET. Sem reservar, a cadeia consome o orcamento e o headless e
+    # pulado — medido: PER_BACKEND_TIMEOUT nao e parede porque httpx aplica timeout por fase
+    # (connect 10 + write 10 + read 19 = 39s por tentativa), entao 3 backends gastam ~117s
+    # contra os 80s que o gate permite. A cadeia passa a respeitar um sub-deadline.
+    tail_reserve = 0.0
+    if CLAUDE_HEADLESS_FALLBACK and tier != "veto":
+        tail_reserve = float(CLAUDE_HEADLESS_MIN_BUDGET) + 5.0
+    chain_deadline = deadline - tail_reserve
+    if tail_reserve:
+        log(f"[CHAIN] reserva de cauda {tail_reserve:.0f}s p/ o headless; "
+            f"cadeia tem {max(0.0, chain_deadline - time.time()):.0f}s")
 
-    # Circuit breaker: apos CB_THRESHOLD falhas, pula a cadeia por CB_RESET_SECONDS
-    # (evita pagar o timeout de backends comprovadamente mortos em toda invocacao).
-    _chain = [] if _circuit_is_open() else chain
+    # Cooldown por backend: um 402 na Cerebras nao pode tornar Ollama inelegivel.
+    _chain = []
+    for backend in chain:
+        if _backend_circuit_is_open(backend):
+            trail.skipped(backend, "cooldown")
+        else:
+            _chain.append(backend)
     if not _chain:
-        log("[CHAIN] circuit breaker aberto; pulando cadeia direto p/ decisao por risco")
+        log("[CHAIN] todos os backends em cooldown; pulando cadeia p/ decisao por risco")
 
     for backend in _chain:
-        remaining = deadline - time.time()
-        if remaining < 5:
+        _backend_started_at = time.time()
+        remaining = chain_deadline - time.time()
+        # Piso por tentativa: abaixo dele a tentativa esta condenada e so queima orcamento
+        # que a cauda precisa. Registrar como pulado e mais util que uma falha inventada.
+        if remaining < CHAIN_MIN_ATTEMPT:
             log(f"[CHAIN] budget esgotado antes de {backend}")
-            break
+            trail.skipped(backend, "budget")
+            continue
         if backend == "ollama" and not _ollama_is_reachable():
             log("[CHAIN] ollama inalcancavel; pulando")
+            trail.skipped(backend, "health")
             continue
         try:
-            per_to = max(5, int(min(remaining, PER_BACKEND_TIMEOUT)))
+            per_to = max(5, int(min(remaining, _backend_timeout(backend))))
             _bp = _prompt_for(backend)
             content_str = _dispatch_backend(backend, system, _bp, per_to)
             # Retry unico de correcao se o JSON veio invalido (mesmo backend, curto)
@@ -4361,17 +4827,40 @@ def query_llm(
                         log(f"[CHAIN] {backend}: retry de correcao de JSON")
                     except Exception as ce:
                         log(f"[CHAIN] {backend}: retry de correcao falhou: {ce}")
-            _circuit_success()
+            if not _has_valid_decision(content_str):
+                # Resposta semanticamente invalida e uma CLASSE de falha, nao uma decisao.
+                # Antes o fluxo seguia para `_parse_llm_response`, que devolve o proprio
+                # fallback quando nada parseia: a cadeia terminava ali, com um `ask`
+                # fabricado atribuido a este backend, e os proximos nunca eram tentados.
+                _elapsed = time.time() - _backend_started_at
+                trail.failed(backend, FAIL_INVALID, None, _elapsed)
+                _backend_circuit_failure(backend)
+                log(f"[CHAIN] {backend}: resposta fora do schema apos correcao; proximo")
+                continue
+            _backend_circuit_success(backend)
             decision, reason = _parse_llm_response(content_str, _fallback)
+            globals()["_GATEKEEPER_LAST_BACKEND"] = backend
+            globals()["_GATEKEEPER_LAST_BACKEND_LATENCY_MS"] = max(0.0, (time.time() - _backend_started_at) * 1000.0)
             return decision, f"[{backend}] {reason}"
         except Exception as e:
             last_err = e
-            _circuit_failure()
-            log(f"[CHAIN] backend {backend!r} falhou: {type(e).__name__}: {e}")
+            _kind, _wait = _classify_exception(e)
+            _elapsed = time.time() - _backend_started_at
+            trail.failed(backend, _kind, getattr(e, "status", None), _elapsed)
+            # Classe permanente (cota, credencial, requisicao) abre o cooldown na PRIMEIRA
+            # falha e por mais tempo: retentar em 60s um 402 de conta sem credito so repete o
+            # desperdicio. Classe temporaria mantem o limiar normal.
+            if _kind in FAIL_PERMANENT:
+                _backend_circuit_failure(backend, threshold=1,
+                                         reset_seconds=CB_PERMANENT_COOLDOWN)
+            else:
+                _backend_circuit_failure(backend)
+            log(f"[CHAIN] backend {backend!r} falhou ({_kind}, {_elapsed:.1f}s): "
+                f"{type(e).__name__}: {e}")
             continue
 
     # ── Todos os backends da cadeia falharam. Estrategia por risco: ──────────
-    tier = _risk_tier(event)
+    log(f"[CHAIN] candidatos considerados: {trail.summary(limit=10_000)}")
 
     # Risco baixo/medio sob a politica: fail-open imediato (rapido, sem custo).
     if _failopen_allows(tier):
@@ -4405,7 +4894,7 @@ def query_llm(
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask")
     return _fallback, (
         f"LLM indisponivel e risco {tier}; confirmacao necessaria "
-        f"(backends esgotados: {last_err})"
+        f"(candidatos: {trail.summary()})"
     )
 
 
@@ -4596,10 +5085,15 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
         prompt = _build_resolver_prompt(event, base_reason, floor)
     except Exception:
         return None
-    chain = _build_backend_chain()
-    if not chain or _circuit_is_open():
+    chain = [b for b in _build_backend_chain() if not _backend_circuit_is_open(b)]
+    if not chain:
+        # Antes: `if not chain or _circuit_is_open()`. O contador global era alimentado por
+        # falhas de backends DIFERENTES, entao tres falhas quaisquer desligavam o resolvedor
+        # autonomo inteiro por 60s — o acoplamento cruzado que o cooldown por backend elimina.
         return None
-    deadline = time.time() + _timeout
+    # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
+    # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.
+    deadline = _phase_deadline(_timeout)
     for backend in chain:
         remaining = deadline - time.time()
         if remaining < 5:
@@ -4607,14 +5101,14 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
         if backend == "ollama" and not _ollama_is_reachable():
             continue
         try:
-            per_to = max(5, int(min(remaining, PER_BACKEND_TIMEOUT)))
+            per_to = max(5, int(min(remaining, _backend_timeout(backend))))
             content = _dispatch_backend(backend, system, prompt, per_to)
             verdict = _parse_resolver_response(content)
             if verdict:
-                _circuit_success()
+                _backend_circuit_success(backend)
                 return verdict
         except Exception as e:
-            _circuit_failure()
+            _backend_circuit_failure(backend)
             log(f"[RESOLVER] backend {backend!r} falhou: {type(e).__name__}: {e}")
             continue
     return None
@@ -4656,7 +5150,11 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
 
 def build_output(hook_event: str, decision: str, reason: str, updated_input: Optional[dict] = None) -> dict:
     decision, reason = _sanitize_decision(decision, reason)
-    annotated = f"[Gatekeeper v{HOOK_VERSION}] {reason}"
+    # `annotated` sai no permissionDecisionReason (terminal) e, no deny, tambem no
+    # additionalContext — isto e, para dentro do contexto do MODELO. Um corpo de erro de
+    # backend chegando ali e superficie de prompt injection, alem de poder carregar
+    # credencial. So `remote_ask` redigia.
+    annotated = f"[Gatekeeper v{HOOK_VERSION}] {redact(str(reason))}"
 
     if hook_event == "PermissionRequest":
         if decision == "allow":
@@ -6296,7 +6794,14 @@ def main() -> None:
     else:
         try:
             decision, reason = make_decision(event)
-            cache_set(key, decision, reason)
+            # Decisao que veio de falha de INFRA nao e propriedade do comando: e observacao
+            # daquela invocacao. Cachea-la por CACHE_TTL fazia o mesmo comando continuar
+            # recebendo `ask` com a trilha do 402 por uma hora depois de o credito voltar,
+            # sem nenhuma tentativa nova.
+            if not _is_infra_reason(reason):
+                cache_set(key, decision, reason)
+            else:
+                log("[CACHE] decisao por falha de infra nao cacheada")
         except Exception as e:
             tb_str = traceback.format_exc()
             log(f"ERRO geral: {type(e).__name__}: {e} → fallback: {FALLBACK_DECISION}")

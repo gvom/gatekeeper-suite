@@ -236,67 +236,23 @@ def remote_ask(*args, **kwargs):
     updated = _replace_once(updated, floor_line, floor_injection, "_auto_floor implementation")
 
     # Use a circuit breaker per backend rather than disabling the entire provider chain.
-    query_anchor = "def query_llm("
-    cb_helper = '''def _backend_circuit_is_open(backend: str) -> bool:
-    try:
-        from suite_core.backend_health import BackendCircuitStore
-        return BackendCircuitStore().is_open(backend)
-    except Exception:
-        return False
+    # O breaker POR BACKEND e a captura de telemetria vivem no PROPRIO gatekeeper.py desde
+    # esta versao. Eram injetados aqui por substituicao literal de seis ancoras dentro do laco
+    # da cadeia, e `_replace_once` levanta quando a ancora falta: qualquer edicao no laco
+    # abortava `install.py` DEPOIS de copiar o arquivo. Duas dessas ancoras nem eram fail-loud
+    # — casavam substring e, com `query_llm` convertido, patcheariam silenciosamente o
+    # `_resolver_llm_call`. Verificacao fail-loud no lugar delas:
+    for _needed, _why in (
+        ("def _backend_circuit_is_open(", "cooldown por backend"),
+        ("_backend_circuit_failure(backend)", "registro de falha por backend na cadeia"),
+        ('globals()["_GATEKEEPER_LAST_BACKEND"]', "telemetria de backend"),
+    ):
+        if _needed not in updated:
+            raise RuntimeError(
+                f"gatekeeper.py nao contem {_needed!r} ({_why}); a cadeia voltaria ao "
+                "circuit breaker global, em que a falha de um backend derruba os outros"
+            )
 
-
-def _backend_circuit_success(backend: str) -> None:
-    try:
-        from suite_core.backend_health import BackendCircuitStore
-        BackendCircuitStore().success(backend)
-    except Exception:
-        pass
-
-
-def _backend_circuit_failure(backend: str) -> None:
-    try:
-        from suite_core.backend_health import BackendCircuitStore
-        BackendCircuitStore().failure(backend, threshold=CB_THRESHOLD, reset_seconds=CB_RESET_SECONDS)
-    except Exception:
-        pass
-
-
-'''
-    updated = _replace_once(updated, query_anchor, cb_helper + query_anchor, "query_llm anchor")
-    updated = _replace_once(
-        updated,
-        "    _chain = [] if _circuit_is_open() else chain",
-        "    _chain = [backend for backend in chain if not _backend_circuit_is_open(backend)]",
-        "chain circuit filter",
-    )
-    chain_loop_anchor = "    for backend in _chain:"
-    updated = _replace_once(
-        updated,
-        f"{chain_loop_anchor}\n        remaining = deadline - time.time()",
-        f"{chain_loop_anchor}\n        _backend_started_at = time.time()\n        remaining = deadline - time.time()",
-        "chain loop latency probe",
-    )
-    # Scope these to the chain loop: `_call_sr` carries identically indented calls but no
-    # `backend` variable, and patching it there raises NameError on every Smart Review.
-    updated = _replace_once_after(
-        updated, chain_loop_anchor,
-        "            _circuit_success()", "            _backend_circuit_success(backend)",
-        "chain per-backend circuit success",
-    )
-    updated = _replace_once_after(
-        updated, chain_loop_anchor,
-        "            _circuit_failure()", "            _backend_circuit_failure(backend)",
-        "chain per-backend circuit failure",
-    )
-    updated = _replace_once(
-        updated,
-        '            decision, reason = _parse_llm_response(content_str, _fallback)\n            return decision, f"[{backend}] {reason}"',
-        '            decision, reason = _parse_llm_response(content_str, _fallback)\n'
-        '            globals()["_GATEKEEPER_LAST_BACKEND"] = backend\n'
-        '            globals()["_GATEKEEPER_LAST_BACKEND_LATENCY_MS"] = max(0.0, (time.time() - _backend_started_at) * 1000.0)\n'
-        '            return decision, f"[{backend}] {reason}"',
-        "chain backend telemetry capture",
-    )
     telemetry_anchor = "    try:\n        record_decision(event, decision)\n"
     telemetry_code = """    try:
         from suite_core.telemetry import record_event as _gk_record_event

@@ -73,8 +73,14 @@ class HardenedSourceTests(unittest.TestCase):
             )
         self.assertGreaterEqual(checked, 2)
 
-    def test_smart_review_keeps_the_global_circuit_breaker(self):
-        # _call_sr has no per-backend context, so it must retain the global breaker.
+    def test_smart_review_walks_the_backend_chain(self):
+        # Inverted invariant. This used to assert that _call_sr kept the chain-wide breaker,
+        # because it called a single backend and had no `backend` in scope. That was the
+        # problem: with the fallback backend disabled by default it was literally one
+        # provider, and its failure reported "LLM sem resposta" with no trail — the live path
+        # for Edit/Write at a suspicious tier, and the one place where trying another model
+        # genuinely did not happen. It was also the third writer feeding the chain-wide
+        # counter, which is what let one provider's failure throttle every other one.
         call_sr = next(
             node for node in ast.walk(self.tree)
             if isinstance(node, ast.FunctionDef) and node.name == "_call_sr"
@@ -83,9 +89,24 @@ class HardenedSourceTests(unittest.TestCase):
             node.func.id for node in ast.walk(call_sr)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
-        self.assertIn("_circuit_success", called)
-        self.assertIn("_circuit_failure", called)
-        self.assertFalse(called.intersection(PER_BACKEND_CALLS))
+        self.assertIn("_build_backend_chain_verbose", called)
+        self.assertIn("_backend_circuit_is_open", called)
+        self.assertIn("_backend_circuit_failure", called)
+        self.assertNotIn("_circuit_success", called)
+        self.assertNotIn("_circuit_failure", called)
+
+    def test_smart_review_is_bounded_by_the_process_budget(self):
+        # It had no deadline at all: two phases of up to ~200s each, against a 420s hook
+        # timeout. Blowing the hook discards the guard's decision entirely.
+        call_sr = next(
+            node for node in ast.walk(self.tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_call_sr"
+        )
+        called = {
+            node.func.id for node in ast.walk(call_sr)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertIn("_phase_deadline", called)
 
     def test_chain_loop_uses_the_per_backend_breaker(self):
         loop_index = self.hardened.find("    for backend in _chain:")
