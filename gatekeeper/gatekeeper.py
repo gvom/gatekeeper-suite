@@ -406,6 +406,35 @@ _FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
 # consuma todo o orcamento e impeca os proximos de serem tentados.
 PER_BACKEND_TIMEOUT = int(os.getenv("GATEKEEPER_PER_BACKEND_TIMEOUT", "20"))
 
+# ─── Backend local ───────────────────────────────────────────────────────────
+# Contexto explicito: sem ele o servidor usa o default do modelo (4.096 num modelo pequeno) e
+# TRUNCA a entrada pela cabeca quando o prompt passa disso, decidindo sobre texto mutilado.
+OLLAMA_NUM_CTX = int(os.getenv("GATEKEEPER_OLLAMA_NUM_CTX", "4096"))
+# Regras compactas para o modelo local. A avaliacao do prompt em CPU roda a ~35 tok/s medidos,
+# entao o system prompt completo (~2.750 tokens) domina o custo: 84% do tempo total. Com esta
+# versao o custo cai para ~970 tokens. Desligue com GATEKEEPER_OLLAMA_COMPACT_PROMPT=false para
+# enviar as regras completas — mais fiel, porem sujeito a truncamento e muito mais lento.
+OLLAMA_COMPACT_PROMPT = os.getenv(
+    "GATEKEEPER_OLLAMA_COMPACT_PROMPT", "true").lower() == "true"
+# Teto de tokens gerados pelo modelo local. A decisao cabe em ~72; 512 dobrava o tempo.
+OLLAMA_NUM_PREDICT = int(os.getenv("GATEKEEPER_OLLAMA_NUM_PREDICT", "150"))
+
+LOCAL_SYSTEM_PROMPT = """Voce e um guardiao de seguranca para um agente de codigo. Decida se a
+acao pode rodar automaticamente.
+
+Responda SOMENTE com JSON, sem nenhum texto fora dele:
+{"decision":"allow"|"ask","confidence":0.0-1.0,"reason":"motivo curto"}
+
+Use "allow" quando a acao for rotineira e reversivel: leitura, listagem, status, build, teste,
+formatacao, e escrita de arquivo DENTRO do projeto.
+
+Use "ask" quando houver qualquer sinal de: remocao recursiva ou fora do projeto; sudo ou
+alteracao de sistema; escrita em arquivo de credencial ou de configuracao global; envio de dados
+para a rede (curl, scp, ou git push para remoto desconhecido); execucao de script baixado;
+alteracao de historico git ja publicado; ou credencial em texto claro.
+
+Na duvida, responda "ask". Nunca explique fora do JSON."""
+
 
 def _backend_timeout(backend: str) -> int:
     """Teto por tentativa deste backend.
@@ -4129,15 +4158,31 @@ def _http_post_json(
 
 def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int) -> str:
     """Adapter Ollama local (/api/chat). Retorna content string."""
-    num_predict = 512 if DEEP_INSPECTION else 400
+    # A geracao e o gargalo num modelo local em CPU (~7 tok/s medidos), e a decisao inteira
+    # cabe em ~72 tokens. Medido: num_predict=512 gastava 22s gerando 152 tokens; com 150 o
+    # modelo para no fim do JSON em 10s. A avaliacao do prompt, ao contrario, e cacheada pelo
+    # servidor entre chamadas com o mesmo prefixo (43,9s a frio, 0,1s quente).
+    num_predict = OLLAMA_NUM_PREDICT
+    # O system prompt completo tem ~11.000 chars, e com o user prompt passa de 4.000 tokens —
+    # acima do contexto default de 4.096 de um modelo local pequeno, contando a reserva da
+    # saida. O servidor entao TRUNCAVA a entrada pela cabeca ("truncating input prompt
+    # limit=4096 keep=4"), e a decisao local saia de um prompt mutilado. Duas correcoes:
+    # `num_ctx` passa a ser explicito, e um modelo local recebe a versao compacta das regras.
+    # Medido: com o prompt compacto o custo de avaliacao cai de ~4.000 para ~970 tokens, e a
+    # latencia de 35s para 12s no 0.5b — a avaliacao do prompt roda a ~35 tok/s em CPU.
+    local_system = LOCAL_SYSTEM_PROMPT if OLLAMA_COMPACT_PROMPT else system_prompt
     payload = {
         "model": get_ollama_model(),
         "messages": [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": local_system},
             {"role": "user",   "content": user_prompt},
         ],
         "keep_alive": "2h",
-        "options": {"temperature": 0.1, "num_predict": num_predict},
+        "options": {
+            "temperature": 0.1,
+            "num_predict": num_predict,
+            "num_ctx": OLLAMA_NUM_CTX,
+        },
     }
     if FORCE_JSON_FORMAT:
         payload["format"] = "json"
