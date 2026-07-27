@@ -4750,7 +4750,19 @@ def query_llm(
     # contra os 80s que o gate permite. A cadeia passa a respeitar um sub-deadline.
     tail_reserve = 0.0
     if CLAUDE_HEADLESS_FALLBACK and tier != "veto":
-        tail_reserve = float(CLAUDE_HEADLESS_MIN_BUDGET) + 5.0
+        _want = float(CLAUDE_HEADLESS_MIN_BUDGET) + 5.0
+        _available = max(0.0, deadline - time.time())
+        # Reservar mais do que existe starva as DUAS pontas: a cadeia sai inteira por
+        # `skip(budget)` e o headless logo abaixo ainda cai no gate de
+        # `remaining > CLAUDE_HEADLESS_MIN_BUDGET`, entao ninguem decide. Medido com um
+        # orcamento de 15s: cadeia com 0s e "headless pulado: restam 14s, minimo 100s".
+        # Alcancavel em producao sem configuracao exotica — basta uma fase anterior ter
+        # gasto o orcamento do hook, porque `_phase_deadline` ja limita por `_hook_remaining`.
+        if _available > _want:
+            tail_reserve = _want
+        else:
+            log(f"[CHAIN] reserva de cauda dispensada: {_available:.0f}s nao cobrem os "
+                f"{_want:.0f}s que o headless exige; cadeia usa o orcamento inteiro")
     chain_deadline = deadline - tail_reserve
     if tail_reserve:
         log(f"[CHAIN] reserva de cauda {tail_reserve:.0f}s p/ o headless; "
@@ -5342,8 +5354,12 @@ ASK_EXPIRED = "expired"          # prazo vencido, teclado ainda por remover
 ASK_CLEANED = "cleaned"          # remocao confirmada (ok ou "message is not modified")
 ASK_UNRECOVERABLE = "unrecoverable"   # Telegram diz que a mensagem nao e editavel
 ASK_CANCELLED = "cancelled"
+# `unsent` NAO e `cancelled`: o envio pode ter chegado ao servidor e o registro precisa
+# sobreviver para invalidar um clique tardio. O que ele nao pode e contar como pedido vivo —
+# sem `message_id` nao ha teclado a retirar nem resposta a esperar, so o bloqueio.
+ASK_UNSENT = "unsent"            # aberto, envio morreu no transporte, sem message_id
 # Estados em que nada mais precisa ser feito com a mensagem.
-_ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED)
+_ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK_UNSENT)
 
 # TRES janelas, nao uma. Colapsa-las foi a origem do defeito: a poda por `2*REMOTE_TIMEOUT`
 # levava o `message_id` embora e o teclado ficava orfao para sempre.
@@ -6339,7 +6355,11 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
         # Janela anti-reenvio: um pedido desta cache_key que ja venceu suprime um envio novo
         # dentro de 2*REMOTE_TIMEOUT. Sem isso, o PermissionRequest que chega logo depois do
         # prazo mandaria uma segunda mensagem e o dono esperaria o dobro por duas perguntas.
-        if _active and time.time() < _remote_ask_resend_block(_active):
+        # `unsent` esta de fora: aquele registro nunca confirmou um envio, entao suprimir o
+        # reenvio por causa dele nao evita pergunta duplicada — so garante que o dono nao
+        # receba nenhuma.
+        if (_active and str(_active.get("state")) != ASK_UNSENT
+                and time.time() < _remote_ask_resend_block(_active)):
             log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
             return "ask", reason
         # Varredura ancorada AQUI e so aqui: este ramo ja fala com o Telegram (getUpdates +
@@ -6387,8 +6407,13 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
                 return "ask", reason
         except Exception as e:
             log(f"[REMOTE] envio falhou: {type(e).__name__}: {e}; ask local")
-            # Nao cancela: o envio pode ter chegado ao servidor e o registro e a unica pista
-            # que permite retirar aquele teclado depois.
+            # Nao cancela — o envio pode ter chegado ao servidor, e o registro e a unica pista
+            # que invalida um clique tardio naquele teclado. Mas tambem nao fica `pending`:
+            # sem `message_id` nao ha teclado a retirar nem resposta a esperar, so a janela
+            # anti-reenvio suprimindo os pedidos seguintes desta mesma cache_key. Foi o que
+            # aconteceu em producao quando a API do Telegram parou de responder: um envio
+            # estourado calou todos os pedidos posteriores por 2*REMOTE_TIMEOUT.
+            _remote_ask_cas(nonce, (ASK_PENDING,), ASK_UNSENT)
             return "ask", reason
         _sent_result = sent.get("result")
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None

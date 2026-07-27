@@ -907,6 +907,100 @@ finally:
      qg._tg_api, qg.REMOTE_ASK_FILE) = _saved_d
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Envio que morre no transporte: registro sem message_id nao pode bloquear os
+# pedidos seguintes. Medido em producao (27/07 17:16): a API do Telegram parou de
+# responder, o sendMessage estourou por leitura, o registro ficou `pending` sem
+# message_id e a janela anti-reenvio de 2*REMOTE_TIMEOUT suprimiu todo pedido
+# posterior da mesma cache_key — e na expiracao o log admitia "teclado nao pode
+# ser retirado", ou seja pagou o bloqueio inteiro e nao comprou retratacao nenhuma.
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── envio falho no transporte: nao envenena os proximos ──")
+
+_tmp_unsent = os.path.join(_tempfile.mkdtemp(prefix="gk-unsent-"), "remote_asks.json")
+_saved_u = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
+            qg._tg_api, qg.REMOTE_ASK_FILE)
+qg.REMOTE_TOKEN = "fake"
+qg.REMOTE_CHAT_ID = "123"
+qg.REMOTE_TIMEOUT = 60          # janela anti-reenvio de 120s: sem o conserto, bloqueia
+qg.REMOTE_ASK_FILE = _tmp_unsent
+_modo = {"quebrado": True}
+_env_u = {"n": 0}
+def _tg_unsent(m, p, t, **_kw):
+    if m == "getUpdates":
+        return {"ok": True, "result": []}
+    if m == "sendMessage":
+        if _modo["quebrado"]:
+            raise TimeoutError("The read operation timed out")
+        _env_u["n"] += 1
+        return {"ok": True, "result": {"message_id": 77}}
+    return {"ok": True}
+qg._tg_api = _tg_unsent
+try:
+    _ku = qg.make_cache_key(_ev_pre)
+    _du, _ = qg.remote_ask(_ev_pre, "Bash", _ev_pre["tool_input"], "high", "motivo", _ku)
+    chk("envio que estoura -> ask local", _du, "ask")
+    _nu, _eu = qg._remote_ask_active(_ku)
+    chk("registro do envio falho preservado", "ok" if _eu else "fail", "ok")
+    chk("registro nao fica pendente", "ok" if _eu and _eu.get("state") != qg.ASK_PENDING else "fail", "ok")
+    chk("registro marcado como nao enviado",
+        "ok" if _eu and _eu.get("state") == qg.ASK_UNSENT else "fail", "ok")
+    chk("registro sem message_id", "ok" if _eu and _eu.get("message_id") is None else "fail", "ok")
+    # O nonce continua na store: um clique tardio naquele teclado, se a mensagem tiver
+    # chegado, e reconhecido e recusado em vez de valer como aprovacao.
+    chk("nonce ainda invalidavel", "ok" if qg._remote_ask_by_nonce(_nu) else "fail", "ok")
+    # E o proximo pedido da MESMA cache_key precisa poder enviar de novo.
+    _modo["quebrado"] = False
+    _d2u, _ = qg.remote_ask(_ev_pre, "Bash", _ev_pre["tool_input"], "high", "motivo", _ku)
+    chk("proximo pedido reenvia apos falha de transporte", str(_env_u["n"]), "1")
+finally:
+    (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
+     qg._tg_api, qg.REMOTE_ASK_FILE) = _saved_u
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Reserva de cauda: nunca starvar as duas pontas. Medido: com orcamento de 15s a
+# reserva de 105s deixou a cadeia com 0s (todos `skip(budget)`) e logo depois o
+# headless foi pulado por "restam 14s, minimo 100s" — ninguem decidiu.
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── reserva de cauda nao starva a cadeia ──")
+
+def _run_reserva(orcamento):
+    """query_llm com um backend que responde na hora; devolve quantas vezes foi tentado.
+
+    O seam e `_build_backend_chain_verbose`, nao `_build_backend_chain`: query_llm chama a
+    forma verbosa, e patchear a outra deixa a cadeia real do ambiente passar.
+    """
+    saved = (qg._build_backend_chain_verbose, qg._dispatch_backend,
+             qg._backend_circuit_is_open, qg._backend_circuit_failure,
+             qg._backend_circuit_success, qg._claude_headless_fallback,
+             qg.CLAUDE_HEADLESS_FALLBACK)
+    tentou = {"n": 0}
+    def _ok(backend, system_prompt, user_prompt, timeout):
+        tentou["n"] += 1
+        return '{"decision":"allow","reason":"ok"}'
+    qg._build_backend_chain_verbose = lambda: (["custom"], [])
+    qg._dispatch_backend = _ok
+    qg._backend_circuit_is_open = lambda backend: False
+    qg._backend_circuit_failure = lambda backend, **k: None
+    qg._backend_circuit_success = lambda backend: None
+    qg._claude_headless_fallback = lambda p, s, t: None
+    qg.CLAUDE_HEADLESS_FALLBACK = True
+    try:
+        ev = {"tool_name": "Bash", "tool_input": {"command": "rm file.txt"}}
+        qg.query_llm(ev, timeout=orcamento)
+        return tentou["n"]
+    finally:
+        (qg._build_backend_chain_verbose, qg._dispatch_backend,
+         qg._backend_circuit_is_open, qg._backend_circuit_failure,
+         qg._backend_circuit_success, qg._claude_headless_fallback,
+         qg.CLAUDE_HEADLESS_FALLBACK) = saved
+
+# Orcamento folgado: a reserva cabe e a cadeia ainda tem tempo.
+chk("orcamento folgado tenta o backend", "ok" if _run_reserva(300) >= 1 else "fail", "ok")
+# Orcamento menor que a reserva: reservar garante que NINGUEM roda. A cadeia leva tudo.
+chk("orcamento apertado ainda tenta o backend",
+    "ok" if _run_reserva(qg.CLAUDE_HEADLESS_MIN_BUDGET - 20) >= 1 else "fail", "ok")
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Resolucao visual da mensagem: teclado removido + resultado no texto
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── resolucao da mensagem no Telegram ──")
