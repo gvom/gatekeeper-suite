@@ -16,7 +16,8 @@ from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
 from .config import GovernorConfig, ensure_governor_dir, load_config
 from .decision import PauseDecisionEngine
 from .inflight import InflightTracker
-from .metrics import MetricsUnavailable, UsageMetricsProvider, UsageSnapshot, UsageWindow
+from .metrics import (MetricsUnavailable, UsageMetricsProvider, UsageSnapshot,
+                      UsageWindow, backoff_seconds)
 from .recovery import SessionRecoveryManager
 from .remote import RemoteInteractionBridge, combined_notifier
 from .reset_detector import ResetDetector
@@ -145,6 +146,9 @@ class Monitor:
         # Per-window trends. `_burn` stays as the chain-wide calculator for callers and tests
         # that still reach for it.
         self._burns: Dict[str, UsageBurnRateCalculator] = {}
+        # Ultima leitura por janela. E o que decide entre segurar e soltar quando a sonda cega.
+        self._last_seen_utilizations: Dict[str, float] = {}
+        self._metrics_failures = 0
         self._predictor = predictor or UsageLimitPredictor(self._config)
         self._engine = engine or PauseDecisionEngine(self._config)
         self._remote = remote or RemoteInteractionBridge(self._config)
@@ -214,9 +218,57 @@ class Monitor:
     def _reset_at_iso(window: Optional[UsageWindow]) -> Optional[str]:
         return window.resets_at.isoformat() if window and isinstance(window.resets_at, datetime) else None
 
+    def next_interval_s(self) -> float:
+        """Base cadence, widened while the probe is being refused.
+
+        The counter lives here rather than in the provider: the interval is the monitor's
+        decision, and it has to hold for any provider — including a test double that knows
+        nothing about backoff.
+        """
+        base = max(1.0, self._config.monitoring_interval_ms / 1000.0)
+        if not self._metrics_failures:
+            return base
+        retry_after = getattr(self._provider, "_retry_after", None)
+        return max(base, backoff_seconds(self._metrics_failures, base=base,
+                                         retry_after=retry_after))
+
     def _metrics_failure(self, error: Exception) -> None:
         state = self._store.read()
+        self._metrics_failures += 1
+        try:
+            self._provider.note_failure()
+        except Exception:
+            pass
         _log(self._config, f"metrics unavailable ({error}); preserving state")
+        if not state.is_paused():
+            # Going blind is not permission. If the last thing seen was near a ceiling, hold:
+            # 601 times in production the monitor lost the metric and carried on, and the
+            # window where it could not see was exactly the window where it could not protect.
+            # With no reading at all — a fresh start — there is nothing to be alarmed about.
+            last = self._last_seen_utilizations
+            near = [
+                name for name, utilization in last.items()
+                if utilization is not None
+                and utilization >= self._engine.threshold_for(name) - self._config.usage_hysteresis
+            ]
+            if near:
+                worst = max(near, key=lambda name: last[name])
+                self._store.request_pause(
+                    "metrics_unavailable_near_limit", last[worst],
+                    state.expected_reset_at, worst, state.last_metrics_at)
+                self._store.mark_waiting_for_reset(
+                    last[worst], state.expected_reset_at, worst, state.last_metrics_at)
+                self._pause_started_at = self._clock()
+                self._last_heartbeat = self._clock()
+                _log(self._config, f"PAUSE reason=metrics_unavailable_near_limit "
+                                   f"window={worst} ultima_leitura={last[worst]}")
+                record_event("governor_pause", {
+                    "reason": "metrics_unavailable_near_limit", "window": worst,
+                    "usagePercentage": round(last[worst], 2),
+                })
+                self._notify(
+                    f"Governor: metricas indisponiveis com {worst} em {last[worst]:.0f}%. "
+                    f"Pausando por precaucao ate poder verificar.", "pause")
         if state.is_paused():
             self._store.mark_metrics_unavailable()
             elapsed_ms = (self._clock() - self._last_successful_metrics) * 1000.0
@@ -234,6 +286,11 @@ class Monitor:
             self._metrics_failure(error)
             return
         self._last_successful_metrics = self._clock()
+        self._metrics_failures = 0
+        try:
+            self._provider.note_success()
+        except Exception:
+            pass
         # Liveness and build stamp before anything reads the state, so a mismatch is visible
         # to every other process within one cycle.
         try:
@@ -248,6 +305,7 @@ class Monitor:
             return
         current = self._store.read()
         utilizations, minutes_by_window = self._sample_windows(snapshot)
+        self._last_seen_utilizations = dict(utilizations)
         report = self._window_report(snapshot, minutes_by_window)
         if not current.is_paused():
             self._burn.add_sample(maximum)
@@ -348,14 +406,17 @@ class Monitor:
                 signal.signal(sig, handle)
             except (ValueError, OSError):
                 pass
-        interval = max(1.0, self._config.monitoring_interval_ms / 1000.0)
-        _log(self._config, f"monitor started interval={interval}s")
+        _log(self._config, f"monitor started interval={self.next_interval_s()}s "
+                           f"build={package_version()}")
         try:
             while not self._stop:
                 try:
                     self.run_once()
                 except Exception as error:
                     _log(self._config, f"cycle error ({type(error).__name__}: {error}); continuing")
+                # Recomputed each cycle: a refused probe has to be retried more slowly, or the
+                # retries are what keep it refused.
+                interval = self.next_interval_s()
                 deadline = self._clock() + interval
                 while not self._stop and self._clock() < deadline:
                     time.sleep(min(1.0, max(0.0, deadline - self._clock())))

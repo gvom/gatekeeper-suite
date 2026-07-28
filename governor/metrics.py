@@ -23,6 +23,30 @@ class MetricsUnavailable(Exception):
     pass
 
 
+BACKOFF_CAP_S = 600.0
+
+
+def backoff_seconds(streak: int, *, base: float, retry_after: Optional[float] = None,
+                    jitter=None) -> float:
+    """How long to wait after ``streak`` consecutive failures.
+
+    The daemon polls every 30s — 2880 calls a day — and the production log carries 601 `429`
+    responses. Retrying at the same cadence through a rate limit only extends it.
+
+    ``Retry-After`` is honoured when it asks for longer, and ignored when it asks for less:
+    every 429 in that log carried ``retry-after=0``, and obeying it literally means hammering
+    an endpoint that is already refusing. The cap matters too — an unbounded backoff is a
+    silent outage of the protection.
+    """
+    import random
+    grow = base * (2 ** max(0, int(streak) - 1))
+    wait = min(BACKOFF_CAP_S, max(base * 1.5, grow))
+    if retry_after:
+        wait = max(wait, float(retry_after))
+    spread = (jitter() if jitter is not None else random.random()) * 0.25 * wait
+    return min(BACKOFF_CAP_S + 0.25 * BACKOFF_CAP_S, wait + spread)
+
+
 @dataclass(frozen=True)
 class UsageWindow:
     name: str
@@ -117,6 +141,25 @@ class UsageMetricsProvider:
         self._config = config or load_config()
         self._user_agent = user_agent or os.getenv("GOVERNOR_USER_AGENT", DEFAULT_USER_AGENT)
         self._cache: Optional[UsageSnapshot] = None
+        self._failure_streak = 0
+        self._retry_after: Optional[float] = None
+
+    @property
+    def failure_streak(self) -> int:
+        return self._failure_streak
+
+    def note_failure(self, retry_after: Optional[float] = None) -> None:
+        self._failure_streak += 1
+        self._retry_after = retry_after
+
+    def note_success(self) -> None:
+        self._failure_streak = 0
+        self._retry_after = None
+
+    def next_wait_s(self, *, base: float) -> float:
+        if not self._failure_streak:
+            return base
+        return backoff_seconds(self._failure_streak, base=base, retry_after=self._retry_after)
 
     def _request(self, token: str) -> dict:
         request = urllib.request.Request(USAGE_URL, headers={
