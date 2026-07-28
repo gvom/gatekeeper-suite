@@ -99,6 +99,16 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
         state = store.read()
     except Exception:
         return 0
+    # Last line of defence, ahead of the state check: if Claude Code has already refused to
+    # continue, that is first-hand evidence and it outranks the usage telemetry the pause
+    # decision is built on. Cheap — it reads the tail of the transcript, and only when the
+    # word "limit" appears there.
+    try:
+        from governor.limit_detector import enforce_observed_limit
+        if enforce_observed_limit(data.get("transcript_path"), store=store, config=config):
+            state = store.read()
+    except Exception:
+        pass
     if state.allows_execution():
         _record_start(config)
         return 0

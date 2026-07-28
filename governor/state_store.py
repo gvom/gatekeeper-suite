@@ -19,6 +19,7 @@ FAILED = "FAILED"
 VALID_STATES = frozenset({RUNNING, PAUSE_REQUESTED, WAITING_FOR_AGENTS, PAUSED_WAITING_FOR_RESET, RESUMING, FAILED})
 _ALLOWED = frozenset({RUNNING, RESUMING, FAILED})
 _PAUSED = frozenset({PAUSE_REQUESTED, WAITING_FOR_AGENTS, PAUSED_WAITING_FOR_RESET})
+OBSERVED_LIMIT_REASON = "observed_limit_message"
 
 
 def _now() -> str:
@@ -52,6 +53,8 @@ class GovernorState:
     monitor_heartbeat_at: Optional[str] = None
     monitor_pid: Optional[int] = None
     windows: Optional[dict] = None
+    observed_limit_marker: Optional[str] = None
+    observed_limit_text: Optional[str] = None
 
     def override_active(self, now: Optional[datetime] = None) -> bool:
         """Whether a manual override is currently suspending enforcement.
@@ -96,6 +99,8 @@ class GovernorState:
             "monitorHeartbeatAt": self.monitor_heartbeat_at,
             "monitorPid": self.monitor_pid,
             "windows": self.windows,
+            "observedLimitMarker": self.observed_limit_marker,
+            "observedLimitText": self.observed_limit_text,
         }
 
     @staticmethod
@@ -125,6 +130,8 @@ class GovernorState:
             monitor_heartbeat_at=data.get("monitorHeartbeatAt"),
             monitor_pid=_as_int(data.get("monitorPid")),
             windows=data.get("windows") if isinstance(data.get("windows"), dict) else None,
+            observed_limit_marker=data.get("observedLimitMarker"),
+            observed_limit_text=data.get("observedLimitText"),
         )
 
 
@@ -235,6 +242,23 @@ class GlobalPauseStateStore:
             metrics_unavailable_since=None, last_metrics_at=last_metrics_at,
             windows=windows if windows is not None else self.read().windows,
         )
+
+    def mark_observed_limit(self, marker: str, *, reset_at: Optional[str] = None,
+                            text: Optional[str] = None) -> GovernorState:
+        """Pauses on first-hand evidence that Claude Code already blocked.
+
+        The marker is a watermark, not decoration: the barrier calls this on every tool call,
+        and without it one message would re-pause immediately after every legitimate resume.
+        It survives `mark_running` deliberately, for the same reason.
+        """
+        current = self.read()
+        base = current if not current.synthetic_fail_open else GovernorState()
+        return self.write(replace(
+            base, state=PAUSED_WAITING_FOR_RESET, reason=OBSERVED_LIMIT_REASON,
+            detected_at=_now(), expected_reset_at=reset_at,
+            observed_limit_marker=marker, observed_limit_text=text,
+            metrics_unavailable_since=None, synthetic_fail_open=False,
+        ))
 
     def record_windows(self, windows: dict) -> GovernorState:
         """Per-window observability, written without touching `version`.
