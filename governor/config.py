@@ -64,6 +64,7 @@ class GovernorConfig:
     pause_min_dwell_ms: int
     resume_horizon_factor: float
     usage_hysteresis: float
+    window_thresholds: "tuple[tuple[str, float], ...]"
     heartbeat_interval_ms: int
     inflight_dir_path: str
     inflight_ttl_ms: int
@@ -99,6 +100,14 @@ def load_config() -> GovernorConfig:
         pause_min_dwell_ms=max(0, _env_int("GOVERNOR_PAUSE_MIN_DWELL_MS", 120_000)),
         resume_horizon_factor=max(1.0, _env_float("GOVERNOR_RESUME_HORIZON_FACTOR", 3.0)),
         usage_hysteresis=max(0.0, _env_float("GOVERNOR_USAGE_HYSTERESIS", 5.0)),
+        # Tetos por janela. `five_hour` e a que produz "You've hit your session limit", entao
+        # tem folga maior; `seven_day` custa dias para resetar, e um teto muito baixo ali
+        # bloqueia por tempo demais. Uma janela desconhecida cai no teto geral, nunca em
+        # nenhum teto.
+        window_thresholds=(
+            ("five_hour", min(100.0, max(1.0, _env_float("GOVERNOR_MAX_USAGE_FIVE_HOUR", 92.0)))),
+            ("seven_day", min(100.0, max(1.0, _env_float("GOVERNOR_MAX_USAGE_SEVEN_DAY", 97.0)))),
+        ),
         heartbeat_interval_ms=max(0, _env_int("GOVERNOR_HEARTBEAT_INTERVAL_MS", 900_000)),
         inflight_dir_path=_env_path("GOVERNOR_INFLIGHT_DIR_PATH", "inflight"),
         inflight_ttl_ms=max(1_000, _env_int("GOVERNOR_INFLIGHT_TTL_MS", 300_000)),

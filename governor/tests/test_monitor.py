@@ -73,8 +73,11 @@ class TestMonitorCycle(GovernorTestCase):
         self.assertTrue(self.store.read().is_paused())
 
     def test_resume_on_resets_advanced(self):
+        # The post-reset reading has to be genuinely low. It used to be 94, which cleared the
+        # single 95 ceiling; `five_hour` now has its own ceiling of 92, so 94 is still over it
+        # and resuming there would re-pause on the very next cycle.
         self.fp.set(96.0, self.base); self.m.run_once()
-        self.fp.set(94.0, self.base + timedelta(hours=5)); self.m.run_once()
+        self.fp.set(20.0, self.base + timedelta(hours=5)); self.m.run_once()
         self.assertTrue(self.store.read().allows_execution())
 
     def test_resume_on_resource_available(self):
@@ -84,16 +87,18 @@ class TestMonitorCycle(GovernorTestCase):
         self.assertTrue(self.store.read().allows_execution())
 
     def test_inflight_pushes_over_threshold(self):
-        # util 94 sozinho não pausa; com 2 chamadas in-flight (2*1.0%) vira 96 ≥ 95 → pausa
+        # util 90 sozinho não pausa; com 2 chamadas in-flight (2*1.0%) vira 92 ≥ 92 → pausa.
+        # Os números mudaram com o teto próprio de `five_hour` (92, antes 95 para todas as
+        # janelas); a propriedade sob teste é a mesma.
         tr = InflightTracker(self.cfg)
         m = Monitor(config=self.cfg, provider=self.fp, store=self.store, inflight=tr)
-        self.fp.set(94.0, self.base)
+        self.fp.set(90.0, self.base)
         m.run_once()
-        self.assertFalse(self.store.read().is_paused())  # 94 < 95
+        self.assertFalse(self.store.read().is_paused())  # 90 < 92
         tr.record_start(); tr.record_start()
-        self.fp.set(94.0, self.base)
+        self.fp.set(90.0, self.base)
         m.run_once()
-        self.assertTrue(self.store.read().is_paused())    # 94 + 2 = 96 ≥ 95
+        self.assertTrue(self.store.read().is_paused())    # 90 + 2 = 92 ≥ 92
 
     def test_metrics_unavailable_fail_open(self):
         self.store.mark_running()

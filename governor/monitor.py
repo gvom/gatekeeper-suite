@@ -141,7 +141,10 @@ class Monitor:
         self._inflight = inflight or InflightTracker(self._config)
         self._provider = provider or UsageMetricsProvider(self._config)
         self._store = store or GlobalPauseStateStore(self._config)
-        self._burn = burn or UsageBurnRateCalculator(self._config)
+        self._burn = burn or UsageBurnRateCalculator(self._config, clock=self._clock)
+        # Per-window trends. `_burn` stays as the chain-wide calculator for callers and tests
+        # that still reach for it.
+        self._burns: Dict[str, UsageBurnRateCalculator] = {}
         self._predictor = predictor or UsageLimitPredictor(self._config)
         self._engine = engine or PauseDecisionEngine(self._config)
         self._remote = remote or RemoteInteractionBridge(self._config)
@@ -164,6 +167,43 @@ class Monitor:
         if name not in self._detectors:
             self._detectors[name] = ResetDetector(self._config)
         return self._detectors[name]
+
+    def _burn_for(self, name: str) -> UsageBurnRateCalculator:
+        """One trend per window. A rate computed on `max_utilization()` describes whichever
+        window happens to be highest, which is not necessarily the one that is moving: with
+        `seven_day` pinned at 99 the series was a flat line while `five_hour` climbed."""
+        if name not in self._burns:
+            self._burns[name] = UsageBurnRateCalculator(self._config, clock=self._clock)
+        return self._burns[name]
+
+    def burn_rates(self) -> Dict[str, Optional[float]]:
+        return {name: calc.burn_rate_per_min() for name, calc in self._burns.items()}
+
+    def _sample_windows(self, snapshot: UsageSnapshot) -> tuple:
+        """Feeds each window's own calculator and returns (utilizations, minutes)."""
+        utilizations: Dict[str, float] = {}
+        minutes: Dict[str, Optional[float]] = {}
+        for name, window in snapshot.windows.items():
+            if window.utilization is None:
+                continue
+            calculator = self._burn_for(name)
+            calculator.add_sample(window.utilization)
+            utilizations[name] = window.utilization
+            minutes[name] = self._predictor.minutes_to_100(
+                window.utilization, calculator.burn_rate_per_min())
+        return utilizations, minutes
+
+    def _window_report(self, snapshot: UsageSnapshot, minutes: Dict[str, Optional[float]]) -> dict:
+        return {
+            name: {
+                "utilization": window.utilization,
+                "threshold": self._engine.threshold_for(name),
+                "resetsAt": self._reset_at_iso(window),
+                "burnRatePerMin": self._burn_for(name).burn_rate_per_min(),
+                "minutesTo100": minutes.get(name),
+            }
+            for name, window in snapshot.windows.items()
+        }
 
     @staticmethod
     def _pressure_window(snapshot: UsageSnapshot) -> Optional[str]:
@@ -207,17 +247,20 @@ class Monitor:
             self._metrics_failure(MetricsUnavailable("no utilization"))
             return
         current = self._store.read()
-        pressure = current.pressure_window if current.is_paused() and current.pressure_window else self._pressure_window(snapshot)
+        utilizations, minutes_by_window = self._sample_windows(snapshot)
+        report = self._window_report(snapshot, minutes_by_window)
         if not current.is_paused():
             self._burn.add_sample(maximum)
-            rate = self._burn.burn_rate_per_min()
-            minutes = self._predictor.minutes_to_100(maximum, rate)
-            decision = self._engine.decide(maximum, minutes, self._inflight.count())
+            decision = self._engine.decide_windows(
+                utilizations, minutes_by_window, self._inflight.count())
+            # The pause names the window that caused it, not whichever is merely highest.
+            pressure = decision.window or self._pressure_window(snapshot)
+            minutes = decision.minutes_to_100
             if decision.should_pause:
                 window = snapshot.window(pressure)
                 reset_at = self._reset_at_iso(window)
                 self._store.request_pause(decision.reason, decision.effective_utilization, reset_at, pressure, observed_at)
-                self._store.mark_waiting_for_reset(decision.effective_utilization, reset_at, pressure, observed_at)
+                self._store.mark_waiting_for_reset(decision.effective_utilization, reset_at, pressure, observed_at, windows=report)
                 self._last_heartbeat = self._clock()
                 self._pause_started_at = self._clock()
                 record_event("governor_pause", {"reason": decision.reason, "window": pressure, "usagePercentage": round(decision.effective_utilization, 2)})
@@ -231,31 +274,32 @@ class Monitor:
                         "usagePercentage": round(decision.effective_utilization, 2),
                     })
                 self._notify(f"Governor: uso em {decision.effective_utilization:.0f}% (janela {pressure}). Pausando ferramentas; reset previsto para {reset_at or 'desconhecido'}.", "pause")
-            elif not current.synthetic_fail_open:
-                # Refresh observability without unnecessary state version churn.
-                pass
+            else:
+                self._store.record_windows(report)
             return
 
-        # Keep sampling while paused. With work stopped the trend flattens on its own, and
-        # that decay is what lets a predictive pause lift without inventing a static rule.
+        # Paused. `_sample_windows` above already fed every calculator: with work stopped the
+        # trends flatten on their own, and that decay is what lets a predictive pause lift
+        # without inventing a static rule.
+        pressure = current.pressure_window or self._pressure_window(snapshot)
         self._burn.add_sample(maximum)
         window = snapshot.window(pressure)
         event = events.get(pressure) if pressure else None
         reset_detected = bool(event and event.detected)
         resource_status = self._detector(pressure or "").resource_status(window) if pressure else "unknown"
-        minutes = self._predictor.minutes_to_100(maximum, self._burn.burn_rate_per_min())
+        minutes = minutes_by_window.get(pressure)
         dwelled = (
             self._pause_started_at is None
             or (self._clock() - self._pause_started_at) * 1000.0 >= self._config.pause_min_dwell_ms
         )
+        # A confirmed reset of the pressure window is not enough on its own: another window may
+        # still be exhausted, and resuming would release execution straight into that limit.
+        others_clear = self._engine.may_resume_windows(
+            current.reason or "", utilizations, minutes_by_window, self._inflight.count())
         # `resource_status == "unknown"` keeps the pause: missing data is never evidence of
         # capacity. A confirmed reset overrides the dwell — the window genuinely rolled.
-        condition_cleared = (
-            dwelled
-            and resource_status != "unknown"
-            and self._engine.may_resume(current.reason or "", maximum, minutes, self._inflight.count())
-        )
-        if reset_detected or condition_cleared:
+        condition_cleared = dwelled and resource_status != "unknown" and others_clear
+        if (reset_detected and others_clear) or condition_cleared:
             self._store.mark_resuming()
             self._burn.reset()
             self._store.mark_running(last_metrics_at=observed_at)

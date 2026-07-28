@@ -527,16 +527,21 @@ def command_governor(args: argparse.Namespace) -> int:
     else:
         metrics_error = None
 
+    # The monitor records threshold, trend and projection per window; a live snapshot only has
+    # utilization and reset. Merge, or the richer half is thrown away — which is exactly the
+    # observability this command exists to show.
+    merged = {name: dict(values) for name, values in (state.windows or {}).items()
+              if isinstance(values, dict)}
+    for name, window in windows.items():
+        entry = merged.setdefault(name, {})
+        entry["utilization"] = window.utilization
+        entry["resetsAt"] = window.resets_at.isoformat() if window.resets_at else None
     payload = {
         **state.to_dict(),
         "monitorStale": monitor_is_stale(state, config),
         "installedMonitorVersion": package_version(),
         "overrideActive": state.override_active(),
-        "windows": {
-            name: {"utilization": window.utilization,
-                   "resetsAt": window.resets_at.isoformat() if window.resets_at else None}
-            for name, window in windows.items()
-        },
+        "windows": merged,
         "metricsError": metrics_error,
     }
     if getattr(args, "json", False):
@@ -549,10 +554,16 @@ def command_governor(args: argparse.Namespace) -> int:
     if state.override_active():
         print(f"Override ate {_local(state.override_until)} — {state.override_reason or '-'}")
     print()
-    if windows:
-        for name, window in sorted(windows.items()):
-            print(f"  {name:11} uso={str(window.utilization):>6}%   "
-                  f"reset={_local(window.resets_at.isoformat() if window.resets_at else None)}")
+    if merged:
+        for name, entry in sorted(merged.items()):
+            ceiling = entry.get("threshold")
+            rate = entry.get("burnRatePerMin")
+            projection = entry.get("minutesTo100")
+            print(f"  {name:11} uso={str(entry.get('utilization')):>6}%"
+                  f"  teto={'-' if ceiling is None else f'{ceiling:.0f}%'}"
+                  f"  taxa={'-' if rate is None else f'{rate:+.2f}%/min'}"
+                  f"  ate 100%={'-' if projection is None else ('nunca' if projection == float('inf') else f'{projection:.0f} min')}"
+                  f"  reset={_local(entry.get('resetsAt'))}")
     else:
         print(f"  metricas indisponiveis: {metrics_error}")
     print()

@@ -51,6 +51,7 @@ class GovernorState:
     monitor_version: Optional[str] = None
     monitor_heartbeat_at: Optional[str] = None
     monitor_pid: Optional[int] = None
+    windows: Optional[dict] = None
 
     def override_active(self, now: Optional[datetime] = None) -> bool:
         """Whether a manual override is currently suspending enforcement.
@@ -94,6 +95,7 @@ class GovernorState:
             "monitorVersion": self.monitor_version,
             "monitorHeartbeatAt": self.monitor_heartbeat_at,
             "monitorPid": self.monitor_pid,
+            "windows": self.windows,
         }
 
     @staticmethod
@@ -122,6 +124,7 @@ class GovernorState:
             monitor_version=data.get("monitorVersion"),
             monitor_heartbeat_at=data.get("monitorHeartbeatAt"),
             monitor_pid=_as_int(data.get("monitorPid")),
+            windows=data.get("windows") if isinstance(data.get("windows"), dict) else None,
         )
 
 
@@ -224,13 +227,23 @@ class GlobalPauseStateStore:
             metrics_unavailable_since=None, last_metrics_at=last_metrics_at,
         )
 
-    def mark_waiting_for_reset(self, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None) -> GovernorState:
+    def mark_waiting_for_reset(self, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None, windows: Optional[dict] = None) -> GovernorState:
         return self.transition(
             PAUSED_WAITING_FOR_RESET, usage_percentage=usage_pct,
             remaining_usage=None if usage_pct is None else max(0.0, 100.0 - usage_pct),
             expected_reset_at=reset_at, pressure_window=pressure_window or self.read().pressure_window,
             metrics_unavailable_since=None, last_metrics_at=last_metrics_at,
+            windows=windows if windows is not None else self.read().windows,
         )
+
+    def record_windows(self, windows: dict) -> GovernorState:
+        """Per-window observability, written without touching `version`.
+
+        Same reasoning as `touch_monitor`: this changes on every cycle, and routing it through
+        `transition` would bump the counter 2880 times a day."""
+        current = self.read()
+        base = current if not current.synthetic_fail_open else GovernorState()
+        return self._write_atomic(replace(base, windows=windows, synthetic_fail_open=False))
 
     def mark_metrics_unavailable(self) -> GovernorState:
         current = self.read()
