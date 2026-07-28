@@ -30,14 +30,26 @@ class UsageBurnRateCalculator:
         return self.sample_count() >= self._config.minimum_samples_for_prediction
 
     def burn_rate_per_min(self) -> Optional[float]:
+        """Least-squares slope over the window, in percent per minute.
+
+        It used to be `(last - first) / elapsed`, which is entirely determined by the two end
+        samples. Utilization arrives as an integer percent, so a steady 0.5 %/min is observed
+        as 10,10,11,11,12 — a staircase whose endpoint reading depends on where the window
+        happens to start and end, and where one bad final sample sets the whole rate.
+        """
         if not self.has_enough_samples():
             return None
-        first_t, first_v = self._samples[0]
-        last_t, last_v = self._samples[-1]
-        elapsed_min = (last_t - first_t) / 60.0
-        if elapsed_min <= 0:
+        times = [t / 60.0 for t, _ in self._samples]
+        values = [v for _, v in self._samples]
+        count = len(times)
+        mean_t = sum(times) / count
+        mean_v = sum(values) / count
+        variance = sum((t - mean_t) ** 2 for t in times)
+        if variance <= 0:
+            # Every sample landed on the same instant: no elapsed time, so no rate.
             return None
-        return (last_v - first_v) / elapsed_min
+        covariance = sum((t - mean_t) * (v - mean_v) for t, v in zip(times, values))
+        return covariance / variance
 
     def reset(self) -> None:
         self._samples.clear()

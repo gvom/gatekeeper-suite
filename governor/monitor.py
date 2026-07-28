@@ -197,7 +197,9 @@ class Monitor:
                 window.utilization, calculator.burn_rate_per_min())
         return utilizations, minutes
 
-    def _window_report(self, snapshot: UsageSnapshot, minutes: Dict[str, Optional[float]]) -> dict:
+    def _window_report(self, snapshot: UsageSnapshot, minutes: Dict[str, Optional[float]],
+                       inflight_cost: float = 0.0, metrics_age_s: float = 0.0) -> dict:
+        margin = self._engine.safety_margin_minutes(metrics_age_s=metrics_age_s)
         return {
             name: {
                 "utilization": window.utilization,
@@ -205,6 +207,9 @@ class Monitor:
                 "resetsAt": self._reset_at_iso(window),
                 "burnRatePerMin": self._burn_for(name).burn_rate_per_min(),
                 "minutesTo100": minutes.get(name),
+                "marginMinutes": round(margin, 2),
+                "inflightCost": round(inflight_cost, 3),
+                "metricsAgeS": round(metrics_age_s, 1),
             }
             for name, window in snapshot.windows.items()
         }
@@ -306,11 +311,23 @@ class Monitor:
         current = self._store.read()
         utilizations, minutes_by_window = self._sample_windows(snapshot)
         self._last_seen_utilizations = dict(utilizations)
-        report = self._window_report(snapshot, minutes_by_window)
+        # Cost of work already dispatched, and how stale the reading is. Both feed the margin:
+        # a call three minutes deep has committed more than the flat 1% the constant assumed,
+        # and a sample is already up to one poll interval old before it is even read.
+        rates = [r for r in self.burn_rates().values() if r is not None]
+        inflight_cost = self._engine.inflight_cost(
+            count=self._inflight.count(),
+            total_age_s=self._inflight.total_age_s(),
+            burn_rate_per_min=max(rates) if rates else None,
+        )
+        metrics_age_s = max(
+            0.0, (datetime.now(timezone.utc) - snapshot.fetched_at_wall).total_seconds())
+        report = self._window_report(snapshot, minutes_by_window, inflight_cost, metrics_age_s)
         if not current.is_paused():
             self._burn.add_sample(maximum)
             decision = self._engine.decide_windows(
-                utilizations, minutes_by_window, self._inflight.count())
+                utilizations, minutes_by_window, self._inflight.count(),
+                inflight_cost=inflight_cost, metrics_age_s=metrics_age_s)
             # The pause names the window that caused it, not whichever is merely highest.
             pressure = decision.window or self._pressure_window(snapshot)
             minutes = decision.minutes_to_100

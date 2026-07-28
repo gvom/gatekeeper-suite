@@ -40,6 +40,30 @@ class InflightTracker:
             except OSError:
                 continue
 
+    def total_age_s(self, now: Optional[float] = None) -> float:
+        """Somatorio de quanto tempo o trabalho em voo ja esta rodando.
+
+        O nome do arquivo carrega o timestamp de inicio, entao a idade e observavel sem
+        estado extra. E o que permite estimar o custo ja comprometido por uma chamada longa
+        em vez de contar 1% fixo por chamada.
+        """
+        try:
+            names = os.listdir(self._dir)
+        except OSError:
+            return 0.0
+        reference = time.time() if now is None else now
+        ttl = self._config.inflight_ttl_ms / 1000.0
+        total = 0.0
+        for name in names:
+            try:
+                started = float(name.split("-", 1)[0])
+            except (ValueError, IndexError):
+                continue
+            age = reference - started
+            if 0.0 <= age <= ttl:
+                total += age
+        return total
+
     def count(self) -> int:
         try:
             names = os.listdir(self._dir)

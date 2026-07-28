@@ -111,6 +111,54 @@ gatekeeper-suite notifications set --no-heartbeat --quiet-start 22 --quiet-end 7
 gatekeeper-suite notifications reset
 ```
 
+## The usage governor
+
+```bash
+gatekeeper-suite governor status                     # per-window usage, trend, projection
+gatekeeper-suite governor restart                    # recycle the daemon after an update
+gatekeeper-suite governor override --until 90m --reason "hotfix"
+gatekeeper-suite governor override --clear
+```
+
+`status` is the first thing to run when the suite is or is not pausing as expected:
+
+```
+five_hour   uso=6.0%  teto=92%  taxa=+0.00%/min  ate 100%=nunca  reset=28/07 17:59 UTC-03:00
+seven_day   uso=1.0%  teto=97%  taxa=+0.00%/min  ate 100%=nunca  reset=04/08 12:59 UTC-03:00
+Monitor: versao no state=003c441f8f84 instalada=003c441f8f84 pid=472680
+```
+
+The two windows are independent constraints with independent resets. `five_hour` is the one
+that produces `You've hit your session limit`, so it carries the tighter ceiling; `seven_day`
+costs days to clear. A pause requires one window over its own ceiling, or a projection inside
+the safety margin. A resume requires **every** window to clear.
+
+**The daemon loads its code once.** If `status` reports a build different from the installed
+one, or no live heartbeat, the fix on disk is not running — `governor restart` fixes it, and
+`SessionStart` recycles it automatically on a version mismatch.
+
+**Override** suspends enforcement without discarding the pause: the state keeps recording that
+usage is critical, only the barrier stops blocking, and the reason is written to the state and
+the log. Expiry is derived at read time, so it takes effect even if the daemon is dead. Use it
+when a window near its ceiling would otherwise block for hours.
+
+Tuning, all via environment:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `GOVERNOR_MAX_USAGE_FIVE_HOUR` | 92 | ceiling for the session window |
+| `GOVERNOR_MAX_USAGE_SEVEN_DAY` | 97 | ceiling for the weekly window |
+| `GOVERNOR_SAFETY_MARGIN_MS` | 120000 | floor of the margin; the poll interval and the reading's age are added on top |
+| `GOVERNOR_USAGE_HYSTERESIS` | 5 | how far below a ceiling usage must fall to resume |
+| `GOVERNOR_RESUME_HORIZON_FACTOR` | 3 | a predictive pause lifts at this multiple of the margin |
+| `GOVERNOR_PAUSE_MIN_DWELL_MS` | 120000 | minimum time a pause holds, except on a confirmed reset |
+| `GOVERNOR_RESET_MIN_ADVANCE_MS` | 60000 | how far `resets_at` must move to count as a reset |
+
+That last one is not cosmetic. The API's `resets_at` jitters by fractions of a second between
+polls while naming the same instant, and comparing it with a strict `>` reported a reset on
+roughly half of all cycles — which is how a governor can pause 1736 times in five days and
+still let the session hit its limit.
+
 ## Verifying the Telegram approval path
 
 Two checks, because they prove different things.
