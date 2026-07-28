@@ -203,7 +203,11 @@ def remote_ask(*args, **kwargs):
     # Anchored on the payload read; a silent skip here leaves the readers injected without the
     # setter, and the project policy then resolves from the process cwd instead of the call's.
     event_line = '        event = json.loads(raw.decode("utf-8", errors="replace"))'
-    if "GATEKEEPER_PROJECT_CWD" not in updated:
+    # A idempotencia testa a ATRIBUICAO, nao o nome da variavel. Testar o nome fazia o
+    # guardiao pular a injecao em silencio no momento em que o proprio gatekeeper.py passou a
+    # LER `GATEKEEPER_PROJECT_CWD` — e sem o setter a politica de projeto resolveria pelo cwd
+    # do processo em vez do cwd do hook.
+    if 'os.environ["GATEKEEPER_PROJECT_CWD"]' not in updated:
         updated = _replace_once(
             updated,
             event_line,

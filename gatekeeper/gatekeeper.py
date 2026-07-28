@@ -5740,6 +5740,8 @@ _REMOTE_OUTCOME = {
     "d": "❌ Negado por você",
     "l": "🤔 Você pediu decisao local",
     "A": "🤖 Aprovado + modo autonomo ATIVADO",
+    # Fallback: o desfecho real de "U" e montado no callback, com o piso resultante.
+    "U": "⬆ Aprovado + piso elevado",
 }
 
 
@@ -6302,6 +6304,43 @@ def _handle_question_event(event: dict) -> None:
     sys.exit(0)
 
 
+def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
+    """Teclado da pergunta de permissao, montado a partir do estado do modo autonomo.
+
+    A primeira linha nunca muda. A segunda depende do que ainda faz sentido pedir:
+
+      autonomo inativo          -> "Allow + Autonomo"  (ativa para o resto da sessao)
+      ativo, com piso acima     -> "Allow + subir p/ '<proximo>'"
+      ativo no ultimo piso      -> nada
+      piso fixado pelo projeto  -> nada
+
+    Com o modo ja ativo, o botao de ativar chamava `_apply_autonomous(sid, "on")` outra vez:
+    idempotente e sem efeito. O rotulo cita o piso de destino para o dono saber para onde vai
+    antes de clicar; `U` e codigo novo porque `A` tem de continuar significando "ativar" —
+    um botao antigo nao pode passar a fazer algo que nao anunciou.
+    """
+    rows = [[
+        {"text": "✅ Allow", "callback_data": f"a:{nonce}"},
+        {"text": "❌ Deny",  "callback_data": f"d:{nonce}"},
+        {"text": "🤔 Local", "callback_data": f"l:{nonce}"},
+    ]]
+    try:
+        active = _is_autonomous(session_id) if session_id else False
+    except Exception:
+        active = False
+    if not active:
+        rows.append([{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}])
+        return {"inline_keyboard": rows}
+    if _floor_pinned_by_project():
+        log("[AUTO] piso fixado pela politica do projeto; sem botao de subir nivel")
+        return {"inline_keyboard": rows}
+    target = _next_floor(_auto_floor(session_id))
+    if target:
+        rows.append([{"text": f"⬆ Allow + subir p/ '{target}'",
+                      "callback_data": f"U:{nonce}"}])
+    return {"inline_keyboard": rows}
+
+
 def remote_ask(event: dict, tool_name: str, tool_input: dict,
                tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
@@ -6377,16 +6416,7 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
             f"Motivo: {redact(str(reason))[:300]}\n\n"
             f"{detail}"
         )
-        keyboard = {"inline_keyboard": [
-            [
-                {"text": "✅ Allow", "callback_data": f"a:{nonce}"},
-                {"text": "❌ Deny",  "callback_data": f"d:{nonce}"},
-                {"text": "🤔 Local", "callback_data": f"l:{nonce}"},
-            ],
-            # Opção a mais: aprova E ativa o modo autônomo p/ o resto da sessão
-            # (risco alto/vetado continua pedindo). Equivale a "gk auto on" + allow.
-            [{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}],
-        ]}
+        keyboard = _permission_keyboard(nonce, event.get("session_id", ""))
 
         # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
         # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
@@ -6482,24 +6512,52 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
                         pass
                     continue
                 decided = True
-                try:
-                    _tg_api("answerCallbackQuery", {
-                        "callback_query_id": cq.get("id"), "text": "Recebido pelo Guardian",
-                    }, 10)
-                except Exception:
-                    pass
-                _msg = cq.get("message") or {}
-                _remote_resolve_message(
-                    _msg.get("message_id") or message_id, _msg.get("text"),
-                    _REMOTE_OUTCOME.get(code, "Resolvido"),
-                )
-                if code == "A":
+                # A acao de piso roda ANTES de editar a mensagem: o desfecho tem de dizer o
+                # piso resultante, e antes a edicao acontecia primeiro, com um texto fixo.
+                _outcome = _REMOTE_OUTCOME.get(code, "Resolvido")
+                _ack = "Recebido pelo Guardian"
+                _floor_result: Optional[Tuple[bool, str, str]] = None
+                if code == "U":
+                    # Allow + subir exatamente um piso. Parte do piso RELIDO agora, nao do que
+                    # o teclado assumiu quando a mensagem foi montada.
+                    try:
+                        _floor_result = _raise_floor(event.get("session_id", ""))
+                    except Exception as e:
+                        log(f"[REMOTE] falha ao subir piso: {type(e).__name__}: {e}")
+                        _floor_result = (False, _auto_floor(event.get("session_id", "")),
+                                         f"[ERRO] {type(e).__name__}")
+                    _raised, _floor_now, _floor_msg = _floor_result
+                    log(f"[REMOTE] {_floor_msg}")
+                    if _raised:
+                        _outcome = f"🤖 Aprovado + piso agora '{_floor_now}'"
+                        _ack = f"Piso: {_floor_now}"
+                    else:
+                        # Nunca um sucesso silencioso: aprova e diz por que o piso nao mudou.
+                        _outcome = (f"✅ Aprovado — piso segue '{_floor_now}'\n{_floor_msg}")
+                        _ack = f"Piso segue {_floor_now}"
+                elif code == "A":
                     # Allow + ativar modo autonomo p/ a sessao (nao cobre risco alto/vetado)
                     try:
                         _amsg = _apply_autonomous(event.get("session_id", ""), "on")
                         log(f"[REMOTE] {_amsg}")
                     except Exception as e:
                         log(f"[REMOTE] falha ao ativar autonomo: {e}")
+                try:
+                    _tg_api("answerCallbackQuery", {
+                        "callback_query_id": cq.get("id"), "text": _ack,
+                    }, 10)
+                except Exception:
+                    pass
+                _msg = cq.get("message") or {}
+                _remote_resolve_message(
+                    _msg.get("message_id") or message_id, _msg.get("text"), _outcome,
+                )
+                if code == "U":
+                    _raised, _floor_now, _floor_msg = _floor_result or (False, "?", "")
+                    return "allow", (
+                        f"[REMOTE] aprovado + piso subiu para '{_floor_now}'" if _raised
+                        else f"[REMOTE] aprovado; piso segue '{_floor_now}' -- {_floor_msg}")
+                if code == "A":
                     return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
                 dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
                 log(f"[REMOTE] decisao remota autenticada: {dec}")
@@ -6583,6 +6641,78 @@ def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:
     return f"[OK] Piso de execucao definido: '{fl}' -- {_FLOOR_LEGEND[fl]}."
 
 
+def _next_floor(current) -> Optional[str]:
+    """Piso imediatamente acima, ou None se `current` ja e o ultimo.
+
+    `_FLOORS` e ordenada, entao o indice E o nivel. Devolver None no topo — em vez de
+    clampar em silencio — e o que impede um callback de mensagem antiga de parecer ter
+    subido quando nao havia para onde.
+    """
+    try:
+        index = _FLOORS.index(_normalize_floor(current))
+    except ValueError:
+        return None
+    return _FLOORS[index + 1] if index + 1 < len(_FLOORS) else None
+
+
+def _floor_pinned_by_project() -> bool:
+    """True quando `.gatekeeper-suite.json` fixa o piso.
+
+    Na copia instalada o hardener injeta `project_floor` em `_auto_floor` SOBRESCREVENDO o
+    piso da sessao. Com o piso fixado, gravar `auto_floor` no session file nao muda nada —
+    oferecer "subir nivel" ali seria prometer o que nao acontece.
+    """
+    try:
+        from suite_core.project_policy import project_floor
+        return bool(project_floor(os.getenv("GATEKEEPER_PROJECT_CWD")))
+    except Exception:
+        return False
+
+
+def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
+    """Sobe exatamente um piso. Devolve (subiu, piso_final, mensagem).
+
+    Le o piso corrente NO MOMENTO DA CHAMADA: o teclado pode ter sido montado minutos antes,
+    e outro escritor pode ter mexido no piso nesse intervalo. O incremento parte do valor
+    relido, nunca do que o botao assumiu.
+
+    Confirma a gravacao relendo. `_save_session_full` engole excecao e nao devolve nada, logo
+    a unica prova de persistencia e ler de volta — e um piso que nao subiu nao pode ser
+    anunciado como subido.
+    """
+    data: dict = {}
+    try:
+        if os.path.exists(SESSION_FILE):
+            with open(SESSION_FILE, encoding="utf-8") as handle:
+                data = json.load(handle)
+    except Exception as error:
+        return False, _auto_floor(sid or ""), f"[ERRO] nao foi possivel ler a sessao: {error}"
+    sid = sid or data.get("session_id")
+    if not sid:
+        return False, "strict", "[!] Nenhuma sessao ativa."
+    current = _auto_floor(sid, data)
+    if _floor_pinned_by_project():
+        return False, current, (f"[!] Piso fixado em .gatekeeper-suite.json ('{current}'); "
+                                f"a sessao nao pode sobrepor.")
+    target = _next_floor(current)
+    if target is None:
+        return False, current, f"[!] Piso ja esta no maximo ('{current}')."
+    data["session_id"] = sid
+    data["auto_floor"] = target
+    _save_session_full(sid, data.get("history", []), data)
+    confirmed = _auto_floor(sid)
+    if confirmed != target:
+        return False, confirmed, (f"[ERRO] o piso nao persistiu; segue '{confirmed}'. "
+                                  f"Verifique permissao de escrita em {SESSION_FILE}.")
+    log(f"[AUTO] piso subiu {current} -> {target}")
+    try:
+        from suite_core.telemetry import record_event
+        record_event("gatekeeper_floor_raised", {"from": current, "to": target})
+    except Exception:
+        pass
+    return True, target, f"[OK] Piso subiu para '{target}' -- {_FLOOR_LEGEND[target]}."
+
+
 def _help_report() -> str:
     """Ajuda dos comandos de chat `gk` + legenda dos pisos."""
     lines = [
@@ -6590,7 +6720,7 @@ def _help_report() -> str:
         "  gk status              visao geral (backend, uso, piso)",
         "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
         "  gk auto off | status   desliga / consulta",
-        "  gk floor [nivel]       mostra ou troca o piso de execucao",
+        "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
         "  gk help                esta ajuda",
         "Pisos de execucao (modo autonomo):",
     ]
@@ -6620,6 +6750,18 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
                   "Consulta com 'autonomous status' continua disponivel.")
             return
         print(_apply_autonomous(None, sub))
+        return
+
+    if cmd == "floor":
+        arg = argv[1] if len(argv) > 1 else None
+        if inside and arg:
+            print("[BLOQUEADO] alteracao de piso recusada: este processo roda dentro de um "
+                  "subagente do proprio gatekeeper (GATEKEEPER_INSIDE=1).")
+            return
+        if arg and arg.lower() in ("up", "+", "subir"):
+            print(_raise_floor(None)[2])
+        else:
+            print(_apply_floor(None, arg))
         return
 
     if cmd in ("validate", "config", "check"):
@@ -6713,7 +6855,12 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
     if verb == "status":
         return _status_report(event)
     if verb == "floor":
-        return _apply_floor(sid, parts[2] if len(parts) > 2 else None)
+        arg = parts[2] if len(parts) > 2 else None
+        # `up` sobe exatamente um nivel pelo mesmo caminho do botao remoto, para nao existirem
+        # dois incrementos capazes de divergir.
+        if arg and arg.lower() in ("up", "+", "subir"):
+            return _raise_floor(sid)[2]
+        return _apply_floor(sid, arg)
     if verb == "auto":
         sub = parts[2].lower() if len(parts) > 2 else "status"
         # atalho: "gk auto <nivel>" liga já no piso indicado

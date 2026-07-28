@@ -125,8 +125,23 @@ class HardenedSourceTests(unittest.TestCase):
         # readers without a setter, so the project policy resolved from the process cwd.
         self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
         self.assertEqual(self.hardened.count('os.environ["GATEKEEPER_PROJECT_CWD"]'), 1)
-        readers = self.hardened.count('os.getenv("GATEKEEPER_PROJECT_CWD")')
-        self.assertEqual(readers, 2, "policy and floor readers must both be present")
+        # Assert the two INJECTED readers by name rather than counting every reader. The count
+        # was a proxy for "both injections landed", and it broke the moment the guard's own
+        # source gained a legitimate third reader — while the thing worth checking still held.
+        for injected in ('_gk_load_project_policy(os.getenv("GATEKEEPER_PROJECT_CWD"))',
+                         '_gk_project_floor(os.getenv("GATEKEEPER_PROJECT_CWD"))'):
+            self.assertIn(injected, self.hardened)
+        self.assertGreaterEqual(self.hardened.count('os.getenv("GATEKEEPER_PROJECT_CWD")'), 2)
+
+    def test_the_setter_is_injected_even_when_the_source_already_reads_the_variable(self):
+        # The idempotency guard tested for the variable NAME, so as soon as gatekeeper.py read
+        # `GATEKEEPER_PROJECT_CWD` itself the hardener silently skipped injecting the setter —
+        # and without the setter the project policy resolves from the process cwd, not the
+        # hook's. `_floor_pinned_by_project` is exactly such a reader.
+        self.assertIn("GATEKEEPER_PROJECT_CWD", self.source, "the source must read it")
+        self.assertNotIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.source,
+                         "only the hardener assigns it")
+        self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
 
     def test_remote_ask_wrapper_is_injected_once(self):
         self.assertEqual(self.hardened.count("_gatekeeper_remote_ask_impl = remote_ask"), 1)

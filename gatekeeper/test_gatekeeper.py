@@ -847,6 +847,170 @@ finally:
     qg._apply_autonomous(_FULL, "off")  # limpa estado após o teste
 
 # ═══════════════════════════════════════════════════════════════════════════
+# "Allow + Autônomo" vira "Allow + subir nível" quando o modo já está ativo.
+# Com o modo ligado, o botão de ativar chamava _apply_autonomous(sid, "on") de
+# novo — idempotente e inútil. A ação que faz sentido nesse ponto é subir o piso.
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── teclado remoto: ativar vs subir de piso ──")
+
+def _kb_codes(nonce, session_id):
+    kb = qg._permission_keyboard(nonce, session_id)["inline_keyboard"]
+    return [[b["callback_data"].split(":", 1)[0] for b in row] for row in kb]
+
+def _kb_labels(nonce, session_id):
+    kb = qg._permission_keyboard(nonce, session_id)["inline_keyboard"]
+    return [b["text"] for row in kb for b in row]
+
+_NONCE = "deadbeef"
+qg._apply_autonomous(_FULL, "off")
+_codes = _kb_codes(_NONCE, _FULL)
+chk("primeira linha e sempre allow/deny/local", str(_codes[0]), "['a', 'd', 'l']")
+chk("autonomo inativo -> oferece ativar", "ok" if _codes[1:] == [["A"]] else "fail", "ok")
+
+qg._apply_autonomous(_FULL, "on", floor="strict")
+_codes = _kb_codes(_NONCE, _FULL)
+chk("ativo em strict -> oferece subir", "ok" if _codes[1:] == [["U"]] else "fail", "ok")
+chk("nao oferece ativar de novo", "ok" if "A" not in [c for r in _codes for c in r] else "fail", "ok")
+chk("rotulo diz para onde vai (balanced)",
+    "ok" if any("balanced" in t for t in _kb_labels(_NONCE, _FULL)) else "fail", "ok")
+
+qg._apply_floor(_FULL, "balanced")
+chk("ativo em balanced -> rotulo cita open",
+    "ok" if any("open" in t for t in _kb_labels(_NONCE, _FULL)) else "fail", "ok")
+
+qg._apply_floor(_FULL, "open")
+_codes = _kb_codes(_NONCE, _FULL)
+chk("no ultimo piso -> so a primeira linha", "ok" if len(_codes) == 1 else "fail", "ok")
+chk("primeira linha intacta no ultimo piso", str(_codes[0]), "['a', 'd', 'l']")
+
+# Piso fixado pela politica de projeto: escrever no session file nao muda nada, porque
+# `_auto_floor` da copia instalada faz project_floor sobrescrever a sessao. Oferecer o
+# botao seria mentir.
+qg._apply_floor(_FULL, "strict")
+_saved_pin = qg._floor_pinned_by_project
+qg._floor_pinned_by_project = lambda: True
+try:
+    _codes = _kb_codes(_NONCE, _FULL)
+    chk("piso fixado pelo projeto -> sem botao de subir",
+        "ok" if len(_codes) == 1 else "fail", "ok")
+finally:
+    qg._floor_pinned_by_project = _saved_pin
+
+# ─── o incremento em si ───────────────────────────────────────────────────────
+chk("proximo de strict", qg._next_floor("strict"), "balanced")
+chk("proximo de balanced", qg._next_floor("balanced"), "open")
+chk("proximo de open e None (clamp no topo)",
+    "ok" if qg._next_floor("open") is None else "fail", "ok")
+
+qg._apply_autonomous(_FULL, "on", floor="strict")
+_ok1, _fl1, _ = qg._raise_floor(_FULL)
+chk("subiu exatamente um nivel", f"{_ok1}:{_fl1}", "True:balanced")
+_ok2, _fl2, _ = qg._raise_floor(_FULL)
+chk("segundo passo chega em open", f"{_ok2}:{_fl2}", "True:open")
+_ok3, _fl3, _msg3 = qg._raise_floor(_FULL)
+chk("no topo nao sobe", f"{_ok3}:{_fl3}", "False:open")
+chk("piso persistido continua open", qg._auto_floor(_FULL), "open")
+
+# Falha de persistencia: _save_session_full engole excecao e nao sinaliza nada, entao a
+# unica prova de que gravou e reler. Sem isso, um piso que nao subiu seria anunciado.
+qg._apply_floor(_FULL, "strict")
+_saved_save = qg._save_session_full
+qg._save_session_full = lambda sid, hist, data: None      # finge sucesso, nao escreve
+try:
+    _okF, _flF, _msgF = qg._raise_floor(_FULL)
+    chk("persistencia falha -> nao anuncia sucesso", "ok" if not _okF else "fail", "ok")
+    chk("persistencia falha -> devolve o piso antigo", _flF, "strict")
+finally:
+    qg._save_session_full = _saved_save
+chk("piso no disco intacto apos falha", qg._auto_floor(_FULL), "strict")
+
+# Alteracao concorrente: o teclado foi montado com 'strict', mas outro escritor levou o
+# piso a 'open' antes do clique. O incremento parte do valor RELIDO, nao do assumido.
+qg._apply_floor(_FULL, "open")
+_okC, _flC, _ = qg._raise_floor(_FULL)
+chk("concorrencia: parte do valor relido", f"{_okC}:{_flC}", "False:open")
+qg._apply_autonomous(_FULL, "off")
+
+# ─── callback ponta a ponta ──────────────────────────────────────────────────
+print("\n── callback 'U': aprova e sobe um piso ──")
+
+def _run_callback(code, floor_inicial, ativo=True):
+    """remote_ask com _tg_api mockado devolvendo um clique em `code`."""
+    qg._apply_autonomous(_FULL, "on" if ativo else "off", floor=floor_inicial)
+    if not ativo:
+        qg._apply_floor(_FULL, floor_inicial)
+    salvo = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
+             qg._tg_api, qg.secrets.token_hex)
+    qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT = "fake", "123", 2
+    estado = {"n": None, "cliques": 0}
+    _hex = qg.secrets.token_hex
+    def _cap(n):
+        v = _hex(n)
+        if n == 4:
+            estado["n"] = v
+        return v
+    qg.secrets.token_hex = _cap
+    edits, answers = [], []
+    def _tg(m, p, t, **_kw):
+        if m == "sendMessage":
+            return {"ok": True, "result": {"message_id": 55}}
+        if m == "editMessageText":
+            edits.append(p)
+            return {"ok": True}
+        if m == "answerCallbackQuery":
+            answers.append(p)
+            return {"ok": True}
+        if m == "getUpdates":
+            if estado["n"] is None or estado["cliques"] >= 2:
+                return {"ok": True, "result": []}
+            estado["cliques"] += 1
+            return {"ok": True, "result": [{"update_id": 20 + estado["cliques"],
+                    "callback_query": {"id": f"cq{estado['cliques']}", "from": {"id": 123},
+                                       "message": {"message_id": 55, "text": "pergunta"},
+                                       "data": f"{code}:{estado['n']}"}}]}
+        return {"ok": True}
+    qg._tg_api = _tg
+    try:
+        ev = {"session_id": _FULL, "tool_name": "Bash", "tool_input": {"command": "rm y.txt"}}
+        dec, motivo = qg.remote_ask(ev, "Bash", ev["tool_input"], "high", "motivo")
+        return dec, motivo, edits, answers
+    finally:
+        (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
+         qg._tg_api, qg.secrets.token_hex) = salvo
+
+_d, _r, _edits, _answers = _run_callback("U", "strict")
+chk("callback U -> allow", _d, "allow")
+chk("callback U -> piso subiu para balanced", qg._auto_floor(_FULL), "balanced")
+chk("mensagem editada mostra o piso novo",
+    "ok" if _edits and "balanced" in _edits[-1].get("text", "") else "fail", "ok")
+chk("callback U -> feedback imediato no aparelho",
+    "ok" if _answers and any("balanced" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+
+# Repetido: o CAS de decisao unica ja barra o segundo, entao o piso nao sobe duas vezes.
+_d, _r, _edits, _answers = _run_callback("U", "strict")
+chk("callback U repetido -> sobe apenas um", qg._auto_floor(_FULL), "balanced")
+
+# Mensagem antiga com 'U' ja no topo: aprova, nao sobe, e explica.
+_d, _r, _edits, _answers = _run_callback("U", "open")
+chk("U no topo -> ainda aprova", _d, "allow")
+chk("U no topo -> piso intacto", qg._auto_floor(_FULL), "open")
+chk("U no topo -> desfecho explica",
+    "ok" if _edits and "open" in _edits[-1].get("text", "") else "fail", "ok")
+
+# 'A' antigo com o modo ja ativo continua ativando (idempotente), nunca virando raise.
+qg._apply_autonomous(_FULL, "on", floor="strict")
+_d, _r, _edits, _answers = _run_callback("A", "strict")
+chk("A antigo -> allow", _d, "allow")
+chk("A antigo NAO sobe piso", qg._auto_floor(_FULL), "strict")
+
+# Fluxo normal intacto: protecao contra regressao.
+for _code, _esperado in (("a", "allow"), ("d", "deny"), ("l", "ask")):
+    _d, _r, _e, _a = _run_callback(_code, "strict")
+    chk(f"fluxo normal '{_code}' inalterado", _d, _esperado)
+qg._apply_autonomous(_FULL, "off")
+qg._apply_floor(_FULL, "strict")
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Deduplicacao: PreToolUse e PermissionRequest do mesmo tool call
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── dedup: PreToolUse + PermissionRequest ──")
