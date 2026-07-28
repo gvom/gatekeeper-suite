@@ -42,6 +42,49 @@ def _parse_iso(value: Optional[str]) -> Optional[datetime]:
         return None
 
 
+_PACKAGE_VERSION: Optional[str] = None
+
+
+def package_version() -> str:
+    """Content hash of the installed ``governor`` package.
+
+    The daemon behind the incident had been running for five days with its modules loaded at
+    start, and `spawn_detached` refuses to replace a live instance, so a fix on disk stayed
+    inert. Stamping this into the state lets any process notice the mismatch.
+    """
+    global _PACKAGE_VERSION
+    if _PACKAGE_VERSION is None:
+        import hashlib
+        digest = hashlib.sha256()
+        directory = os.path.dirname(os.path.abspath(__file__))
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".py"):
+                continue
+            try:
+                with open(os.path.join(directory, name), "rb") as handle:
+                    digest.update(name.encode("utf-8"))
+                    digest.update(handle.read())
+            except OSError:
+                continue
+        _PACKAGE_VERSION = digest.hexdigest()[:12]
+    return _PACKAGE_VERSION
+
+
+def monitor_is_stale(state, config: GovernorConfig) -> bool:
+    """True when no live monitor has stamped the state recently enough.
+
+    A state with no stamp at all counts as stale: that is exactly the daemon that produced
+    the incident, running from before the field existed.
+    """
+    stamped = _parse_iso(getattr(state, "monitor_heartbeat_at", None))
+    if stamped is None:
+        return True
+    if stamped.tzinfo is None:
+        stamped = stamped.replace(tzinfo=timezone.utc)
+    allowance = max(3.0 * config.monitoring_interval_ms / 1000.0, 120.0)
+    return (datetime.now(timezone.utc) - stamped).total_seconds() > allowance
+
+
 def _log(config: GovernorConfig, message: str) -> None:
     try:
         rotate_log(config.log_file_path)
@@ -151,6 +194,12 @@ class Monitor:
             self._metrics_failure(error)
             return
         self._last_successful_metrics = self._clock()
+        # Liveness and build stamp before anything reads the state, so a mismatch is visible
+        # to every other process within one cycle.
+        try:
+            self._store.touch_monitor(package_version(), pid=os.getpid())
+        except Exception:
+            pass
         observed_at = snapshot.fetched_at_wall.isoformat()
         events = {name: self._detector(name).observe(window) for name, window in snapshot.windows.items()}
         maximum = snapshot.max_utilization()
@@ -173,6 +222,14 @@ class Monitor:
                 self._pause_started_at = self._clock()
                 record_event("governor_pause", {"reason": decision.reason, "window": pressure, "usagePercentage": round(decision.effective_utilization, 2)})
                 _log(self._config, f"PAUSE reason={decision.reason} window={pressure} util={decision.effective_utilization:.1f} reset_at={reset_at}")
+                # An override suspends enforcement at the barrier, not the decision here. Say
+                # so, or the log claims a protection that is not being applied.
+                if self._store.read().override_active():
+                    _log(self._config, "PAUSE nao aplicada: override manual ativo")
+                    record_event("governor_pause_suppressed", {
+                        "reason": decision.reason, "window": pressure,
+                        "usagePercentage": round(decision.effective_utilization, 2),
+                    })
                 self._notify(f"Governor: uso em {decision.effective_utilization:.0f}% (janela {pressure}). Pausando ferramentas; reset previsto para {reset_at or 'desconhecido'}.", "pause")
             elif not current.synthetic_fail_open:
                 # Refresh observability without unnecessary state version churn.
@@ -264,12 +321,59 @@ class Monitor:
         return 0
 
 
+def stop_running_monitor(timeout: float = 10.0) -> Optional[int]:
+    """Terminates the monitor holding the lock. Returns the pid it stopped, if any.
+
+    Needed because the daemon loads its modules once and `spawn_detached` refuses to replace a
+    live instance: the process behind the incident ran for five days with stale code while the
+    fix sat on disk.
+    """
+    config = load_config()
+    lock = SingleInstanceLock(config.lock_file_path)
+    pid = lock.existing_pid()
+    if not pid or pid == os.getpid() or not _pid_alive(pid):
+        return None
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, timeout=timeout, check=False)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and _pid_alive(pid):
+        time.sleep(0.2)
+    if not _pid_alive(pid):
+        try:
+            os.unlink(config.lock_file_path)
+        except OSError:
+            pass
+        _log(config, f"stopped monitor pid={pid} for replacement")
+        return pid
+    return None
+
+
+def needs_restart() -> bool:
+    """True when no live monitor is stamping the state, or it runs a different build."""
+    config = load_config()
+    state = GlobalPauseStateStore(config).read()
+    if monitor_is_stale(state, config):
+        return True
+    return bool(state.monitor_version and state.monitor_version != package_version())
+
+
 def spawn_detached() -> bool:
     config = load_config()
     ensure_governor_dir()
     lock = SingleInstanceLock(config.lock_file_path)
     if lock.is_another_instance_running():
-        return False
+        # A live process is not necessarily a useful one. Recycle it when the state says it is
+        # running a different build or has stopped stamping; otherwise leave it alone.
+        if not needs_restart():
+            return False
+        if stop_running_monitor() is None:
+            return False
     hooks_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     kwargs = {"cwd": hooks_root, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "nt":

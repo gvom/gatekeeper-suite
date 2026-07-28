@@ -445,6 +445,129 @@ def command_remote(args: argparse.Namespace) -> int:
     return 2
 
 
+def _local(stamp: Optional[str]) -> str:
+    """ISO UTC rendered in the machine's zone. Claude Code says '9pm'; the state file said
+    `2026-07-28T15:59:59+00:00`, and reconciling the two by hand is how a reset gets
+    misread."""
+    if not stamp:
+        return "-"
+    from datetime import datetime, timezone
+    try:
+        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return str(stamp)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    local = parsed.astimezone()
+    # `%Z` on Windows expands to "Hora oficial do Brasil"; the numeric offset is compact and
+    # unambiguous, which is what matters when comparing against Claude Code's "9pm".
+    offset = local.strftime("%z")
+    return local.strftime("%d/%m %H:%M") + (f" UTC{offset[:3]}:{offset[3:]}" if offset else "")
+
+
+def _parse_until(raw: str) -> str:
+    """Accepts `90m`, `2h`, or a wall clock `23:00` in the local zone."""
+    from datetime import datetime, timedelta
+    text = str(raw).strip().lower()
+    if text.endswith(("m", "h")) and text[:-1].replace(".", "", 1).isdigit():
+        minutes = float(text[:-1]) * (60.0 if text.endswith("h") else 1.0)
+        return (datetime.now().astimezone() + timedelta(minutes=minutes)).isoformat()
+    parsed = datetime.strptime(text, "%H:%M").time()
+    now = datetime.now().astimezone()
+    target = now.replace(hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0)
+    if target <= now:                      # um horario ja passado significa amanha
+        target += timedelta(days=1)
+    return target.isoformat()
+
+
+def command_governor(args: argparse.Namespace) -> int:
+    from governor.config import load_config
+    from governor.metrics import MetricsUnavailable, UsageMetricsProvider
+    from governor.monitor import monitor_is_stale, package_version
+    from governor.state_store import GlobalPauseStateStore
+    config = load_config()
+    store = GlobalPauseStateStore(config)
+    state = store.read()
+
+    if args.governor_command == "restart":
+        from governor.monitor import spawn_detached, stop_running_monitor
+        stopped = stop_running_monitor()
+        print(f"Daemon anterior: {'encerrado pid=' + str(stopped) if stopped else 'nenhum vivo'}")
+        started = spawn_detached()
+        print(f"Novo daemon: {'iniciado' if started else 'NAO iniciou'} "
+              f"(build {package_version()})")
+        return 0 if started else 1
+
+    if args.governor_command == "override":
+        if getattr(args, "clear", False):
+            store.clear_override()
+            print("Override removido; a pausa volta a valer imediatamente.")
+            return 0
+        if not getattr(args, "until", None):
+            print("Informe --until (ex.: 90m, 2h, 23:00) ou --clear.")
+            return 2
+        try:
+            until = _parse_until(args.until)
+        except ValueError:
+            print(f"Nao entendi --until {args.until!r}. Use 90m, 2h ou 23:00.")
+            return 2
+        store.set_override(until, reason=getattr(args, "reason", None) or "sem motivo informado")
+        print(f"Pausa suspensa ate {_local(until)} (motivo: "
+              f"{getattr(args, 'reason', None) or 'sem motivo informado'}).")
+        print("  A pausa segue registrada; apenas a barreira para de bloquear.")
+        return 0
+
+    windows = {}
+    try:
+        snapshot = UsageMetricsProvider(config).fetch_usage(force=True)
+        windows = {name: window for name, window in snapshot.windows.items()}
+    except MetricsUnavailable as error:
+        windows = {}
+        metrics_error = str(error)
+    else:
+        metrics_error = None
+
+    payload = {
+        **state.to_dict(),
+        "monitorStale": monitor_is_stale(state, config),
+        "installedMonitorVersion": package_version(),
+        "overrideActive": state.override_active(),
+        "windows": {
+            name: {"utilization": window.utilization,
+                   "resetsAt": window.resets_at.isoformat() if window.resets_at else None}
+            for name, window in windows.items()
+        },
+        "metricsError": metrics_error,
+    }
+    if getattr(args, "json", False):
+        _print_json(payload)
+        return 0 if not payload["monitorStale"] else 1
+
+    print(f"Estado: {state.state}" + ("  [OVERRIDE ATIVO]" if state.override_active() else ""))
+    print(f"Motivo: {state.reason or '-'}   |   bloqueando: "
+          f"{'nao' if state.allows_execution() else 'sim'}")
+    if state.override_active():
+        print(f"Override ate {_local(state.override_until)} — {state.override_reason or '-'}")
+    print()
+    if windows:
+        for name, window in sorted(windows.items()):
+            print(f"  {name:11} uso={str(window.utilization):>6}%   "
+                  f"reset={_local(window.resets_at.isoformat() if window.resets_at else None)}")
+    else:
+        print(f"  metricas indisponiveis: {metrics_error}")
+    print()
+    print(f"Monitor: versao no state={state.monitor_version or '-'} "
+          f"instalada={package_version()} pid={state.monitor_pid or '-'}")
+    print(f"         ultimo heartbeat={_local(state.monitor_heartbeat_at)}")
+    if monitor_is_stale(state, config):
+        print("  [!] nenhum monitor vivo carimbou o estado; rode `gatekeeper-suite governor restart`")
+        return 1
+    if state.monitor_version and state.monitor_version != package_version():
+        print("  [!] o daemon roda um build diferente do instalado; reinicie-o")
+        return 1
+    return 0
+
+
 def command_migrate(args: argparse.Namespace) -> int:
     result = migrate_installation(origin=os.getenv("GATEKEEPER_SUITE_LAUNCHED_BY", "python"))
     if args.json:
@@ -603,6 +726,20 @@ def build_parser() -> argparse.ArgumentParser:
                             help="segundos de espera pelo toque (default 300 = 5 min)")
     remconfirm.add_argument("--json", action="store_true")
     remote.set_defaults(func=command_remote, remote_command="check", timeout=20.0, json=False)
+
+    governor = sub.add_parser("governor", help="inspect the usage governor and override its pause")
+    govsub = governor.add_subparsers(dest="governor_command")
+    govstatus = govsub.add_parser("status", help="usage per window, trend, monitor liveness")
+    govstatus.add_argument("--json", action="store_true")
+    govover = govsub.add_parser("override", help="suspend the pause, on the record")
+    govover.add_argument("--until", help="90m, 2h ou 23:00 (fuso local)")
+    govover.add_argument("--reason", help="registrado no state e no log")
+    govover.add_argument("--clear", action="store_true", help="remove o override agora")
+    govover.add_argument("--json", action="store_true")
+    govrestart = govsub.add_parser(
+        "restart", help="recycle the daemon so a fix on disk takes effect")
+    govrestart.add_argument("--json", action="store_true")
+    governor.set_defaults(func=command_governor, governor_command="status", json=False)
 
     metrics = sub.add_parser("metrics", help="show local privacy-safe usage and reliability metrics")
     metrics.add_argument("--limit", type=int, default=5000)

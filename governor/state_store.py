@@ -25,6 +25,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _as_int(value: object) -> Optional[int]:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class GovernorState:
     state: str = RUNNING
@@ -39,9 +46,31 @@ class GovernorState:
     updated_at: Optional[str] = None
     version: int = 0
     synthetic_fail_open: bool = False
+    override_until: Optional[str] = None
+    override_reason: Optional[str] = None
+    monitor_version: Optional[str] = None
+    monitor_heartbeat_at: Optional[str] = None
+    monitor_pid: Optional[int] = None
+
+    def override_active(self, now: Optional[datetime] = None) -> bool:
+        """Whether a manual override is currently suspending enforcement.
+
+        Expiry is derived at read time, never by a writer: the daemon may be dead, and the
+        block still has to come back on its own. An unparseable stamp is not an override —
+        a truncated or hand-edited value must never read as permission.
+        """
+        if not self.override_until:
+            return False
+        try:
+            until = datetime.fromisoformat(str(self.override_until))
+        except (TypeError, ValueError):
+            return False
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        return until > (now or datetime.now(timezone.utc))
 
     def allows_execution(self) -> bool:
-        return self.synthetic_fail_open or self.state in _ALLOWED
+        return self.synthetic_fail_open or self.state in _ALLOWED or self.override_active()
 
     def is_paused(self) -> bool:
         return not self.synthetic_fail_open and self.state in _PAUSED
@@ -60,6 +89,11 @@ class GovernorState:
             "metricsUnavailableSince": self.metrics_unavailable_since,
             "updatedAt": self.updated_at,
             "version": self.version,
+            "overrideUntil": self.override_until,
+            "overrideReason": self.override_reason,
+            "monitorVersion": self.monitor_version,
+            "monitorHeartbeatAt": self.monitor_heartbeat_at,
+            "monitorPid": self.monitor_pid,
         }
 
     @staticmethod
@@ -83,6 +117,11 @@ class GovernorState:
             metrics_unavailable_since=data.get("metricsUnavailableSince"),
             updated_at=data.get("updatedAt"),
             version=version,
+            override_until=data.get("overrideUntil"),
+            override_reason=data.get("overrideReason"),
+            monitor_version=data.get("monitorVersion"),
+            monitor_heartbeat_at=data.get("monitorHeartbeatAt"),
+            monitor_pid=_as_int(data.get("monitorPid")),
         )
 
 
@@ -138,8 +177,44 @@ class GlobalPauseStateStore:
             RUNNING, reason=None, usage_percentage=None, remaining_usage=None,
             detected_at=None, expected_reset_at=None, pressure_window=None,
             metrics_unavailable_since=None,
+            # An override belongs to the pause it was granted against. Carrying it into the
+            # next one would pre-authorise a block the owner has not seen.
+            override_until=None, override_reason=None,
             last_metrics_at=last_metrics_at or self.read().last_metrics_at,
         )
+
+    def set_override(self, until: str, *, reason: Optional[str] = None) -> GovernorState:
+        """Suspends enforcement until ``until`` without discarding the pause.
+
+        The pause stays recorded: the usage problem is real and the state must keep saying so.
+        Only the barrier stops blocking.
+        """
+        current = self.read()
+        base = current if not current.synthetic_fail_open else GovernorState()
+        return self.write(replace(base, override_until=until, override_reason=reason,
+                                  synthetic_fail_open=False))
+
+    def clear_override(self) -> GovernorState:
+        current = self.read()
+        base = current if not current.synthetic_fail_open else GovernorState()
+        return self.write(replace(base, override_until=None, override_reason=None,
+                                  synthetic_fail_open=False))
+
+    def touch_monitor(self, version: str, *, pid: Optional[int] = None,
+                      at: Optional[str] = None) -> GovernorState:
+        """Records which build is running and that it is still alive.
+
+        Deliberately bypasses `transition`, for two reasons: the significance check there
+        would suppress a stamp that changes nothing else, and bumping `version` once per
+        30s cycle is what drove the live counter to 6866 and made it meaningless.
+        """
+        current = self.read()
+        base = current if not current.synthetic_fail_open else GovernorState()
+        stamped = replace(
+            base, monitor_version=version, monitor_pid=pid,
+            monitor_heartbeat_at=at or _now(), synthetic_fail_open=False,
+        )
+        return self._write_atomic(stamped)
 
     def request_pause(self, reason: str, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None) -> GovernorState:
         return self.transition(
