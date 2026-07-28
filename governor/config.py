@@ -60,6 +60,10 @@ class GovernorConfig:
     hook_wait_timeout_ms: int
     reset_check_interval_ms: int
     reset_min_utilization_drop: float
+    reset_min_advance_ms: int
+    pause_min_dwell_ms: int
+    resume_horizon_factor: float
+    usage_hysteresis: float
     heartbeat_interval_ms: int
     inflight_dir_path: str
     inflight_ttl_ms: int
@@ -85,6 +89,16 @@ def load_config() -> GovernorConfig:
         hook_wait_timeout_ms=max(1_000, _env_int("GOVERNOR_HOOK_WAIT_TIMEOUT_MS", 21_000_000)),
         reset_check_interval_ms=max(250, _env_int("GOVERNOR_RESET_CHECK_INTERVAL_MS", 15_000)),
         reset_min_utilization_drop=max(0.0, _env_float("GOVERNOR_RESET_MIN_UTILIZATION_DROP", 20.0)),
+        # `resets_at` chega com microssegundos que oscilam entre polls consecutivos: medido
+        # +0,424s e -0,585s com o instante do reset inalterado. Um piso separa esse ruido de
+        # um giro real de janela, que move o instante em horas.
+        reset_min_advance_ms=max(0, _env_int("GOVERNOR_RESET_MIN_ADVANCE_MS", 60_000)),
+        # Histerese. Retomar pelo mesmo criterio que pausou faz o sistema oscilar em torno do
+        # limiar: pausa, a taxa cai, retoma, a taxa sobe, pausa. Sair exige condicao mais
+        # exigente que entrar, mais um tempo minimo de permanencia.
+        pause_min_dwell_ms=max(0, _env_int("GOVERNOR_PAUSE_MIN_DWELL_MS", 120_000)),
+        resume_horizon_factor=max(1.0, _env_float("GOVERNOR_RESUME_HORIZON_FACTOR", 3.0)),
+        usage_hysteresis=max(0.0, _env_float("GOVERNOR_USAGE_HYSTERESIS", 5.0)),
         heartbeat_interval_ms=max(0, _env_int("GOVERNOR_HEARTBEAT_INTERVAL_MS", 900_000)),
         inflight_dir_path=_env_path("GOVERNOR_INFLIGHT_DIR_PATH", "inflight"),
         inflight_ttl_ms=max(1_000, _env_int("GOVERNOR_INFLIGHT_TTL_MS", 300_000)),

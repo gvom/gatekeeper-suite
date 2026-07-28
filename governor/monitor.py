@@ -179,22 +179,40 @@ class Monitor:
                 pass
             return
 
+        # Keep sampling while paused. With work stopped the trend flattens on its own, and
+        # that decay is what lets a predictive pause lift without inventing a static rule.
+        self._burn.add_sample(maximum)
         window = snapshot.window(pressure)
         event = events.get(pressure) if pressure else None
         reset_detected = bool(event and event.detected)
         resource_status = self._detector(pressure or "").resource_status(window) if pressure else "unknown"
-        if reset_detected or resource_status == "available":
+        minutes = self._predictor.minutes_to_100(maximum, self._burn.burn_rate_per_min())
+        dwelled = (
+            self._pause_started_at is None
+            or (self._clock() - self._pause_started_at) * 1000.0 >= self._config.pause_min_dwell_ms
+        )
+        # `resource_status == "unknown"` keeps the pause: missing data is never evidence of
+        # capacity. A confirmed reset overrides the dwell — the window genuinely rolled.
+        condition_cleared = (
+            dwelled
+            and resource_status != "unknown"
+            and self._engine.may_resume(current.reason or "", maximum, minutes, self._inflight.count())
+        )
+        if reset_detected or condition_cleared:
             self._store.mark_resuming()
             self._burn.reset()
             self._store.mark_running(last_metrics_at=observed_at)
             self._inflight.clear()
-            _log(self._config, f"RESUME reason={'reset' if reset_detected else 'capacity'} window={pressure}")
+            _log(self._config, f"RESUME reason={'reset' if reset_detected else 'condition_cleared'} "
+                               f"window={pressure} util={maximum} minutes_to_100={minutes}")
             self._notify("Governor: capacidade disponível; execução retomada automaticamente.", "resume")
             duration_ms = None if self._pause_started_at is None else max(0.0, (self._clock() - self._pause_started_at) * 1000.0)
             record_event("governor_resume", {
-                "reason": "reset" if reset_detected else "capacity",
+                "reason": "reset" if reset_detected else "condition_cleared",
                 "window": pressure,
                 "durationMs": duration_ms,
+                "usagePercentage": round(maximum, 2),
+                "minutesTo100": None if minutes is None else round(minutes, 2),
             })
             self._pause_started_at = None
             self._last_heartbeat = None

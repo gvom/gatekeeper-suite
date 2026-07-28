@@ -42,21 +42,42 @@ class ResetDetector:
         """
         return self.resource_status(window) != "exhausted"
 
+    def _advanced_materially(self, window: UsageWindow, previous: UsageWindow) -> bool:
+        """True only for a reset instant that moved further than the API's own jitter.
+
+        The comparison used to be `window.resets_at > previous.resets_at`. Measured across
+        three consecutive polls of the live API, the reset instant stayed at 01:19:59 while
+        the microseconds walked +0.424s then -0.585s, so a strict `>` reported a reset on
+        roughly half of all cycles. In production that produced 1736 pauses and 1723 resumes
+        in five days: the pause never outlived one 30s cycle.
+        """
+        if not (isinstance(window.resets_at, datetime) and isinstance(previous.resets_at, datetime)):
+            return False
+        advance_ms = (window.resets_at - previous.resets_at).total_seconds() * 1000.0
+        return advance_ms >= self._config.reset_min_advance_ms
+
     def observe(self, window: Optional[UsageWindow]) -> ResetEvent:
         previous = self._prev
         try:
             if window is None or previous is None:
                 return ResetEvent(False, "none")
-            if (
-                window.resets_at is not None and previous.resets_at is not None
-                and isinstance(window.resets_at, datetime) and isinstance(previous.resets_at, datetime)
-                and window.resets_at > previous.resets_at
-            ):
-                return ResetEvent(True, "resets_at_advanced")
+            if self._advanced_materially(window, previous):
+                # A window that rolled cannot come back fuller than it was. The log carries
+                # the counter-example this rejects: PAUSE at 95.0 then RESUME at 96.0, both
+                # called a reset.
+                if (
+                    window.utilization is None or previous.utilization is None
+                    or window.utilization <= previous.utilization
+                ):
+                    return ResetEvent(True, "resets_at_advanced")
             if window.utilization is not None and previous.utilization is not None:
                 drop = previous.utilization - window.utilization
                 if drop >= self._config.reset_min_utilization_drop and self.resource_status(window) == "available":
                     return ResetEvent(True, "utilization_dropped")
             return ResetEvent(False, "none")
         finally:
-            self._prev = window
+            # A cycle with no sample is not an observation. Overwriting the reference with
+            # None left the next real sample nothing to compare against, so the first genuine
+            # reset after any metrics blip went unnoticed.
+            if window is not None:
+                self._prev = window
