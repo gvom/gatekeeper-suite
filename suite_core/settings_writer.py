@@ -1,0 +1,306 @@
+"""Escrita de configuração com allowlist, backup, rollback e auditoria.
+
+`settings.json` é o arquivo mais sensível da instalação: além do bloco `env` guarda `hooks`,
+`permissions` e `mcpServers`, e `_is_guard_state_path` devolve True para ele justamente para
+que nenhum piso autônomo deixe o agente mexer na configuração do próprio guardião. Escrever
+esse arquivo por um canal remoto só é legítimo porque quem decide é o dono, autenticado — e a
+escrita tem de ser cirúrgica: uma chave dentro de `env`, nada mais.
+
+Duas decisões vêm de erros já pagos neste repositório:
+
+  * a allowlist é consultada **aqui**, não só na interface. Esconder um botão não impede um
+    `callback_data` forjado; recusar no servidor impede;
+  * o sucesso é confirmado **relendo**. `_save_session_full` do guardião engolia a exceção e
+    devolvia `None`, então uma gravação que falhou era anunciada como feita.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import config_registry as registry
+from .locks import FileLease
+from .paths import atomic_write_json, config_base_dir, load_json, suite_dir
+
+AUDIT_NAME = "config-audit.jsonl"
+AUDIT_CAP = 500
+BACKUP_KEEP = 10
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    ok: bool
+    key: str
+    value: str
+    previous: str
+    detail: str
+    needs_restart: bool = False
+    shadowed: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "ok": self.ok, "key": self.key, "value": self.value,
+            "previous": self.previous, "detail": self.detail,
+            "needsRestart": self.needs_restart, "shadowed": self.shadowed,
+        }
+
+
+def settings_path() -> Path:
+    return config_base_dir() / "settings.json"
+
+
+def audit_path() -> Path:
+    return suite_dir() / AUDIT_NAME
+
+
+# ─── auditoria ───────────────────────────────────────────────────────────────
+
+def _audit(key: str, anterior: str, novo: str, chat_id: str, ok: bool, detail: str) -> None:
+    """Registra autor, data, valor anterior, novo e resultado.
+
+    Passa pelo `mask` do registry: uma chave sensível nunca tem o valor gravado em disco,
+    mesmo que tenha chegado aqui por um caminho anômalo.
+    """
+    entrada = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "key": key,
+        "from": registry.mask(key, anterior),
+        "to": registry.mask(key, novo),
+        "chatId": str(chat_id or ""),
+        "ok": bool(ok),
+        "detail": detail,
+    }
+    try:
+        caminho = audit_path()
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        linhas = []
+        if caminho.is_file():
+            linhas = [l for l in caminho.read_text(encoding="utf-8").splitlines() if l.strip()]
+        linhas.append(json.dumps(entrada, ensure_ascii=False))
+        with open(caminho, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(linhas[-AUDIT_CAP:]) + "\n")
+        try:
+            os.chmod(caminho, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        # Auditoria que falha não pode derrubar a alteração; o log do chamador ainda registra.
+        pass
+
+
+def recent(limit: int = 10) -> list:
+    """Alterações mais recentes primeiro."""
+    caminho = audit_path()
+    if not caminho.is_file():
+        return []
+    try:
+        linhas = [l for l in caminho.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except OSError:
+        return []
+    saida = []
+    for linha in reversed(linhas):
+        try:
+            saida.append(json.loads(linha))
+        except ValueError:
+            continue
+        if len(saida) >= max(1, limit):
+            break
+    return saida
+
+
+# ─── escrita ─────────────────────────────────────────────────────────────────
+
+def _backup(caminho: Path) -> Optional[Path]:
+    if not caminho.is_file():
+        return None
+    destino = caminho.with_name(f"{caminho.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+    destino.write_bytes(caminho.read_bytes())
+    try:
+        os.chmod(destino, 0o600)
+    except OSError:
+        pass
+    # Mantém uma janela curta de backups: o objetivo é rollback imediato, não histórico.
+    antigos = sorted(caminho.parent.glob(f"{caminho.name}.bak-*"))
+    for velho in antigos[:-BACKUP_KEEP]:
+        try:
+            velho.unlink()
+        except OSError:
+            pass
+    return destino
+
+
+def _write_settings_env(key: str, valor: str, writer: Callable) -> None:
+    caminho = settings_path()
+    dados = load_json(caminho, {})
+    if not isinstance(dados, dict):
+        dados = {}
+    bloco = dados.get("env")
+    dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
+    dados["env"][key] = valor
+    writer(caminho, dados, mode=0o600)
+
+
+def _write_notification(key: str, valor: str, writer: Callable) -> None:
+    """As chaves de notificação vivem no store, não no `env`.
+
+    `NotificationPreferenceStore.load()` devolve `from_dict(payload)` sempre que
+    `notifications.json` existe e não está vazio, e só cai em `from_env()` na ausência dele.
+    Gravar a variável de ambiente com esse arquivo presente seria inerte.
+    """
+    from .notifications import NotificationPreferenceStore
+    store = NotificationPreferenceStore()
+    atual = store.load().to_dict()
+    campo = key.removeprefix("GATEKEEPER_NOTIFY_").lower()
+    atual[campo] = str(valor).strip().lower() in registry.BOOL_TRUE
+    writer(store.path, atual, mode=0o600)
+
+
+def _read_target(setting: registry.Setting) -> str:
+    """Valor gravado no destino, sem passar pela precedência.
+
+    É o que responde "a gravação persistiu?". A pergunta "qual valor está em vigor?" é outra,
+    e quem responde é `registry.effective`.
+    """
+    if setting.target == "notification-store":
+        from .notifications import NotificationPreferenceStore
+        dados = load_json(NotificationPreferenceStore().path, {})
+        campo = setting.key.removeprefix("GATEKEEPER_NOTIFY_").lower()
+        if isinstance(dados, dict) and campo in dados:
+            return "true" if dados[campo] else "false"
+        return ""
+    dados = load_json(settings_path(), {})
+    bloco = dados.get("env") if isinstance(dados, dict) else None
+    return str(bloco.get(setting.key, "")) if isinstance(bloco, dict) else ""
+
+
+def _target_path(setting: registry.Setting) -> Path:
+    if setting.target == "notification-store":
+        from .notifications import NotificationPreferenceStore
+        return NotificationPreferenceStore().path
+    return settings_path()
+
+
+def set_key(key: str, valor: object, *, chat_id: str = "",
+            authorized_chat_id: Optional[str] = None,
+            lease_timeout: float = 5.0,
+            _writer: Optional[Callable] = None) -> WriteResult:
+    """Aplica uma alteração. Devolve o resultado; nunca levanta."""
+    texto = "" if valor is None else str(valor).strip()
+    anterior, _origem = registry.effective(key) if key in registry.SETTINGS else ("", "default")
+
+    def falha(detail: str) -> WriteResult:
+        _audit(key, anterior, texto, chat_id, False, detail)
+        return WriteResult(False, key, texto, anterior, detail)
+
+    # A ordem importa: autorização antes de qualquer leitura de arquivo ou validação, para que
+    # um remetente não autorizado não consiga nem sondar a existência de uma chave.
+    if authorized_chat_id is not None and str(chat_id) != str(authorized_chat_id):
+        return falha("chat nao autorizado")
+
+    ok, motivo = registry.validate(key, texto, require_editable=True)
+    if not ok:
+        return falha(motivo)
+
+    setting = registry.SETTINGS[key]
+    alvo = _target_path(setting)
+    lease = FileLease("settings-write", directory=alvo.parent, stale_after=30.0)
+    if not lease.acquire(timeout=max(0.0, lease_timeout)):
+        return falha("outra alteracao em andamento; tente de novo")
+    writer = _writer or atomic_write_json
+    backup = None
+    try:
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        backup = _backup(alvo)
+        if setting.target == "notification-store":
+            _write_notification(key, texto, writer)
+        else:
+            _write_settings_env(key, texto, writer)
+    except Exception as erro:
+        detalhe = f"{type(erro).__name__}: {erro}"
+        if backup is not None and backup.is_file():
+            try:
+                alvo.write_bytes(backup.read_bytes())
+                detalhe += " — rollback aplicado"
+            except OSError:
+                detalhe += " — rollback FALHOU"
+        return falha(f"falha ao gravar: {detalhe}")
+    finally:
+        lease.release()
+
+    # A única prova de persistência é reler — mas relendo o ALVO, não o valor em vigor.
+    # `effective()` devolve o que vence a precedência, e com uma variável exportada no shell
+    # isso nunca vai bater com o que acabou de ser gravado no arquivo. Confundir as duas
+    # coisas faria uma gravação bem-sucedida ser reportada como perdida.
+    confirmado = _read_target(setting)
+    esperado = _canonical(setting, texto)
+    if _canonical(setting, confirmado) != esperado:
+        detalhe = f"a alteracao nao persistiu; segue '{registry.mask(key, confirmado)}'"
+        if backup is not None and backup.is_file():
+            try:
+                alvo.write_bytes(backup.read_bytes())
+                detalhe += " — rollback aplicado"
+            except OSError:
+                pass
+        return falha(detalhe)
+
+    sombreado = registry.shadowed_by_process_env(key)
+    detalhe = f"aplicado: {registry.mask(key, anterior)} → {registry.mask(key, texto)}"
+    if sombreado:
+        detalhe += (" — sem efeito enquanto a variavel de ambiente "
+                    f"{key} estiver exportada no processo")
+    elif setting.needs_restart:
+        detalhe += " — requer reiniciar o daemon do governor"
+    else:
+        detalhe += " — vale na proxima chamada de ferramenta"
+    _audit(key, anterior, texto, chat_id, True, detalhe)
+    return WriteResult(True, key, texto, anterior, detalhe,
+                       needs_restart=setting.needs_restart, shadowed=sombreado)
+
+
+def _canonical(setting: registry.Setting, valor: object) -> str:
+    """Forma comparável do valor, para a confirmação por releitura.
+
+    Um boolean gravado como `false` volta do store como `false`, mas `0` e `off` também são
+    falsos para quem lê — comparar texto cru daria falso negativo.
+    """
+    texto = "" if valor is None else str(valor).strip()
+    if setting.kind == "bool":
+        return "true" if texto.lower() in registry.BOOL_TRUE else "false"
+    if setting.kind in ("int", "duration_s", "duration_ms"):
+        try:
+            return str(int(float(texto)))
+        except (TypeError, ValueError):
+            return texto
+    if setting.kind == "float":
+        try:
+            return str(float(texto))
+        except (TypeError, ValueError):
+            return texto
+    return texto
+
+
+def undo(entrada: dict, *, chat_id: str = "",
+         authorized_chat_id: Optional[str] = None) -> WriteResult:
+    """Reaplica o valor anterior de uma entrada da auditoria.
+
+    Só desfaz o que foi efetivamente aplicado, e nunca uma chave sensível: o valor anterior
+    gravado na auditoria está mascarado, então restaurá-lo escreveria a máscara como se fosse
+    o segredo.
+    """
+    key = str((entrada or {}).get("key") or "")
+    if not entrada or not key:
+        return WriteResult(False, key, "", "", "entrada de auditoria invalida")
+    if not entrada.get("ok"):
+        return WriteResult(False, key, "", "", "alteracao nao aplicada; nada a desfazer")
+    setting = registry.SETTINGS.get(key)
+    if setting is None:
+        return WriteResult(False, key, "", "", f"chave desconhecida: {key}")
+    if setting.sensitivity == "sensitive":
+        return WriteResult(False, key, "", "",
+                           "valor anterior esta mascarado na auditoria; desfazer escreveria a mascara")
+    return set_key(key, str(entrada.get("from") or ""), chat_id=chat_id,
+                   authorized_chat_id=authorized_chat_id)
