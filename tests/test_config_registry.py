@@ -1,0 +1,264 @@
+"""Registry de configuração: schema, precedência e mascaramento.
+
+Não existia schema por chave em lugar nenhum. `_validate_config()` do guardião é um
+verificador cruzado que devolve avisos ("cerebras na cadeia mas chave ausente"), não um
+schema com tipo, faixa, default e descrição — e sem isso nenhuma interface consegue mostrar
+valores permitidos nem validar entrada.
+
+Duas medições que a UI precisa respeitar, e que contrariam a intuição:
+
+  * `load_secrets_into_environ` usa `setdefault`, então uma chave no `env` do settings.json
+    SOMBREIA o cofre de segredos;
+  * a política de projeto, injetada pelo hardener, SOBRESCREVE o piso da sessão.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from suite_core import config_registry as reg  # noqa: E402
+
+
+class SchemaTests(unittest.TestCase):
+    def test_every_setting_has_what_an_interface_needs(self):
+        self.assertGreater(len(reg.SETTINGS), 60, "o inventario precisa cobrir a suite")
+        for setting in reg.SETTINGS.values():
+            self.assertTrue(setting.category, setting.key)
+            self.assertTrue(setting.description, f"{setting.key} sem descricao")
+            self.assertIn(setting.kind, reg.KINDS, setting.key)
+            self.assertIn(setting.sensitivity, ("normal", "sensitive", "critical"), setting.key)
+            if setting.kind == "enum":
+                self.assertTrue(setting.choices, f"{setting.key} enum sem choices")
+                self.assertIn(str(setting.default), setting.choices, setting.key)
+
+    def test_keys_are_registered_under_their_own_name(self):
+        for key, setting in reg.SETTINGS.items():
+            self.assertEqual(key, setting.key)
+
+    def test_the_first_editable_set_is_exactly_the_agreed_eight(self):
+        esperado = {
+            "GATEKEEPER_NOTIFY_PAUSE", "GATEKEEPER_NOTIFY_RESUME",
+            "GATEKEEPER_NOTIFY_RECOVERY", "GATEKEEPER_NOTIFY_HEARTBEAT",
+            "GATEKEEPER_REMOTE_TIMEOUT", "GATEKEEPER_TIMEOUT",
+            "GATEKEEPER_AUTO_FLOOR", "GOVERNOR_MONITORING_INTERVAL_MS",
+        }
+        self.assertEqual({s.key for s in reg.editable()}, esperado)
+
+    def test_nothing_forbidden_is_editable(self):
+        # Trocar chat id ou token pelo Telegram e o caminho para se trancar fora do canal.
+        for key in ("GATEKEEPER_REMOTE_TOKEN", "GATEKEEPER_REMOTE_CHAT_ID",
+                    "GATEKEEPER_REMOTE", "GATEKEEPER_CEREBRAS_API_KEY",
+                    "GATEKEEPER_GEMINI_API_KEY", "GATEKEEPER_CUSTOM_API_KEY"):
+            self.assertIn(key, reg.SETTINGS, key)
+            self.assertFalse(reg.SETTINGS[key].remote_editable, f"{key} nao pode ser editavel")
+
+    def test_every_secret_is_marked_sensitive(self):
+        for key, setting in reg.SETTINGS.items():
+            if any(t in key for t in ("TOKEN", "API_KEY", "SECRET")):
+                self.assertEqual(setting.sensitivity, "sensitive", key)
+
+    def test_the_governor_interval_is_the_one_needing_a_restart(self):
+        self.assertTrue(reg.SETTINGS["GOVERNOR_MONITORING_INTERVAL_MS"].needs_restart)
+        self.assertFalse(reg.SETTINGS["GATEKEEPER_TIMEOUT"].needs_restart,
+                         "o guardiao e processo novo a cada hook; nao precisa reiniciar")
+
+    def test_durations_offer_a_ladder_so_no_typing_is_needed(self):
+        for setting in reg.editable():
+            if setting.kind.startswith("duration"):
+                self.assertTrue(setting.ladder, f"{setting.key} sem escada de valores")
+                self.assertIn(setting.default, setting.ladder, setting.key)
+
+    def test_categories_are_browsable(self):
+        categorias = reg.categories()
+        self.assertIn("notificacoes", categorias)
+        self.assertTrue(all(reg.by_category(c) for c in categorias))
+        # Toda chave aparece em exatamente uma categoria.
+        vistas = [s.key for c in categorias for s in reg.by_category(c)]
+        self.assertEqual(sorted(vistas), sorted(reg.SETTINGS))
+
+    def test_search_finds_by_key_and_by_description(self):
+        self.assertIn("GATEKEEPER_NOTIFY_PAUSE", [s.key for s in reg.search("notify_pause")])
+        self.assertTrue(reg.search("heartbeat"), "busca por descricao deve achar algo")
+        self.assertEqual(reg.search("nada-que-exista-xyz"), [])
+
+
+class MaskTests(unittest.TestCase):
+    def test_a_secret_never_comes_back_whole(self):
+        segredo = "8878757267:AAGJabcdefghijklmnopqrstuvwxyz0123456"
+        mascarado = reg.mask("GATEKEEPER_REMOTE_TOKEN", segredo)
+        self.assertNotIn(segredo, mascarado)
+        self.assertNotIn(segredo[:20], mascarado)
+        self.assertTrue(mascarado.endswith(segredo[-4:]), "os 4 ultimos ajudam a identificar")
+        self.assertLess(len(mascarado), 20)
+
+    def test_a_short_secret_reveals_nothing_at_all(self):
+        # Com 4 caracteres, mostrar "os 4 ultimos" seria mostrar o segredo inteiro.
+        self.assertNotIn("abcd", reg.mask("GATEKEEPER_GEMINI_API_KEY", "abcd"))
+
+    def test_an_absent_secret_says_so_instead_of_pretending(self):
+        self.assertEqual(reg.mask("GATEKEEPER_GEMINI_API_KEY", ""), "(nao definido)")
+
+    def test_a_normal_value_is_not_masked(self):
+        self.assertEqual(reg.mask("GATEKEEPER_TIMEOUT", "240"), "240")
+
+
+class ValidateTests(unittest.TestCase):
+    def test_bool_accepts_only_what_the_guard_reads(self):
+        ok, _ = reg.validate("GATEKEEPER_NOTIFY_PAUSE", "true")
+        self.assertTrue(ok)
+        ok, motivo = reg.validate("GATEKEEPER_NOTIFY_PAUSE", "sim")
+        self.assertFalse(ok)
+        self.assertIn("true", motivo, "o erro precisa dizer o que e aceito")
+
+    def test_enum_rejects_a_value_outside_the_choices(self):
+        self.assertTrue(reg.validate("GATEKEEPER_AUTO_FLOOR", "balanced")[0])
+        ok, motivo = reg.validate("GATEKEEPER_AUTO_FLOOR", "yolo")
+        self.assertFalse(ok)
+        self.assertIn("strict", motivo)
+
+    def test_a_number_out_of_range_is_refused_with_the_range(self):
+        ok, motivo = reg.validate("GOVERNOR_MONITORING_INTERVAL_MS", "10")
+        self.assertFalse(ok)
+        self.assertIn("1000", motivo)
+        self.assertTrue(reg.validate("GOVERNOR_MONITORING_INTERVAL_MS", "30000")[0])
+
+    def test_a_non_numeric_duration_is_refused(self):
+        self.assertFalse(reg.validate("GATEKEEPER_TIMEOUT", "muito")[0])
+
+    def test_an_unknown_key_is_refused_rather_than_accepted_by_default(self):
+        ok, motivo = reg.validate("GATEKEEPER_NAO_EXISTE", "1")
+        self.assertFalse(ok)
+        self.assertIn("desconhecida", motivo)
+
+    def test_a_read_only_key_is_refused_at_the_server(self):
+        # A UI esconde, mas um callback_data forjado nao pode passar.
+        ok, motivo = reg.validate("GATEKEEPER_REMOTE_TOKEN", "abc", require_editable=True)
+        self.assertFalse(ok)
+        self.assertIn("nao e editavel", motivo)
+
+
+class EffectiveSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cfg-reg-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        (self.tmp / "settings.json").write_text(json.dumps({"env": {}}), encoding="utf-8")
+        self.limpar = []
+        # `governor/config.py` chama `load_secrets_into_environ()` no import, entao os segredos
+        # reais da maquina ja estao em `os.environ` quando a suite roda inteira. Sem limpar,
+        # estes casos leriam o ambiente do desenvolvedor em vez do cofre de teste.
+        self.restaurar = {}
+        for chave in ("GATEKEEPER_GEMINI_API_KEY", "GATEKEEPER_CEREBRAS_API_KEY",
+                      "GATEKEEPER_REMOTE_TOKEN", "GATEKEEPER_TIMEOUT",
+                      "GATEKEEPER_NOTIFY_HEARTBEAT"):
+            if chave in os.environ:
+                self.restaurar[chave] = os.environ.pop(chave)
+
+    def tearDown(self):
+        for chave in self.limpar:
+            os.environ.pop(chave, None)
+        os.environ.update(self.restaurar)
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _settings(self, env: dict):
+        (self.tmp / "settings.json").write_text(
+            json.dumps({"env": env, "hooks": {"PreToolUse": []}}), encoding="utf-8")
+
+    def test_with_nothing_set_the_source_is_the_default(self):
+        valor, origem = reg.effective("GATEKEEPER_TIMEOUT")
+        self.assertEqual(valor, "180")
+        self.assertEqual(origem, "default")
+
+    def test_settings_env_wins_over_the_default(self):
+        self._settings({"GATEKEEPER_TIMEOUT": "240"})
+        self.assertEqual(reg.effective("GATEKEEPER_TIMEOUT"), ("240", "settings.json:env"))
+
+    def test_a_process_env_var_shadows_the_file_and_is_reported_as_such(self):
+        # E o caso que faz uma alteracao gravada nao ter efeito: a UI precisa avisar em vez
+        # de oferecer um botao que nao muda nada.
+        self._settings({"GATEKEEPER_TIMEOUT": "240"})
+        os.environ["GATEKEEPER_TIMEOUT"] = "999"
+        self.limpar.append("GATEKEEPER_TIMEOUT")
+        valor, origem = reg.effective("GATEKEEPER_TIMEOUT")
+        self.assertEqual(valor, "999")
+        self.assertEqual(origem, "process-env")
+        self.assertTrue(reg.shadowed_by_process_env("GATEKEEPER_TIMEOUT"))
+
+    def test_a_value_equal_to_the_file_is_not_reported_as_shadowed(self):
+        self._settings({"GATEKEEPER_TIMEOUT": "240"})
+        os.environ["GATEKEEPER_TIMEOUT"] = "240"
+        self.limpar.append("GATEKEEPER_TIMEOUT")
+        self.assertFalse(reg.shadowed_by_process_env("GATEKEEPER_TIMEOUT"))
+
+    def test_a_secret_reports_the_store_as_its_source(self):
+        from suite_core.secrets import SecretStore
+        SecretStore().write({"GATEKEEPER_GEMINI_API_KEY": "AIzaSecretoQualquer1234"})
+        valor, origem = reg.effective("GATEKEEPER_GEMINI_API_KEY")
+        self.assertEqual(origem, "secret-store")
+        self.assertNotIn("Secreto", reg.mask("GATEKEEPER_GEMINI_API_KEY", valor))
+
+    def test_settings_env_shadows_the_secret_store(self):
+        # `load_secrets_into_environ` usa setdefault: quem esta no env vence o cofre.
+        from suite_core.secrets import SecretStore
+        SecretStore().write({"GATEKEEPER_GEMINI_API_KEY": "do-cofre"})
+        self._settings({"GATEKEEPER_GEMINI_API_KEY": "do-settings"})
+        self.assertEqual(reg.effective("GATEKEEPER_GEMINI_API_KEY")[1], "settings.json:env")
+
+    def test_the_floor_reports_the_project_policy_when_one_pins_it(self):
+        projeto = self.tmp / "proj"
+        projeto.mkdir()
+        (projeto / ".gatekeeper-suite.json").write_text('{"floor": "open"}', encoding="utf-8")
+        self._settings({"GATEKEEPER_AUTO_FLOOR": "strict"})
+        valor, origem = reg.effective("GATEKEEPER_AUTO_FLOOR", cwd=str(projeto))
+        self.assertEqual(valor, "open")
+        self.assertEqual(origem, ".gatekeeper-suite.json")
+
+    def test_notification_keys_write_to_the_store_not_to_the_env(self):
+        # `NotificationPreferenceStore.load()` devolve `from_dict(payload)` sempre que
+        # notifications.json existe e nao esta vazio, e so cai em `from_env()` na ausencia
+        # dele. Gravar a variavel de ambiente com esse arquivo presente seria inerte — e basta
+        # um `gatekeeper-suite notifications set` para cria-lo.
+        for key in ("GATEKEEPER_NOTIFY_PAUSE", "GATEKEEPER_NOTIFY_RESUME",
+                    "GATEKEEPER_NOTIFY_RECOVERY", "GATEKEEPER_NOTIFY_HEARTBEAT"):
+            self.assertEqual(reg.SETTINGS[key].target, "notification-store", key)
+        self.assertEqual(reg.SETTINGS["GATEKEEPER_TIMEOUT"].target, "settings-env")
+
+    def test_the_notification_store_is_reported_as_the_source_when_it_exists(self):
+        from suite_core.notifications import NotificationPreferenceStore, NotificationPreferences
+        self._settings({"GATEKEEPER_NOTIFY_HEARTBEAT": "true"})
+        # Sem o arquivo, a env vale.
+        self.assertEqual(reg.effective("GATEKEEPER_NOTIFY_HEARTBEAT")[1], "settings.json:env")
+        NotificationPreferenceStore().save(NotificationPreferences(heartbeat=False))
+        valor, origem = reg.effective("GATEKEEPER_NOTIFY_HEARTBEAT")
+        self.assertEqual(origem, "notifications.json")
+        self.assertEqual(valor, "false", "o store vence a env, e a UI tem de dizer isso")
+
+    def test_a_snapshot_covers_every_setting_without_leaking_a_secret(self):
+        from suite_core.secrets import SecretStore
+        SecretStore().write({"GATEKEEPER_REMOTE_TOKEN": "8878757267:AAGJsegredointeiro"})
+        linhas = reg.snapshot()
+        self.assertEqual(len(linhas), len(reg.SETTINGS))
+        bruto = json.dumps(linhas, ensure_ascii=False)
+        self.assertNotIn("AAGJsegredointeiro", bruto)
+        self.assertNotIn("segredointeiro", bruto)
+        uma = next(l for l in linhas if l["key"] == "GATEKEEPER_TIMEOUT")
+        for campo in ("key", "category", "kind", "value", "default", "source",
+                      "editable", "needsRestart", "sensitivity"):
+            self.assertIn(campo, uma)
+
+
+if __name__ == "__main__":
+    unittest.main()

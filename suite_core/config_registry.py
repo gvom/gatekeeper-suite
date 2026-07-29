@@ -1,0 +1,517 @@
+"""Inventário das configurações da suite: tipo, default, descrição e origem efetiva.
+
+Não existia schema por chave em lugar nenhum. `_validate_config()` do guardião é um
+verificador cruzado que devolve avisos — "cerebras na cadeia mas chave ausente" — e não sabe
+dizer o tipo, a faixa nem os valores aceitos de uma chave. Sem isso nenhuma interface
+consegue mostrar o que é permitido, validar entrada ou explicar de onde veio o valor.
+
+A parte que mais importa é `effective`, porque a precedência real contraria a intuição em
+dois pontos medidos:
+
+  * `load_secrets_into_environ` usa `setdefault`, então uma chave presente no `env` do
+    settings.json **sombreia** o cofre de segredos;
+  * a política de projeto, injetada pelo hardener em `_auto_floor`, **sobrescreve** o piso
+    gravado na sessão.
+
+E acima de tudo isso está o ambiente do processo: uma variável exportada no shell vence o
+arquivo, e é o caso em que gravar a configuração não tem efeito nenhum. Uma interface que
+não distinga isso oferece um botão que não muda nada.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+from .paths import config_base_dir, load_json
+
+KINDS = ("bool", "enum", "int", "float", "text", "path", "duration_s", "duration_ms")
+BOOL_TRUE = ("true", "1", "yes", "on")
+BOOL_FALSE = ("false", "0", "no", "off")
+
+
+@dataclass(frozen=True)
+class Setting:
+    key: str
+    category: str
+    kind: str
+    default: str
+    description: str
+    choices: Tuple[str, ...] = ()
+    ladder: Tuple[str, ...] = ()          # valores oferecidos como botao, sem digitacao
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    sensitivity: str = "normal"           # normal | sensitive | critical
+    remote_editable: bool = False
+    needs_restart: bool = False
+    # Onde a gravacao tem de acontecer para ter efeito. As chaves de notificacao NAO sao
+    # `settings-env`: `NotificationPreferenceStore.load()` devolve `from_dict(payload)` sempre
+    # que `notifications.json` existe e nao esta vazio, e so cai em `from_env()` na ausencia
+    # dele. Gravar a variavel de ambiente enquanto esse arquivo existe seria inerte — e basta
+    # um `gatekeeper-suite notifications set` para cria-lo.
+    target: str = "settings-env"      # settings-env | notification-store
+
+
+def _s(key, category, kind, default, description, **extra) -> Setting:
+    return Setting(key=key, category=category, kind=kind, default=str(default),
+                   description=description, **extra)
+
+
+_FLOORS = ("strict", "balanced", "open")
+# Escadas de duração: a UI oferece estes valores como botão, então nenhum número chega por
+# texto livre e não há parsing de entrada do usuário.
+_TIMEOUT_LADDER = ("60", "120", "180", "240", "300")
+_REMOTE_LADDER = ("30", "60", "120", "240", "420")
+_INTERVAL_LADDER = ("15000", "30000", "60000", "120000")
+
+_INVENTORY: Tuple[Setting, ...] = (
+    # ─── notificações: o conjunto de menor risco, e o primeiro editável ──────────
+    _s("GATEKEEPER_NOTIFY_PAUSE", "notificacoes", "bool", "true",
+       "Avisa no Telegram quando o governor pausa a execucao.",
+       remote_editable=True, target="notification-store"),
+    _s("GATEKEEPER_NOTIFY_RESUME", "notificacoes", "bool", "true",
+       "Avisa quando a execucao e retomada.",
+       remote_editable=True, target="notification-store"),
+    _s("GATEKEEPER_NOTIFY_RECOVERY", "notificacoes", "bool", "true",
+       "Avisa quando uma sessao interrompida pode ser retomada.",
+       remote_editable=True, target="notification-store"),
+    _s("GATEKEEPER_NOTIFY_HEARTBEAT", "notificacoes", "bool", "true",
+       "Avisa periodicamente que a pausa continua ativa.",
+       remote_editable=True, target="notification-store"),
+
+    # ─── remoto ─────────────────────────────────────────────────────────────────
+    _s("GATEKEEPER_REMOTE", "remoto", "enum", "", "Canal de aprovacao remota.",
+       choices=("", "telegram"), sensitivity="critical"),
+    _s("GATEKEEPER_REMOTE_CHAT_ID", "remoto", "text", "",
+       "Chat autorizado a decidir. Alterar aqui trancaria voce fora do canal.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_REMOTE_TOKEN", "remoto", "text", "",
+       "Token do bot. Nunca transmitido nem editavel remotamente.",
+       sensitivity="sensitive"),
+    _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "60",
+       "Quanto tempo esperar sua resposta antes de cair no terminal.",
+       ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True),
+
+    # ─── decisão do guardião ────────────────────────────────────────────────────
+    _s("GATEKEEPER_TIMEOUT", "guardiao", "duration_s", "180",
+       "Orcamento total da decisao do guardiao.",
+       ladder=_TIMEOUT_LADDER, minimum=30, maximum=400, remote_editable=True),
+    _s("GATEKEEPER_AUTO_FLOOR", "guardiao", "enum", "strict",
+       "Piso do modo autonomo: quanto o guardiao resolve sozinho.",
+       choices=_FLOORS, sensitivity="critical", remote_editable=True),
+    _s("GATEKEEPER_FALLBACK", "guardiao", "enum", "ask",
+       "Decisao de ultimo recurso quando nada mais decide.", choices=("ask", "deny"),
+       sensitivity="critical"),
+    _s("GATEKEEPER_FALLBACK_ENABLED", "guardiao", "bool", "false",
+       "Habilita o backend de fallback da cadeia."),
+    _s("GATEKEEPER_FAILOPEN_MAX_RISK", "guardiao", "enum", "medium",
+       "Risco maximo que pode ser auto-aprovado em falha de infraestrutura.",
+       choices=("off", "zero", "low", "medium"), sensitivity="critical"),
+    _s("GATEKEEPER_FAILOPEN_ALARM", "guardiao", "int", "20",
+       "Quantos fail-opens acumulados disparam alarme.", minimum=1, maximum=1000),
+    _s("GATEKEEPER_DENY_AUTO", "guardiao", "bool", "true",
+       "Permite deny automatico quando ha alternativa acionavel.", sensitivity="critical"),
+    _s("GATEKEEPER_PARANOID", "guardiao", "bool", "false",
+       "Modo paranoico: eleva o rigor da classificacao.", sensitivity="critical"),
+    _s("GATEKEEPER_DEEP_INSPECTION", "guardiao", "bool", "true",
+       "Inspeciona conteudo de edicoes em profundidade."),
+    _s("GATEKEEPER_SMART_REVIEW", "guardiao", "bool", "false",
+       "Revisao adicional por LLM para edicoes suspeitas."),
+    _s("GATEKEEPER_SMART_REVIEW_TIERS", "guardiao", "text", "suspicious",
+       "Tiers que acionam o Smart Review."),
+    _s("GATEKEEPER_SMART_REVIEW_TIMEOUT", "guardiao", "duration_s", "180",
+       "Orcamento do Smart Review.", minimum=10, maximum=400),
+    _s("GATEKEEPER_SMART_REVIEW_MAX_FILES", "guardiao", "int", "3",
+       "Quantos arquivos o Smart Review le por decisao.", minimum=1, maximum=20),
+    _s("GATEKEEPER_SMART_REVIEW_FILE_CHARS", "guardiao", "int", "800",
+       "Caracteres lidos por arquivo no Smart Review.", minimum=100, maximum=20000),
+    _s("GATEKEEPER_CONFIDENCE_MIN", "guardiao", "float", "0.5",
+       "Confianca minima para aceitar a decisao do LLM.", minimum=0.0, maximum=1.0),
+    _s("GATEKEEPER_CONFIDENCE_MIN_DENY", "guardiao", "float", "0.85",
+       "Confianca minima para um deny automatico.", minimum=0.0, maximum=1.0,
+       sensitivity="critical"),
+    _s("GATEKEEPER_QUICK_SCORE_HIGH", "guardiao", "int", "100",
+       "Score do pre-filtro a partir do qual o risco e alto.", minimum=1, maximum=1000),
+    _s("GATEKEEPER_THIRD_PARTY_MINIMAL", "guardiao", "bool", "true",
+       "Envia payload minimo a backends de terceiros (privacidade).",
+       sensitivity="critical"),
+    _s("GATEKEEPER_EXTRACT_CONTEXT", "guardiao", "int", "3",
+       "Linhas de contexto extraidas ao redor de um trecho de risco.", minimum=0, maximum=50),
+    _s("GATEKEEPER_EXTRACT_HEAD_TAIL", "guardiao", "int", "40",
+       "Linhas do inicio e do fim incluidas na extracao.", minimum=0, maximum=500),
+    _s("GATEKEEPER_EDIT_TIMEOUT", "guardiao", "duration_s", "180",
+       "Orcamento para decidir uma edicao no projeto.", minimum=10, maximum=400),
+    _s("GATEKEEPER_SUSPICIOUS_TIMEOUT", "guardiao", "duration_s", "180",
+       "Orcamento para decidir uma edicao suspeita.", minimum=10, maximum=400),
+    _s("GATEKEEPER_AUTONOMOUS_TTL", "guardiao", "duration_s", "3600",
+       "Validade do modo autonomo na sessao.", minimum=60, maximum=86400,
+       sensitivity="critical"),
+    _s("GATEKEEPER_CACHE_TTL", "guardiao", "duration_s", "3600",
+       "Validade do cache de decisoes.", minimum=0, maximum=86400),
+    _s("GATEKEEPER_SESSION_HISTORY", "guardiao", "int", "20",
+       "Quantas decisoes ficam no historico da sessao.", minimum=0, maximum=500),
+    _s("GATEKEEPER_HOOK_BUDGET", "guardiao", "duration_s", "380",
+       "Orcamento total da invocacao do hook.", minimum=30, maximum=420),
+    _s("GATEKEEPER_LOG_ENABLED", "guardiao", "bool", "true", "Grava o log do guardiao."),
+    _s("GATEKEEPER_JSON_FORMAT", "guardiao", "bool", "true",
+       "Pede resposta em JSON estruturado ao backend."),
+    _s("GATEKEEPER_INSIDE", "guardiao", "text", "",
+       "Marcador interno: 1 quando o processo roda dentro do proprio guardiao.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_PROJECT_CWD", "guardiao", "path", "",
+       "Diretorio do projeto, injetado pelo hardener a cada evento."),
+    _s("GATEKEEPER_SUITE_LAUNCHED_BY", "guardiao", "text", "python",
+       "Como a suite foi iniciada (python, npm)."),
+
+    # ─── backends ───────────────────────────────────────────────────────────────
+    _s("GATEKEEPER_BACKEND", "backends", "enum", "ollama", "Backend primario.",
+       choices=("ollama", "gemini", "cerebras", "custom", "claude", "openai",
+                "openrouter", "huggingface")),
+    _s("GATEKEEPER_BACKEND_CHAIN", "backends", "text", "",
+       "Cadeia ordenada, csv. Um valor invalido derruba toda decisao para 'ask'.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "text", "",
+       "Backend de fallback quando nao ha cadeia."),
+    _s("GATEKEEPER_MODEL", "backends", "text", "qwen2.5", "Modelo do Ollama local."),
+    _s("GATEKEEPER_OLLAMA_URL", "backends", "text", "http://localhost:11434/api/chat",
+       "Endpoint do Ollama."),
+    _s("GATEKEEPER_OLLAMA_NUM_CTX", "backends", "int", "4096",
+       "Janela de contexto do Ollama. Baixo demais trunca o prompt em silencio.",
+       minimum=512, maximum=131072),
+    _s("GATEKEEPER_OLLAMA_NUM_PREDICT", "backends", "int", "150",
+       "Tokens maximos que o Ollama gera.", minimum=16, maximum=4096),
+    _s("GATEKEEPER_OLLAMA_COMPACT_PROMPT", "backends", "bool", "true",
+       "Usa prompt compacto no Ollama, que tem janela pequena."),
+    _s("GATEKEEPER_OLLAMA_HEALTH_TTL", "backends", "duration_s", "30",
+       "Validade do health check do Ollama.", minimum=5, maximum=600),
+    _s("GATEKEEPER_OLLAMA_STREAM_READ_TIMEOUT", "backends", "duration_s", "600",
+       "Teto de leitura do stream do Ollama.", minimum=30, maximum=1800),
+    _s("GATEKEEPER_GEMINI_API_KEY", "backends", "text", "", "Credencial do Gemini.",
+       sensitivity="sensitive"),
+    _s("GATEKEEPER_GEMINI_MODEL", "backends", "text", "gemini-flash-latest", "Modelo do Gemini."),
+    _s("GATEKEEPER_GEMINI_URL", "backends", "text",
+       "https://generativelanguage.googleapis.com/v1beta/openai", "Endpoint do Gemini."),
+    _s("GATEKEEPER_CEREBRAS_API_KEY", "backends", "text", "", "Credencial da Cerebras.",
+       sensitivity="sensitive"),
+    _s("GATEKEEPER_CEREBRAS_MODEL", "backends", "text", "gpt-oss-120b", "Modelo da Cerebras."),
+    _s("GATEKEEPER_CEREBRAS_URL", "backends", "text", "https://api.cerebras.ai/v1",
+       "Endpoint da Cerebras."),
+    _s("GATEKEEPER_CUSTOM_API_KEY", "backends", "text", "",
+       "Credencial do backend self-hosted.", sensitivity="sensitive"),
+    _s("GATEKEEPER_CUSTOM_URL", "backends", "text", "", "Endpoint do backend self-hosted."),
+    _s("GATEKEEPER_CUSTOM_MODEL", "backends", "text", "", "Modelo do backend self-hosted."),
+    _s("GATEKEEPER_OPENAI_BASE_URL", "backends", "text", "https://api.openai.com/v1",
+       "Endpoint da OpenAI."),
+    _s("GATEKEEPER_OPENAI_MODEL", "backends", "text", "gpt-4o-mini", "Modelo da OpenAI."),
+    _s("GATEKEEPER_OPENROUTER_MODEL", "backends", "text", "openai/gpt-4o-mini",
+       "Modelo do OpenRouter."),
+    _s("GATEKEEPER_HF_URL", "backends", "text", "", "Endpoint do HuggingFace."),
+    _s("GATEKEEPER_CLAUDE_MODEL", "backends", "text", "claude-haiku-4-5-20251001",
+       "Modelo da API Anthropic."),
+    _s("GATEKEEPER_CLAUDE_CLI", "backends", "text", "claude", "Binario do Claude Code."),
+    _s("GATEKEEPER_CLAUDE_HEADLESS", "backends", "bool", "true",
+       "Usa `claude -p` como ultima tentativa de decisao real."),
+    _s("GATEKEEPER_CLAUDE_HEADLESS_MODEL", "backends", "text", "haiku",
+       "Modelo do fallback headless."),
+    _s("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "backends", "duration_s", "180",
+       "Orcamento do fallback headless.", minimum=30, maximum=400),
+    _s("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "backends", "duration_s", "100",
+       "Orcamento minimo para tentar o headless; abaixo disso e pulado.",
+       minimum=30, maximum=400),
+    _s("GATEKEEPER_PER_BACKEND_TIMEOUT", "backends", "duration_s", "20",
+       "Teto por backend na cadeia.", minimum=5, maximum=400),
+    _s("GATEKEEPER_CHAIN_MIN_ATTEMPT", "backends", "duration_s", "8",
+       "Tempo minimo para valer a pena tentar um backend.", minimum=1, maximum=120),
+    _s("GATEKEEPER_CB_THRESHOLD", "backends", "int", "3",
+       "Falhas consecutivas que abrem o circuito de um backend.", minimum=1, maximum=20),
+    _s("GATEKEEPER_CB_RESET", "backends", "duration_s", "60",
+       "Cooldown de um backend com circuito aberto.", minimum=5, maximum=3600),
+    _s("GATEKEEPER_CB_PERMANENT_COOLDOWN", "backends", "duration_s", "1800",
+       "Cooldown para erro permanente, como cota ou credencial.", minimum=60, maximum=86400),
+
+    # ─── HTTP ───────────────────────────────────────────────────────────────────
+    _s("GATEKEEPER_USE_HTTPX", "http", "bool", "true", "Usa httpx quando disponivel."),
+    _s("GATEKEEPER_HTTP_STREAMING", "http", "bool", "true", "Consome respostas em stream."),
+    _s("GATEKEEPER_HTTP_MAX_RETRIES", "http", "int", "2",
+       "Tentativas extras por requisicao.", minimum=0, maximum=10),
+    _s("GATEKEEPER_HTTP_CONNECT_TIMEOUT", "http", "duration_s", "10",
+       "Teto de conexao.", minimum=1, maximum=120),
+    _s("GATEKEEPER_HTTP_READ_TIMEOUT", "http", "duration_s", "120",
+       "Teto de leitura.", minimum=5, maximum=600),
+    _s("GATEKEEPER_HTTP_WRITE_TIMEOUT", "http", "duration_s", "10",
+       "Teto de escrita.", minimum=1, maximum=120),
+    _s("GATEKEEPER_HTTP_POOL_TIMEOUT", "http", "duration_s", "10",
+       "Teto de espera por conexao do pool.", minimum=1, maximum=120),
+    _s("GATEKEEPER_CONNECT_TIMEOUT", "http", "duration_s", "5",
+       "Teto de conexao do caminho sem httpx.", minimum=1, maximum=120),
+    _s("GATEKEEPER_HTTP_BACKOFF_BASE", "http", "float", "1.0",
+       "Base do backoff entre tentativas.", minimum=0.1, maximum=30.0),
+    _s("GATEKEEPER_HTTP_BACKOFF_JITTER", "http", "float", "0.5",
+       "Jitter somado ao backoff.", minimum=0.0, maximum=10.0),
+
+    # ─── governor ───────────────────────────────────────────────────────────────
+    _s("GOVERNOR_MONITORING_INTERVAL_MS", "governor", "duration_ms", "30000",
+       "Intervalo entre leituras de uso. O daemon precisa reiniciar para valer.",
+       ladder=_INTERVAL_LADDER, minimum=1000, maximum=600000,
+       remote_editable=True, needs_restart=True),
+    _s("GOVERNOR_SAFETY_MARGIN_MS", "governor", "duration_ms", "120000",
+       "Piso da margem de seguranca; o intervalo de poll e a idade da leitura somam.",
+       minimum=0, maximum=1800000, needs_restart=True),
+    _s("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", "governor", "float", "95.0",
+       "Teto geral de uso, para janelas sem teto proprio.", minimum=1.0, maximum=100.0,
+       needs_restart=True),
+    _s("GOVERNOR_MAX_USAGE_FIVE_HOUR", "governor", "float", "92.0",
+       "Teto da janela de 5h, a que produz 'session limit'.", minimum=1.0, maximum=100.0,
+       needs_restart=True),
+    _s("GOVERNOR_MAX_USAGE_SEVEN_DAY", "governor", "float", "97.0",
+       "Teto da janela semanal, que custa dias para resetar.", minimum=1.0, maximum=100.0,
+       needs_restart=True),
+    _s("GOVERNOR_USAGE_HYSTERESIS", "governor", "float", "5.0",
+       "Quanto o uso precisa cair abaixo do teto para retomar.", minimum=0.0, maximum=50.0,
+       needs_restart=True),
+    _s("GOVERNOR_RESUME_HORIZON_FACTOR", "governor", "float", "3.0",
+       "Multiplo da margem exigido para soltar uma pausa preditiva.",
+       minimum=1.0, maximum=20.0, needs_restart=True),
+    _s("GOVERNOR_PAUSE_MIN_DWELL_MS", "governor", "duration_ms", "120000",
+       "Tempo minimo que uma pausa segura, exceto em reset confirmado.",
+       minimum=0, maximum=3600000, needs_restart=True),
+    _s("GOVERNOR_RESET_MIN_ADVANCE_MS", "governor", "duration_ms", "60000",
+       "Quanto `resets_at` precisa avancar para contar como reset. Abaixo disso e jitter.",
+       minimum=0, maximum=3600000, needs_restart=True),
+    _s("GOVERNOR_RESET_MIN_UTILIZATION_DROP", "governor", "float", "20.0",
+       "Queda de uso que caracteriza um reset.", minimum=0.0, maximum=100.0,
+       needs_restart=True),
+    _s("GOVERNOR_BURN_RATE_WINDOW_MS", "governor", "duration_ms", "600000",
+       "Janela deslizante da tendencia de consumo.", minimum=60000, maximum=7200000,
+       needs_restart=True),
+    _s("GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION", "governor", "int", "3",
+       "Amostras minimas antes de projetar.", minimum=2, maximum=100, needs_restart=True),
+    _s("GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST", "governor", "float", "1.0",
+       "Piso do custo estimado por chamada em voo.", minimum=0.0, maximum=50.0,
+       needs_restart=True),
+    _s("GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME", "governor", "float", "50.0",
+       "Capacidade livre considerada suficiente.", minimum=0.0, maximum=100.0,
+       needs_restart=True),
+    _s("GOVERNOR_HEARTBEAT_INTERVAL_MS", "governor", "duration_ms", "900000",
+       "Intervalo do aviso de 'ainda pausado'.", minimum=0, maximum=86400000,
+       needs_restart=True),
+    _s("GOVERNOR_HOOK_WAIT_TIMEOUT_MS", "governor", "duration_ms", "21000000",
+       "Teto que a barreira espera antes de desistir.", minimum=1000, maximum=86400000,
+       needs_restart=True),
+    _s("GOVERNOR_RESET_CHECK_INTERVAL_MS", "governor", "duration_ms", "15000",
+       "Frequencia com que a barreira reconsulta o estado.", minimum=250, maximum=600000,
+       needs_restart=True),
+    _s("GOVERNOR_INFLIGHT_TTL_MS", "governor", "duration_ms", "300000",
+       "Validade de um marcador de chamada em voo.", minimum=1000, maximum=3600000,
+       needs_restart=True),
+    _s("GOVERNOR_METRICS_CACHE_TTL_MS", "governor", "duration_ms", "15000",
+       "Validade do cache da leitura de uso.", minimum=0, maximum=600000,
+       needs_restart=True),
+    _s("GOVERNOR_METRICS_HTTP_TIMEOUT_MS", "governor", "duration_ms", "12000",
+       "Teto da sonda de uso.", minimum=1000, maximum=120000, needs_restart=True),
+    _s("GOVERNOR_METRICS_FAILOPEN_AFTER_MS", "governor", "duration_ms", "1800000",
+       "Tempo sem metricas apos o qual uma pausa e liberada.",
+       minimum=0, maximum=86400000, sensitivity="critical", needs_restart=True),
+    _s("GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE", "governor", "enum", "polling",
+       "Como mudancas de estado sao propagadas.", choices=("polling",), needs_restart=True),
+    _s("GOVERNOR_STATE_FILE_PATH", "caminhos", "path", "state.json",
+       "Arquivo de estado do governor."),
+    _s("GOVERNOR_CHECKPOINT_PATH", "caminhos", "path", "checkpoint.json",
+       "Checkpoint da sessao pausada."),
+    _s("GOVERNOR_LOCK_FILE_PATH", "caminhos", "path", "monitor.lock",
+       "Lock de instancia unica do daemon."),
+    _s("GOVERNOR_LOG_FILE_PATH", "caminhos", "path", "governor.log", "Log do governor."),
+    _s("GOVERNOR_INFLIGHT_DIR_PATH", "caminhos", "path", "inflight",
+       "Diretorio dos marcadores de chamada em voo."),
+    _s("GOVERNOR_RECOVERY_DIR_PATH", "caminhos", "path", "recovery",
+       "Diretorio do journal de recuperacao."),
+)
+
+SETTINGS: Dict[str, Setting] = {s.key: s for s in _INVENTORY}
+
+
+# ─── consulta ────────────────────────────────────────────────────────────────
+
+def editable() -> List[Setting]:
+    return [s for s in _INVENTORY if s.remote_editable]
+
+
+def categories() -> List[str]:
+    vistas: List[str] = []
+    for s in _INVENTORY:
+        if s.category not in vistas:
+            vistas.append(s.category)
+    return vistas
+
+
+def by_category(category: str) -> List[Setting]:
+    return [s for s in _INVENTORY if s.category == category]
+
+
+def search(termo: str) -> List[Setting]:
+    alvo = str(termo or "").strip().lower()
+    if not alvo:
+        return []
+    return [s for s in _INVENTORY
+            if alvo in s.key.lower() or alvo in s.description.lower()]
+
+
+# ─── mascaramento ────────────────────────────────────────────────────────────
+
+def mask(key: str, valor: object) -> str:
+    """Valor apresentável. Um segredo nunca volta inteiro daqui.
+
+    Com um valor curto, mostrar "os ultimos 4" seria mostrar o segredo todo, então nada é
+    revelado. Vale para log, telemetria e mensagem — o único caminho de leitura é este.
+    """
+    texto = "" if valor is None else str(valor)
+    setting = SETTINGS.get(key)
+    if setting is None or setting.sensitivity != "sensitive":
+        return texto
+    if not texto:
+        return "(nao definido)"
+    if len(texto) <= 8:
+        return "•" * 8
+    return "…" + texto[-4:]
+
+
+# ─── validação ───────────────────────────────────────────────────────────────
+
+def validate(key: str, valor: object, *, require_editable: bool = False) -> Tuple[bool, str]:
+    """Valida no servidor. A UI esconde o que não é editável, mas quem decide é aqui:
+    um `callback_data` forjado tem de ser recusado."""
+    setting = SETTINGS.get(key)
+    if setting is None:
+        return False, f"chave desconhecida: {key}"
+    if require_editable and not setting.remote_editable:
+        return False, f"{key} nao e editavel remotamente"
+    texto = "" if valor is None else str(valor).strip()
+    if setting.kind == "bool":
+        if texto.lower() in BOOL_TRUE + BOOL_FALSE:
+            return True, ""
+        return False, f"esperado true/false, recebido {texto!r}"
+    if setting.kind == "enum":
+        if texto in setting.choices:
+            return True, ""
+        return False, f"valores aceitos: {' | '.join(c or '(vazio)' for c in setting.choices)}"
+    if setting.kind in ("int", "duration_s", "duration_ms", "float"):
+        try:
+            numero = float(texto)
+        except (TypeError, ValueError):
+            return False, f"esperado numero, recebido {texto!r}"
+        if setting.kind != "float" and numero != int(numero):
+            return False, f"esperado inteiro, recebido {texto!r}"
+        if setting.minimum is not None and numero < setting.minimum:
+            return False, f"{texto} fora da faixa ({_faixa(setting)})"
+        if setting.maximum is not None and numero > setting.maximum:
+            return False, f"{texto} fora da faixa ({_faixa(setting)})"
+        return True, ""
+    return True, ""
+
+
+def _faixa(setting: Setting) -> str:
+    baixo = "-" if setting.minimum is None else _num(setting.minimum)
+    alto = "-" if setting.maximum is None else _num(setting.maximum)
+    return f"{baixo}–{alto}"
+
+
+def _num(valor: float) -> str:
+    return str(int(valor)) if float(valor) == int(valor) else str(valor)
+
+
+# ─── origem efetiva ──────────────────────────────────────────────────────────
+
+def _settings_env() -> Dict[str, str]:
+    dados = load_json(config_base_dir() / "settings.json", {})
+    bloco = dados.get("env") if isinstance(dados, dict) else None
+    return {str(k): str(v) for k, v in bloco.items()} if isinstance(bloco, dict) else {}
+
+
+def _secret_value(key: str) -> Optional[str]:
+    try:
+        from .secrets import SecretStore
+        return SecretStore().read().get(key)
+    except Exception:
+        return None
+
+
+def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
+    """Valor em vigor e de onde ele vem.
+
+    A ordem reflete o que foi medido, não o que o docstring de cada leitor promete. O piso é
+    o caso especial: o hardener injeta `project_floor` em `_auto_floor` sobrescrevendo a
+    sessão, então a política de projeto vence.
+    """
+    setting = SETTINGS.get(key)
+    padrao = setting.default if setting else ""
+
+    if key == "GATEKEEPER_AUTO_FLOOR":
+        try:
+            from .project_policy import project_floor
+            do_projeto = project_floor(cwd or os.getenv("GATEKEEPER_PROJECT_CWD") or None)
+        except Exception:
+            do_projeto = None
+        if do_projeto:
+            return str(do_projeto), ".gatekeeper-suite.json"
+
+    if setting is not None and setting.target == "notification-store":
+        from .paths import suite_dir
+        caminho = suite_dir() / "notifications.json"
+        dados = load_json(caminho, {})
+        if isinstance(dados, dict) and dados:
+            campo = key.removeprefix("GATEKEEPER_NOTIFY_").lower()
+            if campo in dados:
+                return ("true" if dados[campo] else "false"), "notifications.json"
+
+    arquivo = _settings_env()
+    do_processo = os.environ.get(key)
+    segredo = _secret_value(key)
+    # `load_secrets_into_environ` copia o cofre para `os.environ` no import de
+    # `governor/config.py`, entao um segredo aparece no ambiente do processo sem ter sido
+    # exportado por ninguem. Sem esta comparacao a origem seria atribuida ao shell.
+    if do_processo is not None and segredo and do_processo == segredo and key not in arquivo:
+        return segredo, "secret-store"
+    if do_processo is not None and do_processo != arquivo.get(key):
+        # Exportada no shell: vence o arquivo, e gravar a config nao teria efeito.
+        return do_processo, "process-env"
+    if key in arquivo:
+        return arquivo[key], "settings.json:env"
+    if segredo:
+        return segredo, "secret-store"
+    if do_processo is not None:
+        return do_processo, "process-env"
+    return padrao, "default"
+
+
+def shadowed_by_process_env(key: str) -> bool:
+    """True quando uma variável do processo impede que a gravação tenha efeito."""
+    do_processo = os.environ.get(key)
+    if do_processo is None:
+        return False
+    if do_processo == _secret_value(key):
+        return False        # veio do cofre pelo nosso proprio loader, nao do shell
+    return do_processo != _settings_env().get(key)
+
+
+def snapshot(*, cwd: str = "") -> List[dict]:
+    """Inventário completo, pronto para exibir. Nenhum segredo íntegro sai daqui."""
+    linhas = []
+    for setting in _INVENTORY:
+        valor, origem = effective(setting.key, cwd=cwd)
+        linhas.append({
+            "key": setting.key,
+            "category": setting.category,
+            "kind": setting.kind,
+            "value": mask(setting.key, valor),
+            "default": mask(setting.key, setting.default),
+            "source": origem,
+            "editable": setting.remote_editable,
+            "needsRestart": setting.needs_restart,
+            "sensitivity": setting.sensitivity,
+            "target": setting.target,
+            "shadowed": shadowed_by_process_env(setting.key),
+            "choices": list(setting.choices),
+            "ladder": list(setting.ladder),
+            "description": setting.description,
+        })
+    return linhas
