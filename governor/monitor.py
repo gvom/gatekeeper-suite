@@ -284,7 +284,21 @@ class Monitor:
                     "recovery", critical=True,
                 )
 
+    def _serve_config_ui(self) -> None:
+        """Atende `/config` e os cliques da tela de configuração.
+
+        Roda antes da leitura de uso porque a metrica pode levar segundos e o dono esta
+        esperando a tela. Nunca faz long-poll e desiste na hora se o lease `telegram-poll`
+        estiver ocupado por um pedido de permissao — esse tem prioridade.
+        """
+        try:
+            from .config_trigger import poll_once
+            poll_once(config=self._config)
+        except Exception as erro:
+            _log(self._config, f"[CONFIG] ciclo de UI falhou ({type(erro).__name__}: {erro})")
+
     def run_once(self) -> None:
+        self._serve_config_ui()
         try:
             snapshot = self._provider.fetch_usage()
         except MetricsUnavailable as error:

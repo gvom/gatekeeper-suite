@@ -1,0 +1,150 @@
+"""Gatilho `/config`: o único ponto onde a suite lê mensagens de texto do Telegram.
+
+Até aqui o bot processava apenas `callback_query` — cliques em botões que ele mesmo enviou, com
+nonce. Ler `message` é superfície nova, e as defesas são três:
+
+  * autorização por `from.id` contra o chat configurado, e um remetente não autorizado **não
+    recebe resposta nenhuma** — responder confirmaria a existência do bot;
+  * apenas `/config` e `/config <busca>` são reconhecidos;
+  * qualquer outro texto é ignorado em silêncio, para o bot não virar um alvo conversável.
+
+O lease `telegram-poll` é único e compartilhado com o pedido de permissão. Um long-poll aqui
+roubaria a vez de uma aprovação que o dono está esperando na tela, então este caminho usa
+`timeout=0` e solta o lease imediatamente. Se o lease estiver ocupado, o ciclo é descartado sem
+nem falar com a API.
+"""
+from __future__ import annotations
+
+import os
+from typing import Callable, Optional
+
+from suite_core.locks import FileLease
+from suite_core.paths import atomic_write_json, load_json, suite_dir
+
+from .config import GovernorConfig, load_config
+
+OFFSET_NAME = "config-trigger.json"
+COMMAND = "/config"
+
+
+def _offset_path():
+    return suite_dir() / OFFSET_NAME
+
+
+def _read_offset() -> int:
+    dados = load_json(_offset_path(), {})
+    try:
+        return int(dados.get("offset") or 0) if isinstance(dados, dict) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _write_offset(valor: int) -> None:
+    try:
+        atomic_write_json(_offset_path(), {"offset": int(valor)}, mode=0o600)
+    except Exception:
+        pass
+
+
+def _authorized_chat() -> str:
+    return str(os.getenv("GATEKEEPER_REMOTE_CHAT_ID", "") or "").strip()
+
+
+def _enabled() -> bool:
+    return (os.getenv("GATEKEEPER_REMOTE", "").lower() == "telegram"
+            and bool(_authorized_chat()))
+
+
+def _parse_command(texto: str) -> Optional[str]:
+    """Devolve o termo de busca (possivelmente vazio) ou None se não for o comando.
+
+    Estrito de propósito: `config`, `/configx` e `/start` não contam. Um bot que responde a
+    qualquer coisa é um bot conversável, e não é isso que este é.
+    """
+    bruto = str(texto or "").strip()
+    if bruto == COMMAND:
+        return ""
+    if bruto.lower().startswith(COMMAND + " "):
+        return bruto[len(COMMAND) + 1:].strip()
+    return None
+
+
+def poll_once(*, config: Optional[GovernorConfig] = None,
+              transport: Optional[Callable] = None) -> bool:
+    """Um ciclo de leitura. Devolve se algo foi processado. Nunca levanta."""
+    if not _enabled():
+        return False
+    config = config or load_config()
+    lease = FileLease("telegram-poll", directory=suite_dir(), stale_after=60.0)
+    if not lease.acquire(timeout=0.0):
+        # Um pedido de permissao esta usando a fila. Ele tem prioridade: o dono esta esperando.
+        return False
+    try:
+        if transport is None:
+            from .remote import RemoteInteractionBridge
+            transport = RemoteInteractionBridge(config)._get_transport()
+            if transport is None:
+                return False
+        offset = _read_offset()
+        parametros = {"timeout": 0, "allowed_updates": ["message", "callback_query"]}
+        if offset:
+            parametros["offset"] = offset
+        try:
+            resposta = transport("getUpdates", parametros, 10)
+        except Exception:
+            return False
+        if not isinstance(resposta, dict) or not resposta.get("ok"):
+            return False
+        updates = resposta.get("result") or []
+    finally:
+        lease.release()
+
+    processou = False
+    maior = offset
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+        try:
+            identificador = int(update.get("update_id", 0))
+        except (TypeError, ValueError):
+            identificador = 0
+        maior = max(maior, identificador + 1)
+        # A marca d'agua e verificada, nao apenas avancada. O Telegram reentrega um update
+        # quando o `getUpdates` e interrompido antes de ele ser confirmado, e um `/config`
+        # reprocessado abriria uma segunda tela — com nonce novo, invalidando a primeira.
+        if offset and identificador < offset:
+            continue
+        if _handle(update, transport):
+            processou = True
+    if maior != offset:
+        # A marca d'agua avanca sempre, inclusive para updates ignorados: sem isso um texto
+        # qualquer ficaria na fila para sempre, e um `/config` reprocessado abriria duas telas.
+        _write_offset(maior)
+    return processou
+
+
+def _handle(update: dict, transport: Callable) -> bool:
+    autorizado = _authorized_chat()
+    mensagem = update.get("message")
+    if isinstance(mensagem, dict):
+        remetente = str(((mensagem.get("from") or {}) if isinstance(
+            mensagem.get("from"), dict) else {}).get("id") or "")
+        if remetente != autorizado:
+            return False
+        termo = _parse_command(mensagem.get("text"))
+        if termo is None:
+            return False
+        from .config_ui import ConfigSession
+        ConfigSession(chat_id=autorizado, transport=transport).open(query=termo)
+        return True
+
+    consulta = update.get("callback_query")
+    if isinstance(consulta, dict):
+        dado = str(consulta.get("data") or "")
+        if not dado.startswith("c:"):
+            # Callback de outra coisa — pedido de permissao, formulario. Nao e nosso.
+            return False
+        from .config_ui import ConfigSession
+        ConfigSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
+        return True
+    return False
