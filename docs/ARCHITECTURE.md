@@ -72,6 +72,35 @@ completing even with the main agent finished, an unreadable state counts as the 
 agent at all is `VERIFYING_COMPLETION` rather than `COMPLETED` — "nobody is running" was the
 original defect.
 
+### Automatic review panel
+
+`plan_review/engine.py` encodes §10 as code: automatic approval happens only when all four lenses
+answered validly, no abstention is pending, every contested blocking finding was arbitrated and
+dismissed, the final validator approved, the reviewed hash is still current, and the budget held.
+Anything missing yields `CHANGES_REQUIRED` or `BLOCKED_INFRA` — never approval. "Do not read absence
+of an answer as approval" is only real when written as a condition.
+
+`findings.py` enforces the structured schema. A blocking finding needs criterion, evidence, affected
+section, consequence and objective correction; a response carrying only `approved` is invalid. A
+malformed blocking finding raises rather than being dropped or accepted: dropping would let a real
+problem pass in silence, accepting would block without grounds, and raising turns it into a
+technical abstention that forbids automatic approval.
+
+Blocking findings are **not** decided by vote count. Simple majority would let a real security
+finding lose 1–3 to reviewers who were not looking at security — an error in the direction of
+approval, which is the direction that cannot be wrong here. Contested blocking findings go to the
+arbiter; majority decides only what does not block.
+
+The arbiter receives the original intent separately from the plan, because §12 forbids using the
+plan's own `Context` section as the source of intent — a plan that misdescribes its own goal would
+otherwise look coherent. An unavailable arbiter, an off-schema verdict, or an uphold without an
+objective correction all **keep** the finding.
+
+`budget.py` charges before spending rather than after, so the last excess cannot slip through, and
+every ceiling — rounds, calls, calls per reviewer, headless calls, cost, global and per-backend
+deadlines — raises into a block. A panel that approves because the money ran out would be worse
+than no panel, because it would look like review.
+
 ### Out-of-scope suggestions
 
 Suggestions found during the work are never executed automatically. `governor/suggestion_ui.py`
