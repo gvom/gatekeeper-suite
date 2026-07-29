@@ -135,7 +135,7 @@ class PublicGovernorCompatibilityTest(unittest.TestCase):
         tracker.record_start(); tracker.record_start()
         provider.set(94.0, reset); monitor.run_once()
         self.assertTrue(self.store.read().is_paused())
-        self.assertTrue(any("Pausando" in text for text in recorder.sent_texts()))
+        self.assertTrue(any("pausa preventiva" in text for text in recorder.sent_texts()))
         provider.set(20.0, reset); monitor.run_once()
         self.assertTrue(self.store.read().allows_execution())
         self.assertTrue(any("retomada" in text for text in recorder.sent_texts()))

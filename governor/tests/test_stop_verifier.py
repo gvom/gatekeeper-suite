@@ -468,6 +468,32 @@ class LoopGuardIntegrationTests(StopVerifierTestCase):
         self.assertIn("Bloqueado", self.notificador.mensagens[0]["texto"])
 
 
+class RunStateTests(StopVerifierTestCase):
+    def test_a_completed_run_records_the_completed_state(self):
+        self._manifesto()
+        self._executa()
+        self.assertEqual(self.store.load("s1").state, "COMPLETED")
+
+    def test_pending_work_records_pending_automatic_work(self):
+        self._manifesto((("f1", "planned"),))
+        self._executa()
+        self.assertEqual(self.store.load("s1").state, "PENDING_AUTOMATIC_WORK")
+
+    def test_a_governor_pause_records_the_pause_state(self):
+        self._manifesto((("f1", "planned"),))
+        self._executa(evidencia=cc.Evidence(governor_paused=True, governor_reason="x"))
+        self.assertEqual(self.store.load("s1").state, "PAUSED_BY_GOVERNOR")
+
+    def test_a_refused_transition_does_not_break_the_turn(self):
+        # Depois de concluir, um `Stop` novo tentaria VERIFYING_COMPLETION a partir de COMPLETED,
+        # que a tabela recusa de proposito. O veredito continua saindo.
+        self._manifesto()
+        self._executa()
+        resultado = self._executa()
+        self.assertEqual(resultado.verdict.state, cc.COMPLETED)
+        self.assertEqual(self.store.load("s1").state, "COMPLETED")
+
+
 class ScopeTests(StopVerifierTestCase):
     """O verificador não pode ampliar o que foi autorizado."""
 

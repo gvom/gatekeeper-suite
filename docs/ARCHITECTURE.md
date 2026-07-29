@@ -52,6 +52,33 @@ completion of the very work the resumption asked for. When such a re-entrant `St
 pending work, it is forwarded to the owner once per run instead of the session ending in
 silence.
 
+### Execution state machine
+
+`suite_core/run_state.py` holds the fifteen lifecycle states with an explicit transition table.
+This is about the life of the *work*; the Governor keeps its own six-state machine for usage
+pauses in `state_store.py`. Merging them would conflate "I stopped because the work is done" with
+"I stopped because the quota is gone", which is the distinction the verifier exists to preserve.
+
+An undeclared transition raises and is recorded as `run_state_invalid_transition` rather than
+writing an impossible state that only surfaces screens later. `COMPLETED` is reachable only
+through `VERIFYING_COMPLETION` — completing without verifying is the original defect, and the
+table is where that is enforced. `path_to()` fills in intermediate steps for an observer that
+sees a result without having seen each hop, so the table stays strict instead of gaining shortcut
+edges.
+
+Several agents aggregate to the worst state among them: one blocked subagent keeps the run from
+completing even with the main agent finished, an unreadable state counts as the worst, and no
+agent at all is `VERIFYING_COMPLETION` rather than `COMPLETED` — "nobody is running" was the
+original defect.
+
+### Out-of-scope suggestions
+
+Suggestions found during the work are never executed automatically. `governor/suggestion_ui.py`
+publishes them grouped by theme and tied to the run that found them, and approving is the only
+verb that sets `authorised`. Publication is idempotent on the pending *set*, so an unchanged list
+stays quiet while a newly discovered suggestion reopens the screen. Closing the screen decides
+nothing: the authorised work has already completed on its own.
+
 ## Shared operational core
 
 Version 2 adds dependency-free `suite_core` modules shared by the installer, administrative
@@ -66,7 +93,9 @@ CLI, Governor, and the installed Gatekeeper compatibility entry point:
 - `backend_health`: circuit breaker state isolated by provider;
 - `providers`: model-list based provider validation without inference requests;
 - `profiles`, `drafts`, and `project_policy`: reusable non-secret configuration;
-- `notifications`, `locks`, `telemetry`, and `support`: operational services.
+- `notifications`, `locks`, `telemetry`, and `support`: operational services;
+- `run_manifest`, `completion_check`, and `run_state`: declared scope, deterministic verdict, and
+  the execution lifecycle.
 
 The source Gatekeeper remains a single-file hook for upstream portability. During installation,
 `scripts/harden_gatekeeper.py` transforms the installed copy so it delegates operational concerns

@@ -25,6 +25,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that changed outside the store. Measured in a real run: the `Stop` following a block arrives
   with `stop_hook_active` already true, so that signal forbids blocking again rather than
   verifying, and pending work found by a re-entrant `Stop` is forwarded to the owner once per run.
+- **Out-of-scope suggestions decided in Telegram.** Suggestions live in the manifest, grouped by
+  theme and tied to the run that found them. Approving is the only verb that sets `authorised`;
+  deferring and rejecting record the decision without it, and a rejection is never re-offered.
+  Publication is idempotent on the pending set, so an unchanged list stays quiet while a new
+  suggestion reopens the screen. Closing decides nothing — the authorised work has already
+  completed on its own.
+- **Execution state machine** with the fifteen declared states and an explicit transition table in
+  `suite_core/run_state.py`, separate from the Governor's own six-state usage machine. An
+  undeclared transition raises and is recorded instead of writing an impossible state, `COMPLETED`
+  is reachable only through `VERIFYING_COMPLETION`, and several agents aggregate to the worst state
+  among them — one blocked subagent keeps the run from completing, and no agent at all is
+  verification rather than completion.
+- Governor pause and resume notifications now carry what they were supposed to: the reason, the
+  window and utilisation, the interrupted task from the open manifests, the expected reset when
+  one exists, that the pause covers subagents because the barrier holds every tool call, what was
+  preserved, and that a pause is not completion. The resume notice reports the released retained
+  calls, the task being continued, work that needs replanning, and any error during resumption.
+  It counts retained tool calls rather than agents, because the suite has no way to count
+  subagents and an invented number would be worse than an honest one.
 - `GATEKEEPER_NOTIFY_COMPLETION` switches the completion notice on or off independently, so
   disabling the recovery notice does not silence it. Blocked and failed runs cross quiet hours,
   because losing them means never learning the work stopped.

@@ -167,6 +167,92 @@ class Monitor:
         except Exception:
             pass
 
+    @staticmethod
+    def _interrupted_tasks(limite: int = 2) -> str:
+        """Objetivo das execuções ainda abertas. Vazio quando não há manifesto algum.
+
+        Uma pausa sem contexto obriga você a ir procurar o que foi interrompido. Execução
+        fechada não entra: nomeá-la sugeriria que ela voltaria a andar.
+        """
+        try:
+            from suite_core.run_manifest import ManifestStore
+            abertas = ManifestStore().open_runs()
+        except Exception:
+            return ""
+        objetivos = [m.goal for m in abertas[:limite] if m.goal]
+        if not objetivos:
+            return ""
+        sufixo = "" if len(abertas) <= limite else f" (+{len(abertas) - limite})"
+        return "; ".join(objetivos) + sufixo
+
+    @staticmethod
+    def _abandoned_count() -> int:
+        """Execuções que estouraram a espera na barreira — estas precisam de replanejamento."""
+        try:
+            from suite_core.recovery_journal import RecoveryJournal
+            return len(RecoveryJournal().list(["abandoned"]))
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _clock_text(iso: Optional[str]) -> str:
+        if not iso:
+            return "desconhecido"
+        try:
+            return datetime.fromisoformat(iso).strftime("%d/%m %H:%M")
+        except (TypeError, ValueError):
+            return str(iso)
+
+    def _pause_text(self, *, reason: str, window: Optional[str], utilization: float,
+                    reset_at: Optional[str]) -> str:
+        """Conteúdo da notificação de pausa.
+
+        A abrangência dita a frase sobre subagentes: a barreira está registrada em `PreToolUse`
+        com matcher `*`, então ela retém QUALQUER chamada de ferramenta, do agente principal ou
+        de um subagente. Isso é fato de instalação, não estimativa.
+        """
+        linhas = [
+            "⏸ Governor: pausa preventiva.",
+            f"Motivo: {reason or 'nao informado'}",
+            f"Recurso: janela {window or 'desconhecida'} em {utilization:.0f}%",
+            f"Reset previsto: {self._clock_text(reset_at)}",
+            "Abrangência: agente principal e subagentes — a barreira retém qualquer chamada "
+            "de ferramenta.",
+            "Estado preservado: a pausa, o motivo e o reset ficam no estado do governor, e cada "
+            "chamada retida ganha o próprio registro de recuperação.",
+        ]
+        tarefas = self._interrupted_tasks()
+        if tarefas:
+            linhas.insert(1, f"Tarefa interrompida: {tarefas}")
+        linhas.append("Esta pausa não representa conclusão da tarefa.")
+        return "\n".join(linhas)
+
+    def _resume_text(self, *, reset_detected: bool, window: Optional[str],
+                     utilization: float, released: int, erro: str = "") -> str:
+        """Conteúdo da notificação de retomada.
+
+        `released` conta chamadas retidas na barreira, não agentes: a suite não tem como contar
+        subagentes, e dizer "N subagentes reativados" seria um número inventado.
+        """
+        gatilho = ("reset da janela confirmado" if reset_detected
+                   else "capacidade disponivel novamente")
+        linhas = [
+            "▶ Governor: execução retomada.",
+            f"Condição satisfeita: {gatilho} (janela {window or 'desconhecida'}, "
+            f"uso {utilization:.0f}%)",
+            f"Chamadas retidas liberadas: {released}",
+        ]
+        tarefas = self._interrupted_tasks()
+        if tarefas:
+            linhas.append(f"Tarefa em continuação: {tarefas}")
+        abandonadas = self._abandoned_count()
+        if abandonadas:
+            linhas.append(f"Precisa replanejamento: {abandonadas} chamada(s) desistiram de "
+                          "esperar antes da retomada.")
+        if erro:
+            linhas.append(f"Erro durante a retomada: {erro}")
+        return "\n".join(linhas)
+
     def _detector(self, name: str) -> ResetDetector:
         if name not in self._detectors:
             self._detectors[name] = ResetDetector(self._config)
@@ -362,7 +448,9 @@ class Monitor:
                         "reason": decision.reason, "window": pressure,
                         "usagePercentage": round(decision.effective_utilization, 2),
                     })
-                self._notify(f"Governor: uso em {decision.effective_utilization:.0f}% (janela {pressure}). Pausando ferramentas; reset previsto para {reset_at or 'desconhecido'}.", "pause")
+                self._notify(self._pause_text(
+                    reason=decision.reason, window=pressure,
+                    utilization=decision.effective_utilization, reset_at=reset_at), "pause")
             else:
                 self._store.record_windows(report)
             return
@@ -389,13 +477,23 @@ class Monitor:
         # capacity. A confirmed reset overrides the dwell — the window genuinely rolled.
         condition_cleared = dwelled and resource_status != "unknown" and others_clear
         if (reset_detected and others_clear) or condition_cleared:
-            self._store.mark_resuming()
-            self._burn.reset()
-            self._store.mark_running(last_metrics_at=observed_at)
-            self._inflight.clear()
+            # A contagem vem ANTES de limpar: depois do `clear` ela é sempre zero, e a mensagem
+            # diria "0 chamadas liberadas" justamente quando havia trabalho retido.
+            released = self._inflight.count()
+            erro_retomada = ""
+            try:
+                self._store.mark_resuming()
+                self._burn.reset()
+                self._store.mark_running(last_metrics_at=observed_at)
+                self._inflight.clear()
+            except Exception as erro:
+                # A retomada continua valendo; o que não pode é ser anunciada como limpa.
+                erro_retomada = f"{type(erro).__name__}: {erro}"
             _log(self._config, f"RESUME reason={'reset' if reset_detected else 'condition_cleared'} "
                                f"window={pressure} util={maximum} minutes_to_100={minutes}")
-            self._notify("Governor: capacidade disponível; execução retomada automaticamente.", "resume")
+            self._notify(self._resume_text(
+                reset_detected=reset_detected, window=pressure, utilization=maximum,
+                released=released, erro=erro_retomada), "resume")
             duration_ms = None if self._pause_started_at is None else max(0.0, (self._clock() - self._pause_started_at) * 1000.0)
             record_event("governor_resume", {
                 "reason": "reset" if reset_detected else "condition_cleared",

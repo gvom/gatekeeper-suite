@@ -257,6 +257,29 @@ def _audit(verdict, *, session_id: str, notified: bool, reason: str,
         pass
 
 
+def _record_state(store, session_id: str, manifest, verdict) -> None:
+    """Grava o estado do ciclo de vida correspondente ao veredito.
+
+    A verificação passa por `VERIFYING_COMPLETION` antes do estado final: pular esse degrau
+    exigiria uma aresta direta de `RUNNING` para `COMPLETED` na tabela, e é justamente ela que
+    não deve existir — concluir sem verificar é o defeito de origem.
+
+    Transição recusada não derruba o turno. Ela fica na telemetria como
+    `run_state_invalid_transition`, e o veredito continua valendo: o estado gravado é
+    conveniência de leitura, não a fonte da decisão.
+    """
+    from suite_core import run_state
+
+    destino = run_state.from_verdict(verdict.state)
+    etapas = run_state.path_to(manifest.state, run_state.VERIFYING_COMPLETION)
+    etapas += run_state.path_to(etapas[-1] if etapas else manifest.state, destino)
+    for etapa in etapas:
+        try:
+            store.set_state(session_id, etapa)
+        except Exception:
+            return
+
+
 def run(payload: dict, *, collector: Optional[Callable] = None,
         notifier: Optional[Callable] = None,
         publisher: Optional[Callable] = None) -> HookResult:
@@ -291,6 +314,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
 
     veredito = cc.verify(manifesto, evidencia,
                          previous_signatures=manifesto.signature_map())
+    _record_state(store, session_id, manifesto, veredito)
 
     if veredito.resumable and veredito.state == cc.PENDING_WORK and not reentrante:
         # Gravar ANTES de bloquear, e só bloquear se a gravação confirmou. Um teto que não

@@ -79,7 +79,7 @@ class TestMonitorRemoteEvents(GovernorTestCase):
         m = Monitor(config=self.cfg, provider=fp, store=store, remote=bridge)
         base = base_dt()
         fp.set(96.0, base); m.run_once()
-        self.assertTrue(any("Pausando" in t for t in rec.sent_texts()))
+        self.assertTrue(any("pausa preventiva" in t for t in rec.sent_texts()))
         fp.set(20.0, base); m.run_once()
         self.assertTrue(any("retomada" in t for t in rec.sent_texts()))
 

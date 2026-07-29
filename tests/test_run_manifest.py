@@ -229,6 +229,54 @@ class NotificationLedgerTests(ManifestTestCase):
         self.assertFalse(rm.ManifestStore().claim_notification("sess-1", "COMPLETED"))
 
 
+class StateTests(ManifestTestCase):
+    def test_a_declared_transition_is_persisted(self):
+        self._abrir()
+        self.store.set_state("sess-1", "VERIFYING_COMPLETION")
+        self.assertEqual(self.store.load("sess-1").state, "VERIFYING_COMPLETION")
+
+    def test_an_undeclared_transition_raises_instead_of_being_written(self):
+        from suite_core.run_state import InvalidTransition
+        self._abrir()
+        self.store.set_state("sess-1", "VERIFYING_COMPLETION")
+        self.store.set_state("sess-1", "COMPLETED")
+        with self.assertRaises(InvalidTransition):
+            self.store.set_state("sess-1", "RUNNING")
+        self.assertEqual(self.store.load("sess-1").state, "COMPLETED")
+
+    def test_the_refusal_is_recorded(self):
+        from suite_core.run_state import InvalidTransition
+        self._abrir()
+        self.store.set_state("sess-1", "VERIFYING_COMPLETION")
+        self.store.set_state("sess-1", "COMPLETED")
+        with self.assertRaises(InvalidTransition):
+            self.store.set_state("sess-1", "RUNNING")
+        texto = (self.tmp / "gatekeeper-suite" / "telemetry.jsonl").read_text(encoding="utf-8")
+        self.assertIn("run_state_invalid_transition", texto)
+
+    def test_repeating_the_current_state_is_not_a_transition(self):
+        self._abrir()
+        self.store.set_state("sess-1", "RUNNING")
+        self.assertEqual(self.store.load("sess-1").state, "RUNNING")
+
+
+class OpenRunTests(ManifestTestCase):
+    def test_only_runs_with_open_work_are_listed(self):
+        self._abrir()
+        self.store.open_run(session_id="sess-2", goal="fechada", plan_path="/q.md",
+                            phases=[{"id": "g", "title": "g"}], planned_tests=[], acceptance=[])
+        self.store.record_phase("sess-2", "g", "done")
+        self.assertEqual([m.session_id for m in self.store.open_runs()], ["sess-1"])
+
+    def test_a_corrupt_file_does_not_break_the_listing(self):
+        self._abrir()
+        (rm.runs_dir() / "lixo.json").write_text("{ truncado", encoding="utf-8")
+        self.assertEqual([m.session_id for m in self.store.open_runs()], ["sess-1"])
+
+    def test_no_runs_at_all_is_an_empty_list(self):
+        self.assertEqual(rm.ManifestStore().open_runs(), [])
+
+
 class PersistenceTests(ManifestTestCase):
     def test_a_write_that_does_not_persist_is_reported_not_assumed(self):
         self._abrir()

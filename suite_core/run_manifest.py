@@ -250,6 +250,31 @@ class ManifestStore:
         except Exception:
             return None
 
+    def open_runs(self) -> List[RunManifest]:
+        """Execuções com trabalho ainda aberto, mais recentes primeiro.
+
+        É o que permite a notificação do governor dizer QUAL tarefa foi interrompida em vez de
+        anunciar uma pausa sem contexto. Execução fechada não entra: nomeá-la sugeriria que ela
+        voltaria a andar.
+        """
+        try:
+            arquivos = sorted(runs_dir().glob("*.json"), key=lambda p: p.stat().st_mtime,
+                              reverse=True)
+        except OSError:
+            return []
+        abertas = []
+        for arquivo in arquivos:
+            dados = load_json(arquivo, None)
+            if not isinstance(dados, dict) or not dados.get("sessionId"):
+                continue
+            try:
+                manifesto = RunManifest.from_dict(dados)
+            except Exception:
+                continue
+            if manifesto.pending():
+                abertas.append(manifesto)
+        return abertas
+
     def _write(self, manifesto: RunManifest, *, lease_timeout: float = 5.0) -> RunManifest:
         caminho = manifest_path(manifesto.session_id)
         lease = FileLease("run-manifest", directory=caminho.parent, stale_after=30.0)
@@ -417,4 +442,24 @@ class ManifestStore:
         return manifesto.verify_cycles
 
     def set_state(self, session_id: str, state: str) -> RunManifest:
-        return self._mutate(session_id, lambda m: replace(m, state=state))
+        """Aplica a transição validada pela tabela de `run_state`.
+
+        Uma transição fora da tabela levanta `InvalidTransition` e fica registrada. Gravar o
+        estado impossível em silêncio é o que faria o defeito aparecer três telas depois, longe
+        de onde ele nasceu.
+        """
+        from . import run_state
+
+        def registrar(detalhe: dict) -> None:
+            try:
+                from .telemetry import record_event
+                record_event("run_state_invalid_transition",
+                             {"sessionId": session_id[:12], "from": detalhe.get("from"),
+                              "to": detalhe.get("to")})
+            except Exception:
+                pass
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            return replace(m, state=run_state.transition(m.state, state, recorder=registrar))
+
+        return self._mutate(session_id, aplicar)
