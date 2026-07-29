@@ -1,0 +1,389 @@
+"""Manifesto de execução: o escopo declarado, gravado enquanto o trabalho acontece.
+
+O verificador de encerramento precisa saber **qual era o escopo** para dizer se acabou, e nada
+na suite guardava isso: `TodoWrite` aparece zero vezes no guardião, não existe modelo de plano,
+e `active_task` está referenciado no código mas ausente do arquivo de sessão real. Este módulo é
+a metade "intenção" do confronto — a outra metade, a evidência, vive em `completion_check`.
+
+A identidade vem do payload do `Stop`, medido em sonda: `session_id` existe, é estável e
+sobrevive a reinício. Inventar um identificador paralelo criaria uma segunda verdade para
+reconciliar.
+
+Duas propriedades são deliberadas e testadas:
+
+  * o manifesto **não pode ganhar fase nova** por gravação de status. Aceitar isso seria a porta
+    por onde o verificador ampliaria o próprio escopo;
+  * uma decisão sua sobre uma sugestão é definitiva: readicionar uma sugestão recusada não a
+    devolve para `pending`, porque isso ignoraria uma negativa que você já deu.
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import List, Optional, Sequence, Tuple
+
+from .locks import FileLease
+from .paths import atomic_write_json, load_json, suite_dir
+
+# Estados do manifesto. Os finais moram em `completion_check`, que é quem decide; aqui só vive o
+# que a execução em si atravessa.
+RUNNING = "RUNNING"
+PHASE_STATUSES = ("planned", "running", "done", "blocked", "skipped")
+OPEN_PHASE_STATUSES = ("planned", "running", "blocked")
+TEST_STATUSES = ("not_run", "passed", "failed", "unavailable")
+SUGGESTION_STATUSES = ("pending", "approved", "rejected", "deferred", "done")
+SCHEMA_VERSION = 1
+
+
+class ManifestWriteError(RuntimeError):
+    """A gravação não pôde ser confirmada. Nunca é anunciada como feita."""
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _signature(texto: str) -> str:
+    return hashlib.sha256(str(texto or "").encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _slug(texto: str) -> str:
+    return hashlib.sha256(str(texto or "").strip().lower().encode("utf-8", "replace")).hexdigest()[:10]
+
+
+def runs_dir() -> Path:
+    return suite_dir() / "runs"
+
+
+def manifest_path(session_id: str) -> Path:
+    return runs_dir() / f"{_slug(session_id)}.json"
+
+
+# ─── modelo ──────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Phase:
+    id: str
+    title: str
+    status: str = "planned"
+    evidence: Tuple[str, ...] = ()
+    attempts: int = 0
+    last_error: str = ""
+    error_signature: str = ""
+    updated_at: str = ""
+
+    def is_open(self) -> bool:
+        return self.status in OPEN_PHASE_STATUSES
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "title": self.title, "status": self.status,
+                "evidence": list(self.evidence), "attempts": self.attempts,
+                "lastError": self.last_error, "errorSignature": self.error_signature,
+                "updatedAt": self.updated_at}
+
+    @staticmethod
+    def from_dict(d: dict) -> "Phase":
+        return Phase(
+            id=str(d.get("id") or ""), title=str(d.get("title") or ""),
+            status=str(d.get("status") or "planned"),
+            evidence=tuple(d.get("evidence") or ()),
+            attempts=int(d.get("attempts") or 0),
+            last_error=str(d.get("lastError") or ""),
+            error_signature=str(d.get("errorSignature") or ""),
+            updated_at=str(d.get("updatedAt") or ""))
+
+
+@dataclass(frozen=True)
+class TestRun:
+    command: str
+    status: str = "not_run"
+    exit_code: Optional[int] = None
+    summary: str = ""
+    at: str = ""
+
+    def to_dict(self) -> dict:
+        return {"command": self.command, "status": self.status,
+                "exitCode": self.exit_code, "summary": self.summary, "at": self.at}
+
+    @staticmethod
+    def from_dict(d: dict) -> "TestRun":
+        codigo = d.get("exitCode")
+        return TestRun(command=str(d.get("command") or ""),
+                       status=str(d.get("status") or "not_run"),
+                       exit_code=None if codigo is None else int(codigo),
+                       summary=str(d.get("summary") or ""), at=str(d.get("at") or ""))
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    id: str
+    title: str
+    why: str = ""
+    impact: str = ""
+    risk: str = ""
+    priority: str = ""
+    effort: str = ""
+    group: str = ""
+    status: str = "pending"
+    authorised: bool = False
+    decided_by: str = ""
+    decided_at: str = ""
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "title": self.title, "why": self.why, "impact": self.impact,
+                "risk": self.risk, "priority": self.priority, "effort": self.effort,
+                "group": self.group, "status": self.status, "authorised": self.authorised,
+                "decidedBy": self.decided_by, "decidedAt": self.decided_at}
+
+    @staticmethod
+    def from_dict(d: dict) -> "Suggestion":
+        return Suggestion(
+            id=str(d.get("id") or ""), title=str(d.get("title") or ""),
+            why=str(d.get("why") or ""), impact=str(d.get("impact") or ""),
+            risk=str(d.get("risk") or ""), priority=str(d.get("priority") or ""),
+            effort=str(d.get("effort") or ""), group=str(d.get("group") or ""),
+            status=str(d.get("status") or "pending"), authorised=bool(d.get("authorised")),
+            decided_by=str(d.get("decidedBy") or ""), decided_at=str(d.get("decidedAt") or ""))
+
+
+@dataclass(frozen=True)
+class RunManifest:
+    session_id: str
+    goal: str = ""
+    plan_path: str = ""
+    plan_signature: str = ""
+    state: str = RUNNING
+    phases: Tuple[Phase, ...] = ()
+    tests: Tuple[TestRun, ...] = ()
+    acceptance: Tuple[str, ...] = ()
+    suggestions: Tuple[Suggestion, ...] = ()
+    notified: Tuple[str, ...] = ()
+    verify_cycles: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+
+    def phase(self, phase_id: str) -> Optional[Phase]:
+        return next((p for p in self.phases if p.id == phase_id), None)
+
+    def test(self, command: str) -> Optional[TestRun]:
+        return next((t for t in self.tests if t.command == command), None)
+
+    def pending(self) -> List[Phase]:
+        """Fases que ainda têm trabalho. `done` e `skipped` não são pendência."""
+        return [p for p in self.phases if p.is_open()]
+
+    def pending_suggestions(self) -> List[Suggestion]:
+        return [s for s in self.suggestions if s.status == "pending"]
+
+    def to_dict(self) -> dict:
+        return {
+            "schemaVersion": SCHEMA_VERSION, "sessionId": self.session_id,
+            "goal": self.goal, "planPath": self.plan_path,
+            "planSignature": self.plan_signature, "state": self.state,
+            "phases": [p.to_dict() for p in self.phases],
+            "tests": [t.to_dict() for t in self.tests],
+            "acceptance": list(self.acceptance),
+            "suggestions": [s.to_dict() for s in self.suggestions],
+            "notified": list(self.notified), "verifyCycles": self.verify_cycles,
+            "createdAt": self.created_at, "updatedAt": self.updated_at,
+        }
+
+    @staticmethod
+    def from_dict(d: dict) -> "RunManifest":
+        return RunManifest(
+            session_id=str(d.get("sessionId") or ""), goal=str(d.get("goal") or ""),
+            plan_path=str(d.get("planPath") or ""),
+            plan_signature=str(d.get("planSignature") or ""),
+            state=str(d.get("state") or RUNNING),
+            phases=tuple(Phase.from_dict(x) for x in (d.get("phases") or []) if isinstance(x, dict)),
+            tests=tuple(TestRun.from_dict(x) for x in (d.get("tests") or []) if isinstance(x, dict)),
+            acceptance=tuple(d.get("acceptance") or ()),
+            suggestions=tuple(Suggestion.from_dict(x) for x in (d.get("suggestions") or [])
+                              if isinstance(x, dict)),
+            notified=tuple(d.get("notified") or ()),
+            verify_cycles=int(d.get("verifyCycles") or 0),
+            created_at=str(d.get("createdAt") or ""), updated_at=str(d.get("updatedAt") or ""))
+
+
+# ─── store ───────────────────────────────────────────────────────────────────
+
+class ManifestStore:
+    def load(self, session_id: str) -> Optional[RunManifest]:
+        """Manifesto da sessão, ou None. Arquivo corrompido lê como ausente.
+
+        A diferença entre None e um manifesto vazio importa: ausente faz o verificador cair para
+        evidência pura, e ele tem de dizer isso. Um vazio pareceria "nada a fazer".
+        """
+        dados = load_json(manifest_path(session_id), None)
+        if not isinstance(dados, dict) or not dados.get("sessionId"):
+            return None
+        try:
+            return RunManifest.from_dict(dados)
+        except Exception:
+            return None
+
+    def _write(self, manifesto: RunManifest, *, lease_timeout: float = 5.0) -> RunManifest:
+        caminho = manifest_path(manifesto.session_id)
+        lease = FileLease("run-manifest", directory=caminho.parent, stale_after=30.0)
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        if not lease.acquire(timeout=max(0.0, lease_timeout)):
+            raise ManifestWriteError("outra gravacao do manifesto em andamento")
+        selado = replace(manifesto, updated_at=_now())
+        try:
+            atomic_write_json(caminho, selado.to_dict(), mode=0o600)
+        except Exception as erro:
+            raise ManifestWriteError(f"falha ao gravar: {type(erro).__name__}: {erro}") from erro
+        finally:
+            lease.release()
+        # A unica prova de persistencia e reler e comparar o CONTEUDO. Comparar so o carimbo de
+        # tempo nao serve: `_now()` tem resolucao de segundo, e uma gravacao que nao fez nada
+        # dentro do mesmo segundo passaria por confirmada. `_save_session_full` do guardiao
+        # engolia a excecao e devolvia None, e uma gravacao perdida era anunciada como feita.
+        confirmado = self.load(manifesto.session_id)
+        if confirmado is None or confirmado.to_dict() != selado.to_dict():
+            raise ManifestWriteError("o manifesto nao persistiu")
+        return confirmado
+
+    def _mutate(self, session_id: str, funcao, *, lease_timeout: float = 5.0) -> RunManifest:
+        manifesto = self.load(session_id)
+        if manifesto is None:
+            raise ManifestWriteError(f"nenhum manifesto para a sessao {session_id}")
+        return self._write(funcao(manifesto), lease_timeout=lease_timeout)
+
+    # ── abertura ─────────────────────────────────────────────────────────────
+    def open_run(self, *, session_id: str, goal: str, plan_path: str,
+                 phases: Sequence[dict], planned_tests: Sequence[str],
+                 acceptance: Sequence[str]) -> RunManifest:
+        """Abre ou reabre a execução. Reabrir o MESMO plano preserva o progresso.
+
+        Reabrir com um plano diferente começa de novo: é execução nova, e carregar status de
+        fases de outro plano seria inventar progresso.
+        """
+        assinatura = _signature(f"{plan_path}|{'|'.join(p.get('id', '') for p in phases)}")
+        atual = self.load(session_id)
+        if atual is not None and atual.plan_signature == assinatura:
+            return atual
+        novas = tuple(Phase(id=str(p.get("id")), title=str(p.get("title") or p.get("id")))
+                      for p in phases)
+        # Sugestões e notificações sobrevivem a uma execução nova na mesma sessão: uma decisão
+        # sua sobre uma sugestão não deixa de valer porque o plano mudou.
+        return self._write(RunManifest(
+            session_id=session_id, goal=goal, plan_path=plan_path,
+            plan_signature=assinatura, state=RUNNING, phases=novas,
+            tests=tuple(TestRun(command=c) for c in planned_tests),
+            acceptance=tuple(acceptance),
+            suggestions=atual.suggestions if atual else (),
+            notified=atual.notified if atual else (),
+            created_at=_now()))
+
+    # ── fases ────────────────────────────────────────────────────────────────
+    def record_phase(self, session_id: str, phase_id: str, status: str, *,
+                     evidence: Sequence[str] = (), error: str = "",
+                     lease_timeout: float = 5.0) -> RunManifest:
+        if status not in PHASE_STATUSES:
+            raise ValueError(f"status invalido: {status}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            alvo = m.phase(phase_id)
+            if alvo is None:
+                # Recusar e o ponto: gravar status nao pode CRIAR fase, senao o verificador
+                # ganharia como ampliar o proprio escopo.
+                raise KeyError(f"fase desconhecida: {phase_id}")
+            atualizada = replace(
+                alvo, status=status,
+                evidence=tuple(evidence) if evidence else alvo.evidence,
+                attempts=alvo.attempts + 1 if error else alvo.attempts,
+                last_error=error or ("" if status == "done" else alvo.last_error),
+                error_signature=_signature(error) if error else (
+                    "" if status == "done" else alvo.error_signature),
+                updated_at=_now())
+            return replace(m, phases=tuple(atualizada if p.id == phase_id else p
+                                           for p in m.phases))
+
+        return self._mutate(session_id, aplicar, lease_timeout=lease_timeout)
+
+    # ── testes ───────────────────────────────────────────────────────────────
+    def record_test(self, session_id: str, command: str, *, exit_code: Optional[int],
+                    summary: str = "", status: str = "") -> RunManifest:
+        if not status:
+            status = "passed" if exit_code == 0 else "failed"
+        if status not in TEST_STATUSES:
+            raise ValueError(f"status invalido: {status}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            registro = TestRun(command=command, status=status, exit_code=exit_code,
+                               summary=summary, at=_now())
+            if m.test(command) is None:
+                # Rodar mais do que o previsto e legitimo.
+                return replace(m, tests=m.tests + (registro,))
+            return replace(m, tests=tuple(registro if t.command == command else t
+                                          for t in m.tests))
+
+        return self._mutate(session_id, aplicar)
+
+    # ── sugestões ────────────────────────────────────────────────────────────
+    def add_suggestion(self, session_id: str, *, title: str, why: str = "",
+                       impact: str = "", risk: str = "", priority: str = "",
+                       effort: str = "", group: str = "") -> RunManifest:
+        identificador = _slug(f"{title}|{group}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            if any(s.id == identificador for s in m.suggestions):
+                # Ja existe. Se voce ja decidiu sobre ela, a decisao vale — readicionar nao
+                # devolve para `pending`, porque isso ignoraria uma negativa sua.
+                return m
+            nova = Suggestion(id=identificador, title=title, why=why, impact=impact,
+                              risk=risk, priority=priority, effort=effort, group=group)
+            return replace(m, suggestions=m.suggestions + (nova,))
+
+        return self._mutate(session_id, aplicar)
+
+    def decide_suggestion(self, session_id: str, suggestion_id: str, decision: str, *,
+                          chat_id: str = "") -> RunManifest:
+        if decision not in SUGGESTION_STATUSES:
+            raise ValueError(f"decisao invalida: {decision}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            alvo = next((s for s in m.suggestions if s.id == suggestion_id), None)
+            if alvo is None:
+                raise KeyError(f"sugestao desconhecida: {suggestion_id}")
+            decidida = replace(alvo, status=decision, authorised=(decision == "approved"),
+                               decided_by=str(chat_id), decided_at=_now())
+            return replace(m, suggestions=tuple(decidida if s.id == suggestion_id else s
+                                                for s in m.suggestions))
+
+        return self._mutate(session_id, aplicar)
+
+    # ── livro de notificações ────────────────────────────────────────────────
+    def claim_notification(self, session_id: str, key: str) -> bool:
+        """Reivindica o direito de enviar. False quando já foi reivindicado.
+
+        A reivindicação vem ANTES do envio, deliberadamente: reiniciar entre reivindicar e
+        enviar reenvia uma vez, e reiniciar depois não reenvia. Perder a notificação é pior que
+        duplicá-la, e `release_notification` existe para o caso em que o envio falha de verdade.
+        """
+        try:
+            manifesto = self.load(session_id)
+            if manifesto is None or key in manifesto.notified:
+                return False
+            self._write(replace(manifesto, notified=manifesto.notified + (key,)))
+            return True
+        except ManifestWriteError:
+            return False
+
+    def release_notification(self, session_id: str, key: str) -> None:
+        try:
+            self._mutate(session_id, lambda m: replace(
+                m, notified=tuple(k for k in m.notified if k != key)))
+        except (ManifestWriteError, KeyError):
+            pass
+
+    def bump_verify_cycle(self, session_id: str) -> int:
+        manifesto = self._mutate(session_id, lambda m: replace(
+            m, verify_cycles=m.verify_cycles + 1))
+        return manifesto.verify_cycles
+
+    def set_state(self, session_id: str, state: str) -> RunManifest:
+        return self._mutate(session_id, lambda m: replace(m, state=state))
