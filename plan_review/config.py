@@ -1,0 +1,86 @@
+"""Configuração da revisão de planos.
+
+A regra que separa "não instalado" de "quebrado" decide se o gate é inerte ou bloqueia:
+
+  * **arquivo ausente** → a funcionalidade não foi instalada. O gate não faz nada, e não pode
+    fazer nada: bloquear plano por causa de um recurso que ninguém ligou seria dano;
+  * **arquivo presente e ilegível ou sem `enabled`** → a funcionalidade foi instalada e eu não
+    sei em que estado. Aí vale §2.3, e o gate bloqueia.
+
+`enabled: false` é gravado explicitamente quando você desliga, em vez de a chave ser removida
+(§18): "desligado" e "nunca instalado" são estados diferentes e produzem comportamentos
+diferentes, então precisam de representações diferentes.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Tuple
+
+CONFIG_NAME = "plan_review.json"
+
+# O que fazer quando ninguém decidiu ainda. `defer` devolve o caso ao prompt nativo — abstenção,
+# medida no laço de hooks. `deny` mantém o plano preso até existir decisão registrada.
+ON_UNDECIDED = ("defer", "deny")
+
+
+class ConfigError(RuntimeError):
+    """Configuração presente mas inutilizável. Com a funcionalidade instalada, isso bloqueia."""
+
+
+@dataclass(frozen=True)
+class PlanReviewConfig:
+    present: bool = False
+    enabled: bool = False
+    on_undecided: str = "defer"
+    mutable_mcp_tools: Tuple[str, ...] = ()
+
+    def is_active(self) -> bool:
+        return self.present and self.enabled
+
+
+def config_path() -> Path:
+    from suite_core.paths import suite_dir
+    return suite_dir() / CONFIG_NAME
+
+
+def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
+    alvo = Path(path) if path else config_path()
+    if not alvo.exists():
+        return PlanReviewConfig(present=False, enabled=False)
+    try:
+        dados = json.loads(alvo.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as erro:
+        raise ConfigError(f"configuracao ilegivel: {type(erro).__name__}") from erro
+    if not isinstance(dados, dict):
+        raise ConfigError("configuracao nao e um objeto")
+    bloco = dados.get("planReview")
+    if not isinstance(bloco, dict):
+        raise ConfigError("chave planReview ausente ou invalida")
+    habilitado = bloco.get("enabled")
+    if not isinstance(habilitado, bool):
+        # Arquivo existe, então a funcionalidade foi instalada; sem `enabled` explícito eu não sei
+        # o que você quis, e adivinhar para o lado permissivo é o erro que §2.3 proíbe.
+        raise ConfigError("planReview.enabled ausente ou nao booleano")
+    indeciso = bloco.get("onUndecided", "defer")
+    if indeciso not in ON_UNDECIDED:
+        raise ConfigError(f"onUndecided invalido: {indeciso!r}")
+    ferramentas = bloco.get("mutableMcpTools") or []
+    if not isinstance(ferramentas, list) or any(not isinstance(x, str) for x in ferramentas):
+        raise ConfigError("mutableMcpTools deve ser lista de texto")
+    return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
+                            mutable_mcp_tools=tuple(ferramentas))
+
+
+def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
+    """Grava a configuração com `enabled` sempre explícito."""
+    from suite_core.paths import atomic_write_json
+    alvo = Path(path) if path else config_path()
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(alvo, {"planReview": {
+        "enabled": bool(config.enabled),
+        "onUndecided": config.on_undecided,
+        "mutableMcpTools": list(config.mutable_mcp_tools),
+    }}, mode=0o600)
+    return alvo

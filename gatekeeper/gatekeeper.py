@@ -6967,10 +6967,11 @@ def main() -> None:
     if tool_name == QUESTION_TOOL:
         _handle_question_event(event)
     if tool_name == "ExitPlanMode":
-        # Sondagem: apenas registra o formato. Devolver 'allow' aqui aprovaria o plano
-        # sozinho, tirando de voce a decisao — por isso sai sem emitir output.
-        log(f"[PLAN] {hook_event} | campos={sorted(event.keys())} "
-            f"| input={sorted((_resolve_tool_info(event)[1] or {}).keys())}")
+        # A revisao de plano tem hook proprio (`plan_gate.py`), com store, hash e maquina de
+        # estados. Aqui a saida e sem output de proposito: o `PermissionRequest` tem matcher `.*`,
+        # entao um plano chega a este processo mesmo sem registro em `PreToolUse`, e deixar o
+        # classificador geral opinar sobre ele seria o processamento duplicado que a separacao de
+        # responsabilidades existe para evitar.
         sys.exit(0)
 
     key = make_cache_key(event)

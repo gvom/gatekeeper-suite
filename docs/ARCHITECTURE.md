@@ -9,6 +9,7 @@ PreToolUse -> Governor barrier -> Gatekeeper -> tool execution
 PostToolUse -------------------------------> in-flight completion
 SessionStart ------------------------------> Governor monitor daemon
 Stop --------------------------------------> completion verifier
+PreToolUse | ExitPlanMode -----------------> plan gate
 ```
 
 The Governor barrier is registered first. It performs no network request: it reads the
@@ -78,6 +79,32 @@ publishes them grouped by theme and tied to the run that found them, and approvi
 verb that sets `authorised`. Publication is idempotent on the pending *set*, so an unchanged list
 stays quiet while a newly discovered suggestion reopens the screen. Closing the screen decides
 nothing: the authorised work has already completed on its own.
+
+## Plan review gate
+
+`plan_gate.py` owns `ExitPlanMode` through its own hook rather than through the general tool
+classifier, and `plan_review/` holds the cycle, the revision hash and the state machine. The whole
+design follows from one measurement: **a hook that crashes fails open.** A gate that exited 1 with
+no output let the tool through, and the transcript still read "User has approved your plan" when
+nobody had. So the gate always exits 0, every error path prints an explicit `deny`, and there is an
+ASCII-only fallback for the case where the accented `reason` cannot reach a cp1252 console.
+
+An approval is bound to a `revision_hash`, never to a cycle. `has_approval` records your decision
+about a text; `authorizes` additionally requires that text to still be the current plan, which is
+what makes "the plan changed, so the approval no longer applies" mechanical rather than remembered.
+Normalization is deliberately conservative — line endings, trailing whitespace, trailing blank
+lines and Unicode form, nothing else — because normalizing too little only causes friction while
+normalizing too much would let an edited plan keep an approved hash.
+
+Cycle identity is `SHA-256(session_id + prompt_id)`: the `ExitPlanMode` payload carries no agent
+id, and `prompt_id` is what separates one request from the next inside a session. Deduplication
+keys on `(session_id, prompt_id, revision_hash)` because `tool_use_id` is present on `PreToolUse`
+but absent from the `PermissionRequest` that follows it two seconds later — and a hook decision
+suppresses that second event entirely, so the pair only appears when the gate abstains.
+
+The gate is inert until `<config>/plan_review.json` exists: blocking plans for a feature nobody
+installed would be damage, not safety. With the file present, any failure — unreadable config,
+corrupt database, incomplete schema, malformed payload, unexpected exception — denies.
 
 ## Shared operational core
 

@@ -15,7 +15,7 @@ from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, load
 
 SCRIPTS = (
     "gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
-    "stop_verifier.py",
+    "stop_verifier.py", "plan_gate.py",
 )
 
 
@@ -99,7 +99,8 @@ def main(argv=None) -> int:
         admin / "uninstall.py", admin / "requirements.txt", admin / "requirements-ui.txt",
         admin / "suite_core", admin / "scripts", admin / "gatekeeper", admin / "governor",
         admin / "governor_barrier.py", admin / "governor_monitor_start.py", admin / "governor_inflight_end.py",
-        admin / "stop_verifier.py",
+        admin / "stop_verifier.py", admin / "plan_gate.py",
+        admin / "plan_review",
         admin / "installation.json",
     ):
         if path.is_dir():

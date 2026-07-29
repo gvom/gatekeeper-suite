@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Plan review gate (first stage).** `plan_gate.py` owns `ExitPlanMode` through its own hook
+  instead of the general tool classifier, and `plan_review/` holds the cycle, the revision hash,
+  the state machine and the SQLite store. An approval is bound to a `revision_hash`, never to a
+  cycle: `has_approval` records the decision about a text, `authorizes` additionally requires that
+  text to still be the current plan, so a changed plan invalidates the authorization mechanically.
+  The gate is inert until `<config>/plan_review.json` exists; with the file present, any failure —
+  unreadable config, corrupt database, incomplete schema, malformed payload, unexpected exception —
+  denies. It always exits 0, because a hook that exits non-zero fails **open**: measured, with the
+  transcript still reading "User has approved your plan" when nobody had.
 - **Completion verifier.** A `Stop` hook confronts what was declared against what the disk shows
   before an execution counts as finished. `suite_core/run_manifest.py` records the declared scope
   while the work happens — phases with status and evidence, planned tests with exit codes,
