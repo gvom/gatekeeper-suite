@@ -116,6 +116,19 @@ Silence is never approval. An unavailable channel, an expired deadline or an unr
 end in `defer` — the native terminal prompt decides — or in `deny`. The decision deadline is capped
 below the hook's own timeout, because a hook killed for exceeding it would fail open.
 
+`plan_mutation_gate.py` blocks mutation while a review is pending. It only queries state — no
+model call, no network — and is registered ahead of the general classifier so a call that is going
+to be refused does not cost an inference first. Matchers are the six declared tools; MCP tools
+enter by explicit list rather than a generic `mcp__.*`.
+
+Its scope is deliberately narrow and worth stating: **it acts only in strict mode**
+(`onUndecided: deny`). In `defer` mode the plan gate hands the decision to the native prompt, so a
+live cycle with no recorded approval does not mean "not approved" — it means "I abstained", and
+blocking writes there would brick the session after a legitimate approval. Making `defer` block too
+would require observing the native approval through `PostToolUse|ExitPlanMode`, which has not been
+measured. The cycle is looked up by `(session_id, prompt_id)`, so a plan abandoned under an earlier
+prompt cannot imprison the work of the next one.
+
 The Telegram queue is shared with the Gatekeeper's permission requests and the Governor's `/config`
 screen, so the plan channel takes the same `telegram-poll` lease. That is not the review's state —
 which lives in SQLite — but the mutual exclusion for one external queue: polling without it would

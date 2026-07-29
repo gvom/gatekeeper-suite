@@ -19,7 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   configured, an undecided plan is sent for decision with **Run** and **Modify** buttons: Run
   authorises the hash that was shown, Modify collects the correction as a text reply and denies with
   it in `additionalContext`. Silence is never approval — an unavailable channel, an expired deadline
-  or an unreadable answer defer to the native terminal prompt instead.
+  or an unreadable answer defer to the native terminal prompt instead. A second state-only hook
+  blocks Write/Edit/MultiEdit/NotebookEdit/Bash/Agent while a review is pending, registered ahead
+  of the classifier so a doomed call costs no inference; it acts only in strict mode, because in
+  defer mode the native prompt is the decision authority and blocking there would brick the session
+  after a legitimate approval.
 - **Completion verifier.** A `Stop` hook confronts what was declared against what the disk shows
   before an execution counts as finished. `suite_core/run_manifest.py` records the declared scope
   while the work happens — phases with status and evidence, planned tests with exit codes,

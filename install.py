@@ -60,6 +60,7 @@ MANAGED_SCRIPTS = (
     "governor_inflight_end.py",
     "stop_verifier.py",
     "plan_gate.py",
+    "plan_mutation_gate.py",
 )
 
 try:
@@ -100,6 +101,7 @@ def validate_source_layout(components: Iterable[str] = VALID_COMPONENTS) -> None
     if COMPONENT_GATEKEEPER in selected:
         required.append(os.path.join(REPO, "gatekeeper", "gatekeeper.py"))
         required.append(os.path.join(REPO, "plan_gate.py"))
+        required.append(os.path.join(REPO, "plan_mutation_gate.py"))
         required.append(os.path.join(REPO, "plan_review", "__init__.py"))
     if COMPONENT_GOVERNOR in selected:
         required.extend([
@@ -158,9 +160,10 @@ def copy_code(
         # Remove runtime package installation and normalize state paths on the installed copy.
         harden_gatekeeper_file(__import__("pathlib").Path(dst))
         copied.append(dst)
-        gate = os.path.join(hooks_dir, "plan_gate.py")
-        _copy_with_transaction(os.path.join(REPO, "plan_gate.py"), gate, ui, transaction)
-        copied.append(gate)
+        for nome in ("plan_gate.py", "plan_mutation_gate.py"):
+            gate = os.path.join(hooks_dir, nome)
+            _copy_with_transaction(os.path.join(REPO, nome), gate, ui, transaction)
+            copied.append(gate)
         copied.extend(_copy_package_transactional(
             os.path.join(REPO, "plan_review"), os.path.join(hooks_dir, "plan_review"), ui,
             transaction))
@@ -190,8 +193,9 @@ def copy_code(
     if COMPONENT_GATEKEEPER in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "gatekeeper"), os.path.join(admin_dir, "gatekeeper"), ui, transaction))
         copied.extend(_copy_package_transactional(os.path.join(REPO, "plan_review"), os.path.join(admin_dir, "plan_review"), ui, transaction))
-        _copy_with_transaction(os.path.join(REPO, "plan_gate.py"), os.path.join(admin_dir, "plan_gate.py"), ui, transaction)
-        copied.append(os.path.join(admin_dir, "plan_gate.py"))
+        for nome in ("plan_gate.py", "plan_mutation_gate.py"):
+            _copy_with_transaction(os.path.join(REPO, nome), os.path.join(admin_dir, nome), ui, transaction)
+            copied.append(os.path.join(admin_dir, nome))
     if COMPONENT_GOVERNOR in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(admin_dir, "governor"), ui, transaction))
         for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py", "stop_verifier.py"):
@@ -333,6 +337,23 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                     "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
                 },
                 False,
+            ),
+            (
+                # State-only gate: blocks mutation while a plan review is pending. Prepended so
+                # the cheap state check runs before the classifier spends an inference on a call
+                # that is going to be refused anyway. Inert unless plan review runs in strict
+                # mode — see plan_review/mutation.py for why.
+                "PreToolUse",
+                "plan_mutation_gate.py::PlanMutation",
+                {
+                    "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "plan_mutation_gate.py"),
+                        "timeout": 30,
+                    }],
+                },
+                True,
             ),
             (
                 # Plan review owns ExitPlanMode through its own hook, not through the general
@@ -621,7 +642,7 @@ def build_installation_diff(hooks_dir: str, plan: InstallPlan, existing_env: Dic
             if plan.install_dependencies:
                 diff.dependencies.append("requirements.txt")
         if plan.governor_enabled:
-            diff.files_written.append("hooks/plan_gate.py")
+            diff.files_written.extend(["hooks/plan_gate.py", "hooks/plan_mutation_gate.py"])
             diff.files_written.extend(["hooks/governor/**", "hooks/governor_barrier.py", "hooks/governor_monitor_start.py", "hooks/governor_inflight_end.py", "hooks/stop_verifier.py"])
     return diff
 
@@ -931,6 +952,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         os.path.join(hooks_dir, "governor_inflight_end.py"),
                         os.path.join(hooks_dir, "stop_verifier.py"),
                         os.path.join(hooks_dir, "plan_gate.py"),
+                        os.path.join(hooks_dir, "plan_mutation_gate.py"),
                         os.path.join(hooks_dir, "suite_core", "__init__.py"),
                     ):
                         if os.path.isfile(path):

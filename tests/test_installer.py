@@ -105,10 +105,10 @@ class InstallerTestCase(unittest.TestCase):
         hooks = os.path.join(self.tmpdir, "hooks")
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit.
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 7)
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 8)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse inflight.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 4)
-        self.assertEqual(len(install._hook_specs(hooks)), 11)
+        self.assertEqual(len(install._hook_specs(hooks)), 12)
 
     def test_plan_review_owns_exit_plan_mode(self):
         # A revisao de plano tem hook proprio: o classificador geral de ferramentas nao decide
