@@ -138,6 +138,19 @@ def _default_notifier(text: str, *, event: str, critical: bool) -> bool:
     return RemoteInteractionBridge().notify(text, event=event, critical=critical)
 
 
+def _default_publisher(manifest) -> bool:
+    """Publica a tela de sugestões pelo mesmo canal da notificação."""
+    from governor.remote import RemoteInteractionBridge
+    from governor.suggestion_ui import SuggestionSession
+    bridge = RemoteInteractionBridge()
+    if not bridge.enabled:
+        return False
+    transporte = bridge._get_transport()
+    if transporte is None:
+        return False
+    return SuggestionSession(chat_id=bridge._chat_id, transport=transporte).publish(manifest)
+
+
 def _lista(itens, limite: int, lang: str) -> str:
     itens = list(itens)
     if not itens:
@@ -245,7 +258,8 @@ def _audit(verdict, *, session_id: str, notified: bool, reason: str,
 
 
 def run(payload: dict, *, collector: Optional[Callable] = None,
-        notifier: Optional[Callable] = None) -> HookResult:
+        notifier: Optional[Callable] = None,
+        publisher: Optional[Callable] = None) -> HookResult:
     """Verifica o encerramento deste turno. Nunca levanta, nunca bloqueia nesta fase."""
     from suite_core import completion_check as cc
     from suite_core.run_manifest import ManifestStore
@@ -320,6 +334,15 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
                 # Liberar devolve o direito de tentar no próximo `Stop`. Sem isto, uma queda do
                 # Telegram apagaria a notificação para sempre.
                 store.release_notification(session_id, chave)
+
+    # A tela de sugestões vem DEPOIS da conclusão: primeiro você fica sabendo que o trabalho
+    # autorizado acabou, depois decide sobre o que está fora dele. A ordem inversa faria a
+    # pergunta chegar antes da resposta que a motiva.
+    if veredito.state == cc.COMPLETED_PENDING_SUGGESTIONS:
+        try:
+            (publisher or _default_publisher)(store.load(session_id) or manifesto)
+        except Exception:
+            pass
 
     _audit(veredito, session_id=session_id, notified=notificado,
            reason=veredito.reasons[0] if veredito.reasons else "",

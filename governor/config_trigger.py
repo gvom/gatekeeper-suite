@@ -234,10 +234,14 @@ def _handle(update: dict, transport: Callable) -> bool:
     consulta = update.get("callback_query")
     if isinstance(consulta, dict):
         dado = str(consulta.get("data") or "")
-        if not dado.startswith("c:"):
-            # Callback de outra coisa — pedido de permissao, formulario. Nao e nosso.
-            return False
-        from .config_ui import ConfigSession
-        ConfigSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
-        return True
+        if dado.startswith("c:"):
+            from .config_ui import ConfigSession
+            ConfigSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
+            return True
+        if dado.startswith("s:"):
+            from .suggestion_ui import SuggestionSession
+            SuggestionSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
+            return True
+        # Callback de outra coisa — pedido de permissao, formulario. Nao e nosso.
+        return False
     return False
