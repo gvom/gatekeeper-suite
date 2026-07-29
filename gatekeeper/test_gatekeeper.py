@@ -847,6 +847,75 @@ finally:
     qg._apply_autonomous(_FULL, "off")  # limpa estado após o teste
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Arquivo de plano do Claude Code nunca toma o atalho 'safe'.
+#
+# Medido em ~/.claude/gatekeeper.log: a MESMA escrita de plano recebeu tiers
+# diferentes conforme o arquivo existir ou nao em disco, porque `_classify_edit`
+# devolve 'safe' para "arquivo novo fora do projeto" — allow imediato, sem LLM e
+# sem chance de confirmacao remota:
+#
+#   27/07 22:31  tier='safe'       -> allow | [Edicao segura] arquivo novo
+#   28/07 19:36  tier='suspicious' -> Smart Review -> allow
+#   28/07 21:29  tier='suspicious' -> ask -> Telegram -> aprovado pelo dono
+#
+# A ultima prova que o encaminhamento remoto JA funciona. O que falha e a
+# primeira escrita de cada plano, que escapa da cadeia inteira.
+# ═══════════════════════════════════════════════════════════════════════════
+print("\n── arquivo de plano: nunca 'safe' ──")
+
+_CFG = qg._gatekeeper_config_dir()
+_PLANO_NOVO = os.path.join(_CFG, "plans", "plano-que-nao-existe-ainda.md")
+_PLANO_MD = "# Plano\n\nUm paragrafo comum, sem nada perigoso.\n"
+
+chk("plano inexistente NAO e 'safe'",
+    "ok" if qg._classify_edit({"file_path": _PLANO_NOVO, "content": _PLANO_MD}, CWD) != "safe"
+    else "fail", "ok")
+chk("plano inexistente e 'suspicious'",
+    qg._classify_edit({"file_path": _PLANO_NOVO, "content": _PLANO_MD}, CWD), "suspicious")
+
+# As seis formas do mesmo caminho reconhecidas igual. A normalizacao ja estava correta
+# para o tier; o predicado novo nao pode introduzir divergencia.
+_FORMAS = [
+    os.path.join(_CFG, "plans", "x.md"),
+    os.path.join(_CFG, "plans", "x.md").replace("\\", "/"),
+    os.path.join(_CFG, "plans", "sub", "..", "x.md"),
+]
+for _i, _f in enumerate(_FORMAS):
+    chk(f"forma {_i} reconhecida como plano",
+        "ok" if qg._is_plan_file(_f, CWD) else "fail", "ok")
+    chk(f"forma {_i} nao e 'safe'",
+        "ok" if qg._classify_edit({"file_path": _f, "content": _PLANO_MD}, CWD) != "safe"
+        else "fail", "ok")
+
+# Caminho relativo com ..\ resolvido contra o cwd, que e a forma do incidente.
+_REL = os.path.relpath(os.path.join(_CFG, "plans", "x.md"), CWD)
+chk("relativo com .. reconhecido como plano",
+    "ok" if qg._is_plan_file(_REL, CWD) else "fail", "ok")
+chk("relativo com .. nao e 'safe'",
+    "ok" if qg._classify_edit({"file_path": _REL, "content": _PLANO_MD}, CWD) != "safe"
+    else "fail", "ok")
+
+# Plano dentro do projeto (.claude/plans/ do repo) tambem conta.
+chk("plano sob o .claude/ do projeto reconhecido",
+    "ok" if qg._is_plan_file(os.path.join(CWD, ".claude", "plans", "y.md"), CWD) else "fail", "ok")
+
+# Nao-planos nao podem virar plano: o predicado precisa ser especifico.
+for _nao in (os.path.join(_CFG, "plans", "leia.txt"),
+             os.path.join(_CFG, "settings.json"),
+             os.path.join(_CFG, "planserrado", "x.md"),
+             os.path.join(CWD, "docs", "plans", "MASTER.md")):
+    chk(f"{os.path.basename(_nao)} NAO e arquivo de plano",
+        "ok" if not qg._is_plan_file(_nao, CWD) else "fail", "ok")
+
+# Regressao: edicao comum fora do projeto continua podendo ser 'safe'.
+_FORA_NOVO = os.path.join(_CFG, "rascunho-qualquer.md")
+chk("arquivo novo fora do projeto segue 'safe'",
+    qg._classify_edit({"file_path": _FORA_NOVO, "content": _PLANO_MD}, CWD), "safe")
+chk("arquivo do projeto segue 'project'",
+    qg._classify_edit({"file_path": os.path.join(CWD, "README.md"),
+                       "content": _PLANO_MD}, CWD), "project")
+
+# ═══════════════════════════════════════════════════════════════════════════
 # "Allow + Autônomo" vira "Allow + subir nível" quando o modo já está ativo.
 # Com o modo ligado, o botão de ativar chamava _apply_autonomous(sid, "on") de
 # novo — idempotente e inútil. A ação que faz sentido nesse ponto é subir o piso.

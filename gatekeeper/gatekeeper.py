@@ -2150,6 +2150,40 @@ def _is_multiedit_safe(edits: list, cwd: str) -> Optional[Tuple[str, str]]:
 # ─── Fim do pré‑filtro de edições triviais ─────────────────────────────────
 
 # ─── Classificação de tier de edição ────────────────────────────────────────
+def _is_plan_file(file_path: str, cwd: str = "") -> bool:
+    """True para um arquivo de plano do Claude Code: `<config>/plans/*.md` ou
+    `<projeto>/.claude/plans/*.md`.
+
+    Existe porque `_classify_edit` tratava o plano pela regra geral de "fora do projeto", cujo
+    desfecho depende de o arquivo JA existir em disco: a primeira escrita de cada plano caia em
+    'safe' e era aprovada sem passar pela cadeia, logo sem chance de confirmacao remota. Medido
+    no log — mesma escrita, tiers diferentes conforme o arquivo existir.
+    """
+    if not file_path:
+        return False
+    caminho = str(file_path)
+    if not caminho.lower().endswith(".md"):
+        return False
+    try:
+        absoluto = os.path.normpath(
+            caminho if os.path.isabs(caminho) else os.path.join(cwd or os.getcwd(), caminho)
+        )
+    except Exception:
+        return False
+    diretorio = os.path.dirname(absoluto)
+    candidatos = [os.path.join(_gatekeeper_config_dir(), "plans")]
+    if cwd:
+        candidatos.append(os.path.join(cwd, ".claude", "plans"))
+
+    def _forma(valor: str) -> str:
+        # `casefold` porque o Windows nao distingue caixa, e `normpath` para que `..` no meio e
+        # as duas barras cheguem na mesma forma antes da comparacao.
+        normalizado = os.path.normpath(valor)
+        return normalizado.casefold() if os.name == "nt" else normalizado
+
+    return any(_forma(diretorio) == _forma(c) for c in candidatos)
+
+
 def _classify_edit(tool_input: dict, cwd: str) -> str:
     """
     Classifica uma edição em três tiers:
@@ -2197,6 +2231,14 @@ def _classify_edit(tool_input: dict, cwd: str) -> str:
 
     # Padrões proibidos no conteúdo → suspicious
     if check_content and _FORBIDDEN_PATTERNS.search(check_content):
+        return "suspicious"
+
+    # Arquivo de plano nunca toma o atalho 'safe'. Ele fica fora do projeto e, na primeira
+    # escrita, ainda nao existe em disco — a combinacao exata que caia em "arquivo novo fora do
+    # projeto" e era aprovada sem LLM. O plano e o documento que autoriza o trabalho seguinte;
+    # a decisao sobre ele tem de passar pela cadeia, que decide allow ou ask automaticamente e,
+    # quando decide ask, chega ao Telegram como qualquer outro pedido.
+    if _is_plan_file(file_path, cwd):
         return "suspicious"
 
     # Dentro do projeto: LLM com fallback otimista
@@ -6967,6 +7009,17 @@ def main() -> None:
             if res is not None:
                 decision, reason, updated_input = res
                 log(f"[AUTO-RESOLVE] {decision} (piso={_auto_floor(sid)})")
+
+        # Por que um pedido foi ou nao ao Telegram. O log dizia apenas a decisao final, e
+        # descobrir que uma escrita de plano nunca chegou ao celular exigiu correlacionar tier,
+        # cadeia e ausencia de `[REMOTE]` a mao — em dois arquivos de log.
+        if _is_plan_file(_edit_target_path(_ti) if isinstance(_ti, dict) else "", cwd):
+            if decision != "ask":
+                log(f"[PLAN] nao encaminhado: decisao ja era '{decision}' antes do remoto")
+            elif not REMOTE_ENABLED:
+                log("[PLAN] nao encaminhado: GATEKEEPER_REMOTE desabilitado")
+            else:
+                log("[PLAN] encaminhando ao Telegram: decisao 'ask' em arquivo de plano")
 
         # Se ainda 'ask' (resolver não agiu / hard-stop / fail-safe): comportamento clássico.
         if decision == "ask":
