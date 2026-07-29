@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   The gate is inert until `<config>/plan_review.json` exists; with the file present, any failure —
   unreadable config, corrupt database, incomplete schema, malformed payload, unexpected exception —
   denies. It always exits 0, because a hook that exits non-zero fails **open**: measured, with the
-  transcript still reading "User has approved your plan" when nobody had.
+  transcript still reading "User has approved your plan" when nobody had. With a Telegram channel
+  configured, an undecided plan is sent for decision with **Run** and **Modify** buttons: Run
+  authorises the hash that was shown, Modify collects the correction as a text reply and denies with
+  it in `additionalContext`. Silence is never approval — an unavailable channel, an expired deadline
+  or an unreadable answer defer to the native terminal prompt instead.
 - **Completion verifier.** A `Stop` hook confronts what was declared against what the disk shows
   before an execution counts as finished. `suite_core/run_manifest.py` records the declared scope
   while the work happens — phases with status and evidence, planned tests with exit codes,

@@ -49,11 +49,19 @@ class FailClosedTestCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="pg-fc-"))
         self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        # `settings.json:env` é injetado no processo, então sem isto o resultado dependeria de o
+        # desenvolvedor ter o Telegram ligado — e o gate iria perguntar em vez de deferir.
+        self.remoto = {k: os.environ.pop(k, None) for k in
+                       ("GATEKEEPER_REMOTE", "GATEKEEPER_REMOTE_TOKEN",
+                        "GATEKEEPER_REMOTE_CHAT_ID")}
         self.suite = self.tmp / "gatekeeper-suite"
         self.suite.mkdir(parents=True, exist_ok=True)
         cfgmod.write_config(cfgmod.PlanReviewConfig(present=True, enabled=True))
 
     def tearDown(self):
+        for chave, valor in self.remoto.items():
+            if valor is not None:
+                os.environ[chave] = valor
         if self.anterior is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:

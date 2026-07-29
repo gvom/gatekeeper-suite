@@ -1,0 +1,168 @@
+"""Canal de decisão do plano no Telegram: três botões e, no "Modificar", uma resposta em texto.
+
+**O que é reusado, e por quê.** `RemoteInteractionBridge.ask()` já faz o round-trip inteiro com
+lease, nonce, `answerCallbackQuery` e limpeza do teclado, e está testado. Duplicar isso seria
+copiar um caminho de rede difícil para ganhar isolamento nenhum.
+
+**O que é compartilhado de propósito:** o lease `telegram-poll`. §2.4 pede para não reusar o
+`FileLease` atual, e eu não o uso como estado da revisão — isso vive no SQLite. Mas o `getUpdates`
+é **uma fila** para três consumidores (pedido de permissão do guardião, `/config` do governor, e
+agora a decisão de plano), e o lease é a exclusão mútua dessa fila. Ignorá-lo faria a decisão de
+plano consumir o callback de uma aprovação pendente do guardião — regressão numa funcionalidade
+existente, que §26 proíbe explicitamente. Então compartilhar aqui é o oposto de descuido.
+
+O `offset` começa no último `update_id` no momento do envio: consome só o que chega **depois** da
+pergunta, sem confirmar o acumulado que pertence a outro consumidor.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+EXECUTE = "execute"
+MODIFY = "modify"
+AUTO_REVIEW = "auto_review"
+
+TELEGRAM_LIMIT = 4096
+# Sobra para o cabeçalho, o hash e o aviso de truncamento.
+PLAN_EXCERPT_CHARS = 3000
+
+
+@dataclass(frozen=True)
+class Answer:
+    kind: str = ""          # execute | modify | auto_review | "" (sem resposta)
+    feedback: str = ""
+
+    def answered(self) -> bool:
+        return bool(self.kind)
+
+
+def build_prompt(*, goal_hint: str, plan: str, revision_hash: str, round_number: int,
+                 plan_file_path: str) -> str:
+    """Mensagem da decisão.
+
+    Mostra o **plano**, não um resumo dele: §9.1 manda autorizar somente o hash apresentado a
+    você, e apresentar um resumo seria pedir aprovação de uma coisa para autorizar outra. Quando o
+    plano não cabe nos 4096 do Telegram, o corte é declarado e o caminho do arquivo vai junto para
+    você poder ler o resto.
+    """
+    cabecalho = [
+        "📋 Plano aguardando sua decisão",
+        f"Rodada {round_number} · hash {revision_hash[:12]} · {len(plan)} caracteres",
+    ]
+    if goal_hint:
+        cabecalho.append(f"Origem: {goal_hint}")
+    cabecalho.append("─" * 20)
+
+    corpo = plan.rstrip()
+    disponivel = TELEGRAM_LIMIT - len("\n".join(cabecalho)) - 200
+    limite = min(PLAN_EXCERPT_CHARS, max(200, disponivel))
+    if len(corpo) > limite:
+        corpo = corpo[:limite].rstrip() + "\n\n… plano truncado aqui."
+        if plan_file_path:
+            corpo += f"\nCompleto em: {plan_file_path}"
+    return "\n".join(cabecalho + [corpo])
+
+
+class PlanDecisionChannel:
+    """Pergunta a decisão do plano. Sem canal disponível, quem decide é o terminal."""
+
+    def __init__(self, bridge=None, *, timeout_s: float = 300.0,
+                 clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep):
+        self._bridge = bridge
+        self._timeout = max(5.0, float(timeout_s))
+        self._clock = clock
+        self._sleep = sleep
+
+    def _get_bridge(self):
+        if self._bridge is None:
+            from governor.remote import RemoteInteractionBridge
+            self._bridge = RemoteInteractionBridge(timeout=int(self._timeout))
+        return self._bridge
+
+    def available(self) -> bool:
+        try:
+            ponte = self._get_bridge()
+            return bool(ponte.enabled and ponte._get_transport() is not None)
+        except Exception:
+            return False
+
+    def ask_decision(self, prompt: str, *, offer_panel: bool = False) -> Answer:
+        """Mostra os botões e espera. Sem resposta no prazo devolve `Answer()` vazio."""
+        opcoes = [("▶ Executar", EXECUTE), ("✏ Modificar", MODIFY)]
+        if offer_panel:
+            # Só é oferecido quando o painel automático existe. Um botão que responde "ainda não
+            # disponível" é ruído, e pior: deixaria o ciclo parado em REVIEWING sem revisor.
+            opcoes.append(("🔍 Auto revisar", AUTO_REVIEW))
+        try:
+            escolha = self._get_bridge().ask(prompt, opcoes)
+        except Exception:
+            return Answer()
+        if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
+            return Answer()
+        if escolha != MODIFY:
+            return Answer(kind=escolha)
+        texto = self.ask_text("✏ Escreva o que deve mudar no plano. "
+                             "A execução continua bloqueada até você responder.")
+        # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
+        # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
+        return Answer(kind=MODIFY, feedback=texto or "")
+
+    def ask_text(self, prompt: str, *, timeout_s: Optional[float] = None) -> str:
+        """Espera uma mensagem de texto sua. Devolve string vazia se não vier."""
+        prazo = self._timeout if timeout_s is None else max(5.0, float(timeout_s))
+        try:
+            ponte = self._get_bridge()
+            transporte = ponte._get_transport()
+            if transporte is None or not ponte.enabled:
+                return ""
+            chat = str(ponte._chat_id)
+        except Exception:
+            return ""
+
+        from suite_core.locks import FileLease
+        lease = FileLease("telegram-poll", stale_after=max(120.0, prazo + 60.0))
+        if not lease.acquire(timeout=min(5.0, max(1.0, prazo / 4.0))):
+            return ""
+        try:
+            offset = 0
+            try:
+                atual = transporte("getUpdates", {"timeout": 0,
+                                                  "allowed_updates": ["message"]}, 10)
+                if atual.get("ok") and atual.get("result"):
+                    offset = atual["result"][-1]["update_id"] + 1
+                enviado = transporte("sendMessage", {"chat_id": chat, "text": prompt}, 15)
+                if not enviado.get("ok"):
+                    return ""
+            except Exception:
+                return ""
+            fim = self._clock() + prazo
+            while self._clock() < fim:
+                espera = int(min(25, max(1, fim - self._clock())))
+                try:
+                    updates = transporte("getUpdates", {
+                        "offset": offset, "timeout": espera,
+                        "allowed_updates": ["message"]}, espera + 10)
+                except Exception:
+                    return ""
+                for update in (updates.get("result") or []) if updates.get("ok") else []:
+                    offset = max(offset, int(update.get("update_id", 0)) + 1)
+                    mensagem = update.get("message")
+                    if not isinstance(mensagem, dict):
+                        continue
+                    if str((mensagem.get("from") or {}).get("id", "")) != chat:
+                        continue
+                    texto = str(mensagem.get("text") or "").strip()
+                    if texto:
+                        return texto
+            return ""
+        finally:
+            lease.release()
+
+    def notify(self, text: str) -> bool:
+        try:
+            return bool(self._get_bridge().notify(text, event="pause", critical=True))
+        except Exception:
+            return False

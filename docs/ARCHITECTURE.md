@@ -106,6 +106,21 @@ The gate is inert until `<config>/plan_review.json` exists: blocking plans for a
 installed would be damage, not safety. With the file present, any failure — unreadable config,
 corrupt database, incomplete schema, malformed payload, unexpected exception — denies.
 
+When the plan has no decision yet and a Telegram channel is configured, the gate asks: **Run**,
+**Modify**, and — once the automatic panel exists — **Auto review**. Run authorises the hash that
+was shown in the message, not "the plan", so a plan that changes between question and answer is not
+covered by the answer. Modify collects the correction as a text reply, persists it, and denies with
+the text in `additionalContext`, which keeps the model in plan mode with the correction in hand.
+
+Silence is never approval. An unavailable channel, an expired deadline or an unreadable answer all
+end in `defer` — the native terminal prompt decides — or in `deny`. The decision deadline is capped
+below the hook's own timeout, because a hook killed for exceeding it would fail open.
+
+The Telegram queue is shared with the Gatekeeper's permission requests and the Governor's `/config`
+screen, so the plan channel takes the same `telegram-poll` lease. That is not the review's state —
+which lives in SQLite — but the mutual exclusion for one external queue: polling without it would
+consume the callback belonging to a pending approval.
+
 ## Shared operational core
 
 Version 2 adds dependency-free `suite_core` modules shared by the installer, administrative

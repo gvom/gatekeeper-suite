@@ -29,11 +29,18 @@ class ConfigError(RuntimeError):
     """Configuração presente mas inutilizável. Com a funcionalidade instalada, isso bloqueia."""
 
 
+# O hook tem 420s de teto no `settings.json`. O prazo da decisão fica abaixo disso com folga:
+# estourar o teto do hook faria o Claude Code matar o processo, e um gate morto **libera**.
+MAX_DECISION_TIMEOUT_S = 330.0
+DEFAULT_DECISION_TIMEOUT_S = 300.0
+
+
 @dataclass(frozen=True)
 class PlanReviewConfig:
     present: bool = False
     enabled: bool = False
     on_undecided: str = "defer"
+    decision_timeout_s: float = DEFAULT_DECISION_TIMEOUT_S
     mutable_mcp_tools: Tuple[str, ...] = ()
 
     def is_active(self) -> bool:
@@ -66,10 +73,20 @@ def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
     indeciso = bloco.get("onUndecided", "defer")
     if indeciso not in ON_UNDECIDED:
         raise ConfigError(f"onUndecided invalido: {indeciso!r}")
+    prazo = bloco.get("decisionTimeoutSeconds", DEFAULT_DECISION_TIMEOUT_S)
+    if isinstance(prazo, bool) or not isinstance(prazo, (int, float)):
+        raise ConfigError("decisionTimeoutSeconds deve ser numero")
+    if prazo <= 0:
+        raise ConfigError("decisionTimeoutSeconds deve ser positivo")
+    # Cortado, não recusado: um prazo maior que o teto do hook faria o Claude Code matar o
+    # processo, e processo morto libera a ferramenta. Melhor perguntar por menos tempo do que
+    # perder o bloqueio.
+    prazo = min(float(prazo), MAX_DECISION_TIMEOUT_S)
     ferramentas = bloco.get("mutableMcpTools") or []
     if not isinstance(ferramentas, list) or any(not isinstance(x, str) for x in ferramentas):
         raise ConfigError("mutableMcpTools deve ser lista de texto")
     return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
+                            decision_timeout_s=prazo,
                             mutable_mcp_tools=tuple(ferramentas))
 
 
@@ -81,6 +98,7 @@ def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
     atomic_write_json(alvo, {"planReview": {
         "enabled": bool(config.enabled),
         "onUndecided": config.on_undecided,
+        "decisionTimeoutSeconds": config.decision_timeout_s,
         "mutableMcpTools": list(config.mutable_mcp_tools),
     }}, mode=0o600)
     return alvo
