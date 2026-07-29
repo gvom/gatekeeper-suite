@@ -267,14 +267,40 @@ class ConfigSession:
             self.view, self.query, self.page = "home", "", 0
             return "ok"
         if verbo == "cat":
-            self.view, self.category, self.page = "cat", int(argumentos[0]), 0
+            # Argumento opcional: o rodape despacha `cat` sem indice para dizer "volte para a
+            # lista onde eu estava". Antes `argumentos[0]` levantava IndexError, o `except`
+            # generico engolia, e o botao Voltar do detalhe simplesmente nao fazia nada.
+            anterior = self.category
+            if argumentos:
+                try:
+                    self.category = int(argumentos[0])
+                except (TypeError, ValueError):
+                    return _t("invalid")
+            self.view = "cat"
+            if self.category != anterior:
+                self.page = 0
             return "ok"
         if verbo == "page":
             self.page = max(0, int(argumentos[0]))
             return "ok"
         if verbo == "key":
-            self.view, self.category = "key", self.category
-            self._focus = key_at(argumentos[0])
+            key = key_at(argumentos[0])
+            if key is None:
+                return _t("nokey")
+            self._focus = key
+            # Sincroniza a categoria com a chave. Os indices sao globais no registry — e o que
+            # impede um callback antigo de acertar outra configuracao — mas isso significa que
+            # dar para abrir uma chave sem passar pela categoria dela. Sem esta linha o
+            # breadcrumb nomeava a area da tela anterior e o "Voltar" devolvia para uma lista
+            # que nao continha a chave visitada.
+            if self.view != "search":
+                categorias = registry.categories()
+                categoria = registry.SETTINGS[key].category
+                if categoria in categorias:
+                    novo = categorias.index(categoria)
+                    if novo != self.category:
+                        self.category, self.page = novo, self._page_of(key)
+            self.view = "key"
             return "ok"
         if verbo == "tog":
             return self._toggle(argumentos[0])
@@ -289,6 +315,28 @@ class ConfigSession:
         if verbo == "close":
             return "encerrado"
         return "comando desconhecido"
+
+    def _page_of(self, key: str) -> int:
+        """Página em que a chave aparece na própria categoria.
+
+        Voltar para a página 1 quando a chave está na quarta é tão desorientador quanto voltar
+        para a categoria errada.
+        """
+        itens = registry.by_category(registry.SETTINGS[key].category)
+        for posicao, setting in enumerate(itens):
+            if setting.key == key:
+                return posicao // PAGE_SIZE
+        return 0
+
+    def _crumb(self, key: Optional[str] = None) -> str:
+        """Breadcrumb da tela. Vindo da busca, o lugar do usuário é a busca, não a categoria."""
+        lang = language()
+        if self.view == "search" or (key is None and self.view == "search"):
+            return f"⚙ <b>{_t('title', lang)}</b> › 🔍 “{self.query}”"
+        categoria = (registry.SETTINGS[key].category if key
+                     else self._current_items()[0])
+        icone, nome = _category_label(categoria, lang)
+        return f"⚙ <b>{_t('title', lang)}</b> › {icone} {nome}"
 
     def _resolve(self, indice: object) -> Tuple[Optional[registry.Setting], str]:
         key = key_at(indice)
@@ -412,9 +460,7 @@ class ConfigSession:
         self.page = min(self.page, paginas - 1)
         fatia = itens[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
         lang = language()
-        icone, nome_cat = (_category_label(titulo, lang)
-                           if titulo in _CATEGORY_META else ("🔍", titulo))
-        cabecalho = f"⚙ <b>{_t('title', lang)}</b> › {icone} <b>{nome_cat}</b>"
+        cabecalho = self._crumb()
         if paginas > 1:
             cabecalho += f"\n<i>{_t('page', lang)} {self.page + 1}/{paginas}</i>"
         corpo = []
@@ -455,10 +501,7 @@ class ConfigSession:
         setting = registry.SETTINGS[key]
         valor, origem = registry.effective(key)
         lang = language()
-        titulo, _ = self._current_items()
-        icone, nome_cat = (_category_label(titulo, lang)
-                           if titulo in _CATEGORY_META else ("🔍", titulo))
-        linhas = [f"⚙ <b>{_t('title', lang)}</b> › {icone} {nome_cat}", "",
+        linhas = [self._crumb(key), "",
                   f"<b>{_short(key)}</b>", f"<i>{setting.description}</i>", "",
                   f"{_t('value', lang)}:  <code>{_shown(setting, valor, lang)}</code>",
                   f"{_t('default', lang)}: {_shown(setting, setting.default, lang)}",
@@ -522,11 +565,15 @@ class ConfigSession:
     def _render_confirm(self) -> Tuple[str, dict]:
         indice, valor, atual = getattr(self, "_pending", (0, "", ""))
         key = key_at(indice) or "?"
-        linhas = ["⚠ <b>Confirmação necessária</b>", "",
-                  f"<b>{key}</b>", f"{atual}  →  {valor}", "",
-                  registry.SETTINGS[key].description if key in registry.SETTINGS else "",
-                  "", "Esta chave e critica. Toque para confirmar."]
-        rows = [[self._b(f"✔ Confirmar {atual} → {valor}", "yes", indice, valor)],
+        lang = language()
+        crumb = self._crumb(key if key in registry.SETTINGS else None)
+        linhas = [crumb, "", f"⚠ <b>{_t('confirm_title', lang)}</b>", "",
+                  f"<b>{_short(key)}</b>",
+                  f"<code>{atual}</code>  →  <code>{valor}</code>", "",
+                  f"<i>{registry.SETTINGS[key].description}</i>" if key in registry.SETTINGS else "",
+                  "", _t("confirm_body", lang)]
+        rows = [[self._b(f"✔ {_t('confirm_btn', lang)}: {atual} → {valor}",
+                         "yes", indice, valor)],
                 self._footer()]
         return "\n".join(linhas), {"inline_keyboard": rows}
 
@@ -535,7 +582,8 @@ class ConfigSession:
         if resultado is None:
             return self._render_home()
         marca = "✅" if resultado.ok else "✖"
-        linhas = [f"{marca} <b>{resultado.key}</b>", "", resultado.detail]
+        crumb = self._crumb(resultado.key if resultado.key in registry.SETTINGS else None)
+        linhas = [crumb, "", f"{marca} <b>{_short(resultado.key)}</b>", "", resultado.detail]
         rows = []
         if resultado.ok and resultado.needs_restart and not resultado.shadowed:
             rows.append([self._b("🔄 Reiniciar o daemon", "restart")])

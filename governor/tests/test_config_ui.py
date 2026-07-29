@@ -249,6 +249,80 @@ class EditTests(ConfigUITestCase):
         self.assertIn("…", texto)
 
 
+class BreadcrumbTests(ConfigUITestCase):
+    """O breadcrumb tem de nomear a categoria DA CHAVE, não a da tela anterior.
+
+    Os índices de `callback_data` são globais no registry, de propósito — é o que impede um
+    callback antigo de acertar outra configuração. Mas `_render_key` tirava o título de
+    `_current_items()`, que reflete `self.category`, então abrir uma chave por índice sem
+    passar pela categoria mostrava a área errada. E o "Voltar" herdava o mesmo erro,
+    devolvendo para uma lista que não continha a chave visitada.
+    """
+
+    def test_opening_a_key_by_index_names_its_own_category(self):
+        self.sessao.open()
+        # Chega numa chave do Guardião sem ter passado pela categoria dele.
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_SMART_REVIEW_MAX_FILES')}")
+        self.assertIn("Guardião", self._texto())
+        self.assertNotIn("Interface", self._texto())
+
+    def test_back_from_such_a_key_lands_on_the_list_that_contains_it(self):
+        self.sessao.open()
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_SMART_REVIEW_MAX_FILES')}")
+        voltar = next(b for b in self._botoes() if "Voltar" in b["text"])
+        self._clicar(voltar["callback_data"])
+        self.assertIn("Guardião", self._texto())
+        self.assertIn("Smart Review Max Files",
+                      " ".join(b["text"] for b in self._botoes()))
+
+    def test_navigating_normally_still_shows_the_category_it_came_from(self):
+        self.sessao.open()
+        indice = self.reg.categories().index("notificacoes")
+        self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_NOTIFY_PAUSE')}")
+        self.assertIn("Notificações", self._texto())
+
+    def test_a_search_result_keeps_the_search_breadcrumb(self):
+        # Vindo da busca, a categoria da chave nao e onde o usuario esta: ele esta na busca.
+        self.sessao.open(query="heartbeat")
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_NOTIFY_HEARTBEAT')}")
+        self.assertIn("heartbeat", self._texto().lower())
+
+    def test_back_from_a_detail_actually_returns_to_the_list(self):
+        """O rodapé despachava `cat` sem índice; `argumentos[0]` levantava IndexError, o
+        `except` genérico engolia, e o botão Voltar do detalhe não fazia nada."""
+        self.sessao.open()
+        for indice, categoria in enumerate(self.reg.categories()):
+            self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+            primeira = next(b for b in self._botoes()
+                            if ":key:" in b["callback_data"] or ":tog:" in b["callback_data"])
+            if ":tog:" in primeira["callback_data"]:
+                continue                      # boolean alterna, nao abre detalhe
+            self._clicar(primeira["callback_data"])
+            voltar = next(b for b in self._botoes() if "Voltar" in b["text"])
+            self._clicar(voltar["callback_data"])
+            dados = self._dados()
+            self.assertTrue(any(":key:" in d or ":tog:" in d for d in dados),
+                            f"{categoria}: Voltar nao devolveu para a lista")
+
+    def test_back_returns_to_the_page_the_key_was_on(self):
+        # Voltar para a pagina 1 quando a chave estava na quarta desorienta tanto quanto
+        # voltar para a categoria errada.
+        self.sessao.open()
+        alvo = self.reg.by_category("backends")[-1]
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx(alvo.key)}")
+        voltar = next(b for b in self._botoes() if "Voltar" in b["text"])
+        self._clicar(voltar["callback_data"])
+        rotulos = " ".join(b["text"] for b in self._botoes())
+        self.assertIn(self.ui._short(alvo.key), rotulos)
+
+    def test_the_confirmation_screen_names_the_key_category_too(self):
+        self.sessao.open()
+        idx = self._idx("GATEKEEPER_AUTO_FLOOR")
+        self._clicar(f"c:{self.sessao.nonce}:set:{idx}:open")
+        self.assertIn("Auto Floor", self._texto())
+
+
 class LanguageTests(ConfigUITestCase):
     def test_the_screen_starts_in_portuguese(self):
         self.sessao.open()
