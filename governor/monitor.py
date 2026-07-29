@@ -292,8 +292,8 @@ class Monitor:
         estiver ocupado por um pedido de permissao — esse tem prioridade.
         """
         try:
-            from .config_trigger import poll_once
-            poll_once(config=self._config)
+            from .config_trigger import serve
+            serve(config=self._config)
         except Exception as erro:
             _log(self._config, f"[CONFIG] ciclo de UI falhou ({type(erro).__name__}: {erro})")
 

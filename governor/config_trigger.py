@@ -16,6 +16,7 @@ nem falar com a API.
 from __future__ import annotations
 
 import os
+import time
 from typing import Callable, Optional
 
 from suite_core.locks import FileLease
@@ -67,6 +68,51 @@ def _parse_command(texto: str) -> Optional[str]:
     if bruto.lower().startswith(COMMAND + " "):
         return bruto[len(COMMAND) + 1:].strip()
     return None
+
+
+BURST_WINDOW_S = 25.0
+BURST_GAP_S = 0.8
+SESSION_ACTIVE_S = 180.0
+
+
+def session_active(*, clock: Callable[[], float] = time.time) -> bool:
+    """Se há uma tela aberta e recém-usada.
+
+    É o que autoriza o daemon a varrer depressa. Fora disso ele volta ao intervalo normal, para
+    não gastar chamada de API sem ninguém do outro lado.
+    """
+    dados = load_json(suite_dir() / "config-ui.json", {})
+    if not isinstance(dados, dict) or not dados.get("nonce"):
+        return False
+    try:
+        return (clock() - float(dados.get("ts") or 0)) <= SESSION_ACTIVE_S
+    except (TypeError, ValueError):
+        return False
+
+
+def serve(*, config: Optional[GovernorConfig] = None,
+          transport: Optional[Callable] = None,
+          clock: Callable[[], float] = time.monotonic,
+          sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Um ciclo, e depois rajada enquanto a tela estiver em uso.
+
+    Um único `poll_once` por ciclo de 30s significa esperar até 30 segundos por toque — a tela
+    fica inutilizável. Enquanto há sessão aberta e recente, este laço varre a cada 0,8s por até
+    25s, o que faz cada toque responder em menos de um segundo. Cada iteração pega e solta o
+    lease `telegram-poll`, então um pedido de permissão continua conseguindo a vez entre elas.
+    """
+    atendeu = poll_once(config=config, transport=transport)
+    if not session_active():
+        return atendeu
+    limite = clock() + BURST_WINDOW_S
+    while clock() < limite:
+        sleep(BURST_GAP_S)
+        if poll_once(config=config, transport=transport):
+            atendeu = True
+            limite = clock() + BURST_WINDOW_S      # ainda navegando: estende a janela
+        elif not session_active():
+            break
+    return atendeu
 
 
 def poll_once(*, config: Optional[GovernorConfig] = None,

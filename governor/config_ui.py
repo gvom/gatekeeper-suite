@@ -50,32 +50,125 @@ def _state_path():
     return suite_dir() / STATE_NAME
 
 
+# ─── idioma ──────────────────────────────────────────────────────────────────
+# Duas linguas, escolhidas na propria tela. As chaves sao curtas porque muitas viram texto de
+# botao, e botao com texto longo e cortado pelo Telegram sem aviso.
+_T = {
+    "pt": {
+        "title": "Configuração", "choose": "Escolha uma área:", "back": "Voltar",
+        "close": "Fechar", "value": "atual", "default": "padrão", "source": "origem",
+        "accepts": "aceita", "range": "faixa", "readonly": "somente leitura pelo Telegram",
+        "shadowed": "fixado por variável de ambiente do processo; gravar aqui não teria efeito",
+        "confirm_title": "Confirmação necessária", "confirm_body": "Esta chave é crítica.",
+        "confirm_btn": "Confirmar", "restart": "Reiniciar o daemon",
+        "closed": "Configuração encerrada.", "expired": "tela expirada — mande /config",
+        "on": "ligado", "off": "desligado", "applied": "aplicado", "page": "pág.",
+        "invalid": "comando inválido", "unknown": "comando desconhecido",
+        "nokey": "índice fora do inventário", "confirm_ask": "confirme",
+        "lang_changed": "Idioma alterado.",
+    },
+    "en": {
+        "title": "Settings", "choose": "Pick an area:", "back": "Back",
+        "close": "Close", "value": "current", "default": "default", "source": "source",
+        "accepts": "accepts", "range": "range", "readonly": "read-only from Telegram",
+        "shadowed": "pinned by a process environment variable; writing here would do nothing",
+        "confirm_title": "Confirmation required", "confirm_body": "This key is critical.",
+        "confirm_btn": "Confirm", "restart": "Restart the daemon",
+        "closed": "Settings closed.", "expired": "screen expired — send /config",
+        "on": "on", "off": "off", "applied": "applied", "page": "page",
+        "invalid": "invalid command", "unknown": "unknown command",
+        "nokey": "index outside the inventory", "confirm_ask": "confirm",
+        "lang_changed": "Language changed.",
+    },
+}
+
+_CATEGORY_META = {
+    "interface":    ("🌐", {"pt": "Interface", "en": "Interface"}),
+    "notificacoes": ("🔔", {"pt": "Notificações", "en": "Notifications"}),
+    "remoto":       ("📱", {"pt": "Telegram", "en": "Telegram"}),
+    "guardiao":     ("🛡", {"pt": "Guardião", "en": "Guardian"}),
+    "backends":     ("🧠", {"pt": "Modelos", "en": "Models"}),
+    "http":         ("🌍", {"pt": "Rede", "en": "Network"}),
+    "governor":     ("⏱", {"pt": "Limites de uso", "en": "Usage limits"}),
+}
+
+
+def language() -> str:
+    valor, _ = registry.effective("GATEKEEPER_UI_LANGUAGE")
+    return valor if valor in ("pt", "en") else "pt"
+
+
+def _t(chave: str, lang: str = "") -> str:
+    idioma = lang or language()
+    return _T.get(idioma, _T["pt"]).get(chave, _T["pt"].get(chave, chave))
+
+
+def _category_label(categoria: str, lang: str) -> Tuple[str, str]:
+    icone, nomes = _CATEGORY_META.get(categoria, ("•", {"pt": categoria, "en": categoria}))
+    return icone, nomes.get(lang, categoria)
+
+
+def _short(key: str) -> str:
+    """Rótulo curto e legível para botão. Telegram corta texto longo sem avisar."""
+    nome = key.replace("GATEKEEPER_", "").replace("GOVERNOR_", "")
+    nome = nome.replace("_MS", "").replace("MAXIMUM_", "MAX_").replace("MINIMUM_", "MIN_")
+    partes = [p.capitalize() for p in nome.split("_")]
+    rotulo = " ".join(partes)
+    return rotulo if len(rotulo) <= 22 else rotulo[:21] + "…"
+
+
 # ─── formatação ──────────────────────────────────────────────────────────────
 
-def _bool_label(valor: str) -> str:
-    return "✅ ligado" if str(valor).strip().lower() in registry.BOOL_TRUE else "❌ desligado"
+def _is_on(valor: object) -> bool:
+    return str(valor).strip().lower() in registry.BOOL_TRUE
 
 
-def _shown(setting: registry.Setting, valor: str) -> str:
-    return _bool_label(valor) if setting.kind == "bool" else registry.mask(setting.key, valor)
+def _bool_label(valor: str, lang: str) -> str:
+    return f"🟢 {_t('on', lang)}" if _is_on(valor) else f"🔴 {_t('off', lang)}"
 
 
-def _line(setting: registry.Setting) -> str:
+def _shown(setting: registry.Setting, valor: str, lang: str = "") -> str:
+    idioma = lang or language()
+    return (_bool_label(valor, idioma) if setting.kind == "bool"
+            else registry.mask(setting.key, valor))
+
+
+SEP = "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+
+
+def _fmt(valor: float, inteiro: bool) -> str:
+    return str(int(round(valor))) if inteiro else f"{valor:g}"
+
+
+def _compact(passo: int, inteiro: bool) -> str:
+    """`15000` num botão vira `15s`. Rótulo comprido é rótulo cortado."""
+    if inteiro and passo >= 60000 and passo % 60000 == 0:
+        return f"{passo // 60000}min"
+    if inteiro and passo >= 1000 and passo % 1000 == 0:
+        return f"{passo // 1000}s"
+    return str(passo)
+
+
+def _line(setting: registry.Setting, lang: str = "") -> str:
+    """Uma configuração por bloco.
+
+    Antes era compacto ao ponto de não se ver onde uma acabava e a outra começava: nome,
+    valor e origem numa sequência de linhas indistinguíveis.
+    """
+    idioma = lang or language()
     valor, origem = registry.effective(setting.key)
-    atual = _shown(setting, valor)
-    padrao = _shown(setting, setting.default)
-    nome = setting.key.replace("GATEKEEPER_", "").replace("GOVERNOR_", "")
-    linha = f"• <b>{nome}</b>\n    {atual}"
-    if registry._canonical_equal(setting, valor, setting.default) if hasattr(
-            registry, "_canonical_equal") else (str(valor) == str(setting.default)):
-        linha += "   (padrão)"
+    marca = "✎" if setting.remote_editable else "🔒"
+    linhas = [f"{marca} <b>{_short(setting.key)}</b>",
+              f"      {_shown(setting, valor, idioma)}"]
+    if str(valor) != str(setting.default):
+        linhas.append(f"      <i>{_t('default', idioma)}: "
+                      f"{_shown(setting, setting.default, idioma)} · "
+                      f"{_t('source', idioma)}: {origem}</i>")
     else:
-        linha += f"   (padrão: {padrao})"
-    if origem not in ("default",):
-        linha += f"\n    origem: {origem}"
+        linhas.append(f"      <i>({_t('default', idioma)})</i>")
     if registry.shadowed_by_process_env(setting.key):
-        linha += "\n    ⚠ fixado por variavel de ambiente do processo"
-    return linha
+        linhas.append(f"      ⚠ <i>{_t('shadowed', idioma)}</i>")
+    return "\n".join(linhas)
 
 
 # ─── sessão ──────────────────────────────────────────────────────────────────
@@ -183,9 +276,6 @@ class ConfigSession:
             self.view, self.category = "key", self.category
             self._focus = key_at(argumentos[0])
             return "ok"
-        if verbo == "recent":
-            self.view = "recent"
-            return "ok"
         if verbo == "tog":
             return self._toggle(argumentos[0])
         if verbo == "set":
@@ -282,8 +372,9 @@ class ConfigSession:
         return {"text": rotulo, "callback_data": dado}
 
     def _footer(self, voltar: str = "home") -> list:
-        return [self._b("⬅ Voltar", voltar), self._b("🕘 Recentes", "recent"),
-                self._b("✖ Fechar", "close")]
+        lang = language()
+        return [self._b(f"⬅ {_t('back', lang)}", voltar),
+                self._b(f"✖ {_t('close', lang)}", "close")]
 
     def _render(self) -> Tuple[str, dict]:
         if self.view == "confirm":
@@ -292,27 +383,20 @@ class ConfigSession:
             return self._render_result()
         if self.view == "key":
             return self._render_key()
-        if self.view == "recent":
-            return self._render_recent()
         if self.view in ("cat", "search"):
             return self._render_list()
         return self._render_home()
 
     def _render_home(self) -> Tuple[str, dict]:
-        linhas = ["⚙ <b>Configuração</b>", "",
-                  f"{len(registry.SETTINGS)} chaves · {len(registry.editable())} editaveis aqui",
-                  "", "Escolha uma categoria:"]
-        rows, atual = [], []
+        lang = language()
+        linhas = [f"⚙ <b>{_t('title', lang)}</b>", "", _t("choose", lang)]
+        # Uma categoria por linha. Com duas por linha o Telegram corta os nomes mais longos sem
+        # aviso, e um rotulo truncado nao diz para onde o botao leva.
+        rows = []
         for i, categoria in enumerate(registry.categories()):
-            total = len(registry.by_category(categoria))
-            editaveis = sum(1 for s in registry.by_category(categoria) if s.remote_editable)
-            marca = "✎" if editaveis else "·"
-            atual.append(self._b(f"{marca} {categoria} ({total})", "cat", i))
-            if len(atual) == 2:
-                rows.append(atual); atual = []
-        if atual:
-            rows.append(atual)
-        rows.append([self._b("🕘 Recentes", "recent"), self._b("✖ Fechar", "close")])
+            icone, nome = _category_label(categoria, lang)
+            rows.append([self._b(f"{icone}  {nome}", "cat", i)])
+        rows.append([self._b(f"✖ {_t('close', lang)}", "close")])
         return "\n".join(linhas), {"inline_keyboard": rows}
 
     def _current_items(self) -> Tuple[str, List[registry.Setting]]:
@@ -327,25 +411,38 @@ class ConfigSession:
         paginas = max(1, (len(itens) + PAGE_SIZE - 1) // PAGE_SIZE)
         self.page = min(self.page, paginas - 1)
         fatia = itens[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
-        cabecalho = f"⚙ <b>Configuração</b> › {titulo}    ({self.page + 1}/{paginas})"
-        linhas = [cabecalho, ""] + [_line(s) for s in fatia]
-        rows, atual = [], []
+        lang = language()
+        icone, nome_cat = (_category_label(titulo, lang)
+                           if titulo in _CATEGORY_META else ("🔍", titulo))
+        cabecalho = f"⚙ <b>{_t('title', lang)}</b> › {icone} <b>{nome_cat}</b>"
+        if paginas > 1:
+            cabecalho += f"\n<i>{_t('page', lang)} {self.page + 1}/{paginas}</i>"
+        corpo = []
         for setting in fatia:
-            nome = setting.key.replace("GATEKEEPER_", "").replace("GOVERNOR_", "")[:18]
-            if setting.remote_editable and setting.kind == "bool" and \
-                    not registry.shadowed_by_process_env(setting.key):
-                atual.append(self._b(f"⇄ {nome}", "tog", index_of(setting.key)))
+            corpo.append(_line(setting, lang))
+            corpo.append(SEP)
+        linhas = [cabecalho, ""] + corpo
+        rows = []
+        for setting in fatia:
+            editavel = (setting.remote_editable
+                        and not registry.shadowed_by_process_env(setting.key))
+            if editavel and setting.kind == "bool":
+                # A cor do botao segue o estado ATUAL e vira ao alternar: o proprio botao diz em
+                # que estado a configuracao esta, sem precisar reler o texto acima.
+                valor, _ = registry.effective(setting.key)
+                rows.append([self._b(f"{'🟢' if _is_on(valor) else '🔴'} {_short(setting.key)}",
+                                     "tog", index_of(setting.key))])
             else:
-                atual.append(self._b(f"› {nome}", "key", index_of(setting.key)))
-            if len(atual) == 2:
-                rows.append(atual); atual = []
-        if atual:
-            rows.append(atual)
+                rows.append([self._b(f"{'✎' if editavel else '🔒'} {_short(setting.key)}",
+                                     "key", index_of(setting.key))])
         navegacao = []
         if self.page > 0:
-            navegacao.append(self._b("◀", "page", self.page - 1))
+            navegacao.append(self._b("« 1", "page", 0))
+            navegacao.append(self._b(f"‹ {self.page}", "page", self.page - 1))
         if self.page < paginas - 1:
-            navegacao.append(self._b("▶", "page", self.page + 1))
+            navegacao.append(self._b(f"{self.page + 2} ›", "page", self.page + 1))
+            if self.page < paginas - 2:
+                navegacao.append(self._b(f"{paginas} »", "page", paginas - 1))
         if navegacao:
             rows.append(navegacao)
         rows.append(self._footer())
@@ -357,40 +454,69 @@ class ConfigSession:
             return self._render_home()
         setting = registry.SETTINGS[key]
         valor, origem = registry.effective(key)
+        lang = language()
         titulo, _ = self._current_items()
-        linhas = [f"⚙ <b>Configuração</b> › {titulo} › <b>{key}</b>", "",
-                  setting.description, "",
-                  f"valor:  {_shown(setting, valor)}",
-                  f"padrão: {_shown(setting, setting.default)}",
-                  f"origem: {origem}"]
-        if setting.choices:
-            linhas.append("aceita: " + " | ".join(c or "(vazio)" for c in setting.choices))
+        icone, nome_cat = (_category_label(titulo, lang)
+                           if titulo in _CATEGORY_META else ("🔍", titulo))
+        linhas = [f"⚙ <b>{_t('title', lang)}</b> › {icone} {nome_cat}", "",
+                  f"<b>{_short(key)}</b>", f"<i>{setting.description}</i>", "",
+                  f"{_t('value', lang)}:  <code>{_shown(setting, valor, lang)}</code>",
+                  f"{_t('default', lang)}: {_shown(setting, setting.default, lang)}",
+                  f"{_t('source', lang)}: {origem}"]
         if setting.minimum is not None or setting.maximum is not None:
-            linhas.append(f"faixa:  {registry._faixa(setting)}")
+            linhas.append(f"{_t('range', lang)}:  {registry._faixa(setting)}")
         sombreado = registry.shadowed_by_process_env(key)
         if sombreado:
-            linhas += ["", "⚠ Uma variavel de ambiente do processo fixa este valor; "
-                           "gravar aqui nao teria efeito."]
+            linhas += ["", f"⚠ {_t('shadowed', lang)}"]
         elif not setting.remote_editable:
-            linhas += ["", "🔒 somente leitura pelo Telegram."]
+            linhas += ["", f"🔒 {_t('readonly', lang)}"]
         rows = []
         if setting.remote_editable and not sombreado:
-            opcoes = setting.choices or setting.ladder
-            if setting.kind == "bool":
-                opcoes = ("true", "false")
-            atual = []
-            for opcao in opcoes:
-                marca = "●" if str(valor) == str(opcao) else "○"
-                sufixo = " (padrão)" if str(opcao) == str(setting.default) else ""
-                atual.append(self._b(f"{marca} {opcao or '(vazio)'}{sufixo}",
-                                     "set", index_of(key), opcao))
-                if len(atual) == 3:
-                    rows.append(atual); atual = []
-            if atual:
-                rows.append(atual)
-        rows.append(self._footer(voltar="cat" if self.view != "search" else "home")
-                    if self.view != "search" else self._footer())
+            rows.extend(self._value_rows(setting, valor, lang))
+        rows.append(self._footer(voltar="home" if self.view == "search" else "cat"))
         return "\n".join(linhas), {"inline_keyboard": rows}
+
+    def _value_rows(self, setting: registry.Setting, valor: str, lang: str) -> list:
+        """Botões de valor: presets marcados, e para número também soma e subtração.
+
+        Os presets cobrem a escolha comum num toque; os passos cobrem o ajuste fino sem exigir
+        que nada seja digitado, que é o que mantém este caminho livre de entrada de texto.
+        """
+        indice = index_of(setting.key)
+        rows: list = []
+        opcoes = ("true", "false") if setting.kind == "bool" else (
+            setting.choices or setting.ladder)
+        atual: list = []
+        for opcao in opcoes:
+            marca = "🟢" if (setting.kind == "bool" and _is_on(opcao) == _is_on(valor)) else (
+                "●" if str(valor) == str(opcao) else "○")
+            rotulo = opcao or "(vazio)"
+            if setting.kind == "bool":
+                rotulo = _t("on" if _is_on(opcao) else "off", lang)
+                marca = ("🟢" if _is_on(opcao) else "🔴") if _is_on(opcao) == _is_on(valor) else "○"
+            if str(opcao) == str(setting.default):
+                rotulo += f" ({_t('default', lang)})"
+            atual.append(self._b(f"{marca} {rotulo}", "set", indice, opcao))
+            # Tres por linha e o limite antes de o Telegram comecar a cortar.
+            if len(atual) == 3:
+                rows.append(atual); atual = []
+        if atual:
+            rows.append(atual)
+        if setting.steps and setting.kind in ("int", "float", "duration_s", "duration_ms"):
+            try:
+                base = float(valor)
+            except (TypeError, ValueError):
+                base = float(setting.default or 0)
+            inteiro = setting.kind != "float"
+            menos, mais = [], []
+            for passo in setting.steps:
+                menos.append(self._b(f"−{_compact(passo, inteiro)}", "set", indice,
+                                     _fmt(base - passo, inteiro)))
+                mais.append(self._b(f"+{_compact(passo, inteiro)}", "set", indice,
+                                    _fmt(base + passo, inteiro)))
+            # Decrescente à esquerda, crescente à direita: a ordem espelha uma régua.
+            rows.append(list(reversed(menos)) + mais)
+        return rows
 
     def _render_confirm(self) -> Tuple[str, dict]:
         indice, valor, atual = getattr(self, "_pending", (0, "", ""))

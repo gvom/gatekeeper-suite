@@ -44,8 +44,11 @@ class SchemaTests(unittest.TestCase):
         for key, setting in reg.SETTINGS.items():
             self.assertEqual(key, setting.key)
 
-    def test_the_first_editable_set_is_exactly_the_agreed_eight(self):
+    def test_the_editable_set_is_the_agreed_low_risk_one(self):
+        # O idioma da interface entrou depois: ele so muda como a tela e desenhada, entao
+        # pertence ao conjunto de menor risco por definicao.
         esperado = {
+            "GATEKEEPER_UI_LANGUAGE",
             "GATEKEEPER_NOTIFY_PAUSE", "GATEKEEPER_NOTIFY_RESUME",
             "GATEKEEPER_NOTIFY_RECOVERY", "GATEKEEPER_NOTIFY_HEARTBEAT",
             "GATEKEEPER_REMOTE_TIMEOUT", "GATEKEEPER_TIMEOUT",
@@ -70,6 +73,13 @@ class SchemaTests(unittest.TestCase):
         self.assertTrue(reg.SETTINGS["GOVERNOR_MONITORING_INTERVAL_MS"].needs_restart)
         self.assertFalse(reg.SETTINGS["GATEKEEPER_TIMEOUT"].needs_restart,
                          "o guardiao e processo novo a cada hook; nao precisa reiniciar")
+
+    def test_numeric_editables_offer_steps_so_fine_tuning_needs_no_typing(self):
+        for setting in reg.editable():
+            if setting.kind in ("int", "float", "duration_s", "duration_ms"):
+                self.assertTrue(setting.steps, f"{setting.key} sem passos de ajuste")
+                self.assertEqual(sorted(setting.steps), list(setting.steps),
+                                 f"{setting.key}: passos fora de ordem crescente")
 
     def test_durations_offer_a_ladder_so_no_typing_is_needed(self):
         for setting in reg.editable():

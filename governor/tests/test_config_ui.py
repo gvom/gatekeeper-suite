@@ -89,14 +89,31 @@ class ConfigUITestCase(GovernorTestCase):
 
 
 class NavigationTests(ConfigUITestCase):
-    def test_the_menu_opens_with_the_categories(self):
+    def test_the_menu_opens_with_one_button_per_area(self):
         self.sessao.open()
         self.assertEqual(len(self.enviadas), 1, "abre com UMA mensagem")
-        texto = self._texto()
-        self.assertIn("Configuração", texto)
-        for categoria in self.reg.categories():
-            self.assertIn(categoria, texto.lower() + " ".join(b["text"].lower()
-                                                              for b in self._botoes()))
+        self.assertIn("Configuração", self._texto())
+        # Um botao por linha: com dois por linha o Telegram cortava os nomes mais longos.
+        teclado = self._ultima()["reply_markup"]["inline_keyboard"]
+        for linha in teclado:
+            self.assertEqual(len(linha), 1, f"linha com {len(linha)} botoes: {linha}")
+        rotulos = [b["text"] for b in self._botoes()]
+        self.assertEqual(len([r for r in rotulos if ":" not in r]), len(rotulos))
+        # Nomes traduzidos e com icone, nao o identificador cru da categoria.
+        self.assertTrue(any("Notificações" in r for r in rotulos), rotulos)
+        self.assertFalse(any("notificacoes" in r for r in rotulos), rotulos)
+
+    def test_no_counts_are_shown_on_the_home_screen(self):
+        self.sessao.open()
+        self.assertNotIn("chaves", self._texto())
+        self.assertNotIn("editaveis", self._texto())
+
+    def test_the_recent_and_paths_entries_are_gone(self):
+        self.sessao.open()
+        rotulos = " ".join(b["text"] for b in self._botoes()).lower()
+        self.assertNotIn("recentes", rotulos)
+        self.assertNotIn("caminhos", rotulos)
+        self.assertNotIn("caminhos", self.reg.categories())
 
     def test_navigating_edits_the_same_message_instead_of_sending_another(self):
         self.sessao.open()
@@ -118,7 +135,7 @@ class NavigationTests(ConfigUITestCase):
         self._clicar(f"c:{self.sessao.nonce}:cat:{indice}") if self.sessao.nonce else None
         self.sessao.open()
         self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
-        self.assertIn("(1/", self._texto(), "indicador de pagina")
+        self.assertIn("1/", self._texto(), "indicador de pagina")
         self.assertTrue(any(":page:" in d for d in self._dados()))
 
     def test_every_view_shows_value_default_and_source(self):
@@ -232,16 +249,101 @@ class EditTests(ConfigUITestCase):
         self.assertIn("…", texto)
 
 
-class HistoryTests(ConfigUITestCase):
-    def test_recent_changes_are_listed_and_can_be_undone(self):
+class LanguageTests(ConfigUITestCase):
+    def test_the_screen_starts_in_portuguese(self):
+        self.sessao.open()
+        self.assertIn("Escolha", self._texto())
+
+    def test_switching_to_english_redraws_the_screen_in_english(self):
+        self.sessao.open()
+        idx = self._idx("GATEKEEPER_UI_LANGUAGE")
+        self._clicar(f"c:{self.sessao.nonce}:set:{idx}:en")
+        self._clicar(f"c:{self.sessao.nonce}:home")
+        texto = self._texto()
+        self.assertIn("Pick an area", texto)
+        self.assertNotIn("Escolha", texto)
+        # A tela inicial e o topo: tem "Close", nao "Back". O "Back" aparece um nivel abaixo.
+        self.assertIn("Close", " ".join(b["text"] for b in self._botoes()))
+        self._clicar(f"c:{self.sessao.nonce}:cat:1")
+        self.assertIn("Back", " ".join(b["text"] for b in self._botoes()))
+        self.assertIn("Notifications", self._texto())
+
+    def test_both_languages_cover_the_same_keys(self):
+        self.assertEqual(set(self.ui._T["pt"]), set(self.ui._T["en"]),
+                         "uma chave sem traducao apareceria em portugues no meio do ingles")
+
+
+class NumericStepTests(ConfigUITestCase):
+    def test_a_numeric_setting_offers_minus_and_plus_buttons(self):
+        self.sessao.open()
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_TIMEOUT')}")
+        rotulos = [b["text"] for b in self._botoes()]
+        self.assertTrue(any(r.startswith("−") for r in rotulos), rotulos)
+        self.assertTrue(any(r.startswith("+") for r in rotulos), rotulos)
+
+    def test_the_steps_run_from_negative_to_positive_like_a_ruler(self):
+        self.sessao.open()
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_TIMEOUT')}")
+        linha = next(l for l in self._ultima()["reply_markup"]["inline_keyboard"]
+                     if any(b["text"].startswith(("−", "+")) for b in l))
+        rotulos = [b["text"] for b in linha]
+        negativos = [r for r in rotulos if r.startswith("−")]
+        self.assertEqual(rotulos[:len(negativos)], negativos, "negativos primeiro")
+        # −60 −30 −10 +10 +30 +60: o maior decremento na ponta esquerda.
+        self.assertEqual(negativos[0], "−60", rotulos)
+
+    def test_a_step_applies_relative_to_the_current_value(self):
         self.sessao.open()
         idx = self._idx("GATEKEEPER_TIMEOUT")
-        self._clicar(f"c:{self.sessao.nonce}:set:{idx}:240")
-        self._clicar(f"c:{self.sessao.nonce}:recent")
-        self.assertIn("GATEKEEPER_TIMEOUT", self._texto())
-        self.assertTrue(any(":undo:" in d for d in self._dados()))
-        self._clicar(f"c:{self.sessao.nonce}:undo:0")
-        self.assertEqual(self.reg.effective("GATEKEEPER_TIMEOUT")[0], "180")
+        self._clicar(f"c:{self.sessao.nonce}:key:{idx}")
+        alvo = next(b for b in self._botoes() if b["text"] == "+30")
+        self._clicar(alvo["callback_data"])
+        self.assertEqual(self.reg.effective("GATEKEEPER_TIMEOUT")[0], "210")
+
+    def test_a_step_past_the_range_is_refused_with_the_range(self):
+        self.sessao.open()
+        idx = self._idx("GATEKEEPER_TIMEOUT")
+        self.ui.writer.set_key("GATEKEEPER_TIMEOUT", "390", chat_id="42",
+                               authorized_chat_id="42")
+        self._clicar(f"c:{self.sessao.nonce}:key:{idx}")
+        alvo = next(b for b in self._botoes() if b["text"] == "+60")
+        self._clicar(alvo["callback_data"])
+        self.assertIn("400", self._texto(), "o erro precisa citar o teto")
+        self.assertEqual(self.reg.effective("GATEKEEPER_TIMEOUT")[0], "390")
+
+    def test_big_millisecond_steps_are_labelled_compactly(self):
+        self.sessao.open()
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GOVERNOR_MONITORING_INTERVAL_MS')}")
+        rotulos = " ".join(b["text"] for b in self._botoes())
+        self.assertIn("+15s", rotulos, "15000 num botao tem de virar 15s")
+        self.assertNotIn("+15000", rotulos)
+
+
+class ReadabilityTests(ConfigUITestCase):
+    def test_entries_are_separated_so_one_does_not_run_into_the_next(self):
+        self.sessao.open()
+        indice = self.reg.categories().index("notificacoes")
+        self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+        self.assertGreaterEqual(self._texto().count(self.ui.SEP), 4)
+
+    def test_button_labels_stay_short_enough_to_be_read_whole(self):
+        self.sessao.open()
+        for categoria in range(len(self.reg.categories())):
+            self._clicar(f"c:{self.sessao.nonce}:cat:{categoria}")
+            for botao in self._botoes():
+                self.assertLessEqual(len(botao["text"]), 28,
+                                     f"rotulo cortado pelo Telegram: {botao['text']!r}")
+
+    def test_a_toggle_button_carries_the_colour_of_its_current_state(self):
+        self.sessao.open()
+        indice = self.reg.categories().index("notificacoes")
+        self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+        alvo = next(b for b in self._botoes() if "Notify Heartbeat" in b["text"])
+        self.assertTrue(alvo["text"].startswith("🟢"), alvo["text"])
+        self._clicar(alvo["callback_data"])
+        self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+        alvo = next(b for b in self._botoes() if "Notify Heartbeat" in b["text"])
+        self.assertTrue(alvo["text"].startswith("🔴"), "a cor tem de virar ao alternar")
 
 
 class SecurityTests(ConfigUITestCase):
