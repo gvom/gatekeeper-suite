@@ -28,6 +28,53 @@ OFFSET_NAME = "config-trigger.json"
 COMMAND = "/config"
 
 
+# Comandos anunciados no menu do bot. Só o que a suite realmente atende: anunciar `/start` ou
+# `/ajuda` publicaria comando morto, e um menu que oferece o que não funciona é pior que um menu
+# curto. Verificado contra a API: o endpoint é `https://api.telegram.org/bot<TOKEN>/setMyCommands`
+# — o nome aceita apenas [a-z0-9_] e no máximo 32 caracteres.
+BOT_COMMANDS = (
+    ("config", {"pt": "Ver e alterar configuracoes da suite",
+                "en": "View and change suite settings"}),
+)
+
+
+def command_payload(lang: str = "pt") -> dict:
+    """Corpo de `setMyCommands`, validado contra as regras de sintaxe do Telegram."""
+    comandos = []
+    for nome, descricoes in BOT_COMMANDS:
+        if not nome.islower() or not all(c.isalnum() or c == "_" for c in nome):
+            raise ValueError(f"comando invalido: {nome!r} (apenas a-z, 0-9 e _)")
+        if len(nome) > 32:
+            raise ValueError(f"comando longo demais: {nome!r} (maximo 32)")
+        descricao = descricoes.get(lang) or descricoes["pt"]
+        if not 1 <= len(descricao) <= 256:
+            raise ValueError(f"descricao invalida para {nome!r}")
+        comandos.append({"command": nome, "description": descricao})
+    return {"commands": comandos}
+
+
+def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -> bool:
+    """Publica o menu de comandos do bot. Idempotente: reenviar o mesmo conteudo e inofensivo."""
+    if not _enabled():
+        return False
+    if transport is None:
+        from .remote import RemoteInteractionBridge
+        transport = RemoteInteractionBridge()._get_transport()
+        if transport is None:
+            return False
+    if not lang:
+        try:
+            from .config_ui import language
+            lang = language()
+        except Exception:
+            lang = "pt"
+    try:
+        resposta = transport("setMyCommands", command_payload(lang), 15)
+    except Exception:
+        return False
+    return bool(isinstance(resposta, dict) and resposta.get("ok"))
+
+
 def _offset_path():
     return suite_dir() / OFFSET_NAME
 

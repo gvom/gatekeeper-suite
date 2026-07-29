@@ -502,14 +502,15 @@ class ConfigSession:
                 rows.append(atual); atual = []
         if atual:
             rows.append(atual)
-        if setting.steps and setting.kind in ("int", "float", "duration_s", "duration_ms"):
+        passos = registry.steps_for(setting)
+        if passos and setting.kind in ("int", "float", "duration_s", "duration_ms"):
             try:
                 base = float(valor)
             except (TypeError, ValueError):
                 base = float(setting.default or 0)
             inteiro = setting.kind != "float"
             menos, mais = [], []
-            for passo in setting.steps:
+            for passo in passos:
                 menos.append(self._b(f"−{_compact(passo, inteiro)}", "set", indice,
                                      _fmt(base - passo, inteiro)))
                 mais.append(self._b(f"+{_compact(passo, inteiro)}", "set", indice,

@@ -44,17 +44,40 @@ class SchemaTests(unittest.TestCase):
         for key, setting in reg.SETTINGS.items():
             self.assertEqual(key, setting.key)
 
-    def test_the_editable_set_is_the_agreed_low_risk_one(self):
-        # O idioma da interface entrou depois: ele so muda como a tela e desenhada, entao
-        # pertence ao conjunto de menor risco por definicao.
-        esperado = {
-            "GATEKEEPER_UI_LANGUAGE",
-            "GATEKEEPER_NOTIFY_PAUSE", "GATEKEEPER_NOTIFY_RESUME",
-            "GATEKEEPER_NOTIFY_RECOVERY", "GATEKEEPER_NOTIFY_HEARTBEAT",
-            "GATEKEEPER_REMOTE_TIMEOUT", "GATEKEEPER_TIMEOUT",
-            "GATEKEEPER_AUTO_FLOOR", "GOVERNOR_MONITORING_INTERVAL_MS",
-        }
-        self.assertEqual({s.key for s in reg.editable()}, esperado)
+    def test_the_original_low_risk_set_stayed_editable(self):
+        # A ampliacao da Fase 5 nao pode ter derrubado nenhuma das primeiras oito.
+        for key in ("GATEKEEPER_UI_LANGUAGE", "GATEKEEPER_NOTIFY_PAUSE",
+                    "GATEKEEPER_NOTIFY_RESUME", "GATEKEEPER_NOTIFY_RECOVERY",
+                    "GATEKEEPER_NOTIFY_HEARTBEAT", "GATEKEEPER_REMOTE_TIMEOUT",
+                    "GATEKEEPER_TIMEOUT", "GATEKEEPER_AUTO_FLOOR",
+                    "GOVERNOR_MONITORING_INTERVAL_MS"):
+            self.assertTrue(reg.SETTINGS[key].remote_editable, key)
+
+    def test_the_editable_rule_is_type_and_sensitivity_not_a_hand_list(self):
+        """Editável ⟺ sensibilidade normal e tipo delimitado por botão.
+
+        Uma lista escrita à mão divergiria do inventário na primeira chave nova. A regra também
+        explica as exclusões: `text` e `path` exigiriam digitar um valor, e este caminho não
+        aceita texto livre justamente para não ter parsing de entrada do usuário.
+        """
+        POR_BOTAO = {"bool", "enum", "int", "float", "duration_s", "duration_ms"}
+        for setting in reg.SETTINGS.values():
+            if setting.remote_editable:
+                self.assertIn(setting.kind, POR_BOTAO,
+                              f"{setting.key}: {setting.kind} exigiria digitar")
+                self.assertNotEqual(setting.sensitivity, "sensitive", setting.key)
+            elif setting.sensitivity == "normal" and setting.kind in POR_BOTAO:
+                self.fail(f"{setting.key} qualifica pela regra mas nao esta habilitada")
+
+    def test_a_critical_key_is_only_editable_when_it_is_reversible_by_one_tap(self):
+        # `AUTO_FLOOR` e a unica critica editavel, e passa por confirmacao reforcada.
+        criticas = [s.key for s in reg.SETTINGS.values()
+                    if s.sensitivity == "critical" and s.remote_editable]
+        self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR"])
+
+    def test_most_of_the_inventory_is_now_editable(self):
+        # Fase 5: de 9 para a maioria, sem tocar em segredo, chave critica nem caminho.
+        self.assertGreater(len(reg.editable()), len(reg.SETTINGS) // 2)
 
     def test_nothing_forbidden_is_editable(self):
         # Trocar chat id ou token pelo Telegram e o caminho para se trancar fora do canal.
@@ -74,17 +97,34 @@ class SchemaTests(unittest.TestCase):
         self.assertFalse(reg.SETTINGS["GATEKEEPER_TIMEOUT"].needs_restart,
                          "o guardiao e processo novo a cada hook; nao precisa reiniciar")
 
-    def test_numeric_editables_offer_steps_so_fine_tuning_needs_no_typing(self):
+    def test_every_numeric_editable_offers_steps_declared_or_derived(self):
+        # Uma chave numerica sem botao de ajuste so poderia ser mudada digitando, e este caminho
+        # nao aceita texto livre. Derivar da faixa garante cobertura sem 71 tuplas manuais.
         for setting in reg.editable():
             if setting.kind in ("int", "float", "duration_s", "duration_ms"):
-                self.assertTrue(setting.steps, f"{setting.key} sem passos de ajuste")
-                self.assertEqual(sorted(setting.steps), list(setting.steps),
+                passos = reg.steps_for(setting)
+                self.assertTrue(passos, f"{setting.key} sem passos de ajuste")
+                self.assertEqual(sorted(passos), list(passos),
                                  f"{setting.key}: passos fora de ordem crescente")
+                if setting.maximum is not None:
+                    faixa = float(setting.maximum) - float(setting.minimum or 0)
+                    self.assertLessEqual(max(passos), faixa,
+                                         f"{setting.key}: passo maior que a faixa")
 
-    def test_durations_offer_a_ladder_so_no_typing_is_needed(self):
-        for setting in reg.editable():
-            if setting.kind.startswith("duration"):
-                self.assertTrue(setting.ladder, f"{setting.key} sem escada de valores")
+    def test_a_derived_step_is_a_number_you_can_read_on_a_button(self):
+        # 1, 2 ou 5 x 10^n. Um passo de 37 seria tecnicamente correto e inutil na tela.
+        for setting in reg.SETTINGS.values():
+            if setting.steps:
+                continue
+            for passo in reg.steps_for(setting):
+                mantissa = passo / (10 ** (len(str(passo)) - 1))
+                self.assertIn(mantissa, (1.0, 2.0, 5.0), f"{setting.key}: passo {passo}")
+
+    def test_a_declared_ladder_always_contains_the_default(self):
+        # Escada e opcional — os passos cobrem o resto. Mas quando existe, omitir o padrao
+        # deixaria o usuario sem como voltar a ele num toque.
+        for setting in reg.SETTINGS.values():
+            if setting.ladder:
                 self.assertIn(setting.default, setting.ladder, setting.key)
 
     def test_categories_are_browsable(self):

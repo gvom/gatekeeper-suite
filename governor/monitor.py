@@ -439,6 +439,14 @@ class Monitor:
                 pass
         _log(self._config, f"monitor started interval={self.next_interval_s()}s "
                            f"build={package_version()}")
+        # O menu do bot e publicado no start: o daemon reinicia a cada mudanca de versao, entao
+        # o menu acompanha o codigo sem precisar de passo manual no deploy.
+        try:
+            from .config_trigger import register_commands
+            if register_commands():
+                _log(self._config, "[CONFIG] menu de comandos do bot publicado")
+        except Exception as erro:
+            _log(self._config, f"[CONFIG] menu nao publicado ({type(erro).__name__})")
         try:
             while not self._stop:
                 try:

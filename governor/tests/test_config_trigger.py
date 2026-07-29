@@ -85,6 +85,60 @@ class PollingTests(TriggerTestCase):
         self.assertEqual(self.chamadas, [])
 
 
+class BotMenuTests(TriggerTestCase):
+    """`setMyCommands`, verificado contra a API real.
+
+    A referencia recebida trazia dois erros, confirmados ao vivo: a URL era
+    `https://telegram.org<TOKEN>/setMyCommands` — sem `api.` e sem o prefixo `bot` antes do
+    token, e nao responde JSON — e a descricao NAO exige minimo de 3 caracteres: uma de 2
+    caracteres foi aceita com `ok: true`. O nome do comando, sim, e restrito: `Config` e
+    `con-fig` foram recusados com `BOT_COMMAND_INVALID`, e 33 caracteres com
+    `command length must not exceed 32`.
+    """
+
+    def test_only_commands_the_suite_answers_are_published(self):
+        nomes = [n for n, _d in self.gatilho.BOT_COMMANDS]
+        self.assertEqual(nomes, ["config"],
+                         "anunciar /start ou /ajuda publicaria comando morto")
+
+    def test_the_payload_matches_the_documented_shape(self):
+        payload = self.gatilho.command_payload("pt")
+        self.assertEqual(list(payload), ["commands"])
+        for entrada in payload["commands"]:
+            self.assertEqual(sorted(entrada), ["command", "description"])
+
+    def test_every_name_obeys_the_syntax_the_api_enforces(self):
+        for entrada in self.gatilho.command_payload("pt")["commands"]:
+            nome = entrada["command"]
+            self.assertTrue(nome.islower(), nome)
+            self.assertTrue(all(c.isalnum() or c == "_" for c in nome), nome)
+            self.assertLessEqual(len(nome), 32, nome)
+            self.assertTrue(1 <= len(entrada["description"]) <= 256, entrada)
+
+    def test_an_invalid_name_raises_instead_of_reaching_the_api(self):
+        original = self.gatilho.BOT_COMMANDS
+        self.gatilho.BOT_COMMANDS = (("Config", {"pt": "maiuscula"}),)
+        try:
+            with self.assertRaises(ValueError):
+                self.gatilho.command_payload("pt")
+        finally:
+            self.gatilho.BOT_COMMANDS = original
+
+    def test_the_description_follows_the_interface_language(self):
+        self.assertIn("configuracoes", self.gatilho.command_payload("pt")["commands"][0]["description"])
+        self.assertIn("settings", self.gatilho.command_payload("en")["commands"][0]["description"])
+
+    def test_registering_calls_set_my_commands(self):
+        self.assertTrue(self.gatilho.register_commands(self.transporte))
+        metodo, params, _t = next(c for c in self.chamadas if c[0] == "setMyCommands")
+        self.assertEqual(params["commands"][0]["command"], "config")
+
+    def test_registering_does_nothing_when_remote_is_disabled(self):
+        os.environ["GATEKEEPER_REMOTE"] = ""
+        self.assertFalse(self.gatilho.register_commands(self.transporte))
+        self.assertEqual(self.chamadas, [])
+
+
 class AuthorizationTests(TriggerTestCase):
     def test_config_from_the_owner_opens_the_screen(self):
         self.updates = [self._mensagem("/config")]
