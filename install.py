@@ -58,6 +58,7 @@ MANAGED_SCRIPTS = (
     "governor_barrier.py",
     "governor_monitor_start.py",
     "governor_inflight_end.py",
+    "stop_verifier.py",
 )
 
 try:
@@ -103,6 +104,7 @@ def validate_source_layout(components: Iterable[str] = VALID_COMPONENTS) -> None
             os.path.join(REPO, "governor_barrier.py"),
             os.path.join(REPO, "governor_monitor_start.py"),
             os.path.join(REPO, "governor_inflight_end.py"),
+            os.path.join(REPO, "stop_verifier.py"),
         ])
     missing = [path for path in required if not os.path.isfile(path)]
     if missing:
@@ -155,7 +157,7 @@ def copy_code(
         copied.append(dst)
     if COMPONENT_GOVERNOR in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(hooks_dir, "governor"), ui, transaction))
-        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py"):
+        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py", "stop_verifier.py"):
             dst = os.path.join(hooks_dir, name)
             _copy_with_transaction(os.path.join(REPO, name), dst, ui, transaction)
             copied.append(dst)
@@ -180,7 +182,7 @@ def copy_code(
         copied.extend(_copy_package_transactional(os.path.join(REPO, "gatekeeper"), os.path.join(admin_dir, "gatekeeper"), ui, transaction))
     if COMPONENT_GOVERNOR in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(admin_dir, "governor"), ui, transaction))
-        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py"):
+        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py", "stop_verifier.py"):
             destination = os.path.join(admin_dir, name)
             _copy_with_transaction(os.path.join(REPO, name), destination, ui, transaction)
             copied.append(destination)
@@ -247,6 +249,20 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                         "command": _cmd(hooks_dir, "governor_monitor_start.py"),
                         "timeout": 10,
                         "statusMessage": "Starting governor monitor...",
+                    }],
+                },
+                False,
+            ),
+            (
+                "Stop",
+                "stop_verifier.py",
+                {
+                    "matcher": "*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "stop_verifier.py"),
+                        "timeout": 30,
+                        "statusMessage": "Verifying whether the work is actually finished...",
                     }],
                 },
                 False,
@@ -586,7 +602,7 @@ def build_installation_diff(hooks_dir: str, plan: InstallPlan, existing_env: Dic
             if plan.install_dependencies:
                 diff.dependencies.append("requirements.txt")
         if plan.governor_enabled:
-            diff.files_written.extend(["hooks/governor/**", "hooks/governor_barrier.py", "hooks/governor_monitor_start.py", "hooks/governor_inflight_end.py"])
+            diff.files_written.extend(["hooks/governor/**", "hooks/governor_barrier.py", "hooks/governor_monitor_start.py", "hooks/governor_inflight_end.py", "hooks/stop_verifier.py"])
     return diff
 
 
@@ -848,6 +864,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if plan.governor_enabled:
                 expected.extend(os.path.join(hooks_dir, name) for name in (
                     "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
+                    "stop_verifier.py",
                 ))
                 expected.append(os.path.join(hooks_dir, "governor", "__init__.py"))
             missing = [path for path in expected if not os.path.isfile(path)]
@@ -892,6 +909,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         os.path.join(hooks_dir, "governor_barrier.py"),
                         os.path.join(hooks_dir, "governor_monitor_start.py"),
                         os.path.join(hooks_dir, "governor_inflight_end.py"),
+                        os.path.join(hooks_dir, "stop_verifier.py"),
                         os.path.join(hooks_dir, "suite_core", "__init__.py"),
                     ):
                         if os.path.isfile(path):

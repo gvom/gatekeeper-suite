@@ -8,12 +8,35 @@ The suite installs two independent Claude Code hook layers:
 PreToolUse -> Governor barrier -> Gatekeeper -> tool execution
 PostToolUse -------------------------------> in-flight completion
 SessionStart ------------------------------> Governor monitor daemon
+Stop --------------------------------------> completion verifier
 ```
 
 The Governor barrier is registered first. It performs no network request: it reads the
 atomic Governor state and either releases the tool immediately or holds the same pending
 call until positive reset/capacity evidence is observed. Gatekeeper runs only after the
 barrier releases the call.
+
+## Completion verifier
+
+`Stop` fires at the end of every turn, so the verifier is built around that frequency: with no
+run manifest for the session it reads one absent file and returns, adding roughly the same cost
+as the existing `PostToolUse` hook, which runs far more often. Work is only verified when a
+manifest exists.
+
+The verdict never comes from a model asserting that it finished. It comes from confronting two
+sources:
+
+- `suite_core/run_manifest.py` — the declared scope, recorded while the work happens: phases with
+  status and evidence, planned tests with exit codes, acceptance criteria, suggestions, and a
+  notification ledger. The run identity is the session id from the `Stop` payload;
+- `suite_core/completion_check.py` — `verify()`, a pure function with no network and no model
+  call. A phase claiming `done` whose declared file is absent is `BLOCKED`, never `COMPLETED`.
+  Cancellation, a Governor pause, a live subagent, a background task, and a pending permission
+  all outrank any conclusion, because none of them means the work is over.
+
+`stop_verifier.py` notifies once per state, claiming the right to send before sending and
+releasing it when the send fails, so a restart neither loses nor duplicates the message. Pending
+work is recorded and not announced; automatic resumption is a later stage.
 
 ## Shared operational core
 

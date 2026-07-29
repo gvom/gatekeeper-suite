@@ -63,7 +63,21 @@ Presets configure policy defaults; they do not automatically enable autonomous m
 | `GATEKEEPER_REMOTE_CHAT_ID` | — | The only chat ID authorized to answer. Numeric, e.g. `1234567890`; negative for groups. |
 | `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. |
 
-Governor reuses these variables for pause, heartbeat, resume, and recovery notifications.
+Governor reuses these variables for pause, heartbeat, resume, recovery, and completion
+notifications. Each class has its own switch, so turning one off does not silence the others:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GATEKEEPER_NOTIFY_PAUSE` | `true` | Governor paused the execution. |
+| `GATEKEEPER_NOTIFY_RESUME` | `true` | Execution was resumed. |
+| `GATEKEEPER_NOTIFY_RECOVERY` | `true` | An interrupted session can be resumed. |
+| `GATEKEEPER_NOTIFY_HEARTBEAT` | `true` | The pause is still in effect. |
+| `GATEKEEPER_NOTIFY_COMPLETION` | `true` | The verifier confirmed the work finished, is blocked, or failed. |
+| `GATEKEEPER_NOTIFY_QUIET_START` | — | Hour (0–23) when quiet hours begin. |
+| `GATEKEEPER_NOTIFY_QUIET_END` | — | Hour (0–23) when quiet hours end. |
+
+Quiet hours suppress everything except states that require intervention: a blocked or failed run
+is delivered regardless, because losing it means never learning the work stopped.
 
 The chat ID is **not** the bot `@username`: Telegram refuses delivery for a non-numeric value
 without returning a local error, so the channel goes quiet. `doctor` reports

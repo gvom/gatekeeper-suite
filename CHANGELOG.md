@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Completion verifier.** A `Stop` hook confronts what was declared against what the disk shows
+  before an execution counts as finished. `suite_core/run_manifest.py` records the declared scope
+  while the work happens — phases with status and evidence, planned tests with exit codes,
+  acceptance criteria, suggestions, and a notification ledger — keyed by the session id from the
+  `Stop` payload. `suite_core/completion_check.py` decides with a pure function: no network, no
+  model call. A phase claiming `done` whose declared file is absent is `BLOCKED`, never
+  `COMPLETED`; cancellation, a Governor pause, a live subagent, a background task, and a pending
+  permission all outrank any conclusion. `stop_verifier.py` sends one message per state, claiming
+  the right to send before sending and releasing it when the send fails, so a restart neither
+  loses nor duplicates it. Pending work is recorded and not announced.
+- `GATEKEEPER_NOTIFY_COMPLETION` switches the completion notice on or off independently, so
+  disabling the recovery notice does not silence it. Blocked and failed runs cross quiet hours,
+  because losing them means never learning the work stopped.
+
+### Fixed
+- The Gatekeeper harness isolation test compared the production log's mtime, which the installed
+  hook updates on every tool call, so any concurrent activity on the machine failed it. It now
+  reads only the appended bytes and attributes them by fixture working directory, and it asserts
+  its own criterion still recognises a polluted line.
+
 ## [2.0.0] — 2026-07-24
 
 ### Added

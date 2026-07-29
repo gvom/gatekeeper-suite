@@ -16,6 +16,7 @@ class NotificationPreferences:
     resume: bool = True
     recovery: bool = True
     heartbeat: bool = True
+    completion: bool = True
     quiet_start: Optional[int] = None
     quiet_end: Optional[int] = None
 
@@ -35,6 +36,7 @@ class NotificationPreferences:
             resume=flag("GATEKEEPER_NOTIFY_RESUME", True),
             recovery=flag("GATEKEEPER_NOTIFY_RECOVERY", True),
             heartbeat=flag("GATEKEEPER_NOTIFY_HEARTBEAT", True),
+            completion=flag("GATEKEEPER_NOTIFY_COMPLETION", True),
             quiet_start=hour("GATEKEEPER_NOTIFY_QUIET_START"),
             quiet_end=hour("GATEKEEPER_NOTIFY_QUIET_END"),
         )
@@ -55,6 +57,7 @@ class NotificationPreferences:
             resume=bool(payload.get("resume", True)),
             recovery=bool(payload.get("recovery", True)),
             heartbeat=bool(payload.get("heartbeat", True)),
+            completion=bool(payload.get("completion", True)),
             quiet_start=optional_hour("quietStart"),
             quiet_end=optional_hour("quietEnd"),
         )
@@ -65,6 +68,7 @@ class NotificationPreferences:
             "resume": self.resume,
             "recovery": self.recovery,
             "heartbeat": self.heartbeat,
+            "completion": self.completion,
             "quietStart": self.quiet_start,
             "quietEnd": self.quiet_end,
         }

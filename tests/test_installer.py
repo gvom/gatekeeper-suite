@@ -106,8 +106,9 @@ class InstallerTestCase(unittest.TestCase):
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 7)
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 3)
-        self.assertEqual(len(install._hook_specs(hooks)), 10)
+        # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse inflight.
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 4)
+        self.assertEqual(len(install._hook_specs(hooks)), 11)
 
     def test_interactive_decisions_are_intercepted(self):
         specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GATEKEEPER,))
@@ -150,7 +151,7 @@ class InstallerTestCase(unittest.TestCase):
             replace_managed_env=True,
         )
 
-        self.assertEqual(added, 3)
+        self.assertEqual(added, 4)
         self.assertEqual(removed, 1)
         self.assertGreaterEqual(changed, 2)
         with open(settings_path, encoding="utf-8") as handle:

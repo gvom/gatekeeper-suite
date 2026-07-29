@@ -282,10 +282,26 @@ class HarnessIsolationTests(unittest.TestCase):
                         "the guard reads its paths at import time, so the override must precede it")
 
     def test_the_harness_leaves_the_real_log_untouched(self):
+        # Comparar mtime nao servia: o guardiao INSTALADO escreve neste mesmo log a cada chamada
+        # de ferramenta, entao qualquer atividade concorrente na maquina reprovava o teste sem
+        # que o harness tivesse escrito nada. A verificacao agora e atribuivel — le apenas os
+        # bytes acrescentados e procura os `cwd` de fixture, que nenhuma sessao real produz.
+        import re
         import subprocess
-        home = Path(os.path.expanduser("~/.claude"))
-        log = home / "gatekeeper.log"
-        before = log.stat().st_mtime_ns if log.is_file() else None
+        log = Path(os.path.expanduser("~/.claude")) / "gatekeeper.log"
+        offset = log.stat().st_size if log.is_file() else 0
+        fixtures = {c for c in re.findall(r'"cwd":\s*"([^"]+)"',
+                                          self.HARNESS.read_text(encoding="utf-8"))}
+        self.assertTrue(fixtures, "sem cwd de fixture nao ha o que atribuir")
+
+        def vazou(linha: str) -> bool:
+            partes = linha.split(" | ")
+            return len(partes) > 2 and partes[2].strip() in fixtures
+
+        # O critério tem de continuar capaz de acusar: um teste de poluição que não reconhece uma
+        # linha poluída passa sempre. `/proj` é fixture; um caminho real da máquina não é.
+        self.assertTrue(vazou("[2026-01-01 00:00:00] -> PreToolUse | Bash | /proj"))
+        self.assertFalse(vazou(f"[2026-01-01 00:00:00] -> PreToolUse | Bash | {ROOT}"))
         result = subprocess.run(
             [sys.executable, str(self.HARNESS)],
             capture_output=True, cwd=str(ROOT), timeout=900,
@@ -293,8 +309,16 @@ class HarnessIsolationTests(unittest.TestCase):
         )
         tail = result.stdout.decode("utf-8", "replace")[-400:]
         self.assertIn("0 FAIL", tail, tail)
-        after = log.stat().st_mtime_ns if log.is_file() else None
-        self.assertEqual(before, after, "the harness wrote to the production log")
+        if not log.is_file():
+            return
+        with open(log, "rb") as handle:
+            handle.seek(offset)
+            acrescentado = handle.read().decode("utf-8", "replace")
+        # Cobre as linhas de decisão, que foram as ~1000 por rodada do incidente de 27/07. Uma
+        # linha sem campo de `cwd` escapa deste critério — a troca é aceitar isso em vez de
+        # reprovar por atividade legítima da máquina.
+        vazados = [linha for linha in acrescentado.splitlines() if vazou(linha)]
+        self.assertEqual(vazados, [], "the harness wrote to the production log")
 
 
 class StdinEncodingTests(unittest.TestCase):

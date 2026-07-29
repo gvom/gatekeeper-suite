@@ -84,6 +84,9 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_NOTIFY_HEARTBEAT", "notificacoes", "bool", "true",
        "Avisa periodicamente que a pausa continua ativa.",
        remote_editable=True, target="notification-store"),
+    _s("GATEKEEPER_NOTIFY_COMPLETION", "notificacoes", "bool", "true",
+       "Avisa quando o verificador confirma que o trabalho terminou, ficou bloqueado ou falhou.",
+       remote_editable=True, target="notification-store"),
 
     # ─── remoto ─────────────────────────────────────────────────────────────────
     _s("GATEKEEPER_REMOTE", "remoto", "enum", "", "Canal de aprovacao remota.",
