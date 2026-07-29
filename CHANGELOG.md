@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   permission all outrank any conclusion. `stop_verifier.py` sends one message per state, claiming
   the right to send before sending and releasing it when the send fails, so a restart neither
   loses nor duplicates it. Pending work is recorded and not announced.
+- **Automatic resumption.** `PENDING_WORK` reopens the execution with `decision: block`, naming
+  only the open phases and the tests that were never run. The per-phase error signature, the
+  per-phase attempt cap, and the per-run cycle cap are all persisted before the block is emitted,
+  and a write that does not confirm cancels the block: a cap that does not persist is not a cap.
+  Nothing is resumed over a Governor pause, a pending permission, a live subagent, or a phase list
+  that changed outside the store. Measured in a real run: the `Stop` following a block arrives
+  with `stop_hook_active` already true, so that signal forbids blocking again rather than
+  verifying, and pending work found by a re-entrant `Stop` is forwarded to the owner once per run.
 - `GATEKEEPER_NOTIFY_COMPLETION` switches the completion notice on or off independently, so
   disabling the recovery notice does not silence it. Blocked and failed runs cross quiet hours,
   because losing them means never learning the work stopped.

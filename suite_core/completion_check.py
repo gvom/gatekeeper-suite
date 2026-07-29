@@ -177,6 +177,12 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
                         "nenhum indicio de trabalho pendente no disco")
 
     # ── manifesto × evidência ────────────────────────────────────────────────
+    if not manifest.scope_intact():
+        # A lista de fases mudou por fora do store. É exatamente assim que o verificador
+        # ampliaria o próprio escopo, então nada é concluído e nada é retomado.
+        return veredito(BLOCKED, "a lista de fases nao corresponde ao escopo gravado na abertura "
+                        "da execucao: nada e retomado sobre escopo alterado")
+
     desconhecidas = [f.id for f in manifest.phases if f.status not in PHASE_STATUSES]
     if desconhecidas:
         # Estado desconhecido é BLOCKED, nunca COMPLETED.
@@ -212,6 +218,12 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
 
     nao_rodados = tuple(t.command for t in manifest.tests if t.status == "not_run")
     if pendentes or nao_rodados:
+        if not manifest.plan_signature:
+            # A assinatura existe para limitar a RETOMADA. Sem nada pendente não há o que limitar,
+            # por isso o aviso só aparece aqui — e ele diz que a conferência não pôde ser feita,
+            # em vez de deixar passar como se tivesse sido.
+            avisos.append("escopo declarado nao pode ser conferido: manifesto sem assinatura "
+                          "de plano")
         if manifest.verify_cycles >= max_run_cycles:
             return veredito(BLOCKED,
                             f"teto de {max_run_cycles} ciclos de verificacao atingido com "

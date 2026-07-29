@@ -35,8 +35,22 @@ sources:
   all outrank any conclusion, because none of them means the work is over.
 
 `stop_verifier.py` notifies once per state, claiming the right to send before sending and
-releasing it when the send fails, so a restart neither loses nor duplicates the message. Pending
-work is recorded and not announced; automatic resumption is a later stage.
+releasing it when the send fails, so a restart neither loses nor duplicates the message.
+
+Pending work reopens the execution with `decision: block`, and the reason names only the open
+phases and the tests that were never run — listing finished work would invite redoing it. Three
+guards stand against the `run -> verify -> resume -> same failure` loop, and all three are
+persisted before the block is emitted: the per-phase error signature (an identical failure twice
+is blocked immediately, without waiting for a cap), the per-phase attempt cap, and the per-run
+cycle cap. If the write does not confirm, the block is not emitted: a cap that does not persist
+is not a cap. Nothing is resumed over a Governor pause, a pending permission, a live subagent, or
+a phase list that changed outside the store.
+
+Measured in a real run: the `Stop` that follows a block arrives with `stop_hook_active` already
+true. That signal forbids blocking again, not verifying — returning immediately would silence the
+completion of the very work the resumption asked for. When such a re-entrant `Stop` still finds
+pending work, it is forwarded to the owner once per run instead of the session ending in
+silence.
 
 ## Shared operational core
 

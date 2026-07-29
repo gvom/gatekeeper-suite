@@ -7,14 +7,26 @@ o desenho todo:
   * **sem manifesto, o hook não faz nada.** Só uma leitura de arquivo ausente e volta. Notificar
     por evidência pura em todo turno seria spam, e pior: apresentaria "nada pendente no disco"
     como se fosse verificação do plano;
-  * `stop_hook_active`, que vem no próprio payload, é a primeira defesa contra realimentação —
-    medido na sonda, não suposto;
   * a notificação é reivindicada **antes** do envio e liberada se o envio falhar. Reinício entre
     reivindicar e enviar reenvia uma vez; reinício depois não reenvia. Perder a mensagem é pior
     que duplicá-la.
 
-Esta fase **não bloqueia**. `PENDING_WORK` é registrado e não notificado; a retomada automática
-por `decision: block` é a fase seguinte, e a sonda já confirmou que o `Stop` consegue bloquear.
+`PENDING_WORK` reabre a execução com `decision: block` — a sonda da Fase 1 confirmou que o `Stop`
+consegue impedir o encerramento. O `reason` nomeia só as fases abertas e os testes não executados,
+porque listar o que já está pronto convidaria a refazer trabalho. Três coisas protegem contra o
+laço `execução → verificação → retomada → mesma falha`, e todas são persistidas antes do bloqueio:
+a assinatura do erro por fase (falha idêntica duas vezes vira `BLOCKED` na hora, sem esperar
+teto), o teto de tentativas por fase e o teto de ciclos por execução. Se a gravação não confirma,
+o bloqueio **não** acontece: um teto que não persiste não é teto.
+
+Nada é retomado por cima de pausa do governor, permissão pendente, subagente vivo ou escopo
+alterado por fora do store.
+
+`stop_hook_active` foi medido em execução real: o `Stop` que segue um bloqueio chega com o sinal
+já verdadeiro. Ele proíbe **bloquear** de novo, não verificar — o desenho anterior voltava
+imediatamente e calava a conclusão do próprio trabalho que a retomada tinha pedido. Quando esse
+`Stop` reentrante ainda encontra trabalho pendente, a pendência é encaminhada ao dono uma vez por
+execução, em vez de a sessão terminar em silêncio.
 """
 from __future__ import annotations
 
@@ -28,6 +40,15 @@ HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 if HOOKS_DIR not in sys.path:
     sys.path.insert(0, HOOKS_DIR)
 
+# O `reason` que reabre a execução é texto acentuado, e o Claude Code consome este stdout como
+# JSON UTF-8. No Windows o console padrão é cp1252: sem isto o `print` morre com
+# UnicodeEncodeError e a retomada desaparece justamente quando havia algo a retomar. Mesma
+# armadilha já documentada no guardião.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 # Limite do `sendMessage` do Telegram. Uma mensagem acima disto não é entregue truncada — ela é
 # recusada, e a notificação de conclusão desapareceria justamente na execução mais barulhenta.
 TELEGRAM_LIMIT = 4096
@@ -38,6 +59,9 @@ NOTIFIABLE = ("COMPLETED", "COMPLETED_WITH_WARNINGS", "COMPLETED_PENDING_SUGGEST
               "BLOCKED", "FAILED", "PAUSED_BY_GOVERNOR")
 # Precisam de intervenção, então atravessam o horário silencioso.
 CRITICAL = ("BLOCKED", "FAILED")
+# Estado sintético: a retomada foi tentada, o trabalho continua pendente e este encadeamento não
+# pode bloquear de novo. Não é veredito de `verify()` — é o encaminhamento para o dono.
+PENDING_AFTER_RESUME = "PENDING_AFTER_RESUME"
 
 _LABELS = {
     "pt": {
@@ -52,6 +76,16 @@ _LABELS = {
         "reason": "Motivo", "pending": "Pendente", "evidence_only": "sem manifesto: veredito por evidência apenas",
         "not_the_end": "Esta pausa não representa conclusão da tarefa.",
         "reset": "Reset previsto", "none": "nenhuma", "truncated": "… (lista truncada)",
+        "PENDING_AFTER_RESUME": "⚠️ Retomada tentada — trabalho ainda pendente",
+        "resume_head": "A execução não terminou. Falta trabalho dentro do escopo já autorizado:",
+        "resume_phases": "Fases pendentes",
+        "resume_tests": "Testes previstos que não foram executados",
+        "resume_error": "última falha",
+        "resume_rules": (
+            "Continue exatamente daqui: não refaça fase já concluída, não desfaça alteração "
+            "válida, não amplie o escopo com fase nova, e não execute sugestão fora do escopo "
+            "sem autorização. Se o que falta exigir permissão nova, peça pelo fluxo normal. "
+            "Registre cada fase no manifesto ao concluí-la."),
     },
     "en": {
         "COMPLETED": "✅ Completed successfully",
@@ -65,6 +99,16 @@ _LABELS = {
         "reason": "Reason", "pending": "Pending", "evidence_only": "no manifest: verdict from evidence only",
         "not_the_end": "This pause does not mean the task is finished.",
         "reset": "Expected reset", "none": "none", "truncated": "… (list truncated)",
+        "PENDING_AFTER_RESUME": "⚠️ Resumption attempted — work still pending",
+        "resume_head": "The execution is not finished. Work remains inside the authorised scope:",
+        "resume_phases": "Pending phases",
+        "resume_tests": "Planned tests that were never run",
+        "resume_error": "last failure",
+        "resume_rules": (
+            "Continue exactly from here: do not redo a completed phase, do not undo valid "
+            "changes, do not widen the scope with a new phase, and do not run an out-of-scope "
+            "suggestion without authorisation. If what remains needs a new permission, request "
+            "it through the normal flow. Record each phase in the manifest as you finish it."),
     },
 }
 
@@ -103,10 +147,10 @@ def _lista(itens, limite: int, lang: str) -> str:
     return texto + ("" if len(itens) == len(corte) else " " + _t("truncated", lang))
 
 
-def build_message(manifest, verdict, *, lang: str = "") -> str:
+def build_message(manifest, verdict, *, lang: str = "", state: str = "") -> str:
     """Mensagem da notificação. Nunca anuncia sucesso quando o veredito não é de sucesso."""
     lang = lang or _language()
-    linhas = [_t(verdict.state, lang), ""]
+    linhas = [_t(state or verdict.state, lang), ""]
 
     if manifest is not None:
         if manifest.goal:
@@ -140,6 +184,30 @@ def build_message(manifest, verdict, *, lang: str = "") -> str:
     return texto[:TELEGRAM_LIMIT - len(_t("truncated", lang)) - 1] + "\n" + _t("truncated", lang)
 
 
+def build_resume_reason(verdict, *, lang: str = "") -> str:
+    """Texto que reabre a execução. Nomeia só o que falta — nada além do manifesto.
+
+    Listar fase concluída convidaria a refazer trabalho, e é o oposto de "não repita operações
+    concluídas". Por isso a lista sai de `verdict.pending_phases`, que o veredito montou a partir
+    das fases abertas do manifesto, e não do manifesto inteiro.
+    """
+    lang = lang or _language()
+    linhas = [_t("resume_head", lang), ""]
+    if verdict.pending_phases:
+        linhas.append(_t("resume_phases", lang) + ":")
+        for fase in verdict.pending_phases:
+            detalhe = f"  - {fase.id}" + (f" ({fase.title})" if fase.title != fase.id else "")
+            detalhe += f" [{fase.status}]"
+            if fase.last_error:
+                detalhe += f" — {_t('resume_error', lang)}: {fase.last_error[:200]}"
+            linhas.append(detalhe)
+    if verdict.pending_tests:
+        linhas.append(_t("resume_tests", lang) + ":")
+        linhas.extend(f"  - {comando}" for comando in verdict.pending_tests)
+    linhas.extend(["", _t("resume_rules", lang)])
+    return "\n".join(linhas)
+
+
 def _notification_key(verdict, evidence) -> str:
     """Chave de idempotência. Uma execução conclui uma vez; uma pausa nova é evento novo.
 
@@ -153,7 +221,8 @@ def _notification_key(verdict, evidence) -> str:
     return verdict.state
 
 
-def _audit(verdict, *, session_id: str, notified: bool, reason: str) -> None:
+def _audit(verdict, *, session_id: str, notified: bool, reason: str,
+           cycles: int = 0, reentrant: bool = False) -> None:
     try:
         from suite_core.telemetry import record_event
         record_event("completion_verified", {
@@ -168,6 +237,8 @@ def _audit(verdict, *, session_id: str, notified: bool, reason: str) -> None:
             "warningCount": len(verdict.warnings),
             "evidenceCount": len(verdict.evidence_considered),
             "verdictReason": reason[:200],
+            "verifyCycles": cycles,
+            "reentrant": reentrant,
         })
     except Exception:
         pass
@@ -179,8 +250,6 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     from suite_core import completion_check as cc
     from suite_core.run_manifest import ManifestStore
 
-    if payload.get("stop_hook_active"):
-        return HookResult()
     session_id = str(payload.get("session_id") or "")
     if not session_id:
         return HookResult()
@@ -191,6 +260,13 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
         # Caminho quente: nada rastreado, nada a dizer. Uma leitura de arquivo ausente.
         return HookResult()
 
+    # Medido em execução real: o `Stop` que segue um bloqueio chega com `stop_hook_active` já
+    # verdadeiro. Tratar isso como "volte imediatamente" era o desenho anterior, e ele calava a
+    # conclusão do próprio trabalho que a retomada pediu — o bloqueio funcionava e o resultado
+    # nunca era anunciado. O sinal agora proíbe apenas BLOQUEAR de novo: verificar e avisar
+    # continuam, e a garantia de que a sessão sempre consegue terminar fica intacta.
+    reentrante = bool(payload.get("stop_hook_active"))
+
     coletar = collector or cc.collect
     try:
         evidencia = coletar(payload=payload, manifest=manifesto)
@@ -199,24 +275,41 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
         evidencia = cc.Evidence(complete=False,
                                 failures=(f"coleta falhou: {type(erro).__name__}: {erro}",))
 
-    veredito = cc.verify(manifesto, evidencia)
+    veredito = cc.verify(manifesto, evidencia,
+                         previous_signatures=manifesto.signature_map())
 
-    if veredito.state not in ("COMPLETED", "COMPLETED_WITH_WARNINGS",
-                              "COMPLETED_PENDING_SUGGESTIONS"):
-        # Contar ciclo em execução já encerrada gastaria o teto sem trabalho acontecendo.
+    if veredito.resumable and veredito.state == cc.PENDING_WORK and not reentrante:
+        # Gravar ANTES de bloquear, e só bloquear se a gravação confirmou. Um teto que não
+        # persiste não é teto: a execução voltaria para o mesmo ponto para sempre.
+        atuais = {f.id: f.error_signature for f in veredito.pending_phases if f.error_signature}
         try:
+            store.record_signatures(session_id, atuais)
             store.bump_verify_cycle(session_id)
         except Exception:
-            pass
+            _audit(veredito, session_id=session_id, notified=False,
+                   reason="retomada abortada: o manifesto nao persistiu",
+                   cycles=manifesto.verify_cycles)
+            return HookResult(verdict=veredito)
+        _audit(veredito, session_id=session_id, notified=False,
+               reason=veredito.reasons[0] if veredito.reasons else "",
+               cycles=manifesto.verify_cycles + 1)
+        return HookResult(verdict=veredito,
+                          response={"decision": "block",
+                                    "reason": build_resume_reason(veredito)})
 
     notificado = False
-    if veredito.state in NOTIFIABLE:
-        chave = _notification_key(veredito, evidencia)
+    # Retomada já tentada e o trabalho continua pendente: não posso bloquear de novo neste
+    # encadeamento, então a pendência vai para você em vez de a sessão terminar em silêncio.
+    # Uma vez por execução, não por ciclo.
+    pos_retomada = reentrante and veredito.state == cc.PENDING_WORK
+    if pos_retomada or veredito.state in NOTIFIABLE:
+        chave = PENDING_AFTER_RESUME if pos_retomada else _notification_key(veredito, evidencia)
         if store.claim_notification(session_id, chave):
             enviar = notifier or _default_notifier
             try:
                 notificado = bool(enviar(
-                    build_message(manifesto, veredito),
+                    build_message(manifesto, veredito,
+                                  state=PENDING_AFTER_RESUME if pos_retomada else ""),
                     # `completion` é preferência própria, não carona no `recovery`: desligar
                     # "sessão pode ser retomada" não deveria calar a conclusão do trabalho.
                     event="pause" if veredito.state == "PAUSED_BY_GOVERNOR" else "completion",
@@ -229,7 +322,8 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
                 store.release_notification(session_id, chave)
 
     _audit(veredito, session_id=session_id, notified=notificado,
-           reason=veredito.reasons[0] if veredito.reasons else "")
+           reason=veredito.reasons[0] if veredito.reasons else "",
+           cycles=manifesto.verify_cycles, reentrant=reentrante)
     return HookResult(verdict=veredito, notified=notificado)
 
 

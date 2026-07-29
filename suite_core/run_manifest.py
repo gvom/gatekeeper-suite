@@ -160,9 +160,31 @@ class RunManifest:
     acceptance: Tuple[str, ...] = ()
     suggestions: Tuple[Suggestion, ...] = ()
     notified: Tuple[str, ...] = ()
+    last_signatures: Tuple[Tuple[str, str], ...] = ()
     verify_cycles: int = 0
     created_at: str = ""
     updated_at: str = ""
+
+    def signature_map(self) -> dict:
+        """Assinatura do erro de cada fase na verificação anterior.
+
+        É o que torna o corte por falha repetida possível: sem memória entre ciclos, "a mesma
+        falha de novo" é indistinguível de "primeira falha".
+        """
+        return dict(self.last_signatures)
+
+    def scope_intact(self) -> bool:
+        """A lista de fases ainda é a que foi gravada na abertura da execução.
+
+        Assinatura ausente devolve True: manifesto legado ou construído à mão não tem com o que
+        comparar, e `verify()` registra essa limitação em vez de inventar uma conclusão. Em
+        produção `open_run` sempre grava, então o caso real coberto aqui é a lista ter mudado
+        por fora do store — que é como o verificador ampliaria o próprio escopo.
+        """
+        if not self.plan_signature:
+            return True
+        esperado = _signature(f"{self.plan_path}|{'|'.join(p.id for p in self.phases)}")
+        return esperado == self.plan_signature
 
     def phase(self, phase_id: str) -> Optional[Phase]:
         return next((p for p in self.phases if p.id == phase_id), None)
@@ -186,7 +208,9 @@ class RunManifest:
             "tests": [t.to_dict() for t in self.tests],
             "acceptance": list(self.acceptance),
             "suggestions": [s.to_dict() for s in self.suggestions],
-            "notified": list(self.notified), "verifyCycles": self.verify_cycles,
+            "notified": list(self.notified),
+            "lastSignatures": dict(self.last_signatures),
+            "verifyCycles": self.verify_cycles,
             "createdAt": self.created_at, "updatedAt": self.updated_at,
         }
 
@@ -203,6 +227,8 @@ class RunManifest:
             suggestions=tuple(Suggestion.from_dict(x) for x in (d.get("suggestions") or [])
                               if isinstance(x, dict)),
             notified=tuple(d.get("notified") or ()),
+            last_signatures=tuple(sorted((str(k), str(v)) for k, v in
+                                         (d.get("lastSignatures") or {}).items())),
             verify_cycles=int(d.get("verifyCycles") or 0),
             created_at=str(d.get("createdAt") or ""), updated_at=str(d.get("updatedAt") or ""))
 
@@ -379,6 +405,11 @@ class ManifestStore:
                 m, notified=tuple(k for k in m.notified if k != key)))
         except (ManifestWriteError, KeyError):
             pass
+
+    def record_signatures(self, session_id: str, signatures: dict) -> RunManifest:
+        """Guarda as assinaturas desta volta para a próxima poder compará-las."""
+        limpas = tuple(sorted((str(k), str(v)) for k, v in (signatures or {}).items() if v))
+        return self._mutate(session_id, lambda m: replace(m, last_signatures=limpas))
 
     def bump_verify_cycle(self, session_id: str) -> int:
         manifesto = self._mutate(session_id, lambda m: replace(

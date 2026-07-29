@@ -80,14 +80,15 @@ class FastPathTests(StopVerifierTestCase):
         self.assertIsNone(resultado.verdict)
         self.assertEqual(self.notificador.mensagens, [])
 
-    def test_a_reentrant_call_stops_immediately(self):
-        # `stop_hook_active` vem do proprio payload, medido na sonda. E a primeira defesa contra
-        # um hook `Stop` que se realimenta.
+    def test_a_reentrant_stop_still_verifies_and_announces_the_result(self):
+        # Medido em execucao real: o `Stop` seguinte a um bloqueio chega com `stop_hook_active`
+        # verdadeiro. Voltar imediatamente calava a conclusao do trabalho que a propria retomada
+        # pediu — o bloqueio funcionava e o resultado nunca era anunciado.
         self._manifesto()
         resultado = sv.run({"session_id": "s1", "stop_hook_active": True},
                            collector=lambda **_: cc.Evidence(), notifier=self.notificador)
-        self.assertIsNone(resultado.verdict)
-        self.assertEqual(self.notificador.mensagens, [])
+        self.assertEqual(resultado.verdict.state, cc.COMPLETED)
+        self.assertEqual(len(self.notificador.mensagens), 1)
 
     def test_a_payload_without_a_session_id_does_nothing(self):
         self._manifesto()
@@ -95,10 +96,21 @@ class FastPathTests(StopVerifierTestCase):
                            notifier=self.notificador)
         self.assertIsNone(resultado.verdict)
 
-    def test_the_hook_never_blocks_in_this_phase(self):
-        # A retomada automatica e a Fase 5. Aqui o hook so observa e avisa.
+    def test_an_accented_reason_survives_a_cp1252_console(self):
+        # O `reason` e acentuado e o Claude Code le este stdout como JSON UTF-8. Sem forcar a
+        # codificacao, o `print` morre no Windows e a retomada desaparece.
+        import subprocess
         self._manifesto((("f1", "planned"),))
-        self.assertIsNone(self._executa().response)
+        resultado = subprocess.run(
+            [sys.executable, str(ROOT / "stop_verifier.py")],
+            input=json.dumps({"session_id": "s1", "cwd": str(self.tmp)}).encode("utf-8"),
+            capture_output=True, timeout=120,
+            env={**os.environ, "CLAUDE_CONFIG_DIR": str(self.tmp),
+                 "PYTHONIOENCODING": "cp1252"})
+        self.assertEqual(resultado.returncode, 0, resultado.stderr.decode("utf-8", "replace"))
+        resposta = json.loads(resultado.stdout.decode("utf-8"))
+        self.assertEqual(resposta["decision"], "block")
+        self.assertIn("f1", resposta["reason"])
 
 
 class NotificationTests(StopVerifierTestCase):
@@ -307,6 +319,192 @@ class FailSafeTests(StopVerifierTestCase):
 
     def test_main_returns_zero_even_on_a_broken_payload(self):
         self.assertEqual(sv.main(stdin_text="{ nao e json"), 0)
+
+
+class ResumeTests(StopVerifierTestCase):
+    """Retomada automática por `decision: block`, confirmada pela sonda da Fase 1."""
+
+    def test_pending_work_reopens_the_execution(self):
+        self._manifesto((("f1", "done"), ("f2", "planned")))
+        resposta = self._executa().response
+        self.assertEqual(resposta["decision"], "block")
+
+    def test_the_reason_names_exactly_what_is_missing(self):
+        self._manifesto((("f1", "done"), ("f2", "planned")))
+        motivo = self._executa().response["reason"]
+        self.assertIn("f2", motivo)
+        self.assertNotIn("f1", motivo, "nomear fase concluida convidaria a refazer trabalho")
+
+    def test_the_reason_names_a_test_that_was_never_run(self):
+        self.store.open_run(session_id="s1", goal="g", plan_path="/p.md",
+                            phases=[{"id": "f1", "title": "f1"}],
+                            planned_tests=["pytest tests/"], acceptance=[])
+        self.store.record_phase("s1", "f1", "done")
+        motivo = self._executa().response["reason"]
+        self.assertIn("pytest tests/", motivo)
+
+    def test_the_reason_carries_the_last_error_of_a_blocked_phase(self):
+        self._manifesto((("f1", "planned"),))
+        self.store.record_phase("s1", "f1", "blocked", error="ImportError: falta modulo x")
+        motivo = self._executa().response["reason"]
+        self.assertIn("ImportError", motivo)
+
+    def test_the_reason_forbids_widening_the_scope(self):
+        self._manifesto((("f1", "planned"),))
+        motivo = self._executa().response["reason"].lower()
+        self.assertIn("escopo", motivo)
+
+    def test_a_completed_run_is_not_reopened(self):
+        self._manifesto()
+        self.assertIsNone(self._executa().response)
+
+    def test_a_governor_pause_never_reopens_the_execution(self):
+        # Quem retoma da pausa e o governor. Bloquear aqui faria o agente girar contra o limite.
+        self._manifesto((("f1", "planned"),))
+        resultado = self._executa(evidencia=cc.Evidence(governor_paused=True,
+                                                        governor_reason="usage_threshold"))
+        self.assertIsNone(resultado.response)
+
+    def test_a_pending_permission_never_reopens_the_execution(self):
+        # Retomar por cima de um pedido aberto contornaria a autorizacao.
+        self._manifesto((("f1", "planned"),))
+        resultado = self._executa(evidencia=cc.Evidence(pending_permission="Edit x.py"))
+        self.assertIsNone(resultado.response)
+
+    def test_a_live_subagent_never_reopens_the_execution(self):
+        self._manifesto((("f1", "planned"),))
+        resultado = self._executa(evidencia=cc.Evidence(live_subagents=1,
+                                                        subagent_detection_reliable=True))
+        self.assertIsNone(resultado.response)
+
+    def test_a_reentrant_stop_never_reopens_the_execution(self):
+        self._manifesto((("f1", "planned"),))
+        resultado = sv.run({"session_id": "s1", "stop_hook_active": True},
+                           collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+        self.assertIsNone(resultado.response)
+
+
+class LoopGuardIntegrationTests(StopVerifierTestCase):
+    """Os tetos só valem se as assinaturas de erro forem realmente persistidas entre ciclos."""
+
+    def test_the_same_failure_twice_stops_instead_of_resuming_again(self):
+        self._manifesto((("f1", "planned"),))
+        self.store.record_phase("s1", "f1", "blocked", error="mesma falha exata")
+        self.assertEqual(self._executa().response["decision"], "block")
+        # Segunda volta: nada mudou, e insistir seria o laco.
+        self.store.record_phase("s1", "f1", "blocked", error="mesma falha exata")
+        segundo = self._executa()
+        self.assertIsNone(segundo.response)
+        self.assertEqual(segundo.verdict.state, cc.BLOCKED)
+
+    def test_a_different_failure_is_still_worth_one_more_try(self):
+        self._manifesto((("f1", "planned"),))
+        self.store.record_phase("s1", "f1", "blocked", error="primeira falha")
+        self._executa()
+        self.store.record_phase("s1", "f1", "blocked", error="falha diferente")
+        self.assertEqual(self._executa().response["decision"], "block")
+
+    def test_waiting_does_not_burn_the_cycle_budget(self):
+        # Esperar ferramenta ou pausa nao e ciclo de verificacao-retomada. Contar gastaria o teto
+        # sem que nenhuma tentativa tivesse acontecido.
+        self._manifesto((("f1", "planned"),))
+        for _ in range(6):
+            self._executa(evidencia=cc.Evidence(background_tasks=("bash-1",)))
+        self.assertEqual(self.store.load("s1").verify_cycles, 0)
+        self.assertEqual(self._executa().response["decision"], "block")
+
+    def test_a_counter_that_does_not_persist_refuses_to_resume(self):
+        # Um teto que nao persiste nao e teto: a execucao voltaria ao mesmo ponto para sempre.
+        self._manifesto((("f1", "planned"),))
+        original = rm.atomic_write_json
+        rm.atomic_write_json = lambda *a, **k: None
+        try:
+            resultado = self._executa()
+        finally:
+            rm.atomic_write_json = original
+        self.assertIsNone(resultado.response)
+        self.assertEqual(self.store.load("s1").verify_cycles, 0)
+
+    def test_the_reentrant_flag_is_recorded_for_audit(self):
+        self._manifesto((("f1", "planned"),))
+        sv.run({"session_id": "s1", "stop_hook_active": True},
+               collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+        texto = (self.tmp / "gatekeeper-suite" / "telemetry.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"reentrant":true', texto.replace(" ", ""))
+
+    def test_pending_work_after_a_resume_goes_to_the_owner(self):
+        # Nao posso bloquear de novo neste encadeamento, entao a pendencia e encaminhada em vez
+        # de a sessao terminar em silencio.
+        self._manifesto((("f1", "planned"),))
+        resultado = sv.run({"session_id": "s1", "stop_hook_active": True},
+                           collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+        self.assertIsNone(resultado.response)
+        self.assertEqual(len(self.notificador.mensagens), 1)
+        self.assertIn("Retomada tentada", self.notificador.mensagens[0]["texto"])
+        self.assertIn("f1", self.notificador.mensagens[0]["texto"])
+
+    def test_the_post_resume_notice_is_sent_once_per_run_not_once_per_cycle(self):
+        self._manifesto((("f1", "planned"),))
+        for _ in range(4):
+            sv.run({"session_id": "s1", "stop_hook_active": True},
+                   collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+        self.assertEqual(len(self.notificador.mensagens), 1)
+
+    def test_the_run_cycle_cap_hands_the_problem_over(self):
+        self._manifesto((("f1", "planned"),))
+        estados = []
+        for _ in range(7):
+            resultado = self._executa()
+            estados.append(resultado.verdict.state)
+        self.assertEqual(estados[-1], cc.BLOCKED)
+        self.assertEqual(estados.count(cc.PENDING_WORK), 5,
+                         "cinco retomadas e o teto declarado, nem mais nem menos")
+
+    def test_reaching_the_cap_notifies_the_owner(self):
+        self._manifesto((("f1", "planned"),))
+        for _ in range(7):
+            self._executa()
+        self.assertEqual(len(self.notificador.mensagens), 1)
+        self.assertIn("Bloqueado", self.notificador.mensagens[0]["texto"])
+
+
+class ScopeTests(StopVerifierTestCase):
+    """O verificador não pode ampliar o que foi autorizado."""
+
+    def test_a_phase_added_behind_the_store_refuses_to_resume(self):
+        self._manifesto((("f1", "planned"),))
+        manifesto = self.store.load("s1")
+        adulterado = manifesto.to_dict()
+        adulterado["phases"].append({"id": "intrusa", "title": "fase que ninguem aprovou",
+                                     "status": "planned"})
+        rm.manifest_path("s1").write_text(json.dumps(adulterado), encoding="utf-8")
+        resultado = self._executa()
+        self.assertEqual(resultado.verdict.state, cc.BLOCKED)
+        self.assertIsNone(resultado.response)
+        self.assertTrue(any("escopo" in r for r in resultado.verdict.reasons))
+
+    def test_an_unchanged_scope_still_resumes(self):
+        self._manifesto((("f1", "planned"),))
+        self.assertTrue(self.store.load("s1").scope_intact())
+        self.assertEqual(self._executa().response["decision"], "block")
+
+    def test_a_pending_suggestion_is_never_turned_into_pending_work(self):
+        self._manifesto()
+        self.store.add_suggestion("s1", title="trocar X", why="mais simples")
+        resultado = self._executa()
+        self.assertIsNone(resultado.response, "sugestao nao autorizada nao vira requisito")
+        self.assertEqual(resultado.verdict.state, cc.COMPLETED_PENDING_SUGGESTIONS)
+
+    def test_a_manifest_without_a_recorded_scope_says_so(self):
+        # Manifesto legado ou construido a mao: nao ha assinatura para comparar, e o veredito
+        # registra a limitacao em vez de fingir que conferiu.
+        self._manifesto((("f1", "planned"),))
+        dados = self.store.load("s1").to_dict()
+        dados["planSignature"] = ""
+        rm.manifest_path("s1").write_text(json.dumps(dados), encoding="utf-8")
+        resultado = self._executa()
+        self.assertEqual(resultado.verdict.state, cc.PENDING_WORK)
+        self.assertTrue(any("escopo" in w for w in resultado.verdict.warnings))
 
 
 if __name__ == "__main__":
