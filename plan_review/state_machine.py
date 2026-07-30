@@ -46,7 +46,11 @@ TRANSITIONS: Dict[str, FrozenSet[str]] = {
     PLAN_CAPTURED: frozenset({WAITING_USER, REVIEWING, BLOCKED_INFRA}) | _FIM,
     WAITING_USER: frozenset({APPROVED, CHANGES_REQUIRED, REVIEWING, BLOCKED_INFRA})
                   | _RECAPTURA | _FIM,
-    REVIEWING: frozenset({APPROVED, CHANGES_REQUIRED, ARBITRATING, BLOCKED_INFRA})
+    # `WAITING_USER` está aqui porque o painel pode ser **consultivo**: quando o piso ou o `gk auto`
+    # não lhe dão autoridade para aprovar, ele revisa, relata e devolve a decisão a você. §8 não
+    # previu esse caminho porque não previa painel sem autoridade — mas ele existe, e a tabela
+    # descreve a máquina que existe.
+    REVIEWING: frozenset({APPROVED, CHANGES_REQUIRED, ARBITRATING, BLOCKED_INFRA, WAITING_USER})
                | _RECAPTURA | _FIM,
     ARBITRATING: frozenset({APPROVED, CHANGES_REQUIRED, BLOCKED_INFRA}) | _RECAPTURA | _FIM,
     CHANGES_REQUIRED: _RECAPTURA | _FIM,

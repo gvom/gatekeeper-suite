@@ -105,7 +105,8 @@ def build_channel(config, *, bridge=None) -> Optional[object]:
     return PlanDecisionChannel(bridge, timeout_s=config.decision_timeout_s)
 
 
-def build_panel_runner(config, *, store, callers=()) -> Optional[callable]:
+def build_panel_runner(config, *, store, callers=(), session_id: str = "",
+                       authority=None) -> Optional[callable]:
     """Fecha o painel automático sobre a configuração, ou `None` quando ele está desligado.
 
     O painel é opt-in porque custa dinheiro medido: ~US$ 0,42 por chamada, ~US$ 2,50 por revisão
@@ -115,16 +116,27 @@ def build_panel_runner(config, *, store, callers=()) -> Optional[callable]:
         return None
 
     def run_panel(request, ciclo, revisao):
-        from . import engine, protocol
+        from . import autonomy, engine, protocol
         from .budget import Budget, Limits
         from .reviewers import Panel
         from .transcript import extract_intent
 
         comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
                      cycle_id=ciclo.cycle_id, revision_id=revisao.revision_hash)
+        # A autoridade do painel vem do piso e do `gk auto` que voce ja configurou — nao de um
+        # interruptor paralelo. Sem isso, o painel aprovaria plano num piso `strict`, contradizendo
+        # a mesma pergunta ja respondida para ferramentas.
+        poder = authority if authority is not None else autonomy.panel_authority(
+            session_id or request.session_id, cwd=request.cwd)
         intencao = extract_intent(request.transcript_path, request.prompt_id)
         orcamento = Budget(limits=Limits(max_cost_usd=config.max_cost_usd))
-        transporte = Panel(orcamento, callers=callers)
+        # Cascata de §14: os backends que voce configurou primeiro, headless como rede de
+        # seguranca no fim. `callers` explicito (teste) desliga a montagem automatica.
+        if callers:
+            transporte = Panel(orcamento, callers=callers)
+        else:
+            from .backends import build_callers
+            transporte = Panel(orcamento, callers=build_callers(), append_headless=True)
         painel = engine.PanelInput(
             plan=request.plan, revision_hash=revisao.revision_hash,
             original_intent=intencao.original_request,
@@ -147,13 +159,30 @@ def build_panel_runner(config, *, store, callers=()) -> Optional[callable]:
         elif intencao.note:
             avisos.append(intencao.note)
 
+        if desfecho.state == engine.APPROVED and not poder.may_auto_approve:
+            # O painel revisou e nao achou bloqueio, mas nao tem autoridade para aprovar. O
+            # resultado volta para voce em vez de virar aprovacao — e o estado volta a esperar sua
+            # decisao, para o proximo `ExitPlanMode` mostrar os botoes de novo.
+            try:
+                store.set_state(ciclo.cycle_id, state_machine.WAITING_USER)
+            except state_machine.InvalidTransition:
+                pass
+            resumo = ["Painel nao encontrou achado bloqueante."]
+            resumo += [f"Ressalva: {a}" for a in avisos]
+            resumo.append(poder.reason)
+            resumo.append("Use Executar para aprovar.")
+            return protocol.Decision(
+                kind=protocol.DENY,
+                reason=f"Revisao consultiva concluida ({poder.reason}).",
+                additional_context="\n".join(resumo), **comum)
+
         if desfecho.state == engine.APPROVED:
             store.record_approval(ciclo.cycle_id, revisao.revision_hash, kind="AUTO_APPROVED",
                                  actor="panel")
             store.authorize(ciclo.cycle_id, revisao.revision_hash)
             return protocol.Decision(
                 kind=protocol.ALLOW,
-                reason="Plano aprovado pelo painel automatico."
+                reason=f"Plano aprovado pelo painel automatico ({poder.reason})."
                        + (f" Ressalvas: {'; '.join(avisos)}" if avisos else ""),
                 **comum)
 

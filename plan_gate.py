@@ -173,7 +173,8 @@ def main(stdin_text=None) -> int:
             canal = None
         painel = None
         try:
-            painel = build_panel_runner(configuracao, store=loja)
+            painel = build_panel_runner(configuracao, store=loja,
+                                        session_id=pedido.session_id)
         except Exception:
             painel = None
         decisao = resolve(pedido, store=loja, on_undecided=configuracao.on_undecided,

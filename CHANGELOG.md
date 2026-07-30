@@ -81,6 +81,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   because losing them means never learning the work stopped.
 
 ### Fixed
+- The automatic review panel approved plans without consulting the execution floor or `gk auto`, so
+  someone on `strict` with autonomous mode off would see plan review deciding on its own while the
+  Gatekeeper stopped at anything sensitive. The panel now derives its authority from the floor you
+  already set and becomes advisory when it has none.
+- `--security-mode hardened` copied the suite hooks into managed settings instead of moving them.
+  The hook collector concatenates policy settings and `settings.json`, so every suite hook would
+  have run twice — two Gatekeeper processes per Bash call, two inferences where one belongs. The
+  hooks are now migrated out of `settings.json`, and only after the policy fragment is written, so
+  a failed policy write never leaves the suite disarmed.
+- The panel's headless call ceiling never fired: the check compared a bound method with `is`, and
+  `a.m is a.m` is `False` in Python, so `max_headless_calls` was unreachable.
+- The daemon's restart detection hashed only `governor/`, leaving a fix in `suite_core` inert in a
+  live daemon — the same failure class as the five-day incident it was built to catch, with half the
+  surface covered. It now hashes both.
 - The Gatekeeper harness isolation test compared the production log's mtime, which the installed
   hook updates on every tool call, so any concurrent activity on the machine failed it. It now
   reads only the appended bytes and attributes them by fixture working directory, and it asserts

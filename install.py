@@ -265,6 +265,14 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
             _hook_specs(hooks_dir_for_policy(), components), override=policy_override)
         resultado["policy"] = str(fragmento)
         ui.success(f"managed settings installed: {fragmento}")
+        # MOVER, nao copiar. A coleta de hooks do Claude Code concatena as duas fontes
+        # (`policySettings` + `settings.json`), entao deixar as duas povoadas faria cada hook da
+        # suite rodar DUAS vezes: dois processos do guardiao por Bash, duas barreiras, duas
+        # inferencias onde deveria haver uma. Isto e a migracao da Fase 8, e sem ela o modo
+        # hardened seria um defeito em vez de um endurecimento.
+        movidos = strip_suite_hooks(prompt=ui, transaction=None)
+        resultado["migrated"] = movidos
+        ui.write(f"  migrated {movidos} suite hook(s) out of settings.json (no double execution)")
     except managed_settings.ManagedSettingsError as erro:
         # Nao aborta a instalacao: o modo standard continua valido, e prometer hardened sem ter
         # escrito a politica seria pior que instalar em escopo de usuario.
@@ -276,6 +284,43 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
     resultado["enforcement"] = estado.enforcement(feature_enabled=alvo.enabled)
     ui.write(f"  enforcement level: {resultado['enforcement']}")
     return resultado
+
+
+def strip_suite_hooks(prompt: Optional[Prompt] = None,
+                      transaction: Optional[InstallationTransaction] = None) -> int:
+    """Remove os hooks da suite do `settings.json`. Devolve quantos saíram.
+
+    Usado só no modo hardened, e **depois** de a política estar gravada — se o fragmento não foi
+    escrito, tirar os hooks daqui deixaria a suite sem hook nenhum. Hooks de terceiros nunca são
+    tocados: `_is_managed_block` reconhece apenas os scripts da suite.
+    """
+    ui = prompt or Prompt()
+    settings_path = os.path.join(config_dir(), "settings.json")
+    data = _load_settings(settings_path, ui)
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return 0
+    removidos = 0
+    for event, blocks in list(hooks.items()):
+        if not isinstance(blocks, list):
+            continue
+        mantidos = []
+        for block in blocks:
+            if _is_managed_block(block):
+                removidos += 1
+            else:
+                mantidos.append(block)
+        hooks[event] = mantidos
+    if not removidos:
+        return 0
+    if os.path.exists(settings_path):
+        _secure_backup(settings_path, transaction=transaction)
+    if transaction is not None:
+        transaction.write_bytes(settings_path,
+                                (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    else:
+        _atomic_write_json(settings_path, data)
+    return removidos
 
 
 def hooks_dir_for_policy() -> str:

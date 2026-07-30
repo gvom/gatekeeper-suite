@@ -230,3 +230,108 @@ class ConfigPersistenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MigrationTests(unittest.TestCase):
+    """Modo hardened MOVE os hooks, não copia. Copiar faria cada hook rodar duas vezes."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="mig-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        install.merge_settings(os.path.join(str(self.tmp), "hooks"),
+                              components=(COMPONENT_GATEKEEPER, COMPONENT_GOVERNOR),
+                              prompt=install.Prompt(output_fn=lambda _t: None))
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _settings(self):
+        return json.loads((self.tmp / "settings.json").read_text(encoding="utf-8"))
+
+    def _blocos(self, dados):
+        suite, terceiros = 0, 0
+        for _ev, bl in (dados.get("hooks") or {}).items():
+            for b in bl:
+                if install._is_managed_block(b):
+                    suite += 1
+                else:
+                    terceiros += 1
+        return suite, terceiros
+
+    def test_stripping_removes_every_suite_block(self):
+        antes, _ = self._blocos(self._settings())
+        self.assertGreater(antes, 0)
+        removidos = install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None))
+        self.assertEqual(removidos, antes)
+        depois, _ = self._blocos(self._settings())
+        self.assertEqual(depois, 0, "hook da suite em settings.json + politica = execucao dupla")
+
+    def test_stripping_never_touches_third_party_blocks(self):
+        dados = self._settings()
+        dados.setdefault("hooks", {}).setdefault("PreToolUse", []).append(
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "meu_hook.sh"}]})
+        (self.tmp / "settings.json").write_text(json.dumps(dados), encoding="utf-8")
+
+        install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None))
+        _suite, terceiros = self._blocos(self._settings())
+        self.assertEqual(terceiros, 1)
+        self.assertIn("meu_hook.sh", json.dumps(self._settings()))
+
+    def test_stripping_twice_is_idempotent(self):
+        install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None))
+        self.assertEqual(
+            install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None)), 0)
+
+    def test_stripping_preserves_everything_else(self):
+        dados = self._settings()
+        dados["model"] = "opus"
+        dados["permissions"] = {"allow": ["Read"]}
+        (self.tmp / "settings.json").write_text(json.dumps(dados), encoding="utf-8")
+        install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None))
+        novo = self._settings()
+        self.assertEqual(novo["model"], "opus")
+        self.assertEqual(novo["permissions"], {"allow": ["Read"]})
+
+    def test_standard_mode_does_not_strip(self):
+        # Sem politica gravada, tirar os hooks daqui deixaria a suite sem hook nenhum.
+        resultado = install.apply_plan_review(
+            (COMPONENT_GATEKEEPER,), enabled=None, security_mode="standard",
+            prompt=install.Prompt(output_fn=lambda _t: None))
+        self.assertIsNone(resultado["policy"])
+        suite, _ = self._blocos(self._settings())
+        self.assertGreater(suite, 0)
+
+    def test_hardened_migrates_after_writing_the_policy(self):
+        politica = self.tmp / "policy"
+        resultado = install.apply_plan_review(
+            (COMPONENT_GATEKEEPER,), enabled=True, security_mode="hardened",
+            prompt=install.Prompt(output_fn=lambda _t: None),
+            policy_override=str(politica))
+        self.assertIsNotNone(resultado["policy"])
+        self.assertGreater(resultado["migrated"], 0)
+        suite, _ = self._blocos(self._settings())
+        self.assertEqual(suite, 0)
+        self.assertTrue(ms.fragment_path(override=str(politica)).is_file())
+
+    def test_a_failed_policy_write_keeps_the_hooks_in_place(self):
+        # Se o fragmento nao pode ser escrito, remover os hooks deixaria a suite desarmada.
+        if os.name == "nt":
+            self.skipTest("permissao POSIX nao se aplica")
+        politica = self.tmp / "sem-permissao"
+        politica.mkdir()
+        os.chmod(politica, 0o500)
+        try:
+            resultado = install.apply_plan_review(
+                (COMPONENT_GATEKEEPER,), enabled=True, security_mode="hardened",
+                prompt=install.Prompt(output_fn=lambda _t: None),
+                policy_override=str(politica))
+            self.assertIsNone(resultado["policy"])
+            suite, _ = self._blocos(self._settings())
+            self.assertGreater(suite, 0, "hooks removidos sem politica = suite desarmada")
+        finally:
+            os.chmod(politica, 0o700)

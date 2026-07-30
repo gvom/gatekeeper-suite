@@ -1,0 +1,111 @@
+"""Quanta autonomia o painel tem — governada pelo piso que você já configurou.
+
+**O defeito que este módulo conserta.** O painel automático podia aprovar plano sozinho sem
+consultar nada: alguém no piso `strict`, com `gk auto` desligado, veria a revisão de plano decidindo
+por conta própria enquanto o guardião parava em qualquer coisa sensível. Mesmo usuário, duas
+respostas opostas para a mesma pergunta — "o que pode ser decidido sem mim?".
+
+A causa foi minha leitura larga de §2.4: ela proíbe reusar `_autonomous_resolve` e o cache de
+decisões, e eu generalizei em "mantenha a política da revisão separada". Não é a mesma coisa. Ler o
+piso é ler **política**; reusar o resolvedor é reusar **motor**.
+
+O encaixe não é perfeito, e vale dizer: o piso foi desenhado para categorias de risco de
+*ferramenta* — exfiltração, segredo, sudo, destruição fora do projeto — e um plano não é chamada de
+ferramenta. O que justifica usá-lo é ser onde você declara **apetite por decisão sem você**; o
+próprio `gk status` o apresenta assim. Um segundo interruptor desconectado seria pior.
+
+Toda leitura que falha cai para o lado restritivo: painel consultivo.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+# Pisos que permitem o painel aprovar sozinho. `strict` não permite — ele existe para parar antes
+# do que é sensível, e aprovar um plano inteiro sem você é a decisão mais consequente que há.
+FLOORS_ALLOWING_APPROVAL = frozenset({"balanced", "open"})
+_ALIASES = {
+    "1": "strict", "2": "balanced", "3": "open",
+    "safe": "strict", "rigido": "strict", "rígido": "strict",
+    "yolo": "open", "unsafe": "open", "full": "open",
+}
+
+
+@dataclass(frozen=True)
+class Authority:
+    may_auto_approve: bool
+    floor: str = "strict"
+    autonomous: bool = False
+    reason: str = ""
+
+
+def normalize_floor(valor) -> str:
+    bruto = str(valor or "").strip().lower()
+    bruto = _ALIASES.get(bruto, bruto)
+    return bruto if bruto in ("strict", "balanced", "open") else "strict"
+
+
+def read_floor(*, cwd: str = "") -> Tuple[str, str]:
+    """Piso em vigor e a origem dele. Ilegível vira `strict`, o mais restritivo."""
+    try:
+        from suite_core.config_registry import effective
+        valor, origem = effective("GATEKEEPER_AUTO_FLOOR", cwd=cwd)
+        return normalize_floor(valor), origem
+    except Exception as erro:
+        return "strict", f"indisponivel ({type(erro).__name__})"
+
+
+def autonomous_active(session_id: str) -> Tuple[bool, str]:
+    """`gk auto` está ligado para esta sessão?
+
+    O estado vive na sessão do guardião, com assinatura HMAC e TTL, então a leitura exige import
+    tardio do módulo do hook — ~800ms medidos. Cabe porque só acontece quando o painel roda, que
+    leva dezenas de segundos. Falha de leitura devolve **desligado**.
+    """
+    if not session_id:
+        return False, "sem session_id"
+    try:
+        import importlib
+        import os
+        import sys
+
+        for candidato in (os.path.join(os.path.expanduser("~"), ".claude", "hooks"),
+                          os.path.join(os.path.dirname(os.path.dirname(
+                              os.path.abspath(__file__))), "gatekeeper")):
+            if candidato not in sys.path and os.path.isdir(candidato):
+                sys.path.append(candidato)
+        modulo = importlib.import_module("gatekeeper")
+        if not hasattr(modulo, "_is_autonomous"):
+            return False, "guardiao sem _is_autonomous"
+        return bool(modulo._is_autonomous(session_id)), "sessao do guardiao"
+    except Exception as erro:
+        return False, f"indisponivel ({type(erro).__name__})"
+
+
+def panel_authority(session_id: str, *, cwd: str = "",
+                    floor: Optional[str] = None,
+                    autonomous: Optional[bool] = None) -> Authority:
+    """O painel pode aprovar sozinho?
+
+    `floor` e `autonomous` são injetáveis para teste; em produção vêm das leituras acima.
+    """
+    if floor is None:
+        piso, origem_piso = read_floor(cwd=cwd)
+    else:
+        piso, origem_piso = normalize_floor(floor), "injetado"
+    if autonomous is None:
+        ligado, origem_auto = autonomous_active(session_id)
+    else:
+        ligado, origem_auto = bool(autonomous), "injetado"
+
+    if not ligado:
+        # `gk auto` é o interruptor mestre de "pode decidir sem mim". Sem ele, o painel revisa e
+        # relata; quem aprova é você.
+        return Authority(may_auto_approve=False, floor=piso, autonomous=False,
+                         reason=f"modo autonomo desligado ({origem_auto}): painel consultivo")
+    if piso not in FLOORS_ALLOWING_APPROVAL:
+        return Authority(may_auto_approve=False, floor=piso, autonomous=True,
+                         reason=f"piso '{piso}' ({origem_piso}) nao permite aprovacao automatica "
+                                "de plano: painel consultivo")
+    return Authority(may_auto_approve=True, floor=piso, autonomous=True,
+                     reason=f"piso '{piso}' com modo autonomo ativo")

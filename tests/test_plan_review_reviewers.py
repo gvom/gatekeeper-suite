@@ -329,12 +329,31 @@ class RunnerTests(unittest.TestCase):
             self._os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
         self._shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _runner(self, caller, **campos):
+    def _runner(self, caller, *, autoridade=True, **campos):
+        from plan_review.autonomy import Authority
         from plan_review.config import PlanReviewConfig
         from plan_review.manual import build_panel_runner
         configuracao = PlanReviewConfig(present=True, enabled=True, panel_enabled=True,
                                         max_cost_usd=10.0, **campos)
-        return build_panel_runner(configuracao, store=self.store, callers=(caller,))
+        # A autoridade e injetada: sem isso o resultado dependeria do piso real da maquina, e o
+        # painel viraria consultivo no meio de um teste sobre aprovacao.
+        poder = Authority(may_auto_approve=True, floor="balanced", autonomous=True,
+                          reason="injetado") if autoridade else Authority(may_auto_approve=False)
+        return build_panel_runner(configuracao, store=self.store, callers=(caller,),
+                                  authority=poder)
+
+    def test_the_default_authority_comes_from_the_real_floor(self):
+        # Sem injetar, o painel consulta o piso e o `gk auto` — e nesta maquina isso significa
+        # consultivo. E a integracao que o defeito de autonomia introduziu.
+        from plan_review.config import PlanReviewConfig
+        from plan_review.manual import build_panel_runner
+        runner = build_panel_runner(
+            PlanReviewConfig(present=True, enabled=True, panel_enabled=True, max_cost_usd=10.0),
+            store=self.store,
+            callers=(lambda *_a: rv.CallResult(payload={"status": "pass", "findings": []}),))
+        decisao = runner(self.pedido, self.ciclo, self.revisao)
+        self.assertEqual(decisao.kind, self.pr.DENY)
+        self.assertIn("consultiva", decisao.reason)
 
     def test_a_disabled_panel_has_no_runner(self):
         from plan_review.config import PlanReviewConfig

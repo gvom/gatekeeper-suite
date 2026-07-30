@@ -217,6 +217,19 @@ Measured properties behind the design:
 - a hook that **crashes** makes Claude Code release the tool. Every gate therefore exits 0 and
   prints an explicit `deny` on any failure.
 
+### Panel autonomy follows the floor you already set
+
+The automatic panel may only approve a plan on its own when `gk auto` is active **and** the
+execution floor allows it. `strict` never permits automatic plan approval; `balanced` and `open` do.
+Any reading that fails falls to the restrictive side, and the panel becomes advisory: it reviews,
+reports its findings, and returns the decision to you.
+
+This closes an inconsistency: the panel used to approve plans without consulting anything, so
+someone on `strict` with autonomous mode off would see plan review deciding on its own while the
+Gatekeeper stopped at anything sensitive. The floor was designed for tool risk categories rather
+than plans, so the fit is not perfect — what justifies it is that the floor is where you declare
+appetite for decisions taken without you, and a second disconnected switch would be worse.
+
 ### Residual holes, stated rather than omitted
 
 - `claude --bare` skips all hooks, including policy ones. An agent that can run it escapes the

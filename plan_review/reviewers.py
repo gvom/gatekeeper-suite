@@ -260,10 +260,20 @@ class Panel:
     """
 
     def __init__(self, budget: Budget, *, callers: Sequence[Callable] = (),
-                 executable: str = "claude"):
+                 executable: str = "claude", append_headless: bool = False):
         self._budget = budget
         self._executable = executable
-        self._callers = tuple(callers) or (self._headless_caller,)
+        # `callers` explícito significa exatamente esses. `append_headless` acrescenta o headless
+        # ao FIM — nunca implicitamente, porque um teste que passa dois callers falhos precisa
+        # falhar de verdade em vez de cair na rede.
+        # O método ligado é guardado UMA vez. `a.m is a.m` é **False** em Python — cada acesso cria
+        # um objeto novo — então comparar `caller is self._headless_caller` dentro do laço nunca
+        # casava, e o teto de chamadas headless nunca disparava. Defeito real, achado por teste.
+        self._headless = self._headless_caller
+        informados = tuple(callers)
+        if append_headless:
+            informados = informados + (self._headless,)
+        self._callers = informados or (self._headless,)
         self.notes: List[str] = []
 
     def _headless_caller(self, prompt: str, schema: dict, deadline_s: float) -> CallResult:
@@ -275,7 +285,7 @@ class Panel:
     def _call(self, reviewer: str, prompt: str, schema: dict, deadline_s: float) -> dict:
         erros = []
         for caller in self._callers:
-            headless = caller is self._headless_caller
+            headless = caller is self._headless
             try:
                 self._budget.charge_call(reviewer, headless=headless)
             except Exception:

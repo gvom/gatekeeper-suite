@@ -57,16 +57,26 @@ def package_version() -> str:
     if _PACKAGE_VERSION is None:
         import hashlib
         digest = hashlib.sha256()
-        directory = os.path.dirname(os.path.abspath(__file__))
-        for name in sorted(os.listdir(directory)):
-            if not name.endswith(".py"):
+        governor_dir = os.path.dirname(os.path.abspath(__file__))
+        # `suite_core` entra no hash junto com `governor`. O incidente de cinco dias foi um daemon
+        # rodando codigo velho enquanto a correcao estava no disco, e o `needs_restart` nasceu para
+        # pegar isso — mas cobria metade da superficie: o daemon usa `telemetry`, `locks`,
+        # `notifications` e `paths` de `suite_core`, e uma correcao ali ficaria inerte pelo mesmo
+        # motivo, so em outro diretorio.
+        for directory in (governor_dir,
+                          os.path.join(os.path.dirname(governor_dir), "suite_core")):
+            if not os.path.isdir(directory):
                 continue
-            try:
-                with open(os.path.join(directory, name), "rb") as handle:
-                    digest.update(name.encode("utf-8"))
-                    digest.update(handle.read())
-            except OSError:
-                continue
+            rotulo = os.path.basename(directory)
+            for name in sorted(os.listdir(directory)):
+                if not name.endswith(".py"):
+                    continue
+                try:
+                    with open(os.path.join(directory, name), "rb") as handle:
+                        digest.update(f"{rotulo}/{name}".encode("utf-8"))
+                        digest.update(handle.read())
+                except OSError:
+                    continue
         _PACKAGE_VERSION = digest.hexdigest()[:12]
     return _PACKAGE_VERSION
 
