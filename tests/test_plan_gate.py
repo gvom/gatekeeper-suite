@@ -247,3 +247,113 @@ class EncodingTests(GateTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeApprovalTests(GateTestCase):
+    """`PostToolUse|ExitPlanMode` registra a aprovação que você deu no prompt nativo.
+
+    Medido: o evento dispara e o `tool_response` traz `['filePath', 'isAgent', 'plan']` — o plano
+    **aprovado**, que pode diferir do apresentado se você editou antes de aprovar.
+    """
+
+    def _post(self, plano=PLANO, *, is_agent=False, sessao="s1", prompt="p1", resposta=None):
+        dados = {"hook_event_name": "PostToolUse", "tool_name": "ExitPlanMode",
+                 "session_id": sessao, "prompt_id": prompt, "tool_use_id": "t", "cwd": "/x",
+                 "permission_mode": "auto", "transcript_path": "/t", "duration_ms": 7,
+                 "tool_input": {"plan": plano, "planFilePath": "/p/plan.md"},
+                 "tool_response": {"plan": plano, "filePath": "/p/plan.md",
+                                   "isAgent": is_agent} if resposta is None else resposta}
+        return self._roda(dados)
+
+    def _autorizado(self, plano=PLANO, sessao="s1", prompt="p1"):
+        from plan_review.normalize import cycle_id, revision_hash
+        loja = self._store()
+        try:
+            return loja.authorizes(cycle_id(sessao, prompt), revision_hash(plano))
+        finally:
+            loja.close()
+
+    def test_the_native_approval_authorizes_the_hash(self):
+        self._roda()                                    # PreToolUse: defere e captura o ciclo
+        codigo, envelope = self._post()
+        self.assertEqual(codigo, 0)
+        self.assertIsNone(envelope, "PostToolUse nao emite decisao: a ferramenta ja rodou")
+        self.assertTrue(self._autorizado())
+
+    def test_it_works_even_without_a_previous_capture(self):
+        # Se o gate estava inerte no PreToolUse, o PostToolUse ainda abre o ciclo e registra.
+        self._post()
+        self.assertTrue(self._autorizado())
+
+    def test_the_hash_bound_is_the_approved_text_not_the_proposed_one(self):
+        # O Claude Code tem o caminho "Approved Plan (edited by user)": a aprovacao vale para o que
+        # voce aprovou, nao para o que foi proposto.
+        self._roda()
+        self._post(resposta={"plan": OUTRO, "filePath": "/p/plan.md", "isAgent": False})
+        self.assertTrue(self._autorizado(OUTRO))
+        self.assertFalse(self._autorizado(PLANO))
+
+    def test_a_subagent_approval_is_not_recorded_as_yours(self):
+        self._roda()
+        self._post(is_agent=True)
+        self.assertFalse(self._autorizado(),
+                         "aprovacao de subagente nao e decisao sua")
+
+    def test_a_response_without_a_plan_records_nothing(self):
+        self._roda()
+        self._post(resposta={"filePath": "/p.md", "isAgent": False})
+        self.assertFalse(self._autorizado())
+
+    def test_a_missing_tool_response_records_nothing(self):
+        self._roda()
+        self._post(resposta="nao e objeto")
+        self.assertFalse(self._autorizado())
+
+    def test_recording_twice_is_idempotent(self):
+        self._roda()
+        self._post()
+        self._post()
+        loja = self._store()
+        try:
+            from plan_review.normalize import cycle_id
+            self.assertEqual(len(loja.approvals(cycle_id("s1", "p1"))), 1)
+        finally:
+            loja.close()
+
+    def test_the_approved_plan_is_then_allowed_by_the_gate(self):
+        # O ciclo completo: defere, voce aprova no terminal, e uma reapresentacao nao pergunta mais.
+        self._roda()
+        self._post()
+        _codigo, envelope = self._roda()
+        self.assertEqual(self._decisao(envelope), "allow")
+
+    def test_a_cancelled_cycle_is_not_revived_by_the_recorder(self):
+        from plan_review.normalize import cycle_id
+        self._roda()
+        loja = self._store()
+        try:
+            loja.cancel(cycle_id("s1", "p1"))
+        finally:
+            loja.close()
+        self._post()
+        self.assertFalse(self._autorizado(), "uma negativa sua nao e desfeita por registro")
+
+    def test_the_recorder_never_blocks_the_turn(self):
+        # Fail-closed nao se aplica aqui: a ferramenta ja rodou, e derrubar o turno seria dano puro.
+        cfgmod.config_path().write_text("{ truncado", encoding="utf-8")
+        codigo, envelope = self._post()
+        self.assertEqual(codigo, 0)
+        self.assertIsNotNone(envelope, "config quebrada ainda nega no caminho do gate")
+
+    def test_a_broken_store_does_not_break_the_turn(self):
+        (self.suite / "plan_review.db").write_bytes(b"lixo" * 80)
+        codigo, envelope = self._post()
+        self.assertEqual(codigo, 0)
+        self.assertIsNone(envelope)
+
+    def test_the_outcome_is_recorded_in_telemetry(self):
+        self._roda()
+        self._post()
+        texto = (self.suite / "telemetry.jsonl").read_text(encoding="utf-8")
+        self.assertIn("plan_native_approval", texto)
+        self.assertIn("autorizado", texto)

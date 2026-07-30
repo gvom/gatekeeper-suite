@@ -105,23 +105,26 @@ class InstallerTestCase(unittest.TestCase):
         hooks = os.path.join(self.tmpdir, "hooks")
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit.
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 8)
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 9)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse inflight.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 4)
-        self.assertEqual(len(install._hook_specs(hooks)), 12)
+        self.assertEqual(len(install._hook_specs(hooks)), 13)
 
     def test_plan_review_owns_exit_plan_mode(self):
         # A revisao de plano tem hook proprio: o classificador geral de ferramentas nao decide
         # plano, e dois hooks no mesmo evento seriam processamento duplicado.
         specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GATEKEEPER,))
         plano = [s for s in specs if s[2].get("matcher") == "ExitPlanMode"]
-        self.assertEqual(len(plano), 1)
-        evento, identificador, bloco, prepend = plano[0]
-        self.assertEqual(evento, "PreToolUse")
-        self.assertIn("plan_gate.py", identificador)
-        self.assertIn("plan_gate.py", bloco["hooks"][0]["command"])
-        self.assertTrue(prepend, "o gate de plano precede os blocos gerais")
-        self.assertNotIn("gatekeeper.py", bloco["hooks"][0]["command"])
+        # Dois: o gate que decide (PreToolUse) e o registrador da aprovacao nativa (PostToolUse).
+        # Nenhum dos dois e o classificador geral de ferramentas.
+        self.assertEqual({s[0] for s in plano}, {"PreToolUse", "PostToolUse"})
+        for evento, identificador, bloco, prepend in plano:
+            with self.subTest(evento=evento):
+                self.assertIn("plan_gate.py", identificador)
+                self.assertIn("plan_gate.py", bloco["hooks"][0]["command"])
+                self.assertNotIn("gatekeeper.py", bloco["hooks"][0]["command"])
+                if evento == "PreToolUse":
+                    self.assertTrue(prepend, "o gate de plano precede os blocos gerais")
 
     def test_interactive_decisions_are_intercepted(self):
         specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GATEKEEPER,))

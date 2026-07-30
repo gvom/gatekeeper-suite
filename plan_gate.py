@@ -134,6 +134,52 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
     return protocol.Decision(kind=protocol.DEFER, reason="Plano aguardando decisao.", **comum)
 
 
+def record_native_approval(payload: dict, *, store) -> str:
+    """Registra a aprovação que você deu no prompt nativo. Devolve um resumo para telemetria.
+
+    Medido: `PostToolUse|ExitPlanMode` dispara, e o `tool_response` traz
+    `['filePath', 'isAgent', 'plan']` — o **plano aprovado**, não o apresentado. A diferença importa
+    porque o Claude Code tem um caminho "Approved Plan (edited by user)": se você editou antes de
+    aprovar, o hash tem de ser o do texto que você aprovou, não o do que foi proposto.
+
+    `isAgent` é respeitado: aprovação de plano de subagente **não** é sua decisão, e registrá-la como
+    sua transformaria uma escolha que não foi feita por você em autorização.
+    """
+    from plan_review import state_machine
+    from plan_review.store import StoreError
+
+    resposta = payload.get("tool_response")
+    if not isinstance(resposta, dict):
+        return "sem tool_response: nada a registrar"
+    if resposta.get("isAgent"):
+        return "aprovacao de subagente: nao e sua decisao"
+    plano = resposta.get("plan")
+    if plano is None:
+        return "tool_response sem plano"
+
+    ciclo, revisao, _nova = store.capture(
+        session_id=str(payload.get("session_id") or ""),
+        prompt_id=str(payload.get("prompt_id") or ""),
+        cwd=str(payload.get("cwd") or ""), plan=str(plano),
+        plan_file_path=str(resposta.get("filePath") or ""))
+
+    if store.authorizes(ciclo.cycle_id, revisao.revision_hash):
+        return "ja autorizado"
+    try:
+        # O prompt nativo **é** um canal de decisão, então o ciclo passa por `WAITING_USER` antes de
+        # `APPROVED`. A tabela exige esse degrau para que "aprovado" sempre diga quem aprovou.
+        if ciclo.state != state_machine.WAITING_USER:
+            store.set_state(ciclo.cycle_id, state_machine.WAITING_USER)
+        store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_EXECUTE",
+                            actor="prompt-nativo")
+        store.record_approval(ciclo.cycle_id, revisao.revision_hash, kind="USER_NATIVE",
+                              actor="prompt-nativo")
+        store.authorize(ciclo.cycle_id, revisao.revision_hash)
+    except (StoreError, state_machine.InvalidTransition) as erro:
+        return f"nao registrado: {type(erro).__name__}: {erro}"
+    return f"autorizado {revisao.revision_hash[:12]} rodada {ciclo.round}"
+
+
 def main(stdin_text=None) -> int:
     # A configuração vem primeiro e fora do bloco geral: é ela que diz se uma falha deve bloquear
     # ou se o gate deve ser inerte.
@@ -160,6 +206,25 @@ def main(stdin_text=None) -> int:
         bruto = sys.stdin.buffer.read().decode("utf-8", "replace") \
             if stdin_text is None else stdin_text
         payload = json.loads(bruto or "{}")
+        if isinstance(payload, dict) and payload.get("hook_event_name") == "PostToolUse":
+            # Aqui a ferramenta JÁ executou: não há o que permitir nem negar, só o que registrar.
+            # Fail-closed não se aplica — um registrador que derrubasse o turno seria dano puro, e
+            # não haveria nada a proteger em troca.
+            resumo = "erro"
+            try:
+                loja = PlanReviewStore()
+                resumo = record_native_approval(payload, store=loja)
+            except BaseException as erro:  # noqa: BLE001
+                resumo = f"falhou: {type(erro).__name__}"
+            try:
+                from suite_core.telemetry import record_event
+                record_event("plan_native_approval", {
+                    "sessionId": str(payload.get("session_id") or "")[:12],
+                    "outcome": resumo[:120]})
+            except Exception:
+                pass
+            return 0
+
         pedido = protocol.build_request(payload)
         loja = PlanReviewStore()
         canal = None

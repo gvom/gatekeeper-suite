@@ -204,15 +204,35 @@ class PassThroughTests(MutationTestCase):
 class ScopeTests(MutationTestCase):
     """O escopo declarado: só modo estrito."""
 
-    def test_defer_mode_keeps_the_gate_inert(self):
-        # No modo `defer` o gate de plano devolve a decisao ao prompt nativo. Se voce aprovar por
-        # la, o plano esta aprovado — so nao pelo store. Bloquear aqui travaria a sessao depois de
-        # uma aprovacao legitima sua.
+    def test_defer_mode_also_blocks_now_that_native_approval_is_recorded(self):
+        # Antes o gate era inerte no `defer`, porque um ciclo vivo podia significar "voce aprovou no
+        # prompt nativo e eu nao soube". Medido: `PostToolUse|ExitPlanMode` dispara e o registrador
+        # grava essa aprovacao, entao ciclo vivo volta a significar "ninguem decidiu".
         self._configura(enabled=True, on_undecided="defer")
         self._captura()
-        codigo, envelope = self._roda()
-        self.assertEqual(codigo, 0)
-        self.assertIsNone(envelope)
+        _codigo, envelope = self._roda()
+        self.assertTrue(self._bloqueou(envelope))
+
+    def test_defer_mode_stops_blocking_after_the_native_approval_is_recorded(self):
+        import plan_gate
+        from plan_review.normalize import cycle_id
+        self._configura(enabled=True, on_undecided="defer")
+        self._captura()
+        self.assertTrue(self._bloqueou(self._roda()[1]))
+
+        loja = st.PlanReviewStore()
+        try:
+            resumo = plan_gate.record_native_approval({
+                "hook_event_name": "PostToolUse", "tool_name": "ExitPlanMode",
+                "session_id": "s1", "prompt_id": "p1", "cwd": "/x",
+                "tool_response": {"plan": PLANO, "filePath": "/p.md", "isAgent": False},
+            }, store=loja)
+            self.assertIn("autorizado", resumo)
+        finally:
+            loja.close()
+        self.assertIsNone(self._roda()[1], "aprovado no terminal: a escrita tem de liberar")
+        self.assertEqual(st.PlanReviewStore().cycle(cycle_id("s1", "p1")).state,
+                         sm.EXECUTION_AUTHORIZED)
 
     def test_a_disabled_feature_keeps_the_gate_inert(self):
         self._configura(enabled=False, on_undecided="deny")

@@ -9,10 +9,16 @@ uma consulta ao banco.
 Mesma disciplina do `plan_gate.py`, pela mesma medição: **hook que quebra libera a ferramenta.**
 Sai sempre com 0, imprime `deny` explicitamente em qualquer falha, e tem fallback só-ASCII.
 
-Escopo declarado: **atua apenas no modo estrito** (`onUndecided: deny`). No modo `defer` o gate de
-plano devolve a decisão ao prompt nativo, e um ciclo vivo sem aprovação registrada não significa
-"não aprovado" — significa "eu me abstive". Bloquear aí travaria a sessão depois de uma aprovação
-legítima sua. O detalhe está em `plan_review/mutation.py`.
+Atua nos dois modos. Antes era só no estrito, porque no modo `defer` um ciclo vivo sem aprovação
+registrada podia significar "eu me abstive e você aprovou no prompt nativo" — e bloquear aí travaria
+a sessão depois de uma aprovação legítima. Isso deixou de valer quando o registrador de aprovação
+nativa entrou: medido, o `PostToolUse|ExitPlanMode` dispara e traz o plano aprovado, então a sua
+aprovação no terminal passa a ficar gravada e o ciclo chega a `EXECUTION_AUTHORIZED`.
+
+Consequência que fica declarada: se o registrador falhar, o ciclo continua vivo e a escrita fica
+bloqueada depois de uma aprovação sua. É a direção fail-closed, o motivo aparece na negativa, e a
+saída é desligar a funcionalidade — mas é um bloqueio possível por falha de registro, não só por
+falta de decisão.
 """
 from __future__ import annotations
 
@@ -72,7 +78,7 @@ def main(stdin_text=None) -> int:
         return _deny(_FALHA)
     except Exception:
         return _deny(_FALHA)
-    if not configuracao.is_active() or configuracao.on_undecided != "deny":
+    if not configuracao.is_active():
         return 0
 
     loja = None

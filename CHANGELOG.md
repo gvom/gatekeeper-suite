@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of the classifier so a doomed call costs no inference; it acts only in strict mode, because in
   defer mode the native prompt is the decision authority and blocking there would brick the session
   after a legitimate approval.
+- **Native approval is recorded.** A `PostToolUse|ExitPlanMode` branch binds the approval you give
+  in the native prompt to the hash of the plan you actually approved — measured: the event fires and
+  its `tool_response` carries the approved plan, including the edited-by-user path. A subagent's
+  approval is not recorded as yours. With that in place the mutation gate now acts in `defer` mode
+  too, because a live cycle no longer means "I abstained".
 - **Plan review installation modes.** `--plan-review` / `--no-plan-review` persist
   `planReview.enabled` explicitly, and `--security-mode hardened` installs a managed settings
   fragment under the OS policy root so the gate cannot be removed by editing user settings.

@@ -434,6 +434,22 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 False,
             ),
             (
+                # Records the approval you gave in the native prompt. Measured: PostToolUse fires
+                # for ExitPlanMode and its tool_response carries the approved plan, so the hash can
+                # be bound to the text you actually approved — including the edited-by-user path.
+                "PostToolUse",
+                "plan_gate.py::PlanApproval",
+                {
+                    "matcher": "ExitPlanMode",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "plan_gate.py"),
+                        "timeout": 30,
+                    }],
+                },
+                False,
+            ),
+            (
                 # State-only gate: blocks mutation while a plan review is pending. Prepended so
                 # the cheap state check runs before the classifier spends an inference on a call
                 # that is going to be refused anyway. Inert unless plan review runs in strict

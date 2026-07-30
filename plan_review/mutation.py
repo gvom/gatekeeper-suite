@@ -3,17 +3,19 @@
 Só consulta estado. Sem LLM, sem rede, sem decisão de conteúdo — é a pergunta mais barata que
 existe: "há ciclo vivo e não autorizado para este pedido?"
 
-**Uma interação que decide o escopo, e que vale explicar em vez de esconder.** O gate de mutação
-só atua no modo estrito (`onUndecided: deny`). No modo `defer`, o gate de plano devolve a decisão
-ao prompt nativo do Claude Code — e se você aprovar por lá, o plano **está** aprovado, só não pelo
-store. Um ciclo vivo e sem aprovação registrada, nesse modo, não significa "não aprovado";
-significa "eu me abstive". Bloquear escrita por isso travaria a sessão inteira depois de uma
-aprovação legítima sua. Então no modo `defer` a revisão pendente termina no prompt nativo, e este
-gate fica inerte.
+**Atua nos dois modos, e isso mudou.** Antes era só no estrito, porque no modo `defer` um ciclo vivo
+sem aprovação registrada podia significar "eu me abstive e você aprovou no prompt nativo", e
+bloquear aí travaria a sessão depois de uma aprovação legítima sua.
 
-Fazer o modo `defer` também bloquear exigiria observar a aprovação nativa por
-`PostToolUse|ExitPlanMode`, que **não foi medido**. Enquanto não for, prefiro um gate com escopo
-declarado a um gate que aparenta cobrir mais do que cobre.
+Isso deixou de valer com a medição de `PostToolUse|ExitPlanMode`: ele **dispara**, e o
+`tool_response` traz `['filePath', 'isAgent', 'plan']` — o plano aprovado. Então a aprovação que você
+dá no terminal fica gravada, o ciclo chega a `EXECUTION_AUTHORIZED`, e um ciclo vivo volta a
+significar o que diz: ninguém decidiu ainda.
+
+A consequência fica declarada: se o registrador falhar, o ciclo continua vivo e a escrita fica
+bloqueada **depois** de uma aprovação sua. É a direção fail-closed, o motivo aparece na negativa, e a
+saída é desligar a funcionalidade — mas é bloqueio possível por falha de registro, não só por falta
+de decisão.
 
 **O ciclo é procurado por `(session_id, prompt_id)`**, não pela sessão inteira. Um plano abandonado
 num pedido anterior não pode bloquear o trabalho do pedido seguinte — isso seria transformar
