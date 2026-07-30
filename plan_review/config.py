@@ -33,6 +33,11 @@ class ConfigError(RuntimeError):
 # estourar o teto do hook faria o Claude Code matar o processo, e um gate morto **libera**.
 MAX_DECISION_TIMEOUT_S = 330.0
 DEFAULT_DECISION_TIMEOUT_S = 300.0
+# Medido numa chamada headless real: ~US$ 0,42, dominados por ~43k tokens de criação de cache — o
+# subprocesso carrega o ambiente inteiro. Um painel completo (4 lentes + árbitro + validador) custa
+# ~US$ 2,50, então um teto de US$ 1 faria o painel bloquear por orçamento sempre. Teto decorativo é
+# pior que teto nenhum, porque parece proteção.
+DEFAULT_MAX_COST_USD = 4.0
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,8 @@ class PlanReviewConfig:
     enabled: bool = False
     on_undecided: str = "defer"
     decision_timeout_s: float = DEFAULT_DECISION_TIMEOUT_S
+    panel_enabled: bool = False
+    max_cost_usd: float = DEFAULT_MAX_COST_USD
     mutable_mcp_tools: Tuple[str, ...] = ()
 
     def is_active(self) -> bool:
@@ -82,11 +89,18 @@ def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
     # processo, e processo morto libera a ferramenta. Melhor perguntar por menos tempo do que
     # perder o bloqueio.
     prazo = min(float(prazo), MAX_DECISION_TIMEOUT_S)
+    painel = bloco.get("panelEnabled", False)
+    if not isinstance(painel, bool):
+        raise ConfigError("panelEnabled deve ser booleano")
+    custo = bloco.get("maxCostUsd", DEFAULT_MAX_COST_USD)
+    if isinstance(custo, bool) or not isinstance(custo, (int, float)) or custo <= 0:
+        raise ConfigError("maxCostUsd deve ser numero positivo")
     ferramentas = bloco.get("mutableMcpTools") or []
     if not isinstance(ferramentas, list) or any(not isinstance(x, str) for x in ferramentas):
         raise ConfigError("mutableMcpTools deve ser lista de texto")
     return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
-                            decision_timeout_s=prazo,
+                            decision_timeout_s=prazo, panel_enabled=painel,
+                            max_cost_usd=float(custo),
                             mutable_mcp_tools=tuple(ferramentas))
 
 
@@ -99,6 +113,8 @@ def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
         "enabled": bool(config.enabled),
         "onUndecided": config.on_undecided,
         "decisionTimeoutSeconds": config.decision_timeout_s,
+        "panelEnabled": bool(config.panel_enabled),
+        "maxCostUsd": config.max_cost_usd,
         "mutableMcpTools": list(config.mutable_mcp_tools),
     }}, mode=0o600)
     return alvo

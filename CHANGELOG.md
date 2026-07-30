@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of the classifier so a doomed call costs no inference; it acts only in strict mode, because in
   defer mode the native prompt is the decision authority and blocking there would brick the session
   after a legitimate approval.
+- **Automatic review panel.** Four lenses (feasibility, security, completeness, operations) with a
+  strict findings schema, per-criterion voting, arbitration for contested blocking findings, a final
+  validator, and enforced budgets. Automatic approval requires every condition of §10 to hold;
+  anything missing yields changes-required or blocked, never approval. The original intent for the
+  arbiter comes from the transcript rather than from the plan's own Context section. The headless
+  transport does not use `--bare`, which cannot authenticate, and recursion is prevented structurally
+  because a one-shot child never calls `ExitPlanMode`. The panel is opt-in through
+  `planReview.panelEnabled` because it costs measured money: ~US$ 0.42 per call.
 - **Completion verifier.** A `Stop` hook confronts what was declared against what the disk shows
   before an execution counts as finished. `suite_core/run_manifest.py` records the declared scope
   while the work happens — phases with status and evidence, planned tests with exit codes,

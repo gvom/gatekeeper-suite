@@ -96,6 +96,27 @@ plan's own `Context` section as the source of intent — a plan that misdescribe
 otherwise look coherent. An unavailable arbiter, an off-schema verdict, or an uphold without an
 objective correction all **keep** the finding.
 
+The transport was reshaped by three measurements. `claude --bare -p` answers
+`"Not logged in · Please run /login"` — `--bare` was attractive because skipping hooks would be the
+recursion guard, but it does not carry credentials; without it the same call works. So the guard is
+**structural** instead: the panel only runs from the `ExitPlanMode` gate, and a one-shot `-p` child
+never calls `ExitPlanMode`. The mutation gate does run in the child, but it looks the cycle up by
+`(session_id, prompt_id)` and the child has its own identity, so there is no cycle to block on.
+Recursion is impossible by construction rather than by a marker variable.
+
+`--json-schema` works and returns `result` as a **string** holding the JSON, so it needs a second
+parse. And a call costs about **US$ 0.42**, dominated by ~43k cache-creation tokens because the child
+loads the whole environment — six calls for a full panel come to roughly US$ 2.50, which is why the
+cost ceiling defaults to a figure that lets a panel finish. A decorative ceiling is worse than none,
+because it looks like protection.
+
+The original intent comes from the transcript, whose shape was measured on a real 9439-record
+session: of the `type: "user"` records, 1279 are tool results, 11 are meta, and 81 are human
+messages carrying `promptId` — the same identifier the hook receives — plus `promptSource` that
+separates what you typed from text injected by a hook. A matched message can be literally "sim", so a
+continuation walks back to the last substantive request; treating "sim" as the intent would be
+useless exactly where §12 needs it most.
+
 `budget.py` charges before spending rather than after, so the last excess cannot slip through, and
 every ceiling — rounds, calls, calls per reviewer, headless calls, cost, global and per-backend
 deadlines — raises into a block. A panel that approves because the money ran out would be worse

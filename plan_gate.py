@@ -81,7 +81,7 @@ def _deny_bruto(reason: str) -> int:
 
 
 def resolve(request, *, store, on_undecided: str = "defer", channel=None,
-            panel_available: bool = False):
+            panel_available: bool = False, run_panel=None):
     """Decide um pedido já validado. Sem rede e sem LLM neste degrau.
 
     A ordem das perguntas é a garantia: só um hash **aprovado e conferido como atual** libera.
@@ -121,7 +121,7 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
     if channel is not None:
         from plan_review.manual import resolve_manual
         return resolve_manual(request, ciclo, revisao, store=store, channel=channel,
-                              panel_available=panel_available)
+                              panel_available=panel_available, run_panel=run_panel)
 
     if on_undecided == "deny":
         return protocol.Decision(
@@ -164,15 +164,21 @@ def main(stdin_text=None) -> int:
         loja = PlanReviewStore()
         canal = None
         try:
-            from plan_review.manual import build_channel
+            from plan_review.manual import build_channel, build_panel_runner
             candidato = build_channel(configuracao)
             # `available()` toca a configuração remota, não a rede: sem token nem chat não há
             # canal, e aí o terminal decide.
             canal = candidato if candidato is not None and candidato.available() else None
         except Exception:
             canal = None
+        painel = None
+        try:
+            painel = build_panel_runner(configuracao, store=loja)
+        except Exception:
+            painel = None
         decisao = resolve(pedido, store=loja, on_undecided=configuracao.on_undecided,
-                          channel=canal)
+                          channel=canal, panel_available=painel is not None,
+                          run_panel=painel)
         return _emit(protocol.to_hook_output(decisao,
                                              hook_event_name=pedido.hook_event_name
                                              or "PreToolUse"))

@@ -22,7 +22,8 @@ from .telegram import AUTO_REVIEW, EXECUTE, MODIFY, build_prompt
 
 
 def resolve_manual(request, ciclo, revisao, *, store, channel,
-                   panel_available: bool = False, goal_hint: str = "") -> protocol.Decision:
+                   panel_available: bool = False, goal_hint: str = "",
+                   run_panel=None) -> protocol.Decision:
     """Pergunta a decisão e traduz a resposta. Nunca devolve `allow` sem aprovação sua."""
     comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
                  cycle_id=ciclo.cycle_id, revision_id=revisao.revision_hash)
@@ -77,9 +78,14 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_AUTO_REVIEW",
                             actor=_actor(channel))
         store.set_state(ciclo.cycle_id, state_machine.REVIEWING)
-        return protocol.Decision(
-            kind=protocol.PENDING,
-            reason="Revisao automatica solicitada; a execucao permanece bloqueada.", **comum)
+        if run_panel is None:
+            # Sem painel configurado não invento revisão: o pedido fica registrado e a execução
+            # permanece bloqueada, que é o oposto de aprovar por ausência de revisor.
+            return protocol.Decision(
+                kind=protocol.PENDING,
+                reason="Revisao automatica solicitada, mas o painel nao esta configurado.",
+                **comum)
+        return run_panel(request, ciclo, revisao)
 
     # Resposta que eu não sei ler não vira liberação.
     return protocol.Decision(
@@ -97,3 +103,78 @@ def build_channel(config, *, bridge=None) -> Optional[object]:
     """Canal configurado, ou `None` quando a decisão remota está desligada."""
     from .telegram import PlanDecisionChannel
     return PlanDecisionChannel(bridge, timeout_s=config.decision_timeout_s)
+
+
+def build_panel_runner(config, *, store, callers=()) -> Optional[callable]:
+    """Fecha o painel automático sobre a configuração, ou `None` quando ele está desligado.
+
+    O painel é opt-in porque custa dinheiro medido: ~US$ 0,42 por chamada, ~US$ 2,50 por revisão
+    completa. Ligá-lo por padrão gastaria sem você pedir.
+    """
+    if not getattr(config, "panel_enabled", False):
+        return None
+
+    def run_panel(request, ciclo, revisao):
+        from . import engine, protocol
+        from .budget import Budget, Limits
+        from .reviewers import Panel
+        from .transcript import extract_intent
+
+        comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
+                     cycle_id=ciclo.cycle_id, revision_id=revisao.revision_hash)
+        intencao = extract_intent(request.transcript_path, request.prompt_id)
+        orcamento = Budget(limits=Limits(max_cost_usd=config.max_cost_usd))
+        transporte = Panel(orcamento, callers=callers)
+        painel = engine.PanelInput(
+            plan=request.plan, revision_hash=revisao.revision_hash,
+            original_intent=intencao.original_request,
+            clarifications=intencao.clarifications)
+
+        desfecho = engine.review(
+            painel, run_lens=transporte.run_lens, run_arbiter=transporte.run_arbiter,
+            budget=orcamento,
+            # O plano pode mudar ENQUANTO o painel roda. Aprovar então autorizaria texto que
+            # ninguém revisou, e por isso o hash é reconferido no store, não em memória.
+            current_hash=lambda: (
+                store.current_revision(ciclo.cycle_id).revision_hash
+                if store.current_revision(ciclo.cycle_id) else ""))
+
+        avisos = list(desfecho.warnings)
+        if not intencao.available:
+            # O árbitro decidiu sem a intenção original. Não invalida a revisão, mas não pode ser
+            # apresentado como se ela tivesse sido completa.
+            avisos.append(f"intencao original indisponivel: {intencao.note}")
+        elif intencao.note:
+            avisos.append(intencao.note)
+
+        if desfecho.state == engine.APPROVED:
+            store.record_approval(ciclo.cycle_id, revisao.revision_hash, kind="AUTO_APPROVED",
+                                 actor="panel")
+            store.authorize(ciclo.cycle_id, revisao.revision_hash)
+            return protocol.Decision(
+                kind=protocol.ALLOW,
+                reason="Plano aprovado pelo painel automatico."
+                       + (f" Ressalvas: {'; '.join(avisos)}" if avisos else ""),
+                **comum)
+
+        if desfecho.state == engine.CHANGES_REQUIRED:
+            try:
+                store.set_state(ciclo.cycle_id, state_machine.CHANGES_REQUIRED)
+            except state_machine.InvalidTransition:
+                pass
+            contexto = "\n".join(list(desfecho.corrections) or list(desfecho.reasons))
+            return protocol.Decision(
+                kind=protocol.DENY,
+                reason="O painel automatico pediu correcoes: " + "; ".join(desfecho.reasons),
+                additional_context=contexto, **comum)
+
+        try:
+            store.set_state(ciclo.cycle_id, state_machine.BLOCKED_INFRA)
+        except state_machine.InvalidTransition:
+            pass
+        return protocol.Decision(
+            kind=protocol.DENY,
+            reason="A revisao automatica nao pode concluir: " + "; ".join(desfecho.reasons),
+            **comum)
+
+    return run_panel
