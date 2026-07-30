@@ -33,10 +33,20 @@ class HealthItem:
     summary: str
     remediation: Optional[str] = None
     details: Dict[str, Any] = field(default_factory=dict)
+    # Vocabulario de §16 (`OK`/`DEGRADED`/`BROKEN`/`DISABLED`), quando o item quer distinguir
+    # "desligado por escolha" de "quebrado". Vazio = derivado de `status`, e todo item antigo
+    # continua valendo sem tocar em nada.
+    level: str = ""
 
     @property
     def ok(self) -> bool:
         return self.status == "ok"
+
+    @property
+    def severity(self) -> str:
+        if self.level:
+            return self.level
+        return {"ok": "OK", "warning": "DEGRADED", "error": "BROKEN"}.get(self.status, "DEGRADED")
 
 
 @dataclass
@@ -256,12 +266,30 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
             items.append(HealthItem("telegram", "ok", "configured"))
 
     items.extend(_manifest_items())
+    items.extend(_observability_items())
     items.extend(_plan_review_items())
 
     severity = {"ok": 0, "warning": 1, "error": 2}
     maximum = max((severity.get(item.status, 1) for item in items), default=0)
     overall = ("ok", "warning", "error")[maximum]
     return SuiteHealthReport(datetime.now(timezone.utc).isoformat(), overall, items)
+
+
+def _observability_items() -> list:
+    """Os doze itens de §16. Falha ao carregar nao pode custar o resto do relatorio."""
+    try:
+        from .observability import STATUS_BY_LEVEL, checks
+    except Exception:
+        return []
+    itens = []
+    try:
+        for chave, nivel, resumo, remedio in checks():
+            itens.append(HealthItem(chave, STATUS_BY_LEVEL.get(nivel, "warning"), resumo,
+                                    remedio or None, level=nivel))
+    except Exception as erro:
+        itens.append(HealthItem("observability", "warning",
+                                f"observability checks unavailable ({type(erro).__name__})"))
+    return itens
 
 
 def _manifest_items() -> list:

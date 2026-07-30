@@ -176,12 +176,44 @@ class EnforcementTests(unittest.TestCase):
             self.skipTest("permissao POSIX nao se aplica")
         ms.install_fragment(install._hook_specs("/hooks", (COMPONENT_GATEKEEPER,)),
                             override=str(self.tmp))
-        pasta = ms.fragment_path(override=str(self.tmp)).parent
+        fragmento = ms.fragment_path(override=str(self.tmp))
+        pasta = fragmento.parent
+        # O DIRETORIO somente-leitura nao basta, e essa era a falha deste teste: com a pasta em
+        # 0o555 ainda se abre o arquivo existente para escrita e se trunca no lugar — o que a pasta
+        # barra e criar, apagar e renomear. `_user_can_write` consulta o ARQUIVO justamente por
+        # isso, e "consertar" o codigo para olhar a pasta faria `ENFORCED` prometer uma protecao
+        # que nao existe. O caso real que se quer simular — diretorio do sistema, usuario sem
+        # escrita — tem o arquivo tambem fora do alcance.
+        #
+        # Descoberto rodando a suite em Linux: o teste e `skipTest` no Windows, entao nunca havia
+        # executado, e a expectativa errada passou despercebida desde que foi escrita.
+        os.chmod(fragmento, 0o444)
         os.chmod(pasta, 0o555)
         try:
             estado = ms.inspect(override=str(self.tmp))
             self.assertFalse(estado.writable_by_user)
             self.assertEqual(estado.enforcement(feature_enabled=True), ms.ENFORCED)
+        finally:
+            os.chmod(pasta, 0o755)
+            os.chmod(fragmento, 0o644)
+
+    def test_a_writable_fragment_is_only_advisory(self):
+        """Pasta somente-leitura com arquivo gravavel continua `ADVISORY`.
+
+        E o contraponto do teste acima: se este passasse a dizer `ENFORCED`, o relatorio de saude
+        anunciaria imposicao mecanica onde o proprio agente ainda consegue reescrever a politica —
+        o pior defeito possivel num check de seguranca.
+        """
+        if os.name == "nt":
+            self.skipTest("permissao POSIX nao se aplica")
+        ms.install_fragment(install._hook_specs("/hooks", (COMPONENT_GATEKEEPER,)),
+                            override=str(self.tmp))
+        pasta = ms.fragment_path(override=str(self.tmp)).parent
+        os.chmod(pasta, 0o555)
+        try:
+            estado = ms.inspect(override=str(self.tmp))
+            self.assertTrue(estado.writable_by_user)
+            self.assertEqual(estado.enforcement(feature_enabled=True), ms.ADVISORY)
         finally:
             os.chmod(pasta, 0o755)
 

@@ -1,0 +1,259 @@
+"""Verificações de observabilidade do caminho de interação e de manifesto.
+
+Existem porque cada peça deste caminho falha em **silêncio**. O hook de bootstrap não registrado não
+produz erro nenhum: produz sessões sem manifesto, que são indistinguíveis de sessões sem plano. O
+Telegram fora não produz erro: produz delegação ao terminal, que parece funcionamento normal. Uma
+interação que nunca fechou não produz erro: produz um turno que se recusa a terminar. Nenhuma dessas
+falhas aparece num log que a gente lê para saber se o sistema está vivo — por isso viram itens.
+
+Vocabulário próprio, pedido em §16: `OK`, `DEGRADED`, `BROKEN`, `DISABLED`. Ele é mais expressivo que
+o `ok/warning/error` do relatório para este caminho, porque **desligado** e **quebrado** são coisas
+diferentes: Telegram desativado por escolha é `DISABLED` e não pede ação; Telegram configurado e fora
+do ar é `DEGRADED`, com a consequência dita (as decisões vão para o terminal). Chamar os dois de
+`warning` faria a pessoa procurar defeito onde há configuração.
+
+Ficam em módulo separado de `health.py` de propósito: são doze itens, e enfiá-los lá dentro
+transformaria um arquivo que já é longo no lugar onde ninguém acha nada.
+"""
+from __future__ import annotations
+
+import os
+from typing import Optional, Tuple
+
+from .paths import config_base_dir, load_json, settings_path, suite_dir
+
+OK = "OK"
+DEGRADED = "DEGRADED"
+BROKEN = "BROKEN"
+DISABLED = "DISABLED"
+
+# `level` -> status do relatório. `DISABLED` é `ok`: desligado por escolha não é problema, e
+# pintá-lo de aviso treinaria a pessoa a ignorar avisos.
+STATUS_BY_LEVEL = {OK: "ok", DEGRADED: "warning", BROKEN: "error", DISABLED: "ok"}
+
+
+def _settings() -> dict:
+    dados = load_json(settings_path(), {}) or {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def _hook_registered(dados: dict, event: str, script: str) -> bool:
+    for bloco in (dados.get("hooks") or {}).get(event, []) or []:
+        if not isinstance(bloco, dict):
+            continue
+        for gancho in bloco.get("hooks", []) or []:
+            if isinstance(gancho, dict) and script in str(gancho.get("command", "")):
+                return True
+    return False
+
+
+def _remote_config(dados: dict) -> Tuple[bool, bool]:
+    """(habilitado, credenciais presentes). Lê só a configuração — nunca a rede."""
+    ambiente = dados.get("env") if isinstance(dados.get("env"), dict) else {}
+    ligado = str(ambiente.get("GATEKEEPER_REMOTE", os.environ.get("GATEKEEPER_REMOTE", ""))
+                 ).lower() == "telegram"
+    tem_chat = bool(ambiente.get("GATEKEEPER_REMOTE_CHAT_ID")
+                    or os.environ.get("GATEKEEPER_REMOTE_CHAT_ID"))
+    tem_token = bool(ambiente.get("GATEKEEPER_REMOTE_TOKEN")
+                     or os.environ.get("GATEKEEPER_REMOTE_TOKEN"))
+    if not tem_token:
+        # O token normalmente mora no cofre, não no `env`. Ausência ali não é ausência.
+        try:
+            from .secrets import list_secret_names
+            tem_token = any("TOKEN" in nome.upper() for nome in list_secret_names())
+        except Exception:
+            tem_token = False
+    return ligado, (tem_chat and tem_token)
+
+
+def _last_event(nome: str, *, limit: int = 800) -> Optional[dict]:
+    try:
+        from .telemetry import read_events
+        for evento in reversed(read_events(limit=limit)):
+            if evento.get("event") == nome:
+                return evento
+    except Exception:
+        return None
+    return None
+
+
+def _last_permission_request() -> Optional[dict]:
+    try:
+        from .telemetry import read_events
+        for evento in reversed(read_events(limit=800)):
+            if (evento.get("event") == "gatekeeper_decision"
+                    and str((evento.get("properties") or {}).get("event")) == "PermissionRequest"):
+                return evento
+    except Exception:
+        return None
+    return None
+
+
+def _manifests() -> list:
+    from .run_manifest import RunManifest, runs_dir
+    encontrados = []
+    try:
+        arquivos = sorted(runs_dir().glob("*.json"))
+    except OSError:
+        return encontrados
+    for caminho in arquivos:
+        dados = load_json(caminho, None)
+        if not isinstance(dados, dict) or not dados.get("sessionId"):
+            continue
+        try:
+            encontrados.append(RunManifest.from_dict(dados))
+        except Exception:
+            continue
+    return encontrados
+
+
+def checks() -> list:
+    """Doze verificações de §16, cada uma como `(key, level, summary, remediation)`."""
+    dados = _settings()
+    ligado, credenciais = _remote_config(dados)
+    itens: list = []
+
+    def add(chave, nivel, resumo, remedio=""):
+        itens.append((chave, nivel, resumo, remedio))
+
+    # ── caminho de permissão ────────────────────────────────────────────────
+    if _hook_registered(dados, "PermissionRequest", "gatekeeper.py"):
+        add("permission_request_hook_registered", OK, "PermissionRequest hook registered")
+    else:
+        add("permission_request_hook_registered", BROKEN,
+            "PermissionRequest hook is not registered",
+            "Reinstall: without it a native ask rule is answered only by the terminal, and the "
+            "autonomous resolver never sees the request.")
+
+    if not ligado:
+        add("permission_request_remote_enabled", DISABLED,
+            "remote approval off by configuration; requests go to the terminal")
+    elif not credenciais:
+        add("permission_request_remote_enabled", DEGRADED,
+            "remote approval enabled but token or chat id is missing; requests will be delegated "
+            "to the terminal",
+            "Run `gatekeeper-suite configure` and set the bot token and chat id.")
+    else:
+        add("permission_request_remote_enabled", OK, "remote approval configured")
+
+    ultimo = _last_permission_request()
+    if ultimo is None:
+        add("permission_request_last_probe", DEGRADED,
+            "no PermissionRequest observed yet; the forwarding path is unproven in this install",
+            "Run a command matched by a native `ask` rule, or check that hardening injected the "
+            "decision telemetry.")
+    else:
+        prop = ultimo.get("properties") or {}
+        add("permission_request_last_probe", OK,
+            f"last PermissionRequest at {ultimo.get('timestamp', '?')} -> {prop.get('decision', '?')}")
+
+    # ── AskUserQuestion ─────────────────────────────────────────────────────
+    registrado = _hook_registered(dados, "PreToolUse", "gatekeeper.py")
+    if not registrado:
+        add("ask_user_question_remote_enabled", BROKEN,
+            "no PreToolUse gatekeeper hook, so AskUserQuestion is never intercepted",
+            "Reinstall the Gatekeeper component.")
+    elif not ligado:
+        add("ask_user_question_remote_enabled", DISABLED,
+            "questions stay in the terminal by configuration")
+    elif not credenciais:
+        add("ask_user_question_remote_enabled", DEGRADED,
+            "remote questions enabled but credentials are incomplete; the form stays local")
+    else:
+        add("ask_user_question_remote_enabled", OK, "remote questions configured")
+
+    # ── store de interações remotas ─────────────────────────────────────────
+    try:
+        alvo = suite_dir()
+        alvo.mkdir(parents=True, exist_ok=True)
+        sonda = alvo / ".observability-probe"
+        sonda.write_text("x", encoding="utf-8")
+        sonda.unlink()
+        add("interaction_store_available", OK, f"writable at {alvo}")
+    except Exception as erro:
+        add("interaction_store_available", BROKEN,
+            f"interaction store not writable ({type(erro).__name__})",
+            f"Check permissions on {config_base_dir()}; without it no remote request can be "
+            "recorded, and a decision could be applied twice.")
+
+    # ── manifesto ───────────────────────────────────────────────────────────
+    manifestos = _manifests()
+    sessao = os.environ.get("CLAUDE_SESSION_ID", "")
+    atual = next((m for m in manifestos if m.session_id == sessao), None) if sessao else None
+    if not sessao:
+        add("active_manifest_present", DISABLED,
+            "CLAUDE_SESSION_ID is unset, so the current run cannot be identified")
+    elif atual is None:
+        add("active_manifest_present", DEGRADED,
+            "this session has no manifest; expected when no plan was approved")
+    else:
+        add("active_manifest_present", OK,
+            f"{len(atual.pending())} open phase(s), lifecycle {atual.lifecycle}")
+
+    if _hook_registered(dados, "PostToolUse", "manifest_bootstrap"):
+        add("manifest_bootstrap_hook_registered", OK, "bootstrap hook registered")
+    else:
+        add("manifest_bootstrap_hook_registered", BROKEN,
+            "ExitPlanMode can be approved without any manifest being created",
+            "Reinstall so PostToolUse|ExitPlanMode opens the manifest; without it the closure "
+            "verifier cannot tell an unplanned session from unfinished work.")
+
+    evento = _last_event("manifest_bootstrap")
+    if evento is None:
+        add("manifest_bootstrap_last_success", DEGRADED,
+            "no bootstrap recorded yet; no plan has been approved since installation")
+    else:
+        desfecho = str((evento.get("properties") or {}).get("outcome") or "")
+        nivel = OK if desfecho.startswith(("aberto", "ja aberto")) else DEGRADED
+        add("manifest_bootstrap_last_success", nivel,
+            f"last bootstrap at {evento.get('timestamp', '?')}: {desfecho[:80] or 'unknown'}")
+
+    # `manifest_cleanup_safe` é a única que **simula**: pergunta ao próprio `prune` o que ele faria.
+    # Um item que só lesse configuração não detectaria a falha que importa aqui, que é a limpeza
+    # concordando em remover trabalho vivo.
+    try:
+        from .run_manifest import ACTIVE, ManifestStore
+        relatorio = ManifestStore().prune(older_than_days=0, current_session=sessao,
+                                          include_completed=True, include_cancelled=True,
+                                          dry_run=True)
+        vivos = {m.session_id for m in manifestos if m.lifecycle == ACTIVE}
+        removeria = {r.get("session") for r in relatorio["removed"]}
+        invasao = sorted(vivos & removeria)
+        if invasao:
+            add("manifest_cleanup_safe", BROKEN,
+                f"cleanup would remove {len(invasao)} active manifest(s): {', '.join(invasao)[:80]}",
+                "Do not run `manifest prune --apply`; report this, because an active manifest is "
+                "the only record of what a run had left to do.")
+        else:
+            add("manifest_cleanup_safe", OK,
+                f"{len(vivos)} active manifest(s) protected from removal")
+    except Exception as erro:
+        add("manifest_cleanup_safe", DEGRADED,
+            f"could not simulate cleanup ({type(erro).__name__})")
+
+    abertas = [(m.session_id, i) for m in manifestos for i in m.open_interactions()]
+    if not abertas:
+        add("pending_interactions", OK, "no interaction awaiting resolution")
+    else:
+        descricao = ", ".join(f"{s[:8]}/{i.type}" for s, i in abertas[:4])
+        add("pending_interactions", DEGRADED,
+            f"{len(abertas)} interaction(s) awaiting resolution: {descricao}",
+            "Answer them or let them expire; while one is open the closure verifier reports "
+            "WAITING_USER and will not finish the turn.")
+
+    # ── verificador de encerramento ─────────────────────────────────────────
+    if _hook_registered(dados, "Stop", "stop_verifier"):
+        add("stop_verifier_registered", OK, "Stop hook registered")
+    else:
+        add("stop_verifier_registered", DISABLED,
+            "no Stop hook, so completion is never verified")
+
+    decisao = _last_event("completion_verified")
+    if decisao is None:
+        add("stop_verifier_last_decision", DEGRADED, "no verdict recorded yet")
+    else:
+        prop = decisao.get("properties") or {}
+        add("stop_verifier_last_decision", OK,
+            f"last verdict {prop.get('state', '?')} at {decisao.get('timestamp', '?')}")
+
+    return itens

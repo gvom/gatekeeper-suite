@@ -29,7 +29,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   approval. `permission_suggestions` is **absent** from the payload, so no "always allow" button is
   offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
 
+### Fixed
+- **A remote approval could be shared across sessions.** The reuse index for pending remote requests
+  was keyed by the classifier cache key alone, which deliberately excludes `session_id` — two
+  sessions running the same command in the same `cwd` inside the anti-resend window shared the
+  pending request, and one tap on Telegram released both. One of them was never actually asked. The
+  request identity is now scoped per session; the *classifier* cache stays shared on purpose, because
+  the same command deserves the same opinion without paying for two inferences, and that sharing is
+  what makes `PreToolUse` and `PermissionRequest` of one call use a single key. Records written before
+  this change carry an unscoped key and are still honoured on lookup — without that migration a
+  request pending at upgrade time would have gone invisible, a second message would have been sent,
+  and the first keyboard would have stayed live waiting for a tap that resolved nothing.
+
 ### Added
+- **The current phase enters and leaves `waiting_user` by itself.** Opening an interaction turns a
+  `running` phase into `waiting_user`; closing the last open one turns it back. `blocked`, `done` and
+  `skipped` are never touched, because those are states someone decided and overwriting them because
+  a question appeared would erase the decision, and `planned` is not waiting on you — it is waiting
+  to be started. With two questions open, answering one does not resume the phase.
+- **Twelve observability checks for the interaction and manifest path**, in `suite_core/observability.py`
+  with their own `OK`/`DEGRADED`/`BROKEN`/`DISABLED` vocabulary, because every piece of this path
+  fails silently: an unregistered bootstrap hook produces sessions with no manifest, indistinguishable
+  from sessions with no plan; Telegram down produces terminal delegation, which looks like normal
+  operation; an interaction that never closed produces a turn that refuses to end. `DISABLED` is
+  distinct from `BROKEN` on purpose — Telegram off by choice needs no action, and calling both a
+  warning trains you to ignore warnings. `manifest_cleanup_safe` is the one that *simulates*: it asks
+  `prune` what it would do and reports `BROKEN` if cleanup agrees to remove live work.
 - **Interactions are recorded, and the run finally closes.** Every question that can interrupt a run
   — `AskUserQuestion`, a permission request, an MCP elicitation — is now bound to the manifest as a
   typed `Interaction` with redacted description, options, channel and timestamps, and released on

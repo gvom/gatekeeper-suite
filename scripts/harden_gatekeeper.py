@@ -263,6 +263,7 @@ def remote_ask(*args, **kwargs):
         from suite_core.telemetry import record_event as _gk_record_event
         _gk_record_event("gatekeeper_decision", {
             "decision": decision,
+            "event": hook_event,
             "tool": _tn if "_tn" in locals() else tool_name,
             "risk": tier if "tier" in locals() else None,
             "floor": _auto_floor(event.get("session_id", "")),

@@ -76,6 +76,23 @@ def _signature(texto: str) -> str:
     return hashlib.sha256(str(texto or "").encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def _fases_esperando(fases: Tuple[Phase, ...]) -> Tuple[Phase, ...]:
+    """`running` -> `waiting_user`. Só essa transição.
+
+    `blocked`, `done` e `skipped` ficam intactos: são estados que alguém decidiu, e sobrescrevê-los
+    porque apareceu uma pergunta apagaria a decisão. `planned` também fica — fase que nunca começou
+    não está esperando você, está esperando ser começada.
+    """
+    return tuple(replace(f, status="waiting_user", updated_at=_now())
+                 if f.status == "running" else f for f in fases)
+
+
+def _fases_retomadas(fases: Tuple[Phase, ...]) -> Tuple[Phase, ...]:
+    """`waiting_user` -> `running`. O caminho de volta, simétrico."""
+    return tuple(replace(f, status="running", updated_at=_now())
+                 if f.status == "waiting_user" else f for f in fases)
+
+
 def _slug(texto: str) -> str:
     return hashlib.sha256(str(texto or "").strip().lower().encode("utf-8", "replace")).hexdigest()[:10]
 
@@ -619,7 +636,8 @@ class ManifestStore:
             # transformaria o caminho mais frequente da suite num arquivo que so cresce.
             mantidas = (outras + (nova,))[-INTERACTION_CAP:]
             pendente = interaction_id if nova.is_open() else m.pending_interaction
-            return replace(m, interactions=mantidas, pending_interaction=pendente)
+            fases = _fases_esperando(m.phases) if nova.is_open() else m.phases
+            return replace(m, interactions=mantidas, pending_interaction=pendente, phases=fases)
 
         return self._mutate(session_id, aplicar)
 
@@ -641,7 +659,12 @@ class ManifestStore:
                               resolved_at=atual.resolved_at or _now())
             outras = tuple(i for i in m.interactions if i.id != interaction_id)
             pendente = "" if m.pending_interaction == interaction_id else m.pending_interaction
-            return replace(m, interactions=outras + (fechada,), pending_interaction=pendente)
+            # Só volta a andar quando NADA mais está esperando. Com duas interações abertas, fechar
+            # uma delas não retoma a fase — a outra continua sendo motivo para parar.
+            restantes = [i for i in (outras + (fechada,)) if i.is_open()]
+            fases = m.phases if (pendente or restantes) else _fases_retomadas(m.phases)
+            return replace(m, interactions=outras + (fechada,), pending_interaction=pendente,
+                           phases=fases)
 
         return self._mutate(session_id, aplicar)
 

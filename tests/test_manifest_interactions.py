@@ -266,6 +266,41 @@ class TestHealth(Base):
         self.assertIsNotNone(item, "doctor nao diz nada sobre manifesto")
         self.assertIn(item.status, ("ok", "warning", "error"))
 
+    def test_os_doze_itens_de_observabilidade_existem(self):
+        from suite_core.health import build_health_report
+        chaves = {i.key for i in build_health_report().items}
+        for esperada in ("permission_request_hook_registered", "permission_request_remote_enabled",
+                         "permission_request_last_probe", "ask_user_question_remote_enabled",
+                         "interaction_store_available", "active_manifest_present",
+                         "manifest_bootstrap_hook_registered", "manifest_bootstrap_last_success",
+                         "manifest_cleanup_safe", "stop_verifier_registered",
+                         "stop_verifier_last_decision", "pending_interactions"):
+            self.assertIn(esperada, chaves)
+
+    def test_vocabulario_de_severidade(self):
+        from suite_core import observability as obs
+        from suite_core.health import HealthItem
+        # `DISABLED` mapeia para `ok`: desligado por escolha nao e problema, e pinta-lo de aviso
+        # treinaria a pessoa a ignorar avisos.
+        self.assertEqual(obs.STATUS_BY_LEVEL[obs.DISABLED], "ok")
+        self.assertEqual(obs.STATUS_BY_LEVEL[obs.BROKEN], "error")
+        self.assertEqual(HealthItem("x", "ok", "s").severity, "OK")
+        self.assertEqual(HealthItem("x", "warning", "s").severity, "DEGRADED")
+        self.assertEqual(HealthItem("x", "ok", "s", level=obs.DISABLED).severity, "DISABLED")
+
+    def test_interacao_aberta_aparece_em_pending_interactions(self):
+        self.abrir(description="Qual escopo?")
+        from suite_core.health import build_health_report
+        item = build_health_report().item("pending_interactions")
+        self.assertEqual(item.severity, "DEGRADED")
+        self.assertIn("awaiting resolution", item.summary)
+
+    def test_cleanup_safe_reporta_ok_com_ativo_protegido(self):
+        from suite_core.health import build_health_report
+        item = build_health_report().item("manifest_cleanup_safe")
+        self.assertEqual(item.severity, "OK", item.summary)
+        self.assertIn("protected", item.summary)
+
     def test_avisa_quando_o_hook_nao_esta_registrado(self):
         # Sem o hook de abertura a suite fica cega nas sessoes com plano, e nada no doctor diria.
         from suite_core.health import build_health_report

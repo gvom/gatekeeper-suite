@@ -63,6 +63,12 @@ anyone?") and answering it from the run state would force cleanup to understand 
 machine to avoid deleting live work. `closed_at` is what authorises physical removal, and `prune`
 simulates by default.
 
+The request identity for a remote approval is scoped per session. The classifier cache is not, and
+that asymmetry is the point: the same command deserves the same opinion without paying for two
+inferences, which is what lets `PreToolUse` and `PermissionRequest` of one call share a key — but an
+approval is yours and belongs to the session that asked, and a shared reuse index meant one tap
+released two sessions, only one of which had been asked.
+
 `stop_verifier.py` notifies once per state, claiming the right to send before sending and
 releasing it when the send fails, so a restart neither loses nor duplicates the message.
 

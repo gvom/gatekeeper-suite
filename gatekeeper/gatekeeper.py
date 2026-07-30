@@ -5587,6 +5587,23 @@ def _remote_ask_by_nonce(nonce: str) -> Optional[dict]:
     return entry if isinstance(entry, dict) else None
 
 
+def _ask_scope(session_id: str, cache_key: str) -> str:
+    """Escopo do pedido remoto. Uma aprovacao nunca cruza sessao.
+
+    O cache do CLASSIFICADOR continua sem `session_id`, de proposito: o mesmo comando merece a mesma
+    opiniao sem pagar duas inferencias, e e isso que faz `PreToolUse` e `PermissionRequest` da mesma
+    chamada usarem uma chave so.
+
+    A APROVACAO e outra coisa. Com o indice de reuso (`active`) chaveado apenas por `cache_key`, duas
+    sessoes rodando o mesmo comando no mesmo `cwd` dentro da janela anti-reenvio compartilhavam o
+    pedido pendente — e um toque seu no Telegram liberava as duas. Uma delas nunca foi perguntada.
+    """
+    if not cache_key:
+        return ""
+    # `:` basta como separador: `session_id` e UUID e `cache_key` e hex, nenhum dos dois o contem.
+    return f"{str(session_id or 'sem-sessao')[:40]}:{cache_key}"
+
+
 def _remote_ask_active(cache_key: str) -> Tuple[Optional[str], Optional[dict]]:
     """Devolve (nonce, registro) do pedido corrente desta cache_key, em qualquer estado."""
     if not cache_key:
@@ -5600,7 +5617,22 @@ def _remote_ask_active(cache_key: str) -> Tuple[Optional[str], Optional[dict]]:
             if isinstance(e, dict) and e.get("cache_key") == cache_key
         ]
         if not cands:
-            return None, None
+            # Migracao do escopo por sessao. Registros gravados antes desta mudanca tem
+            # `cache_key` CRU, sem o prefixo de sessao — e sem este ramo um pedido que estava
+            # pendente no momento do upgrade ficaria invisivel: a suite mandaria uma segunda
+            # mensagem e o teclado da primeira continuaria vivo, esperando um toque que nao
+            # resolveria nada. So casa registro legado (sem `:`), entao ele desaparece sozinho
+            # conforme as tumbas de 25h expiram; escopo novo nunca cai aqui.
+            crua = cache_key.split(":", 1)[1] if ":" in cache_key else ""
+            if crua:
+                cands = [
+                    (n, e) for n, e in (store.get("asks") or {}).items()
+                    if isinstance(e, dict) and str(e.get("cache_key") or "") == crua
+                ]
+            if not cands:
+                return None, None
+            if crua:
+                log("[REMOTE] registro legado sem escopo de sessao reaproveitado (migracao)")
         nonce, entry = max(cands, key=lambda p: float(p[1].get("ts", 0) or 0))
         return str(nonce), entry
     entry = (store.get("asks") or {}).get(nonce)
@@ -6446,7 +6478,10 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
     # Pedido ainda vivo p/ este mesmo tool call: reaproveita a mensagem já enviada em
     # vez de mandar outra. Sem isto, o PermissionRequest que segue um PreToolUse sem
     # resposta gera uma segunda pergunta e invalida o nonce da primeira.
-    _active_nonce, _active = _remote_ask_active(cache_key)
+    # Escopo por sessao: ver `_ask_scope`. A partir daqui `cache_key` nunca e usada crua como
+    # identidade de pedido remoto.
+    escopo = _ask_scope(event.get("session_id", ""), cache_key)
+    _active_nonce, _active = _remote_ask_active(escopo)
     # REMOTE_TIMEOUT e o prazo do dono responder, contado do envio da mensagem — nao um
     # prazo novo por evento de hook. O mesmo tool call chega como PreToolUse e depois
     # como PermissionRequest; reiniciar o relogio dobrava a espera antes do prompt local.
@@ -6502,7 +6537,7 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
 
         # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
         # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
-        _remote_ask_open(cache_key, nonce, text)
+        _remote_ask_open(escopo, nonce, text)
 
         # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
         offset = 0
