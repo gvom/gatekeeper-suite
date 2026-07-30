@@ -30,6 +30,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
 
 ### Fixed
+- **Policy enforcement is verified, and the check that hid it is fixed.** `_user_can_write` used
+  `os.access(..., os.W_OK)`, which on Windows consults the read-only attribute and ignores ACLs:
+  measured against `C:\Program Files`, `os.access` said writable while a real write raised
+  `PermissionError`. With `writable_by_user` permanently true, `enforcement()` reported `ADVISORY`
+  even when the policy was protected by the system — the guarantee could never be confirmed because
+  the question was asked with the wrong tool. The probe now attempts a real write with no side
+  effects, and `inspect` checks the fragment **and** its directory, because write access to the
+  directory allows deleting and recreating the file and a replaceable policy enforces nothing.
+  Measured end to end on 30/07 with an elevated install under
+  `C:\Program Files\ClaudeCode\managed-settings.d\`: `ENFORCED`; rewrite, delete and sibling
+  creation all refused from the unelevated process; policy hooks execute in a fresh session for
+  `SessionStart`, `UserPromptSubmit` and **`PreToolUse`**, ahead of the settings.json hooks; and with
+  the suite hooks stripped from `settings.json` a fresh session's Bash call is still gated, from the
+  policy alone. What this does **not** cover, stated because `ENFORCED` invites the wrong reading:
+  the hook scripts live in `~/.claude/hooks/` and remain user-writable, so the policy pins which
+  script runs, not what it does.
 - **A remote approval could be shared across sessions.** The reuse index for pending remote requests
   was keyed by the classifier cache key alone, which deliberately excludes `session_id` — two
   sessions running the same command in the same `cwd` inside the anti-resend window shared the
