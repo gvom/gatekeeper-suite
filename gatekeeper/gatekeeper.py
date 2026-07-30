@@ -6383,8 +6383,8 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     return {"inline_keyboard": rows}
 
 
-def remote_ask(event: dict, tool_name: str, tool_input: dict,
-               tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
+def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
+                      tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
 
     Seguranca: valida chat_id do respondente (allowlist), nonce one-shot por
@@ -6621,6 +6621,46 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
                 _remote_ask_expire(nonce, message_id)
             except Exception as e:
                 log(f"[REMOTE] finalizacao da expiracao falhou: {type(e).__name__}: {e}")
+
+def _bind_manifest_interaction(session_id: str, interaction_id: str) -> None:
+    """Marca (ou limpa) no manifesto a interacao que esta segurando a execucao.
+
+    E o que faz o verificador de encerramento VER a pergunta. Antes disso, uma permissao esperando
+    no Telegram nao aparecia em estado nenhum: o manifesto seguia `RUNNING`, o Stop nao achava
+    pendencia estruturada, e o turno podia encerrar por cima de uma decisao que ninguem tomou.
+
+    Silencioso de proposito. Sessao sem manifesto e o caso normal (nao houve plano), e uma falha
+    aqui nao pode custar a pergunta — vincular e melhoria de observabilidade, nao pre-requisito da
+    decisao.
+    """
+    if not session_id:
+        return
+    try:
+        from suite_core.run_manifest import ManifestStore
+        loja = ManifestStore()
+        if loja.load(session_id) is None:
+            return
+        loja.set_pending_interaction(session_id, interaction_id)
+    except Exception as erro:
+        log(f"[MANIFEST] vinculo de interacao ignorado: {type(erro).__name__}: {erro}")
+
+
+def remote_ask(event: dict, tool_name: str, tool_input: dict,
+               tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
+    """`_remote_ask_inner` com a pergunta registrada no manifesto enquanto esta aberta.
+
+    O `finally` limpa em qualquer saida — resposta, prazo vencido, transporte morto. Deixar o
+    vinculo preso apos a resolucao seria pior que nao ter vinculo: o verificador passaria a recusar
+    encerrar para sempre, por causa de uma pergunta que ja foi respondida.
+    """
+    sessao = str(event.get("session_id") or "")
+    interacao = f"PERMISSION_REQUEST:{tool_name}:{str(cache_key)[:16]}"
+    _bind_manifest_interaction(sessao, interacao)
+    try:
+        return _remote_ask_inner(event, tool_name, tool_input, tier, reason, cache_key)
+    finally:
+        _bind_manifest_interaction(sessao, "")
+
 
 # ─── CLI (toggle mid-sessao, sem stdin) ──────────────────────────────────────
 def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None) -> str:
@@ -6997,6 +7037,23 @@ def main() -> None:
 
     # ── Pós-processamento de 'ask'/'deny': resolver autônomo → ask remoto → hint ──
     updated_input: Optional[dict] = None
+
+    # `PermissionRequest` só chega porque a plataforma decidiu perguntar. Medido em 30/07 com sonda
+    # passiva: um `allow` do hook no `PreToolUse` **suprime** este evento, então recebê-lo significa
+    # que uma regra `ask` nativa sobrepôs esse allow (`Bash(curl*) overrides auto mode`). Reaplicar
+    # aqui a decisão em cache era exatamente o defeito relatado — o log dizia `Cache hit (3s atras)`,
+    # o `allow` saía sem passar pelo pós-processamento, e a pergunta nunca chegava ao Telegram.
+    #
+    # A partir daqui o evento é tratado como pergunta, não como reaplicação: o modo autônomo decide
+    # sozinho quando o piso cobre a ação, e só o que ele não resolve vai ao celular. A mesma sonda
+    # mostrou que um `allow` devolvido neste evento suprime o prompt nativo — é isso que torna a
+    # resolução autônoma efetiva aqui em vez de decorativa.
+    if hook_event == "PermissionRequest" and decision == "allow":
+        decision = "ask"
+        reason = (f"{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
+                  f"(regra 'ask' sobrepoe o allow do hook)")
+        log("[NATIVA] PermissionRequest apos allow: regra nativa pediu decisao → fluxo de resolucao")
+
     if decision in ("ask", "deny"):
         sid = event.get("session_id", "")
         _tn, _ti = _resolve_tool_info(event)
@@ -7014,7 +7071,12 @@ def main() -> None:
         # Por que um pedido foi ou nao ao Telegram. O log dizia apenas a decisao final, e
         # descobrir que uma escrita de plano nunca chegou ao celular exigiu correlacionar tier,
         # cadeia e ausencia de `[REMOTE]` a mao — em dois arquivos de log.
-        if _is_plan_file(_edit_target_path(_ti) if isinstance(_ti, dict) else "", cwd):
+        # `cwd` era lido como global e nao existe global nenhum com esse nome: toda decisao
+        # `ask`/`deny` levantava NameError, o hook saia 1 sem output, e hook que quebra LIBERA a
+        # ferramenta. Medido em 30/07 contra a copia instalada: `rm -rf /` passava pelo guardiao, e
+        # nada chegava ao `remote_ask` — que e a causa dominante de "o Telegram nao recebe nada".
+        _cwd_evento = event.get("cwd", "") or ""
+        if _is_plan_file(_edit_target_path(_ti) if isinstance(_ti, dict) else "", _cwd_evento):
             if decision != "ask":
                 log(f"[PLAN] nao encaminhado: decisao ja era '{decision}' antes do remoto")
             elif not REMOTE_ENABLED:
@@ -7038,6 +7100,26 @@ def main() -> None:
                     reason = reason + f" | modo autonomo (piso {_auto_floor(sid)}) nao cobre esta acao (nucleo inegociavel)."
                 else:
                     reason = reason + _autonomous_hint()
+
+    # Trilha estruturada de uma passagem, atrás de flag: foi por falta dela que descobrir "esta
+    # permissão nunca chegou ao celular" custou correlacionar tier, cadeia e ausência de `[REMOTE]`
+    # à mão. Fica desligada por padrão — o log normal não precisa engordar por causa de diagnóstico.
+    if os.getenv("GATEKEEPER_TRACE", "").lower() in ("1", "true", "yes"):
+        _tn_t, _ti_t = _resolve_tool_info(event)
+        log("[TRACE] " + " ".join(f"{k}={v}" for k, v in (
+            ("event", hook_event),
+            ("session", str(event.get("session_id", ""))[:12]),
+            ("mode", event.get("permission_mode", "?")),
+            ("tool_raw", event.get("tool_name", "?")),
+            ("tool_norm", _tn_t),
+            # O `tool_input` inteiro não entra: é onde comando completo e segredo moram. A chave de
+            # cache já o representa, e é um hash.
+            ("key", str(key)[:16]),
+            ("cached", "yes" if cached else "no"),
+            ("remote", "on" if REMOTE_ENABLED else "off"),
+            ("decision", decision),
+            ("reason", redact(str(reason))[:120].replace(" ", "_")),
+        )))
 
     log(f"← {decision} | {reason}")
 

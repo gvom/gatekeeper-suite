@@ -159,6 +159,35 @@ polls while naming the same instant, and comparing it with a strict `>` reported
 roughly half of all cycles — which is how a governor can pause 1736 times in five days and
 still let the session hit its limit.
 
+## Run manifests
+
+A run manifest is what a plan approval leaves behind: the goal, the phases, the tests that were
+supposed to run, and the interaction that is currently holding the run. It opens by itself — a
+`PostToolUse|ExitPlanMode` hook opens it at the moment a plan is approved, so nothing depends on the
+agent remembering. Sessions with no approved plan have no manifest, and that is not an error.
+
+```bash
+gatekeeper-suite manifest list          # one line per manifest, and why it cannot be removed
+gatekeeper-suite manifest prune         # SIMULATES; nothing is deleted
+gatekeeper-suite manifest prune --apply --older-than 30 --include-completed
+```
+
+`prune` simulates unless you pass `--apply`. That default is deliberate: a manifest is the only
+record of what a run had left to do, and a cleanup that deletes by omission is exactly how live work
+disappears. Even with `--apply`, it refuses to remove:
+
+| Refuses when | Reason |
+|---|---|
+| lifecycle is `ACTIVE` | no logical close was recorded, so the run may still be going |
+| `closed_at` is absent | same thing, seen from the field that authorises removal |
+| it belongs to the current session | `CLAUDE_SESSION_ID`; removing it would erase your own run |
+| an interaction is pending | a question is open; the answer still has somewhere to land |
+| phases are still open | there is declared work that never reached a terminal state |
+| the file does not parse as a manifest | cleanup does not decide about data it cannot read |
+
+`COMPLETED` and `CANCELLED` additionally need `--include-completed` / `--include-cancelled`: a run
+that finished is the one you are most likely to want to read afterwards.
+
 ## Verifying the Telegram approval path
 
 Two checks, because they prove different things.

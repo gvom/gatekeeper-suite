@@ -59,6 +59,7 @@ MANAGED_SCRIPTS = (
     "governor_monitor_start.py",
     "governor_inflight_end.py",
     "stop_verifier.py",
+    "manifest_bootstrap.py",
     "plan_gate.py",
     "plan_mutation_gate.py",
 )
@@ -110,6 +111,7 @@ def validate_source_layout(components: Iterable[str] = VALID_COMPONENTS) -> None
             os.path.join(REPO, "governor_monitor_start.py"),
             os.path.join(REPO, "governor_inflight_end.py"),
             os.path.join(REPO, "stop_verifier.py"),
+            os.path.join(REPO, "manifest_bootstrap.py"),
         ])
     missing = [path for path in required if not os.path.isfile(path)]
     if missing:
@@ -169,7 +171,9 @@ def copy_code(
             transaction))
     if COMPONENT_GOVERNOR in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(hooks_dir, "governor"), ui, transaction))
-        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py", "stop_verifier.py"):
+        for name in ("governor_barrier.py", "governor_monitor_start.py",
+                     "governor_inflight_end.py", "stop_verifier.py",
+                     "manifest_bootstrap.py"):
             dst = os.path.join(hooks_dir, name)
             _copy_with_transaction(os.path.join(REPO, name), dst, ui, transaction)
             copied.append(dst)
@@ -198,7 +202,9 @@ def copy_code(
             copied.append(os.path.join(admin_dir, nome))
     if COMPONENT_GOVERNOR in selected:
         copied.extend(_copy_package_transactional(os.path.join(REPO, "governor"), os.path.join(admin_dir, "governor"), ui, transaction))
-        for name in ("governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py", "stop_verifier.py"):
+        for name in ("governor_barrier.py", "governor_monitor_start.py",
+                     "governor_inflight_end.py", "stop_verifier.py",
+                     "manifest_bootstrap.py"):
             destination = os.path.join(admin_dir, name)
             _copy_with_transaction(os.path.join(REPO, name), destination, ui, transaction)
             copied.append(destination)
@@ -374,6 +380,24 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                         "command": _cmd(hooks_dir, "stop_verifier.py"),
                         "timeout": 30,
                         "statusMessage": "Verifying whether the work is actually finished...",
+                    }],
+                },
+                False,
+            ),
+            (
+                # Abre o manifesto da execucao no instante da aprovacao do plano. Medido: o evento
+                # dispara tanto na aprovacao pelo prompt nativo quanto na programatica, e o
+                # `tool_response` traz o plano APROVADO mais `isAgent`. Sem isto o manifesto
+                # dependia de o agente lembrar de abri-lo, e o verificador de encerramento
+                # encontrava sessao sem manifesto justamente quando havia trabalho pela metade.
+                "PostToolUse",
+                "manifest_bootstrap.py",
+                {
+                    "matcher": "ExitPlanMode",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "manifest_bootstrap.py"),
+                        "timeout": 20,
                     }],
                 },
                 False,
@@ -1027,7 +1051,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if plan.governor_enabled:
                 expected.extend(os.path.join(hooks_dir, name) for name in (
                     "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
-                    "stop_verifier.py",
+                    "stop_verifier.py", "manifest_bootstrap.py",
                 ))
                 expected.append(os.path.join(hooks_dir, "governor", "__init__.py"))
             missing = [path for path in expected if not os.path.isfile(path)]
@@ -1073,6 +1097,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         os.path.join(hooks_dir, "governor_monitor_start.py"),
                         os.path.join(hooks_dir, "governor_inflight_end.py"),
                         os.path.join(hooks_dir, "stop_verifier.py"),
+                        os.path.join(hooks_dir, "manifest_bootstrap.py"),
                         os.path.join(hooks_dir, "plan_gate.py"),
                         os.path.join(hooks_dir, "plan_mutation_gate.py"),
                         os.path.join(hooks_dir, "suite_core", "__init__.py"),

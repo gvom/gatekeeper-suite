@@ -35,6 +35,29 @@ sources:
   Cancellation, a Governor pause, a live subagent, a background task, and a pending permission
   all outrank any conclusion, because none of them means the work is over.
 
+A manifest exists because one opens itself. `manifest_bootstrap.py` runs on
+`PostToolUse|ExitPlanMode` — measured to fire for both native and programmatic approval, carrying
+the *approved* plan plus `isAgent` — and opens the run there, before the first implementation tool.
+Identity is `SHA-256(session_id + prompt_id + approved plan hash)`, so a duplicate event recognises
+what exists and writes nothing. Phases come from explicit phase headings, falling back to a single
+`implementacao`; no model is called, because opening the manifest cannot depend on the thing it
+exists to watch. This replaced the previous arrangement, in which the manifest depended on the agent
+remembering to call `open_run()` — and the sessions where it forgot were exactly the ones with
+half-finished work.
+
+`WAITING_USER` is derived from structured state only: `pending_interaction` on the manifest, written
+while a remote permission is open and cleared on every exit, and the `waiting_user` phase status,
+which counts as open work. The last assistant message is not consulted. Searching it for "?" would
+turn any interrogative sentence into a block and any question without one into a false completion, so
+the suite injects a standing instruction at `SessionStart` instead: ask with `AskUserQuestion`, which
+records state, rather than in prose, which does not.
+
+The file has a lifecycle separate from the run's state — `ACTIVE`, `COMPLETED`, `CANCELLED`,
+`ABANDONED`, `EXPIRED` — because cleanup asks a question about the file ("does this still belong to
+anyone?") and answering it from the run state would force cleanup to understand the whole state
+machine to avoid deleting live work. `closed_at` is what authorises physical removal, and `prune`
+simulates by default.
+
 `stop_verifier.py` notifies once per state, claiming the right to send before sending and
 releasing it when the send fails, so a restart neither loses nor duplicates the message.
 

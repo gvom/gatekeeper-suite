@@ -195,6 +195,19 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
         return veredito(FAILED, "teste obrigatorio falhou: " + "; ".join(
             f"{t.command} (saida {t.exit_code})" for t in reprovados))
 
+    # Espera declarada no manifesto. Vem depois de escopo e teste vermelho — que sao mais graves —
+    # e antes da retomada, porque retomar sozinho sobre uma pergunta aberta responderia por voce.
+    # As duas fontes sao estruturadas de proposito: `pending_interaction` e um id gravado por quem
+    # criou a interacao, e `waiting_user` e um status de fase. Nenhuma delas le a ultima mensagem do
+    # assistente nem procura "?" — heuristica de prosa transformaria qualquer frase interrogativa em
+    # bloqueio, e qualquer pergunta sem interrogacao em conclusao falsa.
+    if manifest.pending_interaction:
+        return veredito(WAITING_USER,
+                        f"interacao aguardando resolucao: {manifest.pending_interaction}")
+    esperando = [f.id for f in manifest.phases if f.status == "waiting_user"]
+    if esperando:
+        return veredito(WAITING_USER, "fase aguardando sua decisao: " + ", ".join(esperando))
+
     contradicoes = _contradictions(manifest, evidence)
     if contradicoes:
         # O manifesto é minha palavra; o disco é o fato. Retomar sozinho esconderia a divergência.

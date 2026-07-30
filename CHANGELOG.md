@@ -6,6 +6,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **The Gatekeeper crashed on every `ask`/`deny` decision, and a crashing hook fails OPEN.** `main()`
+  read `cwd` as a module global and no such global exists, so a `NameError` escaped on every
+  non-`allow` decision: the hook exited 1 with no output, and the Claude Code default for a broken
+  hook is to let the tool through. Measured against the installed copy: `rm -rf /` was classified
+  `Risco Alto` and then allowed, because the process died before printing the decision. Nothing
+  reached `remote_ask` either, which is the dominant reason permissions never arrived on Telegram.
+  The traceback goes to stderr, not to the suite log, so the guardian could be dead for a long time
+  with no sign in the file you read to check whether it is alive. A test now scans every module for
+  a function that reads a global name which does not exist (`tests/test_no_undefined_globals.py`).
+- **A native `ask` rule silently short-circuited the remote path.** A hook `allow` suppresses the
+  `PermissionRequest` that would follow, so receiving that event means a native rule
+  (`Bash(curl*) overrides auto mode`) overrode the allow. The event re-entered the cache, the
+  `allow` was reapplied, and the post-processing that reaches the autonomous resolver and Telegram
+  never ran — the log said `Cache hit (3s atras)` and the question died there. The event is now
+  treated as a question rather than as a decision to reapply: the autonomous resolver decides it
+  when the floor covers the action, and only what it cannot resolve goes to the phone. Measured with
+  a passive probe: an `allow` returned on `PermissionRequest` **does** suppress the native prompt, so
+  resolving there is effective and not decorative. A mechanical `deny` still never reaches the remote
+  path, and with Telegram unavailable the hook abstains so the terminal decides — never an implicit
+  approval. `permission_suggestions` is **absent** from the payload, so no "always allow" button is
+  offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
+
+### Added
+- **Run manifests open themselves.** A dedicated `PostToolUse|ExitPlanMode` hook
+  (`manifest_bootstrap.py`) opens the manifest at the moment a plan is approved, so the closure
+  verifier stops depending on the agent remembering to call `open_run()` — which is exactly what it
+  forgot, leaving sessions with no manifest precisely when there was half-finished work. Identity is
+  `SHA-256(session_id + prompt_id + approved plan hash)`: a duplicate event recognises the manifest
+  that exists and writes nothing, so no phase is zeroed, no test is dropped and no completed phase
+  reopens. Phases come from explicit `Fase`/`Phase`/`Degrau`/`Etapa`/`Step` headings and fall back to
+  a single `implementacao` phase — deliberately conservative, because turning every `##` into a phase
+  would make "Context" and "Risks" into work to be done. No LLM is called: opening the manifest
+  cannot depend on the thing it exists to watch. A subagent's plan does not open a manifest.
+- **Manifest lifecycle, with protection against cleanup.** `ACTIVE`, `COMPLETED`, `CANCELLED`,
+  `ABANDONED` and `EXPIRED`, plus `closed_at`, which is what authorises physical removal.
+  `gatekeeper-suite manifest list` shows one line per manifest with the reason it cannot be removed;
+  `manifest prune` **simulates by default** and needs `--apply`, with `--older-than`,
+  `--include-completed` and `--include-cancelled`. It refuses to remove an active manifest, the
+  current session's, one with a pending interaction, one with open phases, and any file it cannot
+  parse as a manifest — verified live: `--apply --older-than 0` removed nothing.
+- **`WAITING_USER` comes from structured state only.** The manifest carries `pending_interaction`,
+  written while a remote permission is open and cleared on any exit, and `waiting_user` is now a
+  phase status that counts as open work. The closure verifier derives the state from those two
+  sources and never from the last assistant message: searching for "?" would turn any interrogative
+  sentence into a block, and any question without one into a false completion.
+- **A standing instruction to ask with `AskUserQuestion`.** Injected once per session through
+  `SessionStart` `additionalContext`. Decisions asked as prose end the turn with no state recorded,
+  nobody notified, and the closure verifier reading it as finished.
+
 ### Added
 - **Plan review gate (first stage).** `plan_gate.py` owns `ExitPlanMode` through its own hook
   instead of the general tool classifier, and `plan_review/` holds the cycle, the revision hash,

@@ -2532,6 +2532,78 @@ chk("gk auto strict (atalho liga+piso)", "ok" if "strict" in (_autos or "") else
 qg._apply_floor(_FULL, "strict")
 qg._apply_autonomous(_FULL, "off")
 
+# ── Regra `ask` nativa: PermissionRequest depois de um allow do hook ────────────
+# Reproduz o defeito relatado. `Bash(curl*)` como regra `ask` nativa sobrepoe o allow que o hook
+# deu no PreToolUse; o PermissionRequest chegava, o allow em cache era reaplicado e a pergunta
+# nunca ia ao Telegram. O log da sessao mostrava exatamente `Cache hit (3s atras)`.
+print("\n── PermissionRequest apos allow em cache ──")
+_ev_nat = {"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+           "tool_input": {"command": "curl --version"}, "session_id": _FULL,
+           "cwd": _os.getcwd(), "permission_mode": "auto"}
+_k_nat = qg.make_cache_key(_ev_nat)
+qg.cache_set(_k_nat, "allow", "comando de leitura")
+chk("cache devolve allow antes da correcao", qg.cache_get(_k_nat)[0], "allow")
+
+_remoto_chamado = []
+_salvo = (qg.REMOTE_ENABLED, qg.remote_ask)
+qg.REMOTE_ENABLED = True
+qg.remote_ask = lambda ev, tn, ti, tier, reason, key: (
+    _remoto_chamado.append(tn), ("deny", "negado remotamente pelo dono"))[1]
+
+
+class _StdinFalso:
+    """`main()` le o payload por `sys.stdin.buffer.read()` — em bytes, de proposito, porque no
+    Windows o stdin de texto usa cp1252 e corromperia acentos. O dublê imita so isso."""
+
+    def __init__(self, texto):
+        self.buffer = _io.BytesIO(texto.encode("utf-8"))
+
+
+def _rodar_main(evento):
+    """Executa `main()` com o evento dado e devolve (output, texto bruto)."""
+    salvos = (sys.stdin, sys.argv, _os.environ.get("GATEKEEPER_INSIDE"))
+    sys.stdin = _StdinFalso(_json.dumps(evento))
+    sys.argv = ["gatekeeper.py"]
+    _os.environ.pop("GATEKEEPER_INSIDE", None)
+    buf = _io.StringIO()
+    try:
+        with _ctx.redirect_stdout(buf):
+            try:
+                qg.main()
+            except SystemExit:
+                pass
+    finally:
+        sys.stdin, sys.argv = salvos[0], salvos[1]
+        if salvos[2] is not None:
+            _os.environ["GATEKEEPER_INSIDE"] = salvos[2]
+    bruto = buf.getvalue()
+    return (_json.loads(bruto) if bruto.strip() else {}), bruto
+
+
+try:
+    _out_nat, _ = _rodar_main(_ev_nat)
+    chk("PermissionRequest com allow em cache vai ao remoto", str(len(_remoto_chamado)), "1")
+    chk("decisao remota prevalece sobre o cache",
+        str(_out_nat.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "deny")
+
+    # Regressao: o PreToolUse do MESMO comando continua allow. A correcao nao pode transformar
+    # todo allow em pergunta — so o allow que a plataforma ja rejeitou.
+    _remoto_chamado.clear()
+    _ev_pre = dict(_ev_nat); _ev_pre["hook_event_name"] = "PreToolUse"
+    _out_pre, _ = _rodar_main(_ev_pre)
+    chk("PreToolUse do mesmo comando segue allow",
+        str(_out_pre.get("hookSpecificOutput", {}).get("permissionDecision")), "allow")
+    chk("PreToolUse nao aciona remoto", str(len(_remoto_chamado)), "0")
+
+    # Telegram fora: abstencao, para o dialogo nativo decidir. Nunca aprovacao implicita.
+    qg.REMOTE_ENABLED = False
+    _out_off, _ = _rodar_main(_ev_nat)
+    _dec_off = _out_off.get("hookSpecificOutput", {}).get("decision")
+    chk("sem remoto o PermissionRequest abstem (terminal decide)",
+        "ausente" if _dec_off is None else f"presente:{_dec_off}", "ausente")
+finally:
+    (qg.REMOTE_ENABLED, qg.remote_ask) = _salvo
+
 print(f"\n━━━ RESULTADO: {PASS} OK | {FAIL} FAIL ━━━\n")
 
 # Sem isto o script saia SEMPRE 0: o passo de CI passava verde mesmo com todos os

@@ -30,8 +30,22 @@ from .paths import atomic_write_json, load_json, suite_dir
 # Estados do manifesto. Os finais moram em `completion_check`, que é quem decide; aqui só vive o
 # que a execução em si atravessa.
 RUNNING = "RUNNING"
-PHASE_STATUSES = ("planned", "running", "done", "blocked", "skipped")
-OPEN_PHASE_STATUSES = ("planned", "running", "blocked")
+
+# Ciclo de vida do ARQUIVO, distinto de `state` (que é o estado da execução). A separação existe
+# porque limpeza é uma pergunta sobre o arquivo — "isto ainda pertence a alguém?" — e responder isso
+# lendo `state` obrigaria a limpeza a entender a máquina de estados inteira para não apagar trabalho
+# vivo. `closed_at` só é escrito num fechamento lógico, e é ele que autoriza remoção física.
+ACTIVE = "ACTIVE"
+COMPLETED = "COMPLETED"
+CANCELLED = "CANCELLED"
+ABANDONED = "ABANDONED"
+EXPIRED = "EXPIRED"
+LIFECYCLES = (ACTIVE, COMPLETED, CANCELLED, ABANDONED, EXPIRED)
+CLOSED_LIFECYCLES = (COMPLETED, CANCELLED, ABANDONED, EXPIRED)
+PHASE_STATUSES = ("planned", "running", "waiting_user", "done", "blocked", "skipped")
+# `waiting_user` conta como ABERTO: uma fase esperando decisao sua tem trabalho por fazer, e
+# tratar espera como conclusao faria o turno encerrar exatamente quando ha algo a perguntar.
+OPEN_PHASE_STATUSES = ("planned", "running", "waiting_user", "blocked")
 TEST_STATUSES = ("not_run", "passed", "failed", "unavailable")
 SUGGESTION_STATUSES = ("pending", "approved", "rejected", "deferred", "done")
 SCHEMA_VERSION = 1
@@ -162,6 +176,16 @@ class RunManifest:
     notified: Tuple[str, ...] = ()
     last_signatures: Tuple[Tuple[str, str], ...] = ()
     verify_cycles: int = 0
+    lifecycle: str = ACTIVE
+    closed_at: str = ""
+    # Interação que está segurando a execução, ou vazio. É a ÚNICA fonte de `WAITING_USER` no
+    # verificador de encerramento: derivar isso de pontuação na última mensagem transformaria
+    # qualquer frase interrogativa em bloqueio, e qualquer pergunta sem "?" em conclusão falsa.
+    pending_interaction: str = ""
+    # `SHA-256(session_id + agente raiz + hash do plano aprovado)`. É a identidade da APROVAÇÃO, não
+    # da sessão: é ela que faz um `PostToolUse|ExitPlanMode` duplicado reconhecer o manifesto que já
+    # existe em vez de abrir outro por cima.
+    approval_key: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -211,6 +235,9 @@ class RunManifest:
             "notified": list(self.notified),
             "lastSignatures": dict(self.last_signatures),
             "verifyCycles": self.verify_cycles,
+            "lifecycle": self.lifecycle, "closedAt": self.closed_at,
+            "pendingInteraction": self.pending_interaction,
+            "approvalKey": self.approval_key,
             "createdAt": self.created_at, "updatedAt": self.updated_at,
         }
 
@@ -230,6 +257,10 @@ class RunManifest:
             last_signatures=tuple(sorted((str(k), str(v)) for k, v in
                                          (d.get("lastSignatures") or {}).items())),
             verify_cycles=int(d.get("verifyCycles") or 0),
+            lifecycle=str(d.get("lifecycle") or ACTIVE),
+            closed_at=str(d.get("closedAt") or ""),
+            pending_interaction=str(d.get("pendingInteraction") or ""),
+            approval_key=str(d.get("approvalKey") or ""),
             created_at=str(d.get("createdAt") or ""), updated_at=str(d.get("updatedAt") or ""))
 
 
@@ -306,7 +337,7 @@ class ManifestStore:
     # ── abertura ─────────────────────────────────────────────────────────────
     def open_run(self, *, session_id: str, goal: str, plan_path: str,
                  phases: Sequence[dict], planned_tests: Sequence[str],
-                 acceptance: Sequence[str]) -> RunManifest:
+                 acceptance: Sequence[str], approval_key: str = "") -> RunManifest:
         """Abre ou reabre a execução. Reabrir o MESMO plano preserva o progresso.
 
         Reabrir com um plano diferente começa de novo: é execução nova, e carregar status de
@@ -315,6 +346,10 @@ class ManifestStore:
         assinatura = _signature(f"{plan_path}|{'|'.join(p.get('id', '') for p in phases)}")
         atual = self.load(session_id)
         if atual is not None and atual.plan_signature == assinatura:
+            # Mesmo plano: o progresso fica. A chave da aprovação é gravada se ainda faltava —
+            # manifesto aberto à mão não tem chave, e sem ela o bootstrap reabriria a cada evento.
+            if approval_key and atual.approval_key != approval_key:
+                return self.bind_approval(session_id, approval_key)
             return atual
         novas = tuple(Phase(id=str(p.get("id")), title=str(p.get("title") or p.get("id")))
                       for p in phases)
@@ -327,6 +362,7 @@ class ManifestStore:
             acceptance=tuple(acceptance),
             suggestions=atual.suggestions if atual else (),
             notified=atual.notified if atual else (),
+            approval_key=approval_key,
             created_at=_now()))
 
     # ── fases ────────────────────────────────────────────────────────────────
@@ -463,3 +499,129 @@ class ManifestStore:
             return replace(m, state=run_state.transition(m.state, state, recorder=registrar))
 
         return self._mutate(session_id, aplicar)
+
+    # ── ciclo de vida do arquivo ─────────────────────────────────────────────
+    def bind_approval(self, session_id: str, approval_key: str) -> RunManifest:
+        """Amarra o manifesto à aprovação que o originou. Idempotente."""
+        def aplicar(m: RunManifest) -> RunManifest:
+            return m if m.approval_key == approval_key else replace(m, approval_key=approval_key)
+
+        return self._mutate(session_id, aplicar)
+
+    def set_pending_interaction(self, session_id: str, interaction_id: str) -> RunManifest:
+        """Marca (ou limpa, com string vazia) a interação que está segurando a execução."""
+        def aplicar(m: RunManifest) -> RunManifest:
+            return replace(m, pending_interaction=str(interaction_id or ""))
+
+        return self._mutate(session_id, aplicar)
+
+    def close_run(self, session_id: str, lifecycle: str) -> RunManifest:
+        """Fechamento LÓGICO. É `closed_at` que autoriza remoção física depois.
+
+        Fechar não apaga: uma execução fechada continua legível, e é isso que permite dizer
+        "terminou assim" em vez de "não sei, o arquivo não está mais aqui".
+        """
+        if lifecycle not in CLOSED_LIFECYCLES:
+            raise ValueError(f"ciclo de vida de fechamento invalido: {lifecycle}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            if m.lifecycle in CLOSED_LIFECYCLES:
+                # Já fechado: o primeiro fechamento é o que valeu. Reescrever `closed_at` faria a
+                # retenção reiniciar a cada chamada repetida.
+                return m
+            return replace(m, lifecycle=lifecycle, closed_at=_now())
+
+        return self._mutate(session_id, aplicar)
+
+    def reopen(self, session_id: str) -> RunManifest:
+        """Volta a ACTIVE. Existe para o caso de fechamento por engano — retomar trabalho fechado
+        sem isto exigiria apagar o arquivo, que é justamente o que a proteção impede."""
+        def aplicar(m: RunManifest) -> RunManifest:
+            return replace(m, lifecycle=ACTIVE, closed_at="")
+
+        return self._mutate(session_id, aplicar)
+
+    def protected(self, manifesto: RunManifest, *, current_session: str = "") -> str:
+        """Motivo pelo qual este manifesto NÃO pode ser removido, ou string vazia.
+
+        Uma função só, consultada tanto pela simulação quanto pela remoção: se a simulação e a
+        remoção respondessem por caminhos diferentes, `--dry-run` deixaria de ser previsão.
+        """
+        if manifesto.lifecycle == ACTIVE:
+            return "execucao ativa (sem fechamento logico)"
+        if not manifesto.closed_at:
+            return "sem closed_at: fechamento nao registrado"
+        if current_session and manifesto.session_id == current_session:
+            return "manifesto da sessao atual"
+        if manifesto.pending_interaction:
+            return f"interacao pendente ({manifesto.pending_interaction})"
+        if manifesto.pending():
+            return f"{len(manifesto.pending())} fase(s) ainda aberta(s)"
+        return ""
+
+    def prune(self, *, older_than_days: float = 14.0, current_session: str = "",
+              include_completed: bool = False, include_cancelled: bool = False,
+              dry_run: bool = True) -> dict:
+        """Remove manifestos fechados e vencidos. Por padrão **simula** e não remove nada.
+
+        `dry_run=True` é o default de propósito: uma rotina de limpeza que apaga por omissão é
+        exatamente como trabalho vivo desaparece. Quem quer remover diz que quer.
+        """
+        limite = time.time() - max(0.0, float(older_than_days)) * 86400.0
+        permitidos = {ABANDONED, EXPIRED}
+        if include_completed:
+            permitidos.add(COMPLETED)
+        if include_cancelled:
+            permitidos.add(CANCELLED)
+
+        removidos: List[dict] = []
+        preservados: List[dict] = []
+        try:
+            arquivos = sorted(runs_dir().glob("*.json"))
+        except OSError:
+            arquivos = []
+
+        for arquivo in arquivos:
+            dados = load_json(arquivo, None)
+            if not isinstance(dados, dict) or not dados.get("sessionId"):
+                # Arquivo que não é manifesto não é assunto desta rotina. Apagar o desconhecido
+                # seria a limpeza decidindo sobre dado que ela não entende.
+                preservados.append({"file": arquivo.name, "reason": "nao e manifesto"})
+                continue
+            try:
+                manifesto = RunManifest.from_dict(dados)
+            except Exception:
+                preservados.append({"file": arquivo.name, "reason": "ilegivel"})
+                continue
+
+            motivo = self.protected(manifesto, current_session=current_session)
+            if motivo:
+                preservados.append({"file": arquivo.name, "session": manifesto.session_id,
+                                    "reason": motivo})
+                continue
+            if manifesto.lifecycle not in permitidos:
+                preservados.append({"file": arquivo.name, "session": manifesto.session_id,
+                                    "reason": f"{manifesto.lifecycle} exige flag explicita"})
+                continue
+            try:
+                antigo = arquivo.stat().st_mtime <= limite
+            except OSError:
+                antigo = False
+            if not antigo:
+                preservados.append({"file": arquivo.name, "session": manifesto.session_id,
+                                    "reason": f"dentro da retencao de {older_than_days:g}d"})
+                continue
+
+            registro = {"file": arquivo.name, "session": manifesto.session_id,
+                        "lifecycle": manifesto.lifecycle, "closedAt": manifesto.closed_at}
+            if not dry_run:
+                try:
+                    arquivo.unlink()
+                except OSError as erro:
+                    preservados.append({"file": arquivo.name, "session": manifesto.session_id,
+                                        "reason": f"falha ao remover: {erro}"})
+                    continue
+            removidos.append(registro)
+
+        return {"dryRun": dry_run, "removed": removidos, "kept": preservados,
+                "olderThanDays": older_than_days}

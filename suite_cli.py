@@ -621,6 +621,75 @@ def command_update(args: argparse.Namespace) -> int:
     return 2
 
 
+def command_manifest(args: argparse.Namespace) -> int:
+    """Inspects and prunes run manifests.
+
+    `prune` simulates by default. A cleanup routine that deletes unless told otherwise is exactly
+    how live work disappears, and a manifest is the only record of what a run had left to do.
+    """
+    from suite_core.run_manifest import CLOSED_LIFECYCLES, ManifestStore
+
+    store = ManifestStore()
+    session = os.environ.get("CLAUDE_SESSION_ID", "")
+
+    if args.manifest_command == "prune":
+        report = store.prune(older_than_days=args.older_than, current_session=session,
+                             include_completed=args.include_completed,
+                             include_cancelled=args.include_cancelled,
+                             dry_run=not args.apply)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        verb = "would remove" if report["dryRun"] else "removed"
+        print(f"{verb}: {len(report['removed'])} | kept: {len(report['kept'])} "
+              f"(retention {args.older_than:g}d)")
+        for item in report["removed"]:
+            print(f"  - {item['file']}  {item['lifecycle']}  closed {item['closedAt']}")
+        for item in report["kept"][:20]:
+            print(f"  = {item['file']}: {item['reason']}")
+        if len(report["kept"]) > 20:
+            print(f"  = ... {len(report['kept']) - 20} more kept")
+        if report["dryRun"]:
+            print("simulation only; pass --apply to remove")
+        return 0
+
+    from suite_core.run_manifest import RunManifest, runs_dir
+    from suite_core.paths import load_json
+
+    linhas = []
+    for caminho in sorted(runs_dir().glob("*.json")):
+        dados = load_json(caminho, None)
+        if not isinstance(dados, dict) or not dados.get("sessionId"):
+            continue
+        try:
+            manifesto = RunManifest.from_dict(dados)
+        except Exception:
+            continue
+        bloqueio = store.protected(manifesto, current_session=session)
+        linhas.append({
+            "session": manifesto.session_id, "goal": manifesto.goal[:60],
+            "lifecycle": manifesto.lifecycle, "state": manifesto.state,
+            "closedAt": manifesto.closed_at, "openPhases": len(manifesto.pending()),
+            "pendingInteraction": manifesto.pending_interaction,
+            "protected": bloqueio,
+        })
+    if args.json:
+        print(json.dumps(linhas, ensure_ascii=False, indent=2))
+        return 0
+    if not linhas:
+        print("no run manifests")
+        return 0
+    for item in linhas:
+        marca = "*" if item["session"] == session else " "
+        print(f"{marca} {item['session'][:12]}  {item['lifecycle']:<9} {item['state']:<22} "
+              f"open={item['openPhases']}  {item['goal']}")
+        if item["protected"]:
+            print(f"    protected: {item['protected']}")
+    print("* = current session" if session else "(CLAUDE_SESSION_ID unset: no session is protected "
+          "as current)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gatekeeper-suite", description="Operate and diagnose gatekeeper-suite.")
     parser.add_argument("--version", action="version", version=SUITE_VERSION)
@@ -751,6 +820,24 @@ def build_parser() -> argparse.ArgumentParser:
         "restart", help="recycle the daemon so a fix on disk takes effect")
     govrestart.add_argument("--json", action="store_true")
     governor.set_defaults(func=command_governor, governor_command="status", json=False)
+
+    manifest = sub.add_parser("manifest", help="inspect and prune run manifests")
+    mansub = manifest.add_subparsers(dest="manifest_command")
+    manlist = mansub.add_parser("list", help="one line per manifest, with removal protection")
+    manlist.add_argument("--json", action="store_true")
+    manprune = mansub.add_parser("prune", help="remove closed, expired manifests (simulates by default)")
+    manprune.add_argument("--older-than", dest="older_than", type=float, default=14.0,
+                          help="retention in days (default 14)")
+    manprune.add_argument("--include-completed", action="store_true",
+                          help="also consider COMPLETED manifests")
+    manprune.add_argument("--include-cancelled", action="store_true",
+                          help="also consider CANCELLED manifests")
+    manprune.add_argument("--apply", action="store_true",
+                          help="actually remove; without it nothing is deleted")
+    manprune.add_argument("--dry-run", dest="dry_run", action="store_true",
+                          help="explicit simulation (the default already simulates)")
+    manprune.add_argument("--json", action="store_true")
+    manifest.set_defaults(func=command_manifest, manifest_command="list", json=False)
 
     metrics = sub.add_parser("metrics", help="show local privacy-safe usage and reliability metrics")
     metrics.add_argument("--limit", type=int, default=5000)
