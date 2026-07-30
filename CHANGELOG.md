@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of the classifier so a doomed call costs no inference; it acts only in strict mode, because in
   defer mode the native prompt is the decision authority and blocking there would brick the session
   after a legitimate approval.
+- **Plan review installation modes.** `--plan-review` / `--no-plan-review` persist
+  `planReview.enabled` explicitly, and `--security-mode hardened` installs a managed settings
+  fragment under the OS policy root so the gate cannot be removed by editing user settings.
+  `allowManagedHooksOnly` is deliberately not enabled: it would drop every third-party hook for a
+  protection the gate does not need. Uninstall removes only the suite's own fragment and leaves
+  other products' policy untouched. Health checks report `ENFORCED`, `ADVISORY`, `BROKEN` or
+  `DISABLED`, and an `ADVISORY` install is never described as mechanical enforcement.
 - **Automatic review panel.** Four lenses (feasibility, security, completeness, operations) with a
   strict findings schema, per-criterion voting, arbitration for contested blocking findings, a final
   validator, and enforced budgets. Automatic approval requires every condition of §10 to hold;

@@ -232,6 +232,56 @@ def install_deps(prompt: Optional[Prompt] = None) -> bool:
     return True
 
 
+def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str,
+                      prompt: Optional[Prompt] = None,
+                      policy_override: Optional[str] = None) -> dict:
+    """Grava a configuracao da revisao de planos e, no modo hardened, a politica.
+
+    `enabled` explicitamente `False` e gravado como `false`, nunca removendo a chave: §18 separa
+    "desligado" de "nunca instalado", e os dois produzem comportamentos diferentes no gate.
+    """
+    ui = prompt or Prompt()
+    from plan_review.config import PlanReviewConfig, load_config, write_config
+    from suite_core import managed_settings
+
+    try:
+        atual = load_config()
+    except Exception:
+        atual = PlanReviewConfig()
+    alvo = PlanReviewConfig(
+        present=True,
+        enabled=atual.enabled if enabled is None else bool(enabled),
+        on_undecided=atual.on_undecided, decision_timeout_s=atual.decision_timeout_s,
+        panel_enabled=atual.panel_enabled, max_cost_usd=atual.max_cost_usd,
+        mutable_mcp_tools=atual.mutable_mcp_tools)
+    caminho = write_config(alvo)
+    ui.write(f"  plan review: enabled={str(alvo.enabled).lower()} ({caminho})")
+
+    resultado = {"enabled": alvo.enabled, "securityMode": security_mode, "policy": None}
+    if security_mode != "hardened":
+        return resultado
+    try:
+        fragmento = managed_settings.install_fragment(
+            _hook_specs(hooks_dir_for_policy(), components), override=policy_override)
+        resultado["policy"] = str(fragmento)
+        ui.success(f"managed settings installed: {fragmento}")
+    except managed_settings.ManagedSettingsError as erro:
+        # Nao aborta a instalacao: o modo standard continua valido, e prometer hardened sem ter
+        # escrito a politica seria pior que instalar em escopo de usuario.
+        resultado["policy"] = None
+        resultado["error"] = str(erro)
+        ui.warning(f"hardened mode unavailable: {erro}")
+        ui.write("  the suite stays installed in the user scope; enforcement level is ADVISORY")
+    estado = managed_settings.inspect(override=policy_override)
+    resultado["enforcement"] = estado.enforcement(feature_enabled=alvo.enabled)
+    ui.write(f"  enforcement level: {resultado['enforcement']}")
+    return resultado
+
+
+def hooks_dir_for_policy() -> str:
+    return os.path.join(config_dir(), "hooks")
+
+
 def _cmd(hooks_dir: str, script: str) -> str:
     return f'"{PY}" "{os.path.join(hooks_dir, script)}"'
 
@@ -576,6 +626,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--discard-draft", action="store_true", help="discard any saved setup draft before starting")
     parser.add_argument("--ascii", action="store_true", help="use ASCII-only terminal symbols")
     parser.add_argument("--accessibility", action="store_true", help="force plain, ASCII, no-color, no-spinner output suitable for assistive terminals")
+    plan_review_flag = parser.add_mutually_exclusive_group()
+    plan_review_flag.add_argument(
+        "--plan-review", dest="plan_review", action="store_true", default=None,
+        help="enable mandatory plan review (writes planReview.enabled = true)")
+    plan_review_flag.add_argument(
+        "--no-plan-review", dest="plan_review", action="store_false",
+        help="disable plan review explicitly (writes planReview.enabled = false)")
+    parser.add_argument(
+        "--security-mode", choices=("standard", "hardened"), default="standard",
+        help="standard keeps hooks in the user scope (advisory); hardened also installs managed "
+             "settings, which needs administrator or root")
     parser.add_argument("--no-color", action="store_true", help="disable terminal colors")
     parser.add_argument("--no-spinner", action="store_true", help="disable animated progress indicators")
     provider_validation = parser.add_mutually_exclusive_group()

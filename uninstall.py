@@ -19,6 +19,15 @@ SCRIPTS = (
 )
 
 
+def remove_managed_settings(prompt=None) -> bool:
+    """Remove so o fragmento da suite. Politica de outro produto nao e nossa para apagar."""
+    try:
+        from suite_core import managed_settings
+        return managed_settings.remove_fragment()
+    except Exception:
+        return False
+
+
 def _strip_blocks(hooks: dict) -> int:
     removed = 0
     for event, blocks in list(hooks.items()):

@@ -188,3 +188,42 @@ behavior is controlled by `GOVERNOR_METRICS_FAILOPEN_AFTER_MS`.
 
 Do not publish real tokens, `.credentials.json`, `secrets.json`, `settings.json`, raw transcripts, or
 support bundles without reviewing their contents. Report vulnerabilities privately to the maintainer.
+
+
+## Plan review: threat model and its limits
+
+The plan gate blocks `ExitPlanMode` until a decision exists, and the mutation gate blocks writes
+while a review is pending. What that protects against depends entirely on where the hook lives, and
+the health check reports which of these you actually have.
+
+| Level | Where the hook lives | Can the agent remove it | Reported as |
+|---|---|---|---|
+| `standard` | `~/.claude/settings.json` | yes — it is a file the agent can edit | `ADVISORY` |
+| `hardened` | managed settings under the OS policy root | no, when the directory is system-owned | `ENFORCED` |
+| `hardened`, unprivileged install | managed settings the user can still write | yes | `ADVISORY` |
+
+`ADVISORY` is never reported as mechanical enforcement. In that mode the guarantee is that
+subverting the gate takes a deliberate, visible action — not that it is impossible.
+
+Measured properties behind the design:
+
+- the Claude Code hook collector reads policy settings as a **separate source** from
+  `settings.json`, and that source runs regardless of `allowManagedHooksOnly`. Putting the gate
+  there is enough to make it un-removable by editing user settings;
+- `allowManagedHooksOnly` is therefore **not** enabled. It would drop every hook from
+  `settings.json`, including third-party ones, for a protection the gate does not need;
+- a user setting `disableAllHooks: true` disables their own hooks and leaves policy hooks running;
+  only a policy-level `disableAllHooks` reaches them;
+- a hook that **crashes** makes Claude Code release the tool. Every gate therefore exits 0 and
+  prints an explicit `deny` on any failure.
+
+### Residual holes, stated rather than omitted
+
+- `claude --bare` skips all hooks, including policy ones. An agent that can run it escapes the
+  gate. The mutation gate covers the Bash call that would launch it, which is a circular
+  dependency and not a proof;
+- the plan review has no privileged service, so nothing survives the user killing a process — there
+  is no process to kill, but also no isolation boundary;
+- `--managed-settings <file>` is accepted by the CLI but its hooks did not load in a controlled
+  experiment, so **policy enforcement could not be verified without an elevated install**. The
+  content and the paths are tested; the enforcement is not.

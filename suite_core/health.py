@@ -255,10 +255,91 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         else:
             items.append(HealthItem("telegram", "ok", "configured"))
 
+    items.extend(_plan_review_items())
+
     severity = {"ok": 0, "warning": 1, "error": 2}
     maximum = max((severity.get(item.status, 1) for item in items), default=0)
     overall = ("ok", "warning", "error")[maximum]
     return SuiteHealthReport(datetime.now(timezone.utc).isoformat(), overall, items)
+
+
+def _plan_review_items() -> list:
+    """Verificacoes de §20. O nivel de imposicao e reportado sem promessa.
+
+    `ADVISORY` nunca aparece como garantia mecanica: politica que o proprio agente consegue
+    reescrever nao impoe nada, e chamar isso de `ENFORCED` seria o pior defeito possivel num
+    health check de seguranca.
+    """
+    itens = []
+    try:
+        from plan_review.config import ConfigError, config_path, load_config
+        from suite_core import managed_settings
+    except Exception:
+        return itens
+
+    try:
+        configuracao = load_config()
+    except ConfigError as erro:
+        itens.append(HealthItem(
+            "plan_review", "error", f"configuration unusable: {erro}",
+            "Fix or remove <config>/plan_review.json; the gate blocks while it is unreadable."))
+        return itens
+    except Exception:
+        return itens
+
+    if not configuracao.present:
+        itens.append(HealthItem("plan_review", "ok", "not installed (gate inert)",
+                                details={"enforcement": managed_settings.DISABLED}))
+        return itens
+
+    estado = managed_settings.inspect()
+    nivel = estado.enforcement(feature_enabled=configuracao.enabled)
+    detalhes = {
+        "enabled": configuracao.enabled,
+        "onUndecided": configuracao.on_undecided,
+        "panelEnabled": configuracao.panel_enabled,
+        "enforcement": nivel,
+        "securityMode": "hardened" if estado.installed else "standard",
+        "policyFragment": str(estado.fragment),
+        "policyInstalled": estado.installed,
+        "policyWritableByUser": estado.writable_by_user,
+        "configPath": str(config_path()),
+    }
+    if not configuracao.enabled:
+        itens.append(HealthItem("plan_review", "ok", "disabled explicitly", details=detalhes))
+        return itens
+
+    hooks = _hook_commands(_read_settings())
+    gate_registrado = any("plan_gate.py" in comando for comando in hooks)
+    mutacao_registrado = any("plan_mutation_gate.py" in comando for comando in hooks)
+    if not gate_registrado and not estado.installed:
+        itens.append(HealthItem(
+            "plan_gate", "error", "enabled but no hook is registered",
+            "Run the installer again: the gate cannot block what never runs.",
+            details=detalhes))
+    else:
+        itens.append(HealthItem("plan_gate", "ok", "hook registered", details=detalhes))
+
+    if configuracao.on_undecided == "deny" and not mutacao_registrado and not estado.installed:
+        itens.append(HealthItem(
+            "plan_mutation_gate", "warning", "strict mode without the mutation hook",
+            "Run the installer again so writes are blocked during a pending review.",
+            details=detalhes))
+
+    if nivel == managed_settings.BROKEN:
+        itens.append(HealthItem(
+            "plan_review_enforcement", "error", f"{nivel}: {estado.error}",
+            "Reinstall the managed settings fragment or drop it.", details=detalhes))
+    elif nivel == managed_settings.ENFORCED:
+        itens.append(HealthItem("plan_review_enforcement", "ok", "ENFORCED (managed settings)",
+                                details=detalhes))
+    else:
+        itens.append(HealthItem(
+            "plan_review_enforcement", "warning",
+            "ADVISORY: the gate can be removed by whoever can edit the configuration",
+            "Install with --security-mode hardened, as administrator or root, for mechanical "
+            "enforcement.", details=detalhes))
+    return itens
 
 
 def render_health(report: SuiteHealthReport, *, color: bool = True) -> str:
