@@ -45,9 +45,14 @@ exists to watch. This replaced the previous arrangement, in which the manifest d
 remembering to call `open_run()` — and the sessions where it forgot were exactly the ones with
 half-finished work.
 
-`WAITING_USER` is derived from structured state only: `pending_interaction` on the manifest, written
-while a remote permission is open and cleared on every exit, and the `waiting_user` phase status,
-which counts as open work. The last assistant message is not consulted. Searching it for "?" would
+`WAITING_USER` is derived from structured state only. Every question that can interrupt a run is
+recorded on the manifest as an `Interaction` — type (`ASK_USER_QUESTION`, `PERMISSION_REQUEST`,
+`ELICITATION`, `PLAN_APPROVAL`, `SCOPE_DECISION`), status, redacted description, options, channel and
+timestamps — bound when the question opens and released on every exit path, including the one where
+the process dies mid-question. `DELEGATED_TERMINAL` deliberately does **not** count as open: the
+native prompt resolves inside the tool call and `Stop` cannot run while it is in flight, so nobody
+would ever mark it resolved, and counting it would make the verifier refuse to finish forever over a
+question already answered. The `waiting_user` phase status counts as open work alongside it. The last assistant message is not consulted. Searching it for "?" would
 turn any interrogative sentence into a block and any question without one into a false completion, so
 the suite injects a standing instruction at `SessionStart` instead: ask with `AskUserQuestion`, which
 records state, rather than in prose, which does not.

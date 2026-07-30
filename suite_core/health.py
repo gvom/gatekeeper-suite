@@ -255,12 +255,68 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         else:
             items.append(HealthItem("telegram", "ok", "configured"))
 
+    items.extend(_manifest_items())
     items.extend(_plan_review_items())
 
     severity = {"ok": 0, "warning": 1, "error": 2}
     maximum = max((severity.get(item.status, 1) for item in items), default=0)
     overall = ("ok", "warning", "error")[maximum]
     return SuiteHealthReport(datetime.now(timezone.utc).isoformat(), overall, items)
+
+
+def _manifest_items() -> list:
+    """Estado dos manifestos de execucao.
+
+    Existe por um modo de falha silencioso: o manifesto e o que o verificador de encerramento usa
+    para saber o que ficou pendente, e "nenhum manifesto" e indistinguivel de "nada a fazer". Se o
+    hook de abertura nao estiver registrado, a suite fica cega exatamente nas sessoes com plano — e
+    nada no `doctor` diria isso.
+    """
+    # `ManifestStore` fica DE FORA do import: este modulo ja tem um com esse nome, que e o da
+    # instalacao. Duas lojas homonimas no mesmo arquivo e o tipo de colisao que passa em revisao e
+    # falha em producao.
+    from .run_manifest import ACTIVE, RunManifest, runs_dir
+
+    try:
+        ativos, fechados, abertas = 0, 0, 0
+        for caminho in runs_dir().glob("*.json"):
+            dados = load_json(caminho, None)
+            if not isinstance(dados, dict) or not dados.get("sessionId"):
+                continue
+            try:
+                manifesto = RunManifest.from_dict(dados)
+            except Exception:
+                continue
+            if manifesto.lifecycle == ACTIVE:
+                ativos += 1
+            else:
+                fechados += 1
+            abertas += len(manifesto.open_interactions())
+    except Exception as erro:
+        return [HealthItem("manifests", "warning",
+                           f"could not read run manifests ({type(erro).__name__})",
+                           "Check permissions on <config>/gatekeeper-suite/runs.")]
+
+    registrado = False
+    try:
+        dados = load_json(settings_path(), {}) or {}
+        for bloco in (dados.get("hooks") or {}).get("PostToolUse", []):
+            for gancho in bloco.get("hooks", []) if isinstance(bloco, dict) else []:
+                if "manifest_bootstrap" in str(gancho.get("command", "")):
+                    registrado = True
+    except Exception:
+        registrado = False
+
+    if not registrado:
+        return [HealthItem(
+            "manifests", "warning",
+            f"bootstrap hook not registered; {ativos} active, {fechados} closed",
+            "Reinstall so PostToolUse|ExitPlanMode opens a manifest; without it the closure "
+            "verifier cannot tell an unplanned session from unfinished work.")]
+    resumo = f"bootstrap registered; {ativos} active, {fechados} closed"
+    if abertas:
+        resumo += f", {abertas} interaction(s) awaiting resolution"
+    return [HealthItem("manifests", "ok", resumo)]
 
 
 def _plan_review_items() -> list:

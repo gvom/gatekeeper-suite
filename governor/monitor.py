@@ -393,8 +393,36 @@ class Monitor:
         except Exception as erro:
             _log(self._config, f"[CONFIG] ciclo de UI falhou ({type(erro).__name__}: {erro})")
 
+    # Uma vez por hora, não por ciclo: a varredura lê todos os manifestos do disco, e o ciclo do
+    # daemon é de segundos. Sem a folga, a limpeza custaria mais que o trabalho que ela observa.
+    ABANDON_SWEEP_INTERVAL_S = 3600.0
+    ABANDON_IDLE_DAYS = 3.0
+
+    def _sweep_abandoned_runs(self) -> None:
+        """Fecha execuções paradas. Sem isto, `close_run` só aconteceria no encerramento
+        bem-sucedido, e toda execução interrompida ficaria `ACTIVE` para sempre — com `prune`
+        recusando removê-la corretamente e, portanto, nunca removendo nada.
+
+        Fechamento é lógico: o arquivo continua legível, e `prune` ainda exige a retenção.
+        """
+        agora = self._clock()
+        ultimo = getattr(self, "_last_abandon_sweep", 0.0)
+        if ultimo and agora - ultimo < self.ABANDON_SWEEP_INTERVAL_S:
+            return
+        self._last_abandon_sweep = agora
+        try:
+            from suite_core.run_manifest import ManifestStore
+            relatorio = ManifestStore().sweep_abandoned(
+                idle_days=self.ABANDON_IDLE_DAYS, dry_run=False)
+            if relatorio["marked"]:
+                _log(self._config, f"[MANIFEST] {len(relatorio['marked'])} execucao(oes) "
+                                   f"marcada(s) como ABANDONED")
+        except Exception as erro:
+            _log(self._config, f"[MANIFEST] varredura de abandono falhou ({type(erro).__name__})")
+
     def run_once(self) -> None:
         self._serve_config_ui()
+        self._sweep_abandoned_runs()
         try:
             snapshot = self._provider.fetch_usage()
         except MetricsUnavailable as error:

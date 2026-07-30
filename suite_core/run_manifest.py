@@ -48,6 +48,19 @@ PHASE_STATUSES = ("planned", "running", "waiting_user", "done", "blocked", "skip
 OPEN_PHASE_STATUSES = ("planned", "running", "waiting_user", "blocked")
 TEST_STATUSES = ("not_run", "passed", "failed", "unavailable")
 SUGGESTION_STATUSES = ("pending", "approved", "rejected", "deferred", "done")
+# Tipos e estados de interacao. Os estados sao os de §4.4 do pedido; o store de perguntas remotas
+# do guardiao tem os seus proprios (`pending`, `answered_remote`, ...) e continua sendo a autoridade
+# sobre a decisao — estes existem para o manifesto poder DIZER o que esta aberto, nao para decidir.
+INTERACTION_TYPES = ("ASK_USER_QUESTION", "PERMISSION_REQUEST", "ELICITATION", "PLAN_APPROVAL",
+                     "SCOPE_DECISION")
+INTERACTION_STATUSES = ("CREATED", "SENT", "WAITING_REMOTE", "RESOLVED_ALLOW", "RESOLVED_DENY",
+                        "DELEGATED_TERMINAL", "TIMED_OUT", "CANCELLED", "EXPIRED")
+# `DELEGATED_TERMINAL` NAO conta como aberta, e a escolha é deliberada. O prompt nativo resolve
+# dentro da propria chamada de ferramenta, e o `Stop` nao roda enquanto ela esta em voo — entao
+# ninguem nunca marcaria essa interacao como resolvida. Conta-la como aberta faria o verificador
+# recusar encerrar para sempre por causa de uma pergunta que voce ja respondeu no terminal.
+INTERACTION_OPEN_STATUSES = ("CREATED", "SENT", "WAITING_REMOTE")
+INTERACTION_CAP = 40
 SCHEMA_VERSION = 1
 
 
@@ -163,6 +176,45 @@ class Suggestion:
 
 
 @dataclass(frozen=True)
+class Interaction:
+    """Uma pergunta que pode interromper ou mudar a execucao.
+
+    `description` e `options` chegam ja redigidos: um manifesto e lido por `doctor`, por bundle de
+    suporte e pelo Telegram, e comando completo ou segredo dentro da pergunta viajaria com eles.
+    """
+
+    id: str
+    type: str
+    status: str = "CREATED"
+    description: str = ""
+    options: Tuple[str, ...] = ()
+    channel: str = ""
+    resolution: str = ""
+    created_at: str = ""
+    resolved_at: str = ""
+
+    def is_open(self) -> bool:
+        return self.status in INTERACTION_OPEN_STATUSES
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "type": self.type, "status": self.status,
+                "description": self.description, "options": list(self.options),
+                "channel": self.channel, "resolution": self.resolution,
+                "createdAt": self.created_at, "resolvedAt": self.resolved_at}
+
+    @staticmethod
+    def from_dict(d: dict) -> "Interaction":
+        return Interaction(
+            id=str(d.get("id") or ""), type=str(d.get("type") or ""),
+            status=str(d.get("status") or "CREATED"),
+            description=str(d.get("description") or ""),
+            options=tuple(str(o) for o in (d.get("options") or ())),
+            channel=str(d.get("channel") or ""), resolution=str(d.get("resolution") or ""),
+            created_at=str(d.get("createdAt") or ""),
+            resolved_at=str(d.get("resolvedAt") or ""))
+
+
+@dataclass(frozen=True)
 class RunManifest:
     session_id: str
     goal: str = ""
@@ -182,6 +234,7 @@ class RunManifest:
     # verificador de encerramento: derivar isso de pontuação na última mensagem transformaria
     # qualquer frase interrogativa em bloqueio, e qualquer pergunta sem "?" em conclusão falsa.
     pending_interaction: str = ""
+    interactions: Tuple[Interaction, ...] = ()
     # `SHA-256(session_id + agente raiz + hash do plano aprovado)`. É a identidade da APROVAÇÃO, não
     # da sessão: é ela que faz um `PostToolUse|ExitPlanMode` duplicado reconhecer o manifesto que já
     # existe em vez de abrir outro por cima.
@@ -220,6 +273,15 @@ class RunManifest:
         """Fases que ainda têm trabalho. `done` e `skipped` não são pendência."""
         return [p for p in self.phases if p.is_open()]
 
+    def interaction(self, interaction_id: str) -> Optional[Interaction]:
+        for i in self.interactions:
+            if i.id == interaction_id:
+                return i
+        return None
+
+    def open_interactions(self) -> List[Interaction]:
+        return [i for i in self.interactions if i.is_open()]
+
     def pending_suggestions(self) -> List[Suggestion]:
         return [s for s in self.suggestions if s.status == "pending"]
 
@@ -237,6 +299,7 @@ class RunManifest:
             "verifyCycles": self.verify_cycles,
             "lifecycle": self.lifecycle, "closedAt": self.closed_at,
             "pendingInteraction": self.pending_interaction,
+            "interactions": [i.to_dict() for i in self.interactions],
             "approvalKey": self.approval_key,
             "createdAt": self.created_at, "updatedAt": self.updated_at,
         }
@@ -260,6 +323,8 @@ class RunManifest:
             lifecycle=str(d.get("lifecycle") or ACTIVE),
             closed_at=str(d.get("closedAt") or ""),
             pending_interaction=str(d.get("pendingInteraction") or ""),
+            interactions=tuple(Interaction.from_dict(x) for x in (d.get("interactions") or [])
+                               if isinstance(x, dict)),
             approval_key=str(d.get("approvalKey") or ""),
             created_at=str(d.get("createdAt") or ""), updated_at=str(d.get("updatedAt") or ""))
 
@@ -515,6 +580,113 @@ class ManifestStore:
 
         return self._mutate(session_id, aplicar)
 
+    def record_interaction(self, session_id: str, *, interaction_id: str, type: str,
+                           description: str = "", options: Sequence[str] = (),
+                           channel: str = "", status: str = "WAITING_REMOTE") -> RunManifest:
+        """Abre (ou reabre com novo status) uma interacao. Idempotente pelo id.
+
+        `pending_interaction` passa a apontar para ela quando o status e aberto: e esse ponteiro que
+        o verificador de encerramento le, e mante-lo derivado daqui evita duas verdades sobre a
+        mesma pergunta.
+        """
+        if type not in INTERACTION_TYPES:
+            raise ValueError(f"tipo de interacao invalido: {type}")
+        if status not in INTERACTION_STATUSES:
+            raise ValueError(f"estado de interacao invalido: {status}")
+        from .redaction import redact_value
+
+        def limpar(texto: str) -> str:
+            try:
+                return redact_value(str(texto))[:400]
+            except Exception:
+                # Redacao indisponivel: melhor guardar nada do que guardar o cru.
+                return "(descricao omitida)"
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            atual = m.interaction(interaction_id)
+            nova = Interaction(
+                id=interaction_id, type=type, status=status,
+                description=limpar(description),
+                options=tuple(limpar(o) for o in options), channel=str(channel or ""),
+                created_at=(atual.created_at if atual is not None else _now()),
+                resolution=(atual.resolution if atual is not None else ""),
+                resolved_at=(atual.resolved_at if atual is not None else ""))
+            if atual == nova and m.pending_interaction == (interaction_id if nova.is_open()
+                                                          else m.pending_interaction):
+                return m
+            outras = tuple(i for i in m.interactions if i.id != interaction_id)
+            # Cap: o manifesto e lido inteiro a cada `Stop`. Historico ilimitado de interacoes
+            # transformaria o caminho mais frequente da suite num arquivo que so cresce.
+            mantidas = (outras + (nova,))[-INTERACTION_CAP:]
+            pendente = interaction_id if nova.is_open() else m.pending_interaction
+            return replace(m, interactions=mantidas, pending_interaction=pendente)
+
+        return self._mutate(session_id, aplicar)
+
+    def resolve_interaction(self, session_id: str, interaction_id: str, *, status: str,
+                            resolution: str = "") -> RunManifest:
+        """Fecha a interacao e libera o ponteiro. Idempotente: fechar duas vezes nao muda nada."""
+        if status not in INTERACTION_STATUSES:
+            raise ValueError(f"estado de interacao invalido: {status}")
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            atual = m.interaction(interaction_id)
+            if atual is None:
+                # Sem registro nao invento interacao. Mas o ponteiro solto e liberado: deixa-lo
+                # preso a um id que nao existe travaria o encerramento sem nada a mostrar.
+                if m.pending_interaction == interaction_id:
+                    return replace(m, pending_interaction="")
+                return m
+            fechada = replace(atual, status=status, resolution=str(resolution or "")[:200],
+                              resolved_at=atual.resolved_at or _now())
+            outras = tuple(i for i in m.interactions if i.id != interaction_id)
+            pendente = "" if m.pending_interaction == interaction_id else m.pending_interaction
+            return replace(m, interactions=outras + (fechada,), pending_interaction=pendente)
+
+        return self._mutate(session_id, aplicar)
+
+    def sweep_abandoned(self, *, idle_days: float = 3.0, current_session: str = "",
+                        dry_run: bool = True) -> dict:
+        """Marca como ABANDONED execucoes ativas sem atualizacao ha `idle_days`.
+
+        Sem isto nada nunca fecha: `close_run` seria chamado apenas no encerramento bem-sucedido, e
+        toda execucao interrompida ficaria ACTIVE para sempre — com `prune` recusando remove-la
+        corretamente, e portanto acumulando arquivos sem fim.
+
+        Fechar aqui e logico, nao fisico: o arquivo continua legivel, e `prune` ainda exige retencao.
+        """
+        limite = time.time() - max(0.0, float(idle_days)) * 86400.0
+        marcados: List[dict] = []
+        try:
+            arquivos = sorted(runs_dir().glob("*.json"))
+        except OSError:
+            arquivos = []
+        for arquivo in arquivos:
+            dados = load_json(arquivo, None)
+            if not isinstance(dados, dict) or not dados.get("sessionId"):
+                continue
+            try:
+                manifesto = RunManifest.from_dict(dados)
+            except Exception:
+                continue
+            if manifesto.lifecycle != ACTIVE:
+                continue
+            if current_session and manifesto.session_id == current_session:
+                continue
+            try:
+                if arquivo.stat().st_mtime > limite:
+                    continue
+            except OSError:
+                continue
+            marcados.append({"file": arquivo.name, "session": manifesto.session_id,
+                             "openPhases": len(manifesto.pending())})
+            if not dry_run:
+                try:
+                    self.close_run(manifesto.session_id, ABANDONED)
+                except Exception:
+                    marcados.pop()
+        return {"dryRun": dry_run, "marked": marcados, "idleDays": idle_days}
+
     def close_run(self, session_id: str, lifecycle: str) -> RunManifest:
         """Fechamento LÓGICO. É `closed_at` que autoriza remoção física depois.
 
@@ -555,6 +727,13 @@ class ManifestStore:
             return "manifesto da sessao atual"
         if manifesto.pending_interaction:
             return f"interacao pendente ({manifesto.pending_interaction})"
+        abertas = manifesto.open_interactions()
+        if abertas:
+            return f"{len(abertas)} interacao(oes) aberta(s)"
+        if manifesto.pending_suggestions():
+            # Sugestao pendente e decisao sua que ainda nao foi tomada. Apagar o arquivo apagaria
+            # a pergunta junto.
+            return f"{len(manifesto.pending_suggestions())} sugestao(oes) pendente(s)"
         if manifesto.pending():
             return f"{len(manifesto.pending())} fase(s) ainda aberta(s)"
         return ""

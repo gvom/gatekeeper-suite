@@ -2532,6 +2532,109 @@ chk("gk auto strict (atalho liga+piso)", "ok" if "strict" in (_autos or "") else
 qg._apply_floor(_FULL, "strict")
 qg._apply_autonomous(_FULL, "off")
 
+# ── AskUserQuestion: updatedInput.answers, acentos e vinculo com o manifesto ─────
+# §5 pedia validar, nao presumir. O harness ja cobria o formulario (single, multi, multi-pergunta,
+# cancelar, prazo, fila ocupada, dedup do PermissionRequest); faltava o que o Claude realmente
+# consome — o `updatedInput.answers` — e o registro da espera em estado estruturado.
+print()
+print("── AskUserQuestion: answers, acentos, manifesto ──")
+import shutil as _shutil, tempfile as _tmpq
+
+_tmp_q = _tmpq.mkdtemp(prefix="gk-q-")
+_cfg_ant = _os.environ.get("CLAUDE_CONFIG_DIR")
+_os.environ["CLAUDE_CONFIG_DIR"] = _tmp_q
+sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+from suite_core.run_manifest import ManifestStore as _MS  # noqa: E402
+
+_loja_q = _MS()
+# Auto-verificacao: o diretorio em uso e o temporario. Sem isto o teste poderia escrever no
+# manifesto real da sessao que o executa.
+import suite_core.run_manifest as _rmq  # noqa: E402
+chk("isolamento do manifesto no teste de perguntas",
+    "ok" if str(_rmq.runs_dir()).startswith(_tmp_q) else f"fugiu:{_rmq.runs_dir()}", "ok")
+
+_SESSAO_Q = "sessao-perguntas"
+_loja_q.open_run(session_id=_SESSAO_Q, goal="g", plan_path="p",
+                 phases=[{"id": "f1", "title": "t"}], planned_tests=(), acceptance=())
+
+_Q_ACENTO = {"question": "Qual opção?", "header": "Opção", "multiSelect": False,
+             "options": [{"label": "Manutenção"}, {"label": "Migração"}]}
+
+
+def _rodar_pergunta(perguntas, escolhas):
+    """Executa o tratador com o formulario remoto roteirizado. `escolhas=None` = cai no terminal."""
+    visto = {}
+    salvo = (qg.REMOTE_ENABLED, qg._question_ask_remote)
+
+    def _falso(_qs, _deadline):
+        # Enquanto o formulario esta aberto, a espera tem de estar no manifesto: e este instante
+        # que o verificador de encerramento veria se o turno tentasse terminar agora.
+        m = _MS().load(_SESSAO_Q)
+        visto["pendente"] = m.pending_interaction
+        visto["abertas"] = [(i.type, i.status) for i in m.open_interactions()]
+        return escolhas
+
+    qg.REMOTE_ENABLED = True
+    qg._question_ask_remote = _falso
+    buf = _io.StringIO()
+    try:
+        with _ctx.redirect_stdout(buf):
+            try:
+                qg._handle_question_event({"hook_event_name": "PreToolUse",
+                                           "tool_name": "AskUserQuestion",
+                                           "session_id": _SESSAO_Q,
+                                           "tool_input": {"questions": perguntas}})
+            except SystemExit:
+                pass
+    finally:
+        (qg.REMOTE_ENABLED, qg._question_ask_remote) = salvo
+    bruto = buf.getvalue()
+    return (_json.loads(bruto) if bruto.strip() else {}), visto, bruto
+
+
+_out_q, _visto_q, _ = _rodar_pergunta([_Q_SINGLE, _Q_MULTI], {0: [1], 1: [0, 2]})
+_ans = _out_q.get("hookSpecificOutput", {}).get("updatedInput", {}).get("answers", {})
+chk("updatedInput.answers tem uma entrada por pergunta", str(len(_ans)), "2")
+# A chave e o TEXTO da pergunta, nao o header — e o formato que o Claude Code consome.
+chk("single-select devolve rotulo", str(_ans.get("Qual desenho?")), "Opcao B")
+chk("multiSelect devolve lista", str(_ans.get("Quais fases?")), "['F1', 'F3']")
+chk("espera registrada durante o formulario", str(_visto_q.get("abertas")),
+    "[('ASK_USER_QUESTION', 'WAITING_REMOTE')]")
+chk("ponteiro aponta para a interacao aberta",
+    "ok" if _visto_q.get("pendente") else "vazio", "ok")
+
+_m_q = _MS().load(_SESSAO_Q)
+chk("interacao fechada apos resposta", str([i.status for i in _m_q.interactions]),
+    "['RESOLVED_ALLOW']")
+chk("ponteiro liberado apos resposta",
+    "vazio" if not _m_q.pending_interaction else _m_q.pending_interaction, "vazio")
+chk("nenhuma interacao aberta ao fim", str(len(_m_q.open_interactions())), "0")
+
+# Sem resposta remota: a decisao vai ao terminal, e o ponteiro TEM de ser liberado. Deixa-lo preso
+# faria o verificador recusar encerrar para sempre por uma pergunta ja respondida no terminal.
+_out_t, _visto_t, _ = _rodar_pergunta([_Q_SINGLE], None)
+_m_t = _MS().load(_SESSAO_Q)
+chk("sem resposta remota nao emite updatedInput",
+    "ausente" if "updatedInput" not in _out_t.get("hookSpecificOutput", {}) else "presente",
+    "ausente")
+chk("terminal fecha como DELEGATED_TERMINAL",
+    str(sorted({i.status for i in _m_t.interactions})), "['DELEGATED_TERMINAL', 'RESOLVED_ALLOW']")
+chk("ponteiro liberado ao delegar",
+    "vazio" if not _m_t.pending_interaction else _m_t.pending_interaction, "vazio")
+
+# Acentos: o stdout do hook e lido como JSON e o console do Windows e cp1252. Um `print` que morre
+# aqui perde a resposta inteira.
+_out_a, _, _bruto_a = _rodar_pergunta([_Q_ACENTO], {0: [0]})
+chk("acentos sobrevivem ao limite do hook",
+    str(_out_a.get("hookSpecificOutput", {}).get("updatedInput", {}).get("answers", {})
+        .get("Qual opção?")), "Manutenção")
+chk("saida com acento e JSON valido", "ok" if _bruto_a.strip() else "vazio", "ok")
+
+_os.environ.pop("CLAUDE_CONFIG_DIR", None)
+if _cfg_ant is not None:
+    _os.environ["CLAUDE_CONFIG_DIR"] = _cfg_ant
+_shutil.rmtree(_tmp_q, ignore_errors=True)
+
 # ── Regra `ask` nativa: PermissionRequest depois de um allow do hook ────────────
 # Reproduz o defeito relatado. `Bash(curl*)` como regra `ask` nativa sobrepoe o allow que o hook
 # deu no PreToolUse; o PermissionRequest chegava, o allow em cache era reaplicado e a pergunta

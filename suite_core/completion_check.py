@@ -204,6 +204,13 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
     if manifest.pending_interaction:
         return veredito(WAITING_USER,
                         f"interacao aguardando resolucao: {manifest.pending_interaction}")
+    abertas = manifest.open_interactions()
+    if abertas:
+        # O ponteiro cobre a interação corrente; a lista cobre o caso de o processo que a abriu ter
+        # morrido antes de fechá-la. `DELEGATED_TERMINAL` não conta como aberta, de propósito: o
+        # prompt nativo resolve dentro da chamada de ferramenta e ninguém marcaria a resolução.
+        return veredito(WAITING_USER, "interacao(oes) sem resolucao: " + ", ".join(
+            f"{i.type}:{i.id}" for i in abertas[:4]))
     esperando = [f.id for f in manifest.phases if f.status == "waiting_user"]
     if esperando:
         return veredito(WAITING_USER, "fase aguardando sua decisao: " + ", ".join(esperando))

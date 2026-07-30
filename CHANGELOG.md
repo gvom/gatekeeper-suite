@@ -30,6 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
 
 ### Added
+- **Interactions are recorded, and the run finally closes.** Every question that can interrupt a run
+  — `AskUserQuestion`, a permission request, an MCP elicitation — is now bound to the manifest as a
+  typed `Interaction` with redacted description, options, channel and timestamps, and released on
+  every exit path. Previously only the permission path wrote anything, so a question from the other
+  two appeared in no state at all. The release matters more than the binding: an interaction that
+  never closes would make the verifier refuse to finish every later turn over a question already
+  answered, which is worse than no record. `DELEGATED_TERMINAL` is treated as closed for the same
+  reason — the native prompt resolves inside the tool call, and `Stop` cannot run while it is in
+  flight, so nothing would ever mark it resolved. Lifecycle transitions now have callers: the closure
+  verifier closes terminal verdicts as `COMPLETED`/`CANCELLED` (never a failure — failure means
+  work), and the Governor daemon sweeps hourly for runs idle over three days and marks them
+  `ABANDONED`. Without those, every manifest stayed `ACTIVE`, `prune` correctly refused to remove
+  anything, and the directory only grew. `manifest sweep` runs the pass by hand, simulating unless
+  given `--apply`, and `doctor` gained a `manifests` item that warns when the bootstrap hook is not
+  registered — the failure that leaves the suite blind precisely in sessions that had a plan.
 - **Run manifests open themselves.** A dedicated `PostToolUse|ExitPlanMode` hook
   (`manifest_bootstrap.py`) opens the manifest at the moment a plan is approved, so the closure
   verifier stops depending on the agent remembering to call `open_run()` — which is exactly what it

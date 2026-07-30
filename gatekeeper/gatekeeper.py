@@ -6267,7 +6267,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
             pass
 
 
-def _handle_elicitation_event(event: dict) -> None:
+def _handle_elicitation_event_inner(event: dict) -> None:
     """Elicitação de servidor MCP. Sem output = diálogo normal no terminal."""
     if _elicitation_has_fields(event):
         # Preencher campos arbitrários pelo Telegram exigiria conhecer o schema.
@@ -6289,6 +6289,7 @@ def _handle_elicitation_event(event: dict) -> None:
         sys.exit(0)
     action = "accept" if picked == 0 else "decline"
     log(f"[ELICIT] {action} pelo dono via Telegram")
+    _note_interaction_outcome("RESOLVED_ALLOW" if action == "accept" else "RESOLVED_DENY", action)
     output = {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": action}}
     try:
         print(json.dumps(output, ensure_ascii=False))
@@ -6297,7 +6298,20 @@ def _handle_elicitation_event(event: dict) -> None:
     sys.exit(0)
 
 
-def _handle_question_event(event: dict) -> None:
+def _handle_elicitation_event(event: dict) -> None:
+    """`_handle_elicitation_event_inner` com a confirmacao registrada no manifesto."""
+    sessao = str(event.get("session_id") or "")
+    interacao = f"elicit-{hashlib.sha256((str(event.get("server")) + str(event.get("tool_name"))).encode("utf-8")).hexdigest()[:16]}"
+    _manifest_open_interaction(sessao, interacao, "ELICITATION",
+                               description=f"{event.get('server')}: {event.get('tool_name')}",
+                               options=("Aceitar", "Recusar"))
+    try:
+        return _handle_elicitation_event_inner(event)
+    finally:
+        _manifest_close_interaction(sessao, interacao)
+
+
+def _handle_question_event_inner(event: dict) -> None:
     """Decisoes interativas do Claude. Resolve e encerra o processo.
 
     `AskUserQuestion` nao altera nada no sistema, entao nao passa pela analise de risco:
@@ -6337,6 +6351,7 @@ def _handle_question_event(event: dict) -> None:
                 updated_input["answers"] = answers
                 reason = "[QUESTION] respondido pelo dono via Telegram"
                 log(f"[QUESTION] respondido remotamente: {answers}")
+                _note_interaction_outcome("RESOLVED_ALLOW", "respondido via Telegram")
 
     output = build_output("PreToolUse", "allow", reason, updated_input)
     try:
@@ -6344,6 +6359,31 @@ def _handle_question_event(event: dict) -> None:
     except (UnicodeEncodeError, OSError):
         print(json.dumps(output, ensure_ascii=True))
     sys.exit(0)
+
+
+def _handle_question_event(event: dict) -> None:
+    """`_handle_question_event_inner` com a pergunta registrada no manifesto.
+
+    O `finally` roda mesmo com o `sys.exit()` do fluxo interno: `SystemExit` e excecao, e sem esse
+    fechamento o ponteiro ficaria preso e o verificador recusaria encerrar para sempre.
+
+    A segunda passagem (`PermissionRequest` do mesmo `AskUserQuestion`) sai sem conduzir formulario, e
+    por isso tambem nao registra interacao: seria a mesma pergunta contada duas vezes.
+    """
+    if event.get("hook_event_name", "PreToolUse") != "PreToolUse":
+        return _handle_question_event_inner(event)
+    sessao = str(event.get("session_id") or "")
+    perguntas = _question_list(event)
+    interacao = f"ask-{hashlib.sha256(_question_describe(perguntas).encode('utf-8')).hexdigest()[:16]}" if perguntas else "ask-vazia"
+    _manifest_open_interaction(
+        sessao, interacao, "ASK_USER_QUESTION",
+        description=_question_describe(perguntas),
+        options=tuple(str(o) for q in perguntas[:2]
+                      for o in (q.get("options") or ())[:4] if isinstance(q, dict)))
+    try:
+        return _handle_question_event_inner(event)
+    finally:
+        _manifest_close_interaction(sessao, interacao)
 
 
 def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
@@ -6622,17 +6662,30 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
             except Exception as e:
                 log(f"[REMOTE] finalizacao da expiracao falhou: {type(e).__name__}: {e}")
 
-def _bind_manifest_interaction(session_id: str, interaction_id: str) -> None:
-    """Marca (ou limpa) no manifesto a interacao que esta segurando a execucao.
+# Desfecho da interacao, anotado pelo proprio ponto que decide. Sem isto o invocador teria de
+# adivinhar como a pergunta acabou — os tratadores de `AskUserQuestion` e `Elicitation` saem por
+# `sys.exit()` de dentro do fluxo, e um `finally` de fora nao ve a escolha.
+_MANIFEST_OUTCOME: dict = {}
 
-    E o que faz o verificador de encerramento VER a pergunta. Antes disso, uma permissao esperando
-    no Telegram nao aparecia em estado nenhum: o manifesto seguia `RUNNING`, o Stop nao achava
-    pendencia estruturada, e o turno podia encerrar por cima de uma decisao que ninguem tomou.
 
-    Silencioso de proposito. Sessao sem manifesto e o caso normal (nao houve plano), e uma falha
-    aqui nao pode custar a pergunta — vincular e melhoria de observabilidade, nao pre-requisito da
-    decisao.
+def _note_interaction_outcome(status: str, resolution: str = "") -> None:
+    _MANIFEST_OUTCOME["status"] = status
+    _MANIFEST_OUTCOME["resolution"] = resolution
+
+
+def _manifest_open_interaction(session_id: str, interaction_id: str, tipo: str, *,
+                               description: str = "", options: Sequence[str] = (),
+                               channel: str = "telegram") -> None:
+    """Registra no manifesto a pergunta que esta segurando a execucao.
+
+    E o que faz o verificador de encerramento VER a pergunta. Antes disso, uma decisao esperando no
+    Telegram nao aparecia em estado nenhum: o manifesto seguia `RUNNING`, o `Stop` nao achava
+    pendencia estruturada, e o turno podia encerrar por cima de algo que ninguem decidiu.
+
+    Silencioso de proposito. Sessao sem manifesto e o caso normal (nao houve plano aprovado), e uma
+    falha aqui nao pode custar a pergunta — registrar e observabilidade, nao pre-requisito da decisao.
     """
+    _MANIFEST_OUTCOME.clear()
     if not session_id:
         return
     try:
@@ -6640,9 +6693,34 @@ def _bind_manifest_interaction(session_id: str, interaction_id: str) -> None:
         loja = ManifestStore()
         if loja.load(session_id) is None:
             return
-        loja.set_pending_interaction(session_id, interaction_id)
+        loja.record_interaction(session_id, interaction_id=interaction_id, type=tipo,
+                                description=description, options=tuple(options),
+                                channel=channel, status="WAITING_REMOTE")
     except Exception as erro:
-        log(f"[MANIFEST] vinculo de interacao ignorado: {type(erro).__name__}: {erro}")
+        log(f"[MANIFEST] registro de interacao ignorado: {type(erro).__name__}: {erro}")
+
+
+def _manifest_close_interaction(session_id: str, interaction_id: str, *,
+                                default_status: str = "DELEGATED_TERMINAL") -> None:
+    """Fecha a interacao com o desfecho anotado, ou com o default.
+
+    Chamado em `finally` sempre: deixar o ponteiro preso apos a resolucao seria pior que nao ter
+    ponteiro, porque o verificador passaria a recusar encerrar para sempre por causa de uma pergunta
+    que ja foi respondida.
+    """
+    if not session_id:
+        return
+    status = str(_MANIFEST_OUTCOME.get("status") or default_status)
+    resolucao = str(_MANIFEST_OUTCOME.get("resolution") or "")
+    _MANIFEST_OUTCOME.clear()
+    try:
+        from suite_core.run_manifest import ManifestStore
+        loja = ManifestStore()
+        if loja.load(session_id) is None:
+            return
+        loja.resolve_interaction(session_id, interaction_id, status=status, resolution=resolucao)
+    except Exception as erro:
+        log(f"[MANIFEST] fechamento de interacao ignorado: {type(erro).__name__}: {erro}")
 
 
 def remote_ask(event: dict, tool_name: str, tool_input: dict,
@@ -6654,12 +6732,19 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
     encerrar para sempre, por causa de uma pergunta que ja foi respondida.
     """
     sessao = str(event.get("session_id") or "")
-    interacao = f"PERMISSION_REQUEST:{tool_name}:{str(cache_key)[:16]}"
-    _bind_manifest_interaction(sessao, interacao)
+    interacao = f"perm-{str(cache_key)[:16]}"
+    _manifest_open_interaction(sessao, interacao, "PERMISSION_REQUEST",
+                               description=f"{tool_name}: {reason}",
+                               options=("Aprovar", "Negar", "Terminal"))
     try:
-        return _remote_ask_inner(event, tool_name, tool_input, tier, reason, cache_key)
+        decisao, motivo = _remote_ask_inner(event, tool_name, tool_input, tier, reason, cache_key)
+        _note_interaction_outcome(
+            {"allow": "RESOLVED_ALLOW", "deny": "RESOLVED_DENY"}.get(decisao,
+                                                                    "DELEGATED_TERMINAL"),
+            decisao)
+        return decisao, motivo
     finally:
-        _bind_manifest_interaction(sessao, "")
+        _manifest_close_interaction(sessao, interacao)
 
 
 # ─── CLI (toggle mid-sessao, sem stdin) ──────────────────────────────────────

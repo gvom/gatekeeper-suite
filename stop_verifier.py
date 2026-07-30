@@ -61,6 +61,16 @@ NOTIFIABLE = ("COMPLETED", "COMPLETED_WITH_WARNINGS", "COMPLETED_PENDING_SUGGEST
 CRITICAL = ("BLOCKED", "FAILED")
 # Estado sintético: a retomada foi tentada, o trabalho continua pendente e este encadeamento não
 # pode bloquear de novo. Não é veredito de `verify()` — é o encaminhamento para o dono.
+# Veredito terminal -> ciclo de vida do arquivo. `COMPLETED_PENDING_SUGGESTIONS` fecha também: o
+# trabalho autorizado acabou, e a sugestão pendente continua protegendo o arquivo contra remoção por
+# um caminho próprio (`protected()`), sem precisar manter a execução aberta para isso.
+CLOSING = {
+    "COMPLETED": "COMPLETED",
+    "COMPLETED_WITH_WARNINGS": "COMPLETED",
+    "COMPLETED_PENDING_SUGGESTIONS": "COMPLETED",
+    "CANCELLED": "CANCELLED",
+}
+
 PENDING_AFTER_RESUME = "PENDING_AFTER_RESUME"
 
 _LABELS = {
@@ -365,6 +375,17 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     if veredito.state == cc.COMPLETED_PENDING_SUGGESTIONS:
         try:
             (publisher or _default_publisher)(store.load(session_id) or manifesto)
+        except Exception:
+            pass
+
+    # Fechamento LÓGICO da execução. Sem isto nada nunca fecha: todo manifesto ficaria `ACTIVE`
+    # para sempre, `prune` recusaria removê-lo — corretamente — e os arquivos só acumulariam.
+    # Fechar não apaga: o manifesto continua legível, e é `closed_at` que autoriza a remoção depois
+    # da retenção. Uma execução que FALHOU não fecha aqui: falha tem trabalho, e marcá-la como
+    # terminada esconderia isso.
+    if veredito.state in CLOSING:
+        try:
+            store.close_run(session_id, CLOSING[veredito.state])
         except Exception:
             pass
 

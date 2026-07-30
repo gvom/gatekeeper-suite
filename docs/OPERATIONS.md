@@ -167,10 +167,20 @@ supposed to run, and the interaction that is currently holding the run. It opens
 agent remembering. Sessions with no approved plan have no manifest, and that is not an error.
 
 ```bash
-gatekeeper-suite manifest list          # one line per manifest, and why it cannot be removed
+gatekeeper-suite manifest list          # one line per manifest, why it cannot be removed,
+                                        # and any interaction still awaiting resolution
+gatekeeper-suite manifest sweep         # SIMULATES closing runs idle too long
+gatekeeper-suite manifest sweep --apply --idle-days 3
 gatekeeper-suite manifest prune         # SIMULATES; nothing is deleted
 gatekeeper-suite manifest prune --apply --older-than 30 --include-completed
 ```
+
+Closing is what makes pruning possible, and it happens in two places. The closure verifier closes a
+run as `COMPLETED` (or `CANCELLED`) when its verdict is terminal — a run that *failed* is not closed,
+because failure means there is work. The Governor daemon sweeps once an hour and marks runs idle for
+more than three days as `ABANDONED`; without that sweep, any interrupted run would stay `ACTIVE`
+forever, `prune` would keep refusing to remove it, and the directory would only grow. `manifest
+sweep` runs the same pass by hand, simulating unless given `--apply`.
 
 `prune` simulates unless you pass `--apply`. That default is deliberate: a manifest is the only
 record of what a run had left to do, and a cleanup that deletes by omission is exactly how live work

@@ -632,6 +632,20 @@ def command_manifest(args: argparse.Namespace) -> int:
     store = ManifestStore()
     session = os.environ.get("CLAUDE_SESSION_ID", "")
 
+    if args.manifest_command == "sweep":
+        report = store.sweep_abandoned(idle_days=args.idle_days, current_session=session,
+                                       dry_run=not args.apply)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        verb = "would mark" if report["dryRun"] else "marked"
+        print(f"{verb} ABANDONED: {len(report['marked'])} (idle > {args.idle_days:g}d)")
+        for item in report["marked"]:
+            print(f"  - {item['file']}  {item['openPhases']} open phase(s)")
+        if report["dryRun"]:
+            print("simulation only; pass --apply to close them")
+        return 0
+
     if args.manifest_command == "prune":
         report = store.prune(older_than_days=args.older_than, current_session=session,
                              include_completed=args.include_completed,
@@ -671,6 +685,8 @@ def command_manifest(args: argparse.Namespace) -> int:
             "lifecycle": manifesto.lifecycle, "state": manifesto.state,
             "closedAt": manifesto.closed_at, "openPhases": len(manifesto.pending()),
             "pendingInteraction": manifesto.pending_interaction,
+            "openInteractions": [f"{i.type}:{i.id} ({i.status})"
+                                 for i in manifesto.open_interactions()],
             "protected": bloqueio,
         })
     if args.json:
@@ -685,6 +701,8 @@ def command_manifest(args: argparse.Namespace) -> int:
               f"open={item['openPhases']}  {item['goal']}")
         if item["protected"]:
             print(f"    protected: {item['protected']}")
+        for interacao in item["openInteractions"]:
+            print(f"    awaiting: {interacao}")
     print("* = current session" if session else "(CLAUDE_SESSION_ID unset: no session is protected "
           "as current)")
     return 0
@@ -825,6 +843,11 @@ def build_parser() -> argparse.ArgumentParser:
     mansub = manifest.add_subparsers(dest="manifest_command")
     manlist = mansub.add_parser("list", help="one line per manifest, with removal protection")
     manlist.add_argument("--json", action="store_true")
+    mansweep = mansub.add_parser("sweep", help="close runs idle for too long as ABANDONED")
+    mansweep.add_argument("--idle-days", dest="idle_days", type=float, default=3.0)
+    mansweep.add_argument("--apply", action="store_true",
+                          help="actually close them; without it nothing changes")
+    mansweep.add_argument("--json", action="store_true")
     manprune = mansub.add_parser("prune", help="remove closed, expired manifests (simulates by default)")
     manprune.add_argument("--older-than", dest="older_than", type=float, default=14.0,
                           help="retention in days (default 14)")
