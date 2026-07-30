@@ -111,6 +111,18 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
     ))
 
     commands = _hook_commands(settings)
+    # A politica tambem registra. No modo hardened os hooks moram nela de proposito e saem do
+    # escopo de usuario para nao executar duas vezes; contar so o `settings.json` fazia o relatorio
+    # anunciar "hooks ausentes" exatamente quando a imposicao estava ativa.
+    try:
+        from .observability import policy_hooks
+        commands = list(commands) + [
+            str(gancho.get("command", ""))
+            for blocos in policy_hooks().values() for bloco in blocos
+            if isinstance(bloco, dict)
+            for gancho in (bloco.get("hooks") or []) if isinstance(gancho, dict)]
+    except Exception:
+        pass
     manifest_store = ManifestStore()
     manifest = manifest_store.read()
     components = set(manifest.components) if manifest else set()
@@ -327,8 +339,12 @@ def _manifest_items() -> list:
 
     registrado = False
     try:
+        from .observability import policy_hooks
         dados = load_json(settings_path(), {}) or {}
-        for bloco in (dados.get("hooks") or {}).get("PostToolUse", []):
+        blocos = list((dados.get("hooks") or {}).get("PostToolUse", []))
+        # A politica conta como registro: no modo hardened os hooks vivem la de proposito.
+        blocos += list(policy_hooks().get("PostToolUse", []))
+        for bloco in blocos:
             for gancho in bloco.get("hooks", []) if isinstance(bloco, dict) else []:
                 if "manifest_bootstrap" in str(gancho.get("command", "")):
                     registrado = True

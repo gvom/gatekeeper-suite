@@ -37,13 +37,34 @@ def _settings() -> dict:
     return dados if isinstance(dados, dict) else {}
 
 
+def policy_hooks() -> dict:
+    """Hooks declarados pelo fragmento de politica, ou vazio."""
+    try:
+        from .managed_settings import fragment_path
+        dados = load_json(fragment_path(), {}) or {}
+        ganchos = dados.get("hooks")
+        return ganchos if isinstance(ganchos, dict) else {}
+    except Exception:
+        return {}
+
+
 def _hook_registered(dados: dict, event: str, script: str) -> bool:
-    for bloco in (dados.get("hooks") or {}).get(event, []) or []:
-        if not isinstance(bloco, dict):
-            continue
-        for gancho in bloco.get("hooks", []) or []:
-            if isinstance(gancho, dict) and script in str(gancho.get("command", "")):
-                return True
+    """Registro em QUALQUER fonte valida: `settings.json` ou fragmento de politica.
+
+    Olhar so o `settings.json` era um falso negativo no modo hardened, onde os hooks moram na
+    politica de proposito e sao retirados do escopo de usuario para nao executar duas vezes. O
+    relatorio anunciava "hooks ausentes" exatamente quando a imposicao estava ativa — dizer que o
+    sistema esta quebrado quando ele esta na sua configuracao mais forte e pior que nao dizer nada.
+    """
+    fontes = [(dados.get("hooks") or {}).get(event, []) or []]
+    fontes.append(policy_hooks().get(event, []) or [])
+    for blocos in fontes:
+        for bloco in blocos:
+            if not isinstance(bloco, dict):
+                continue
+            for gancho in bloco.get("hooks", []) or []:
+                if isinstance(gancho, dict) and script in str(gancho.get("command", "")):
+                    return True
     return False
 
 

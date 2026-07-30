@@ -303,11 +303,41 @@ class TestHealth(Base):
 
     def test_avisa_quando_o_hook_nao_esta_registrado(self):
         # Sem o hook de abertura a suite fica cega nas sessoes com plano, e nada no doctor diria.
+        # As DUAS fontes tem de ser neutralizadas: `settings.json` e o fragmento de politica. O
+        # fragmento vive em caminho de sistema, fora do `CLAUDE_CONFIG_DIR` do teste, entao isolar
+        # so o diretorio temporario deixava a politica real da maquina responder por ele — e numa
+        # maquina em modo hardened este teste passava a afirmar o contrario do que verifica.
+        from suite_core import observability as obs
         from suite_core.health import build_health_report
         (self.tmp / "settings.json").write_text('{"hooks": {}}', encoding="utf-8")
-        item = build_health_report().item("manifests")
+        original = obs.policy_hooks
+        obs.policy_hooks = lambda: {}
+        try:
+            item = build_health_report().item("manifests")
+        finally:
+            obs.policy_hooks = original
         self.assertEqual(item.status, "warning")
         self.assertIn("not registered", item.summary)
+
+    def test_a_politica_conta_como_registro(self):
+        """Modo hardened: hook na politica e registro valido, nao ausencia.
+
+        O contraponto do teste acima. Contar so o `settings.json` fazia o relatorio anunciar
+        "hooks ausentes" exatamente quando a imposicao estava ativa — dizer que o sistema esta
+        quebrado na sua configuracao mais forte e pior que nao dizer nada.
+        """
+        from suite_core import observability as obs
+        from suite_core.health import build_health_report
+        (self.tmp / "settings.json").write_text('{"hooks": {}}', encoding="utf-8")
+        original = obs.policy_hooks
+        obs.policy_hooks = lambda: {"PostToolUse": [{"matcher": "ExitPlanMode", "hooks": [
+            {"type": "command", "command": 'py "x/manifest_bootstrap.py"'}]}]}
+        try:
+            item = build_health_report().item("manifests")
+        finally:
+            obs.policy_hooks = original
+        self.assertEqual(item.status, "ok")
+        self.assertIn("bootstrap registered", item.summary)
 
 
 if __name__ == "__main__":
