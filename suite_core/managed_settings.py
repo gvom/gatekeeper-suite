@@ -125,11 +125,50 @@ class PolicyState:
 
 
 def _user_can_write(caminho: Path) -> bool:
-    """O usuário atual consegue escrever aqui? É o que separa `ENFORCED` de `ADVISORY`."""
+    """O usuário atual consegue escrever aqui? É o que separa `ENFORCED` de `ADVISORY`.
+
+    **Tenta escrever de verdade.** `os.access(..., os.W_OK)` não serve no Windows: ele consulta o
+    atributo somente-leitura e ignora ACL, então devolvia `True` para `C:\\Program Files` — onde a
+    escrita levanta `PermissionError` no mesmo processo. Medido em 30/07:
+
+        os.access W_OK : True
+        escrita real   : False  (PermissionError)
+
+    A consequência era silenciosa e exatamente do tipo que este módulo existe para evitar: com
+    `writable_by_user` sempre `True`, `enforcement()` reportava `ADVISORY` mesmo com a política
+    protegida pelo sistema. A imposição nunca podia ser confirmada — não porque não funcionasse,
+    mas porque a pergunta era feita com a ferramenta errada.
+
+    A sonda não tem efeito colateral: arquivo existente é aberto em modo append, que não altera
+    conteúdo; arquivo ausente vira uma sonda temporária no diretório, criada e removida. O
+    fragmento **nunca** é criado por acidente aqui.
+    """
     alvo = caminho if caminho.exists() else caminho.parent
     while not alvo.exists() and alvo != alvo.parent:
         alvo = alvo.parent
-    return os.access(str(alvo), os.W_OK)
+    if not os.access(str(alvo), os.W_OK):
+        # Barato e conclusivo quando diz "não": em POSIX é a resposta certa, e no Windows um `False`
+        # aqui já vem do atributo somente-leitura.
+        return False
+    try:
+        if alvo.is_dir():
+            sonda = alvo / f".gk-write-probe-{os.getpid()}"
+            with open(sonda, "w", encoding="utf-8"):
+                pass
+            try:
+                sonda.unlink()
+            except OSError:
+                pass
+            return True
+        with open(alvo, "a", encoding="utf-8"):
+            pass
+        return True
+    except OSError:
+        return False
+    except Exception:
+        # Qualquer outra falha inesperada: assumir gravável é o lado conservador, porque
+        # `writable_by_user=True` produz `ADVISORY` — nunca uma promessa de imposição.
+        return True
 
 
 def inspect(*, override: Optional[str] = None) -> PolicyState:
@@ -147,8 +186,13 @@ def inspect(*, override: Optional[str] = None) -> PolicyState:
                     erro = "fragmento sem bloco hooks"
             except (OSError, ValueError) as leitura:
                 erro = f"fragmento ilegivel: {type(leitura).__name__}"
+        # O fragmento E o diretório. Escrita no diretório permite apagar e recriar o arquivo, e uma
+        # política que o próprio agente substitui não impõe nada — mesmo que o arquivo atual esteja
+        # somente-leitura. `install_fragment` endurece a ACL do arquivo por conta própria, então
+        # olhar só para ele diria `ENFORCED` até dentro de um diretório temporário.
+        gravavel = _user_can_write(fragmento) or _user_can_write(fragmento.parent)
         return PolicyState(root=raiz, fragment=fragmento, installed=instalado,
-                           writable_by_user=_user_can_write(fragmento),
+                           writable_by_user=gravavel,
                            readable=legivel, error=erro)
     except Exception as erro:
         return PolicyState(root=raiz, fragment=fragmento, error=str(erro))
