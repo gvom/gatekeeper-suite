@@ -2571,6 +2571,138 @@ def get_git_context(cwd: str) -> str:
         return ""
 
 # ─── Construção do prompt (com deep inspection v7.1) ─────────────────────────
+# ─── Análise de conteúdo (o que o script FAZ, não a forma que ele tem) ───────
+# O classificador julgava a forma — heredoc, pipe, redirecionamento — e daí tirava risco. Um heredoc
+# que aplica um patch no projeto e um que apaga o disco têm a mesma forma; só o corpo os separa. Sem
+# ler o corpo, o custo da dúvida caía sobre o dono: cada `ask` é uma interrupção.
+#
+# Fronteira de privacidade respeitada, não contornada: `local` (padrão) nunca manda corpo de código
+# para fora da máquina, e `all` redige antes de enviar. É a mesma disciplina de `THIRD_PARTY_MINIMAL`.
+CONTENT_ANALYSIS_MODE = os.getenv("GATEKEEPER_CONTENT_ANALYSIS", "local").strip().lower()
+CONTENT_ANALYSIS_TIMEOUT = int(os.getenv("GATEKEEPER_CONTENT_TIMEOUT", "180"))
+
+
+def _content_backend(mode: str) -> Tuple[Optional[str], str]:
+    """Primeiro backend saudável da cadeia que o modo autoriza, ou `(None, motivo)`."""
+    from suite_core.content_analysis import resolve_mode
+
+    try:
+        cadeia = list(_build_backend_chain())
+    except Exception as erro:
+        return None, f"cadeia indisponivel ({type(erro).__name__})"
+    recusas = []
+    for backend in cadeia:
+        try:
+            if _backend_circuit_is_open(backend):
+                continue
+        except Exception:
+            pass
+        permitido, motivo = resolve_mode(mode, backend, is_local=_is_local_backend)
+        if permitido:
+            return backend, ""
+        recusas.append(motivo)
+    return None, (recusas[0] if recusas else "nenhum backend saudavel")
+
+
+def _content_context(event: dict) -> Tuple[str, str]:
+    """`(objetivo, fase)` do manifesto da execução. Vazio quando não há plano aprovado.
+
+    É o que permite julgar **alinhamento** e não só perigo: um script que apaga arquivos pode ser
+    exatamente a fase declarada, ou não ter nada a ver com ela.
+    """
+    try:
+        from suite_core.run_manifest import ManifestStore
+        manifesto = ManifestStore().load(str(event.get("session_id") or ""))
+        if manifesto is None:
+            return "", ""
+        abertas = manifesto.pending()
+        fase = ""
+        if abertas:
+            atual = next((f for f in abertas if f.status == "running"), abertas[0])
+            fase = f"{atual.id}: {atual.title}"
+        return manifesto.goal, fase
+    except Exception:
+        return "", ""
+
+
+def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str]]:
+    """Revisa o conteúdo e devolve `(decisao, motivo)` quando tem convicção, ou `None`.
+
+    Regras que não negocio:
+
+      * só é chamada quando a decisão corrente é `ask` — ou seja, quando o guardião **não sabe**;
+      * `veto` e `high` nunca são liberados por esta análise. Aquele piso existe para não depender de
+        opinião de LLM, e uma segunda opinião de LLM não é motivo para abrir mão dele;
+      * `unclear` mantém o `ask`. A análise só acrescenta ao motivo — e é isso que faz a mensagem no
+        Telegram dizer o que o script faz em vez de citar a sintaxe dele.
+    """
+    from suite_core import content_analysis as ca
+    from suite_core.path_context import classify, effective_cwd, project_root
+
+    modo = CONTENT_ANALYSIS_MODE
+    if modo == ca.OFF:
+        return None
+
+    _tn, _ti = _resolve_tool_info(event)
+    comando = str((_ti or {}).get("command") or "") if isinstance(_ti, dict) else ""
+    unidades = ca.extract_units(comando)
+
+    # Arquivos citados que existem e pertencem ao projeto. Fora do projeto NÃO é lido: analisar
+    # conteúdo alheio para decidir sobre execução seria ler mais do que a decisão exige.
+    if comando:
+        base, _ = effective_cwd(comando, str(event.get("cwd") or ""))
+        raiz, _como = project_root(base or str(event.get("cwd") or ""))
+        from suite_core.path_context import _TOKEN_CAMINHO
+        infos = []
+        for token in _TOKEN_CAMINHO.findall(comando):
+            info = classify(token, base, raiz, is_sensitive=is_sensitive_word)
+            if info and info["dentro"] and info["tipo"] == "arquivo":
+                infos.append(info)
+        unidades = unidades + ca.read_file_units(infos)
+
+    if not unidades:
+        return None
+
+    backend, recusa = _content_backend(modo)
+    if backend is None:
+        log(f"[CONTEUDO] nao analisado: {recusa}")
+        return None
+
+    objetivo, fase = _content_context(event)
+    try:
+        from suite_core.path_context import facts as _facts
+        fatos = _facts(event, is_sensitive=is_sensitive_word, target_path=_edit_target_path)
+    except Exception:
+        fatos = []
+
+    # Redação só quando o conteúdo vai sair da máquina. Redigir para o backend local custaria
+    # precisão sem ganhar nada.
+    redator = None if _is_local_backend(backend) else redact
+
+    def chamar(sistema: str, usuario: str) -> str:
+        # `keep_system=True`: esta tarefa tem prompt proprio, com contrato proprio. Sem isto o
+        # backend local respondia com o schema de decisao e a analise inteira saia "ilegivel".
+        return _dispatch_backend(backend, sistema, usuario, CONTENT_ANALYSIS_TIMEOUT,
+                                 keep_system=True)
+
+    resultado = ca.analyse(unidades, chamar, goal=objetivo, phase=fase, facts=fatos,
+                           redact=redator)
+    veredito = str(resultado.get("verdict"))
+    motivos = "; ".join(str(m) for m in (resultado.get("reasons") or []))
+    log(f"[CONTEUDO] {backend} | {veredito} | {resultado.get('chunks')} trecho(s) | {motivos[:120]}")
+
+    if veredito == ca.DANGEROUS:
+        return "deny", f"[CONTEUDO] o script faz o que nao deveria: {motivos}"
+    if veredito == ca.SAFE and tier in ("low", "medium"):
+        return "allow", f"[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}"
+    if veredito == ca.SAFE:
+        # Conteúdo parece bom, mas o piso não libera esta classe de ação. Devolve `None` como
+        # decisão e a nota como motivo: a pergunta continua, e agora ela diz o que o script FAZ em
+        # vez de citar a sintaxe dele — que é o que faltava para você decidir no celular.
+        return None, f"[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao: {motivos}"
+    return None, f"[CONTEUDO] analise inconclusiva: {motivos or 'sem detalhe'}"
+
+
 def build_prompt(event: dict, nonce: str, minimal: bool = False) -> str:
     # minimal=True: payload de privacidade p/ backend de terceiros — envia metadados
     # + linhas de risco, nunca corpo de codigo-fonte completo nem leitura de arquivos.
@@ -4159,8 +4291,16 @@ def _http_post_json(
 
 # ─── Adapters de LLM ─────────────────────────────────────────────────────────
 
-def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int) -> str:
-    """Adapter Ollama local (/api/chat). Retorna content string."""
+def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int, *,
+                         keep_system: bool = False) -> str:
+    """Adapter Ollama local (/api/chat). Retorna content string.
+
+    `keep_system=True` preserva o prompt de sistema recebido em vez de troca-lo pelo compacto
+    de decisao. Existe porque a troca (correta para a decisao, e medida: 4.000 -> 970 tokens)
+    silenciosamente descartava prompts de OUTRAS tarefas: a analise de conteudo pedia um JSON
+    com `verdict` e o modelo respondia com `decision`, porque nunca viu o prompt certo. Sem
+    este parametro, todo consumidor novo do backend local herdaria o mesmo defeito.
+    """
     # A geracao e o gargalo num modelo local em CPU (~7 tok/s medidos), e a decisao inteira
     # cabe em ~72 tokens. Medido: num_predict=512 gastava 22s gerando 152 tokens; com 150 o
     # modelo para no fim do JSON em 10s. A avaliacao do prompt, ao contrario, e cacheada pelo
@@ -4173,7 +4313,7 @@ def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int) -> 
     # `num_ctx` passa a ser explicito, e um modelo local recebe a versao compacta das regras.
     # Medido: com o prompt compacto o custo de avaliacao cai de ~4.000 para ~970 tokens, e a
     # latencia de 35s para 12s no 0.5b — a avaliacao do prompt roda a ~35 tok/s em CPU.
-    local_system = LOCAL_SYSTEM_PROMPT if OLLAMA_COMPACT_PROMPT else system_prompt
+    local_system = system_prompt if (keep_system or not OLLAMA_COMPACT_PROMPT)         else LOCAL_SYSTEM_PROMPT
     payload = {
         "model": get_ollama_model(),
         "messages": [
@@ -4335,9 +4475,14 @@ def _call_anthropic(
 
 
 def _dispatch_backend(
-    backend: str, system_prompt: str, user_prompt: str, timeout: int
+    backend: str, system_prompt: str, user_prompt: str, timeout: int, *,
+    keep_system: bool = False
 ) -> str:
-    """Despacha para um backend LLM por nome. Retorna content string."""
+    """Despacha para um backend LLM por nome. Retorna content string.
+
+    `keep_system` so muda o caminho local, unico que substitui o prompt de sistema. Default `False`
+    mantem o comportamento de todos os chamadores existentes.
+    """
     if backend == "claude":
         if not ANTHROPIC_API_KEY:
             raise ValueError("ANTHROPIC_API_KEY nao configurada")
@@ -4371,7 +4516,7 @@ def _dispatch_backend(
             raise ValueError("GATEKEEPER_GEMINI_API_KEY nao configurada")
         return _call_openai_compat(system_prompt, user_prompt, GEMINI_MODEL, GEMINI_API_KEY, GEMINI_BASE_URL, timeout)
     # default: ollama
-    return _call_ollama_adapter(system_prompt, user_prompt, timeout)
+    return _call_ollama_adapter(system_prompt, user_prompt, timeout, keep_system=keep_system)
 
 
 def _dispatch_llm(system_prompt: str, user_prompt: str, timeout: int) -> str:
@@ -7214,6 +7359,23 @@ def main() -> None:
         ev_risk = dict(event); ev_risk["tool_name"] = _tn; ev_risk["tool_input"] = _ti
         tier = _risk_tier(ev_risk)
         vetoed = tier in ("veto", "high")
+
+        # Análise de conteúdo antes do resolvedor: quando o guardião não sabe, ler o corpo é o que
+        # produz convicção. Roda só sobre `ask` — sobre `deny` não há dúvida a resolver, e uma
+        # segunda opinião de LLM não é motivo para desfazer negativa mecânica.
+        if decision == "ask":
+            try:
+                revisao = _content_review(ev_risk, tier)
+            except Exception as erro:
+                log(f"[CONTEUDO] revisao falhou: {type(erro).__name__}: {erro}")
+                revisao = None
+            if revisao is not None:
+                nova, nota = revisao
+                if nota:
+                    reason = f"{reason} | {nota}"
+                if nova in ("allow", "deny"):
+                    log(f"[CONTEUDO] decisao por conteudo: {nova}")
+                    decision = nova
 
         # Modo autônomo: o resolver decide approve/rewrite/stop (com gate por piso + fail-safe).
         if _is_autonomous(sid):

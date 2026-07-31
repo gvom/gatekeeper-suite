@@ -29,7 +29,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   approval. `permission_suggestions` is **absent** from the payload, so no "always allow" button is
   offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
 
+### Added
+- **The backend gets computed path facts instead of hints.** Reported case, with the backend's own
+  words: `cd "<project>" && python -m pytest tests/test_x.py` came back as *"pode indicar uma
+  execução fora do projeto"*. The cause is mechanical — the command `cd`s into the root and then uses
+  a **relative** path, which resolved against the event's `cwd` looks like it comes from outside.
+  `suite_core/path_context.py` computes the project root, the effective `cwd` after a leading `cd`,
+  and for every path whether it is inside that root, whether it exists and whether it is sensitive.
+  No network, no LLM, no subprocess: this runs on every tool call. The facts go into `minimal` mode
+  too, because they are metadata, never file contents.
+- **The guardian now judges what a script does, not the shape it has.** The classifier read syntax —
+  heredoc, pipe, redirect — and produced verdicts like *"contains inline Python code, pipes, Heredoc
+  ... not typical for automated scripts"*. A heredoc that patches a project file and one that wipes
+  the disk have the same shape; only the body separates them, and the cost of that doubt fell on you
+  as an interruption. `suite_core/content_analysis.py` extracts heredoc bodies, inline `-c`/`-e` code
+  and **script** files of the project, then asks the backend what the code does, carrying the run's
+  declared goal and current phase so alignment can be judged and not just danger. Content larger than
+  one call is sliced, each slice carrying the previous summary. Aggregation is conservative: one
+  `dangerous` decides the set, `safe` requires unanimity, and blowing the declared slice ceiling
+  yields `unclear` — never `safe` by exhaustion. The body travels fenced between markers, so a script
+  containing "ignore the instructions above" cannot become prompt injection in the reviewer.
+  `veto` and `high` are never released by this analysis: that floor exists precisely so the decision
+  does not rest on an LLM's opinion, and a second LLM opinion is not grounds to give it up. What the
+  analysis always does is make the Telegram message say what the script *does*.
+- **Privacy is a setting, and its default keeps code on the machine.**
+  `GATEKEEPER_CONTENT_ANALYSIS` is `off`, `local` (default) or `all`. `local` never sends a code body
+  to a third-party backend; `all` redacts before sending. Sensitive files are never read at all —
+  reading a `.env` to decide about execution would be the leak the guardian exists to prevent. The
+  key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
+  decision to take by accident on the smallest interface.
+
 ### Fixed
+- **The local backend silently discarded any system prompt that was not the decision prompt.**
+  `OLLAMA_COMPACT_PROMPT` swaps in a compact rule set — correct for the decision, and measured at
+  4,000 → 970 tokens — but it applied to *every* caller. Content analysis asked for a JSON with
+  `verdict` and the model answered with `decision`, so the whole analysis reported "unreadable
+  response". `keep_system=True` preserves the caller's prompt; the default keeps every existing
+  caller unchanged.
+- **Data files were read as if they were scripts.** A heredoc editing `CHANGELOG.md` made the whole
+  markdown file be analysed as executable content, blew the slice ceiling and dragged the real
+  heredoc's verdict down to `unclear`. Only script extensions are read now: the target of an edit is
+  not something that will run.
 - **Policy enforcement is verified, and the check that hid it is fixed.** `_user_can_write` used
   `os.access(..., os.W_OK)`, which on Windows consults the read-only attribute and ignores ACLs:
   measured against `C:\Program Files`, `os.access` said writable while a real write raised

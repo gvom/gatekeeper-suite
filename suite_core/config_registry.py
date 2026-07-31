@@ -144,6 +144,15 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_THIRD_PARTY_MINIMAL", "guardiao", "bool", "true",
        "Envia payload minimo a backends de terceiros (privacidade).",
        sensitivity="critical"),
+    # `local` e o padrao porque e o unico modo em que corpo de codigo nao sai da maquina. `all` e
+    # editavel remotamente de proposito NAO: afrouxar privacidade pelo celular seria a decisao mais
+    # facil de tomar por engano na interface mais apertada.
+    _s("GATEKEEPER_CONTENT_ANALYSIS", "guardiao", "enum", "local",
+       "Analise do conteudo de scripts inline e arquivos do projeto: off, local, all.",
+       choices=("off", "local", "all"), sensitivity="critical"),
+    _s("GATEKEEPER_CONTENT_TIMEOUT", "guardiao", "duration_s", "180",
+       "Prazo por chamada de analise de conteudo (o fatiamento faz varias).",
+       minimum=30, maximum=600, steps=(30, 60, 120), remote_editable=True),
     _s("GATEKEEPER_EXTRACT_CONTEXT", "guardiao", "int", "3",
        "Linhas de contexto extraidas ao redor de um trecho de risco.", minimum=0, maximum=50, steps=(1, 2, 5), remote_editable=True),
     _s("GATEKEEPER_EXTRACT_HEAD_TAIL", "guardiao", "int", "40",
