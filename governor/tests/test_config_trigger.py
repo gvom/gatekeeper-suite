@@ -97,9 +97,24 @@ class BotMenuTests(TriggerTestCase):
     """
 
     def test_only_commands_the_suite_answers_are_published(self):
+        """A regra e "nada publicado sem despachante", nao uma lista literal.
+
+        Antes este teste fixava `["config"]`, e por isso quebrou quando `/status` entrou — sem que
+        nada estivesse errado. A lista de comandos cresce; o que nao pode crescer e a distancia
+        entre o que o menu anuncia e o que o bot responde. Anunciar `/start` ou `/ajuda` publicaria
+        comando morto, e e isso que a verificacao abaixo pega.
+        """
         nomes = [n for n, _d in self.gatilho.BOT_COMMANDS]
-        self.assertEqual(nomes, ["config"],
-                         "anunciar /start ou /ajuda publicaria comando morto")
+        self.assertTrue(nomes, "o menu nao pode ficar vazio")
+        self.assertEqual(len(nomes), len(set(nomes)), "comando duplicado no menu")
+        despachantes = {
+            "config": lambda: self.gatilho._parse_command("/config") is not None,
+            "status": lambda: self.gatilho._is_status_command("/status"),
+        }
+        for nome in nomes:
+            reconhece = despachantes.get(nome)
+            self.assertIsNotNone(reconhece, f"/{nome} e anunciado e nao tem despachante")
+            self.assertTrue(reconhece(), f"/{nome} tem despachante que nao o reconhece")
 
     def test_the_payload_matches_the_documented_shape(self):
         payload = self.gatilho.command_payload("pt")

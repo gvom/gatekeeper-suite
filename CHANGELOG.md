@@ -59,6 +59,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
   decision to take by accident on the smallest interface.
 
+- **`/status` in Telegram.** Reports whether the session is moving and what it is doing: tools in
+  flight and for how long, subagent count, the manifest's current phase and open phases, any pending
+  interaction, async work, governor pause, and the last observable activity in an expandable quote.
+  `suite_core/session_status.py` gathers signals that existed but lived apart — in-flight accounting
+  in the governor, subagent counting in the closure verifier, phase in the manifest, pause state in
+  the governor — none of which answered "is it running?". Two labels are deliberate: the subagent
+  count is marked **indicative**, because its `isSidechain` probe never confirmed on this machine and
+  a number presented as fact would be worse than no number; and what is shown is the *last activity*,
+  never "thinking", because there is no access to reasoning and calling the last message a current
+  thought would sell inference as observation. `running` requires an active signal, never the absence
+  of a problem — a pause and a pending interaction both outrank it.
 - **The review panel's backends are selectable.** `planReview.backends` chooses which of the
   Gatekeeper's backends the review may use, set with `--plan-review-backends "ollama,gemini"`.
   Choosing none — an empty string — makes the review run on the Claude Code headless path alone,
@@ -69,6 +80,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and is the Gatekeeper's decision.
 
 ### Fixed
+- **An ordinary reinstall would have armed the suite twice in hardened mode.** Wiring the installer
+  flags made `--security-mode hardened` actually strip the user-scope hooks — and made a later plain
+  reinstall put them back while the managed policy still declared them, so every tool call would run
+  the suite twice: doubled inference cost and duplicated Telegram requests. The installer now detects
+  suite hooks in the policy fragment and strips the user scope again, preserving hardened mode without
+  asking for the flag every time. Discovering that duplication through the token bill would have been
+  expensive.
 - **`--plan-review` and `--security-mode` were parsed and never read.** `apply_plan_review` had no
   caller at all, so both flags were accepted and did nothing — someone passing `--plan-review`
   believed they had enabled the review. They are wired now, after the install transaction, and a

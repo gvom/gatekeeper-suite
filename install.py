@@ -1150,6 +1150,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         draft_store.clear()
 
+        # Modo hardened e PRESERVADO numa reinstalacao comum. Sem isto, `merge_settings` reintroduz
+        # os hooks no escopo de usuario enquanto a politica ja os declara, e cada chamada de
+        # ferramenta passa a executar a suite DUAS vezes — custo dobrado de inferencia e pedido
+        # duplicado no Telegram. Quem instalou hardened nao precisa repetir a flag toda vez, e
+        # descobrir a duplicacao pela conta de tokens seria caro.
+        try:
+            from suite_core.observability import policy_hooks
+            da_politica = policy_hooks()
+            tem_suite = any(
+                any(s in str(gancho.get("command", ""))
+                    for s in ("gatekeeper.py", "governor_", "stop_verifier", "plan_gate",
+                              "manifest_bootstrap"))
+                for blocos in da_politica.values() for bloco in blocos
+                if isinstance(bloco, dict)
+                for gancho in (bloco.get("hooks") or []) if isinstance(gancho, dict))
+            if tem_suite:
+                movidos = strip_suite_hooks(prompt=prompt, transaction=None)
+                if movidos:
+                    prompt.info(f"hardened mode preserved: {movidos} hook(s) removed from the user "
+                                "scope; the managed policy keeps them registered.")
+        except Exception as exc:
+            prompt.warning(f"could not check the managed policy: {exc}")
+
         # `--plan-review`, `--no-plan-review`, `--plan-review-backends` e `--security-mode` eram
         # aceitos pelo parser e **nunca lidos**: `apply_plan_review` nao tinha chamador nenhum.
         # Flag aceita que nao faz nada e pior que flag ausente — quem passou `--plan-review`

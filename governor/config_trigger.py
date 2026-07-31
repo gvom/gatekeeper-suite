@@ -15,6 +15,7 @@ nem falar com a API.
 """
 from __future__ import annotations
 
+import html
 import os
 import time
 from typing import Callable, Optional
@@ -26,6 +27,7 @@ from .config import GovernorConfig, load_config
 
 OFFSET_NAME = "config-trigger.json"
 COMMAND = "/config"
+STATUS_COMMAND = "/status"
 
 
 # Comandos anunciados no menu do bot. Só o que a suite realmente atende: anunciar `/start` ou
@@ -35,6 +37,8 @@ COMMAND = "/config"
 BOT_COMMANDS = (
     ("config", {"pt": "Ver e alterar configuracoes da suite",
                 "en": "View and change suite settings"}),
+    ("status", {"pt": "Ver o que a sessao esta fazendo agora",
+                "en": "See what the session is doing right now"}),
 )
 
 
@@ -117,6 +121,19 @@ def _parse_command(texto: str) -> Optional[str]:
     return None
 
 
+def _is_status_command(texto: str) -> bool:
+    """`/status`, com ou sem sufixo de bot (`/status@meubot`). Nada mais.
+
+    Mesma estreiteza de `_parse_command`: um bot que responde a qualquer coisa e um bot conversavel,
+    e nao e isso que este e.
+    """
+    bruto = str(texto or "").strip()
+    if not bruto.lower().startswith(STATUS_COMMAND):
+        return False
+    resto = bruto[len(STATUS_COMMAND):]
+    return resto == "" or resto.startswith("@")
+
+
 BURST_WINDOW_S = 25.0
 BURST_GAP_S = 0.8
 SESSION_ACTIVE_S = 180.0
@@ -136,6 +153,52 @@ def session_active(*, clock: Callable[[], float] = time.time) -> bool:
     except (TypeError, ValueError):
         return False
 
+
+
+def _html_escape(valor: object) -> str:
+    """Escapa para o `parse_mode=HTML` do Telegram.
+
+    Sem isto, um objetivo de manifesto contendo `<` ou `&` quebraria a mensagem inteira — e o
+    Telegram recusa a mensagem, nao so o trecho.
+    """
+    return html.escape(str(valor), quote=False)
+
+
+def _send_status(chat_id: str, transport: Callable) -> None:
+    """Responde `/status`. Nunca levanta: um relatorio parcial serve, uma excecao no daemon nao.
+
+    O relatorio e read-only por desenho — nao ha botao e nao ha estado a guardar. Isso o mantem fora
+    da maquina de sessao da tela de configuracao, que existe para lidar com toque e expiracao.
+    """
+    try:
+        from suite_core.session_status import collect, render
+        idioma = os.getenv("GATEKEEPER_UI_LANGUAGE", "pt").strip().lower() or "pt"
+        texto = render(collect(_status_payload()), lang=idioma, escape=_html_escape)
+    except Exception as erro:
+        texto = f"Nao foi possivel montar o status ({type(erro).__name__})."
+    try:
+        transport("sendMessage", {"chat_id": chat_id, "text": texto,
+                                 "parse_mode": "HTML",
+                                 "disable_web_page_preview": True}, 20)
+    except Exception:
+        pass
+
+
+def _status_payload() -> dict:
+    """Identidade da sessao para o relatorio, quando ha uma.
+
+    O daemon nao roda dentro de uma sessao, entao ele nao recebe `session_id` de payload nenhum. A
+    execucao mais recente com trabalho aberto e a melhor resposta disponivel — e quando nao ha
+    nenhuma, o relatorio sai global e diz isso.
+    """
+    try:
+        from suite_core.run_manifest import ManifestStore
+        abertas = ManifestStore().open_runs()
+        if abertas:
+            return {"session_id": abertas[0].session_id}
+    except Exception:
+        pass
+    return {}
 
 def serve(*, config: Optional[GovernorConfig] = None,
           transport: Optional[Callable] = None,
@@ -224,6 +287,9 @@ def _handle(update: dict, transport: Callable) -> bool:
             mensagem.get("from"), dict) else {}).get("id") or "")
         if remetente != autorizado:
             return False
+        if _is_status_command(mensagem.get("text")):
+            _send_status(autorizado, transport)
+            return True
         termo = _parse_command(mensagem.get("text"))
         if termo is None:
             return False

@@ -198,6 +198,32 @@ disappears. Even with `--apply`, it refuses to remove:
 `COMPLETED` and `CANCELLED` additionally need `--include-completed` / `--include-cancelled`: a run
 that finished is the one you are most likely to want to read afterwards.
 
+## Session status from Telegram
+
+Send `/status` to the bot. It reports whether the session is moving and what it is doing, read-only —
+no buttons and no state to keep, so it stays out of the settings screen's session machinery.
+
+```
+▶️ Executando
+Sessao: b9c93864-ddf
+Ferramentas em voo: 1 (7s)
+Subagentes: 3 — indicativo
+Fase: fase-d-status-telegram: comando /status
+Ultima atividade (ha 12s): <expandable quote>
+```
+
+Two labels there are deliberate and should not be read away:
+
+- **`indicativo` on the subagent count.** That number comes from a heuristic whose `isSidechain`
+  probe never confirmed on this machine, and `completion_check` already carries the caveat. A count
+  presented as fact would be worse than no count, because you would decide on it.
+- **"última atividade", not "thinking".** What can be read is the last recorded entry and the calls in
+  flight. There is no access to reasoning, and calling the last message the current thought would be
+  selling inference as observation.
+
+The state is ordered so `running` requires an active signal rather than the absence of a problem: a
+governor pause and a pending interaction both outrank it, because they explain why nothing moves.
+
 ## Verifying the Telegram approval path
 
 Two checks, because they prove different things.
