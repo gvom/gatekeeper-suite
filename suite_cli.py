@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from suite_core.constants import SCHEMA_VERSION, SUITE_VERSION
-from suite_core.health import build_health_report, render_health
+from suite_core.health import build_health_report, print_health, render_health
 from suite_core.manifest import ManifestStore
 from suite_core.migrations import migrate_installation
 from suite_core.paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
@@ -50,7 +50,7 @@ def command_status(args: argparse.Namespace) -> int:
 
 def command_doctor(args: argparse.Namespace) -> int:
     report = build_health_report()
-    print(render_health(report, color=not args.no_color))
+    print_health(report, color=not args.no_color)
     if args.repair and report.overall != "ok":
         print("\nRunning safe configuration repair...")
         components = _enabled_components()
@@ -65,7 +65,7 @@ def command_doctor(args: argparse.Namespace) -> int:
             return result.returncode
         print("Repair completed. Re-running diagnostics...\n")
         post = build_health_report()
-        print(render_health(post, color=not args.no_color))
+        print_health(post, color=not args.no_color)
         repairable = {"config_dir", "hooks", "manifest", "gatekeeper_backends", "telegram"}
         unresolved = [item for item in post.items if item.status == "error" or (item.key in repairable and item.status != "ok")]
         return 1 if unresolved else 0

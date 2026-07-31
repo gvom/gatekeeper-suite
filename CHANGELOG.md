@@ -59,6 +59,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
   decision to take by accident on the smallest interface.
 
+- **The command arrives in full on Telegram, in an expandable quote.** It was cut at 400
+  characters — our cut, not the platform's, which allows 4096 — and without the whole text there is
+  no decision to make: approving a `python - <<'PY'` whose body you never saw is approving blind.
+  `suite_core/telegram_format.py` puts the command in `<blockquote expandable>`, which shows it
+  collapsed with one tap to expand, so a 3,000-character heredoc no longer pushes the buttons off
+  screen. Overflow goes to continuation messages without keyboards — the buttons stay on the message
+  the callback resolves, since spreading them would create several decision paths for one request —
+  and when even that is exceeded the omission is **declared with how many characters were dropped**.
+  The risk here is the cure, not the disease: `parse_mode=HTML` means invalid markup makes Telegram
+  reject the **entire** message, and a permission request that never arrives falls back to the
+  terminal, losing the remote channel exactly when it matters. So everything external is escaped, and
+  the sender tries HTML then retries the old plain-text format if Telegram refuses — the worst case is
+  the previous behaviour, never a missing request. The escaper is duplicated locally in the Guardian
+  for the same reason as the language mirror: it runs as a single file.
+- **`rich` in `doctor`.** 25 health items were a wall of lines; they are a table now, with the
+  §16 severity vocabulary when an item declares it. Three conditions, all of which matter: `rich`
+  installed, output on a TTY, and colour requested — a table redirected to a file or pipe would put
+  ANSI borders inside another tool's text. `rich` stays in `requirements-ui.txt`, never in the hooks,
+  which must be cheap and must not break on a missing import. The text renderer remains the
+  reference implementation, and a rendering failure falls back to it, because the diagnostic is what
+  you are trying to read when something is wrong.
 - **The language setting now governs everything you read.** `GATEKEEPER_UI_LANGUAGE` drove only
   the Telegram settings screen, so switching to English produced an English screen and a
   `🛡 Guardian pede confirmacao` right below it — a bilingual conversation. The Guardian's remote
@@ -92,6 +113,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and is the Gatekeeper's decision.
 
 ### Fixed
+- **Content analysis could deny legitimate work on one model's word.** Measured twice, both times
+  blocking real work: a script that only recorded manifest phases came back as "executa comando
+  remoto e altera estado do projeto", and a heredoc doing a text substitution in a file came back as
+  "baixa codigo da rede e executa no shell". Requiring a high mechanical tier did not fix it, because
+  a heredoc is *always* `high` — which made every heredoc deniable by a bad verdict, and heredocs are
+  the normal working pattern here. `deny` now requires **mechanical corroboration**: the parser must
+  have found one of the veto-class features (`has_network`, `pipe_to_shell`, `has_sudo`,
+  `has_rm_recursive`, `has_eval_exec`, `touches_sensitive`, `obfuscation_score`) in the command
+  itself. The model may confirm and explain what the parser found; it may not invent the finding. A
+  command that does not parse never corroborates — "I don't know" cannot become grounds to deny.
 - **`/status` read the language from the environment only.** The language chosen in `/config` is
   written to `settings.json`, not exported into the daemon's environment, so changing it through the
   screen did not affect the report — the exact inconsistency this work set out to remove. It resolves

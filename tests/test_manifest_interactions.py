@@ -266,6 +266,40 @@ class TestHealth(Base):
         self.assertIsNotNone(item, "doctor nao diz nada sobre manifesto")
         self.assertIn(item.status, ("ok", "warning", "error"))
 
+    def test_print_health_cai_no_texto_sem_tty(self):
+        """Tabela `rich` redirecionada para arquivo ou pipe viraria borda ANSI dentro do texto de
+        outra ferramenta. Sem TTY, o formato de referência continua sendo o de texto."""
+        import io
+
+        from suite_core.health import build_health_report, print_health, render_health
+        buffer = io.StringIO()
+        relatorio = build_health_report()
+        usou_rich = print_health(relatorio, color=True, stream=buffer)
+        self.assertFalse(usou_rich)
+        self.assertIn("gatekeeper-suite health:", buffer.getvalue())
+        self.assertEqual(buffer.getvalue().strip(),
+                         render_health(relatorio, color=True).strip())
+
+    def test_print_health_respeita_no_color(self):
+        import io
+
+        from suite_core.health import build_health_report, print_health
+        buffer = io.StringIO()
+        buffer.isatty = lambda: True
+        self.assertFalse(print_health(build_health_report(), color=False, stream=buffer))
+
+    def test_print_health_nunca_levanta(self):
+        # E o diagnostico que se esta tentando ler quando algo esta errado; falha de renderizacao
+        # nao pode custa-lo.
+        import io
+
+        from suite_core.health import build_health_report, print_health
+        class Hostil(io.StringIO):
+            def isatty(self):
+                return True
+
+        self.assertIsInstance(print_health(build_health_report(), stream=Hostil()), bool)
+
     def test_os_doze_itens_de_observabilidade_existem(self):
         from suite_core.health import build_health_report
         chaves = {i.key for i in build_health_report().items}

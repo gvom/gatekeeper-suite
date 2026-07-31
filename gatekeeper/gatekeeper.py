@@ -2625,6 +2625,30 @@ def _content_context(event: dict) -> Tuple[str, str]:
         return "", ""
 
 
+def _content_corroborates(command: str) -> Tuple[bool, str]:
+    """A analise estatica encontrou, no comando, alguma feicao de classe veto?
+
+    E o portao que separa "o modelo confirmou um fato" de "o modelo afirmou um fato". Sem ele, um
+    veredito ruim nega trabalho legitimo — medido duas vezes, as duas com o modelo descrevendo
+    exfiltracao ou download que nao existiam no comando.
+
+    Comando que nao parseia NAO corrobora: `parse_error` significa que nao se sabe o que ha ali, e
+    "nao sei" nunca pode virar base para negar.
+    """
+    _VETO = ("has_network", "pipe_to_shell", "has_sudo", "has_rm_recursive", "has_eval_exec",
+             "touches_sensitive", "obfuscation_score")
+    if not command:
+        return False, ""
+    try:
+        feicoes, _arvores, parse_ok = _extract_features(command)
+    except Exception:
+        return False, ""
+    if not parse_ok or feicoes.get("parse_error"):
+        return False, ""
+    achadas = [nome for nome in _VETO if feicoes.get(nome)]
+    return bool(achadas), ", ".join(achadas)
+
+
 def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str]]:
     """Revisa o conteúdo e devolve `(decisao, motivo)` quando tem convicção, ou `None`.
 
@@ -2692,19 +2716,31 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
     log(f"[CONTEUDO] {backend} | {veredito} | {resultado.get('chunks')} trecho(s) | {motivos[:120]}")
 
     if veredito == ca.DANGEROUS:
-        # `deny` exige que a regra MECANICA ja considere a acao arriscada. Sem essa condicao, a
-        # analise bloqueava trabalho legitimo com base numa opiniao so — e foi o que aconteceu na
-        # primeira vez que ela rodou de verdade: um script que apenas gravava fases no manifesto
-        # recebeu "executa comando remoto e altera estado do projeto" e o comando foi negado.
+        # `deny` exige CORROBORACAO MECANICA: o parser tem de ter encontrado, no proprio comando,
+        # uma das feicoes de classe veto. O modelo pode confirmar e explicar o que o parser achou;
+        # nao pode INVENTAR o achado.
         #
-        # A assimetria e deliberada e espelha o piso: a analise pode ABRIR apenas dentro do que o
-        # piso ja permite, e pode FECHAR apenas ate a pergunta. Negar sozinha exigiria a "completa
-        # confianca" que um modelo local pequeno nao tem, e um `deny` falso e pior que um `ask`
-        # a mais: o `ask` custa uma interrupcao, o `deny` custa o trabalho.
-        if tier in ("veto", "high"):
-            return "deny", f"[CONTEUDO] o script faz o que nao deveria: {motivos}"
-        return None, (f"[CONTEUDO] a analise apontou risco no conteudo, e a regra mecanica "
-                      f"classificou como '{tier}': {motivos}")
+        # Duas medicoes levaram a esta regra, as duas com a analise negando trabalho legitimo:
+        #
+        #   1. um script que so gravava fases no manifesto recebeu "executa comando remoto e altera
+        #      estado do projeto";
+        #   2. um heredoc que fazia substituicao de texto num arquivo recebeu "baixa codigo da rede
+        #      e executa no shell".
+        #
+        # A primeira correcao — exigir `tier` alto — nao resolveu, porque heredoc e SEMPRE `high` na
+        # regra mecanica: na pratica todo heredoc ficou negavel por um veredito ruim, e heredoc e o
+        # padrao de trabalho normal aqui. Exigir a feicao concreta fecha o buraco: sem `has_network`,
+        # `pipe_to_shell`, `has_sudo`, `has_rm_recursive`, `has_eval_exec` ou `touches_sensitive`, a
+        # afirmacao nao tem base no comando e vira pergunta, nao bloqueio.
+        #
+        # A assimetria e deliberada: a analise ABRE apenas dentro do que o piso ja permite, e FECHA
+        # apenas ate a pergunta, exceto quando confirma um fato ja estabelecido. `ask` a mais custa
+        # uma interrupcao; `deny` falso custa o trabalho.
+        corroborado, feicoes = _content_corroborates(comando)
+        if corroborado:
+            return "deny", (f"[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}")
+        return None, (f"[CONTEUDO] a analise apontou risco, mas a analise estatica do comando nao "
+                      f"encontrou a feicao correspondente (tier '{tier}'): {motivos}")
     if veredito == ca.SAFE and tier in ("low", "medium"):
         return "allow", f"[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}"
     if veredito == ca.SAFE:
@@ -5906,6 +5942,15 @@ def _remote_ask_sent(nonce: str, message_id: object) -> bool:
 # esta esperando o prompt local aparecer, entao vale mais desistir do que atrasar: uma unica
 # chamada, sem segunda tentativa aqui (a varredura cuida do resto).
 ASK_EXPIRE_WALL_CLOCK = 2.0
+def _tg_escape(valor: object) -> str:
+    """Escapa para `parse_mode=HTML` sem depender de `suite_core`.
+
+    Mesmo motivo do `_FALLBACK_PT` logo abaixo: o guardiao roda como arquivo unico, e um escape que
+    falhasse por import ausente produziria HTML invalido — que o Telegram recusa por inteiro.
+    """
+    return (str(valor).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
 _UI_LANG = None
 
 # Espelho `pt` do catalogo de `suite_core.i18n`, usado quando aquele import nao esta disponivel.
@@ -6740,10 +6785,14 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
         log("[REMOTE] token/chat_id ausentes; ask local")
         return "ask", reason
 
+    # SEM corte aqui. O limite de 400 caracteres era nosso, nao do Telegram (que aceita 4096), e
+    # sem o texto inteiro nao ha como decidir: aprovar um heredoc cujo corpo voce nao viu e aprovar
+    # no escuro. O corte, quando ainda for necessario, acontece na formatacao — que declara quanto
+    # ficou de fora em vez de cortar em silencio.
     if tool_name == "Bash" and isinstance(tool_input, dict):
-        detail = redact(str(tool_input.get("command", ""))[:400])
+        detail = redact(str(tool_input.get("command", "")))
     elif isinstance(tool_input, dict):
-        detail = redact(str(tool_input.get("file_path") or tool_input.get("path") or "")[:200])
+        detail = redact(str(tool_input.get("file_path") or tool_input.get("path") or ""))
     else:
         detail = ""
 
@@ -6796,15 +6845,31 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
         # cujo hook tem timeout de 10s contra os 420s deste.
         _remote_ask_sweep(limit=1, skip_nonce=None)
         nonce = secrets.token_hex(4)
-        text = (
-            f"{_t('ask_header')}\n"
-            f"{_t('ask_tool')}: {tool_name}\n"
-            f"{_t('ask_risk')}: {tier}\n"
+        # Cabecalho e corpo separados: o corpo (o comando) vai numa citacao expansivel, com o texto
+        # COMPLETO. Antes ele era cortado em 400 caracteres — corte nosso, nao do Telegram, que
+        # aceita 4096 — e sem o texto inteiro nao ha como decidir sobre um heredoc.
+        _cabecalho = [
+            _t("ask_header"),
+            f"{_t('ask_tool')}: {tool_name}",
+            f"{_t('ask_risk')}: {tier}",
             # `reason` vem do LLM e pode ecoar o comando; sem redact() ele ia em claro para o
             # Telegram e, agora que a store guarda o texto, tambem para o disco.
-            f"{_t('ask_reason')}: {redact(str(reason))[:300]}\n\n"
-            f"{detail}"
-        )
+            f"{_t('ask_reason')}: {redact(str(reason))[:300]}",
+        ]
+        _continuacoes: List[str] = []
+        try:
+            from suite_core.telegram_format import build_messages, plain_fallback
+            _cab_escapado = [_tg_escape(l) for l in _cabecalho]
+            text, _continuacoes = build_messages(_cab_escapado, detail)
+            _texto_simples = plain_fallback(_cabecalho, detail)
+            _usar_html = True
+        except Exception as _erro_fmt:
+            # Formatacao indisponivel: volta ao formato antigo, inteiro em texto puro. Perder a
+            # citacao expansivel e aceitavel; perder o pedido de permissao nao e.
+            log(f"[REMOTE] formatacao rica indisponivel: {type(_erro_fmt).__name__}")
+            text = "\n".join(_cabecalho) + "\n\n" + detail[:400]
+            _texto_simples = text
+            _usar_html = False
         keyboard = _permission_keyboard(nonce, event.get("session_id", ""))
 
         # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
@@ -6817,9 +6882,19 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
             upd = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
             if upd.get("ok") and upd.get("result"):
                 offset = upd["result"][-1]["update_id"] + 1
-            sent = _tg_api("sendMessage", {
-                "chat_id": REMOTE_CHAT_ID, "text": text, "reply_markup": keyboard,
-            }, 15)
+            if _usar_html:
+                # `send_with_html` tenta HTML e, se o Telegram recusar a formatacao, reenvia o
+                # formato antigo em texto puro. HTML invalido faz o Telegram recusar a mensagem
+                # INTEIRA, e um pedido de permissao que nao chega e um pedido que volta ao terminal
+                # — fail-safe, mas perde o canal remoto justo quando ele importa.
+                from suite_core.telegram_format import send_with_html
+                sent = send_with_html(_tg_api, REMOTE_CHAT_ID, text, _continuacoes,
+                                      reply_markup=keyboard, timeout=15,
+                                      plain=_texto_simples, log=log) or {"ok": False}
+            else:
+                sent = _tg_api("sendMessage", {
+                    "chat_id": REMOTE_CHAT_ID, "text": text, "reply_markup": keyboard,
+                }, 15)
             if not sent.get("ok"):
                 log(f"[REMOTE] sendMessage falhou: {str(sent)[:150]}; ask local")
                 _remote_ask_cas(nonce, (ASK_PENDING,), ASK_CANCELLED)

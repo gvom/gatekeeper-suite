@@ -450,3 +450,53 @@ def render_health(report: SuiteHealthReport, *, color: bool = True) -> str:
         if item.remediation:
             lines.append(f"        -> {item.remediation}")
     return "\n".join(lines)
+
+
+def print_health(report: SuiteHealthReport, *, color: bool = True, stream=None) -> bool:
+    """Imprime o relatório, com `rich` quando ele existe e a saída é um terminal.
+
+    Devolve `True` se usou `rich`. O caminho de texto continua sendo a implementação de referência:
+    `rich` não está em `requirements.txt`, só no de UI, e com 25 itens a tabela é o que torna
+    legível o que hoje é uma parede de linhas.
+
+    Três condições, e as três importam: `rich` instalado, saída em TTY e cor pedida. Uma tabela
+    redirecionada para arquivo ou pipe viraria borda ANSI dentro do texto de outra ferramenta, e é
+    justamente por isso que `--json` e o redirecionamento continuam entregando o formato antigo.
+    """
+    import sys as _sys
+
+    saida = stream if stream is not None else _sys.stdout
+    if not color or not getattr(saida, "isatty", lambda: False)():
+        print(render_health(report, color=color), file=saida)
+        return False
+    try:
+        from rich.console import Console
+        from rich.table import Table
+    except Exception:
+        print(render_health(report, color=color), file=saida)
+        return False
+
+    try:
+        cores = {"ok": "green", "warning": "yellow", "error": "red"}
+        console = Console(file=saida)
+        tabela = Table(title=f"gatekeeper-suite health: {report.overall.upper()}",
+                       show_lines=False, header_style="bold")
+        tabela.add_column("", width=6)
+        tabela.add_column("check", style="cyan", no_wrap=True)
+        tabela.add_column("summary", overflow="fold")
+        for item in report.items:
+            estilo = cores.get(item.status, "white")
+            # `severity` traz o vocabulario de §16 quando o item o declara (`DISABLED` e `DEGRADED`
+            # dizem mais que `warning`), e cai no derivado quando não.
+            rotulo = getattr(item, "severity", item.status.upper())
+            resumo = item.summary
+            if item.remediation:
+                resumo = f"{resumo}\n[dim]-> {item.remediation}[/dim]"
+            tabela.add_row(f"[{estilo}]{rotulo[:6]}[/{estilo}]", item.key, resumo)
+        console.print(tabela)
+        return True
+    except Exception:
+        # Falha de renderização não pode custar o diagnóstico — que é justamente o que se está
+        # tentando ler quando algo está errado.
+        print(render_health(report, color=color), file=saida)
+        return False
