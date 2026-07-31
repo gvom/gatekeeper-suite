@@ -59,6 +59,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
   decision to take by accident on the smallest interface.
 
+- **The language setting now governs everything you read.** `GATEKEEPER_UI_LANGUAGE` drove only
+  the Telegram settings screen, so switching to English produced an English screen and a
+  `🛡 Guardian pede confirmacao` right below it — a bilingual conversation. The Guardian's remote
+  texts (request header and labels, permission keyboard, outcome labels, elicitation prompt, terminal
+  labels) now come from a catalogue in `suite_core/i18n.py`. `pt` reproduces every previous string
+  character for character, because tests in this base compare literal messages and translation is no
+  excuse to change default text; a missing translation falls back to `pt` rather than to empty or a
+  `KeyError`, since a decision without text is not a decision. Resolution happens at call time, not
+  at import: the hook loads once per tool call but the daemon lives for hours, and resolving at
+  import would freeze its language. The module also exists to stop a pattern — `config_ui`,
+  `suggestion_ui`, `stop_verifier` and `session_status` each had their own dictionary *and* their own
+  resolution call, and a fifth copy in the Guardian would have been the fifth copy of one decision.
 - **`/status` in Telegram.** Reports whether the session is moving and what it is doing: tools in
   flight and for how long, subagent count, the manifest's current phase and open phases, any pending
   interaction, async work, governor pause, and the last observable activity in an expandable quote.
@@ -80,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and is the Gatekeeper's decision.
 
 ### Fixed
+- **`/status` read the language from the environment only.** The language chosen in `/config` is
+  written to `settings.json`, not exported into the daemon's environment, so changing it through the
+  screen did not affect the report — the exact inconsistency this work set out to remove. It resolves
+  through the registry now, like every other surface.
 - **An ordinary reinstall would have armed the suite twice in hardened mode.** Wiring the installer
   flags made `--security-mode hardened` actually strip the user-scope hooks — and made a later plain
   reinstall put them back while the managed policy still declared them, so every tool call would run

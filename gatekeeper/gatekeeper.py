@@ -5906,6 +5906,65 @@ def _remote_ask_sent(nonce: str, message_id: object) -> bool:
 # esta esperando o prompt local aparecer, entao vale mais desistir do que atrasar: uma unica
 # chamada, sem segunda tentativa aqui (a varredura cuida do resto).
 ASK_EXPIRE_WALL_CLOCK = 2.0
+_UI_LANG = None
+
+# Espelho `pt` do catalogo de `suite_core.i18n`, usado quando aquele import nao esta disponivel.
+# Duplicacao deliberada e a razao esta declarada: o guardiao roda como arquivo unico, e ha um teste
+# (`tests/test_i18n.py`) comparando as duas copias para que elas nao possam divergir em silencio.
+_FALLBACK_PT = {
+    "ask_header": "🛡 Guardian pede confirmacao",
+    "ask_tool": "Ferramenta",
+    "ask_risk": "Risco",
+    "ask_reason": "Motivo",
+    "btn_allow": "✅ Allow",
+    "btn_deny": "❌ Deny",
+    "btn_local": "🤔 Local",
+    "btn_terminal": "⌨️ Terminal",
+    "btn_confirm": "✔ Confirmar",
+    "btn_terminal_short": "✖ Terminal",
+    "btn_accept": "✔ Aceitar",
+    "btn_decline": "✖ Recusar",
+    "outcome_allow": "✅ Aprovado por você",
+    "outcome_deny": "❌ Negado por você",
+    "outcome_local": "🤔 Você pediu decisao local",
+    "outcome_auto": "🤖 Aprovado + modo autonomo ATIVADO",
+    "outcome_floor": "⬆ Aprovado + piso elevado",
+    "answered_terminal": "⌨️ Respondido no terminal",
+    "expired_terminal": "⏳ Expirada — responda no terminal",
+    "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
+    "elicit_server": "Servidor",
+    "elicit_tool": "Ferramenta",
+}
+
+
+def _t(key: str, **formato) -> str:
+    """Rotulo do catalogo do guardiao no idioma em vigor.
+
+    `GATEKEEPER_UI_LANGUAGE` governava apenas a tela de configuracao: trocar o idioma dava uma tela
+    em ingles e um pedido de permissao em portugues na mesma conversa. O catalogo vive em
+    `suite_core.i18n` porque ja havia quatro dicionarios resolvendo idioma cada um por si, e um
+    quinto aqui seria a quinta copia da mesma decisao.
+
+    Falha de resolucao cai no texto `pt`, identico ao anterior: mensagem faltando e pior que
+    mensagem no idioma errado, porque decisao sem texto nao e decisao.
+    """
+    global _UI_LANG
+    try:
+        from suite_core.i18n import GATEKEEPER, language, translate
+        if _UI_LANG is None:
+            _UI_LANG = language()
+        return translate(GATEKEEPER, key, lang=_UI_LANG, **formato)
+    except Exception:
+        # Fallback LOCAL, sem import. A primeira versao disto caia num segundo `from suite_core...`,
+        # que falha pelo mesmo motivo do primeiro — e ai `_t` devolvia a chave crua: a mensagem no
+        # Telegram virava "outcome_allow" em vez de "Aprovado por voce". Foi o harness que pegou,
+        # porque ele roda com `sys.path[0]` em `gatekeeper/` e nao na raiz, onde `suite_core` mora.
+        #
+        # O guardiao e um arquivo unico por desenho. O texto das suas proprias mensagens nao pode
+        # depender de import opcional dar certo.
+        return _FALLBACK_PT.get(key, key)
+
+
 ASK_EXPIRED_LABEL = "⏳ Expirada — responda no terminal"
 
 
@@ -6000,14 +6059,36 @@ def _remote_ask_bump(store: dict, nonce: str, now: float) -> bool:
     return True
 
 
-_REMOTE_OUTCOME = {
-    "a": "✅ Aprovado por você",
-    "d": "❌ Negado por você",
-    "l": "🤔 Você pediu decisao local",
-    "A": "🤖 Aprovado + modo autonomo ATIVADO",
+_REMOTE_OUTCOME_KEYS = {
+    "a": "outcome_allow",
+    "d": "outcome_deny",
+    "l": "outcome_local",
+    "A": "outcome_auto",
     # Fallback: o desfecho real de "U" e montado no callback, com o piso resultante.
-    "U": "⬆ Aprovado + piso elevado",
+    "U": "outcome_floor",
 }
+
+
+class _OutcomeCatalog:
+    """`_REMOTE_OUTCOME[codigo]` resolvido no idioma em vigor, nao no import do modulo.
+
+    Resolver no import fixaria o idioma no momento em que o hook carrega, e o hook carrega uma vez
+    por chamada de ferramenta — mudar o idioma no `/config` so passaria a valer na proxima. Pior,
+    num processo longo como o daemon nunca passaria a valer.
+
+    Continua indexavel como o dicionario que era: quem chama usa `[codigo]` e `.get(codigo, padrao)`,
+    e mudar essa interface alcancaria o caminho do callback, que e onde a decisao acontece.
+    """
+
+    def __getitem__(self, codigo):
+        return _t(_REMOTE_OUTCOME_KEYS[codigo])
+
+    def get(self, codigo, padrao=None):
+        chave = _REMOTE_OUTCOME_KEYS.get(codigo)
+        return _t(chave) if chave else padrao
+
+
+_REMOTE_OUTCOME = _OutcomeCatalog()
 
 
 def _remote_clear_keyboard(message_id: object,
@@ -6176,8 +6257,8 @@ def _question_keyboard(question: dict, token: str, index: int,
     ]
     footer = []
     if multi:
-        footer.append({"text": "✔ Confirmar", "callback_data": f"k:{token}:{index}", "style": "success"})
-    footer.append({"text": "✖ Terminal", "callback_data": f"x:{token}", "style": "danger"})
+        footer.append({"text": _t("btn_confirm"), "callback_data": f"k:{token}:{index}", "style": "success"})
+    footer.append({"text": _t("btn_terminal_short"), "callback_data": f"x:{token}", "style": "danger"})
     rows.append(footer)
     return {"inline_keyboard": rows}
 
@@ -6380,7 +6461,7 @@ def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dic
                 _question_finish(message_id, _question_summary(questions, chosen), "")
             else:
                 # Formulario incompleto: retira os botoes, a decisao volta ao terminal.
-                _question_finish(message_id, last_text, "⌨️ Respondido no terminal")
+                _question_finish(message_id, last_text, _t("answered_terminal"))
         try:
             lease.release()
         except Exception:
@@ -6426,7 +6507,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
             keyboard = {"inline_keyboard": [
                 [{"text": _question_button(label), "callback_data": f"t:{token}:0:{position}"}]
                 for position, label in enumerate(labels)
-            ] + [[{"text": "⌨️ Terminal", "callback_data": f"x:{token}", "style": "danger"}]]}
+            ] + [[{"text": _t("btn_terminal"), "callback_data": f"x:{token}", "style": "danger"}]]}
             sent = _tg_api("sendMessage", {
                 "chat_id": REMOTE_CHAT_ID, "text": prompt_html, "parse_mode": "HTML",
                 "reply_markup": keyboard, "link_preview_options": {"is_disabled": True},
@@ -6482,7 +6563,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
         return picked
     finally:
         if message_id is not None:
-            outcome = f"✓ {labels[picked]}" if picked is not None else "⌨️ Respondido no terminal"
+            outcome = f"✓ {labels[picked]}" if picked is not None else _t("answered_terminal")
             _question_finish(message_id, prompt_html, outcome)
         try:
             lease.release()
@@ -6505,7 +6586,7 @@ def _handle_elicitation_event_inner(event: dict) -> None:
     picked = None
     if REMOTE_ENABLED:
         try:
-            picked = _remote_choice(prompt, ["✔ Aceitar", "✖ Recusar"], time.time() + REMOTE_TIMEOUT)
+            picked = _remote_choice(prompt, [_t("btn_accept"), _t("btn_decline")], time.time() + REMOTE_TIMEOUT)
         except Exception as e:
             log(f"[ELICIT] fluxo remoto falhou: {type(e).__name__}: {e}")
     if picked is None:
@@ -6625,9 +6706,9 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     um botao antigo nao pode passar a fazer algo que nao anunciou.
     """
     rows = [[
-        {"text": "✅ Allow", "callback_data": f"a:{nonce}"},
-        {"text": "❌ Deny",  "callback_data": f"d:{nonce}"},
-        {"text": "🤔 Local", "callback_data": f"l:{nonce}"},
+        {"text": _t("btn_allow"), "callback_data": f"a:{nonce}"},
+        {"text": _t("btn_deny"),  "callback_data": f"d:{nonce}"},
+        {"text": _t("btn_local"), "callback_data": f"l:{nonce}"},
     ]]
     try:
         active = _is_autonomous(session_id) if session_id else False
@@ -6716,12 +6797,12 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
         _remote_ask_sweep(limit=1, skip_nonce=None)
         nonce = secrets.token_hex(4)
         text = (
-            "🛡 Guardian pede confirmacao\n"
-            f"Ferramenta: {tool_name}\n"
-            f"Risco: {tier}\n"
+            f"{_t('ask_header')}\n"
+            f"{_t('ask_tool')}: {tool_name}\n"
+            f"{_t('ask_risk')}: {tier}\n"
             # `reason` vem do LLM e pode ecoar o comando; sem redact() ele ia em claro para o
             # Telegram e, agora que a store guarda o texto, tambem para o disco.
-            f"Motivo: {redact(str(reason))[:300]}\n\n"
+            f"{_t('ask_reason')}: {redact(str(reason))[:300]}\n\n"
             f"{detail}"
         )
         keyboard = _permission_keyboard(nonce, event.get("session_id", ""))

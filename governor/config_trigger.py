@@ -171,8 +171,13 @@ def _send_status(chat_id: str, transport: Callable) -> None:
     da maquina de sessao da tela de configuracao, que existe para lidar com toque e expiracao.
     """
     try:
+        from suite_core.i18n import language
         from suite_core.session_status import collect, render
-        idioma = os.getenv("GATEKEEPER_UI_LANGUAGE", "pt").strip().lower() or "pt"
+        # `language()` e nao `os.getenv`: o idioma escolhido no `/config` e gravado no
+        # `settings.json`, nao exportado no ambiente do daemon. Lendo so o ambiente, mudar o idioma
+        # pela tela nao afetava o `/status` — a tela em ingles e o relatorio em portugues, que e
+        # exatamente a inconsistencia que esta fase existe para acabar.
+        idioma = language()
         texto = render(collect(_status_payload()), lang=idioma, escape=_html_escape)
     except Exception as erro:
         texto = f"Nao foi possivel montar o status ({type(erro).__name__})."
