@@ -336,12 +336,29 @@ class TestIntegracaoNoGuardiao(unittest.TestCase):
 
     CMD = "python -c \"print('oi')\""
 
-    def test_dangerous_nega(self):
+    def test_dangerous_nega_quando_a_regra_mecanica_concorda(self):
         self.responder("dangerous", "apaga fora do escopo")
         self.qg.CONTENT_ANALYSIS_MODE = "local"
-        decisao, nota = self.qg._content_review(self.evento(self.CMD), "low")
-        self.assertEqual(decisao, "deny")
-        self.assertIn("apaga fora do escopo", nota)
+        for tier in ("high", "veto"):
+            decisao, nota = self.qg._content_review(self.evento(self.CMD), tier)
+            self.assertEqual(decisao, "deny", tier)
+            self.assertIn("apaga fora do escopo", nota)
+
+    def test_dangerous_sozinho_nao_nega_acao_de_risco_baixo(self):
+        """Aconteceu na primeira execucao real: um script que apenas gravava fases no manifesto
+        recebeu "executa comando remoto e altera estado do projeto" e o comando foi NEGADO.
+
+        A assimetria espelha o piso: a analise abre apenas dentro do que o piso ja permite, e fecha
+        apenas ate a pergunta. Negar sozinha exigiria a completa confianca que um modelo local
+        pequeno nao tem — e um `deny` falso custa o trabalho, enquanto um `ask` a mais custa uma
+        interrupcao."""
+        self.responder("dangerous", "suspeita infundada")
+        self.qg.CONTENT_ANALYSIS_MODE = "local"
+        for tier in ("low", "medium"):
+            decisao, nota = self.qg._content_review(self.evento(self.CMD), tier)
+            self.assertIsNone(decisao, tier)
+            self.assertIn("regra mecanica", nota)
+            self.assertIn("suspeita infundada", nota)
 
     def test_safe_libera_risco_baixo(self):
         self.responder("safe", "so imprime")

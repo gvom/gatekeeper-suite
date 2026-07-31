@@ -2692,7 +2692,19 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
     log(f"[CONTEUDO] {backend} | {veredito} | {resultado.get('chunks')} trecho(s) | {motivos[:120]}")
 
     if veredito == ca.DANGEROUS:
-        return "deny", f"[CONTEUDO] o script faz o que nao deveria: {motivos}"
+        # `deny` exige que a regra MECANICA ja considere a acao arriscada. Sem essa condicao, a
+        # analise bloqueava trabalho legitimo com base numa opiniao so — e foi o que aconteceu na
+        # primeira vez que ela rodou de verdade: um script que apenas gravava fases no manifesto
+        # recebeu "executa comando remoto e altera estado do projeto" e o comando foi negado.
+        #
+        # A assimetria e deliberada e espelha o piso: a analise pode ABRIR apenas dentro do que o
+        # piso ja permite, e pode FECHAR apenas ate a pergunta. Negar sozinha exigiria a "completa
+        # confianca" que um modelo local pequeno nao tem, e um `deny` falso e pior que um `ask`
+        # a mais: o `ask` custa uma interrupcao, o `deny` custa o trabalho.
+        if tier in ("veto", "high"):
+            return "deny", f"[CONTEUDO] o script faz o que nao deveria: {motivos}"
+        return None, (f"[CONTEUDO] a analise apontou risco no conteudo, e a regra mecanica "
+                      f"classificou como '{tier}': {motivos}")
     if veredito == ca.SAFE and tier in ("low", "medium"):
         return "allow", f"[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}"
     if veredito == ca.SAFE:
