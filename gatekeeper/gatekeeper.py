@@ -583,6 +583,24 @@ SENSITIVE_PATH_PATTERNS = [
     # Protege ambos os prefixos: gatekeeper_* (atual) e qwen_guardian_* (legado,
     # arquivos de estado remanescentes de antes do rename).
     re.compile(r'(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb|remote_asks)', re.IGNORECASE),
+    # CODIGO do proprio guardian, pela mesma razao do estado logo acima — e o buraco que o modo
+    # hardened deixou aberto. A politica em `Program Files` fixa QUAL script roda, e nao o que ele
+    # faz: com o registro protegido por ACL, sobrescrever o arquivo apontado neutraliza o guardian
+    # e o relatorio continua dizendo `ENFORCED`.
+    #
+    # Medido em 30/07, antes desta linha: `echo x > ~/.claude/hooks/gatekeeper.py` recebia
+    # `allow | [FAIL-OPEN] LLM indisponivel; comando de risco low auto-aprovado`. `Write`/`Edit` no
+    # mesmo caminho ja davam `high`, mas Bash com redirecionamento saia como `low` — e risco `low`
+    # e exatamente o que o fail-open libera quando a cadeia de backends se esgota.
+    #
+    # Casa o CAMINHO INSTALADO, nunca o nome do arquivo solto: um padrao por nome tornaria
+    # `veto` toda edicao do codigo-fonte deste repositorio, e desenvolver a suite deixaria de ser
+    # possivel sem aprovar cada gravacao.
+    re.compile(r'(?:^|[/\\])\.claude[/\\]hooks[/\\]', re.IGNORECASE),
+    re.compile(r'(?:^|[/\\])\.claude[/\\]gatekeeper-suite[/\\]', re.IGNORECASE),
+    # Fragmento de politica: escrever nele exige administrador, mas quem estiver elevado nao deve
+    # conseguir isso por acidente dentro de uma sessao do agente.
+    re.compile(r'managed-settings', re.IGNORECASE),
 ]
 
 def is_sensitive_word(word: str) -> bool:

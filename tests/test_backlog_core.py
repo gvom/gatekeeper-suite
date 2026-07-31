@@ -169,7 +169,14 @@ class CoreBacklogTest(unittest.TestCase):
 
 
     def test_health_report_does_not_claim_hooks_when_not_installed(self):
+        # A politica tambem conta como registro desde o modo hardened, e o fragmento vive em caminho
+        # de sistema, fora do `CLAUDE_CONFIG_DIR` isolado deste teste. Sem neutraliza-la, a politica
+        # real da maquina responde por "nao instalado" e o teste afirma o contrario do que verifica.
+        from suite_core import observability as obs
         from suite_core.health import build_health_report
+        original = obs.policy_hooks
+        obs.policy_hooks = lambda: {}
+        self.addCleanup(lambda: setattr(obs, "policy_hooks", original))
         report = build_health_report()
         item = report.item("hooks")
         self.assertIsNotNone(item)

@@ -173,7 +173,10 @@ chk("Edit credentials.json",  edit_tier(cred_file, new_str="{api_key:x}"), "susp
 chk("Edit id_rsa",            edit_tier(ssh_key,   content="key"),         "suspicious")
 
 # ── fora do projeto, edição cosmética → safe ────────────────────────────────
-outside = r"C:\Users\gvome\.claude\hooks\some_script.py"
+# Caminho neutro DE VERDADE. Antes este exemplo era `~/.claude/hooks/some_script.py`, que deixou de
+# ser neutro quando o diretorio de hooks instalados entrou na lista de sensiveis: o codigo do
+# guardian mora ali, e sobrescreve-lo o neutraliza com a politica ainda intacta.
+outside = r"C:\Users\gvome\Documents\outro-projeto\some_script.py"
 chk("Edit cosmético fora do projeto",
     edit_tier(outside,
               old_str="import os  # old comment",
@@ -2787,6 +2790,44 @@ finally:
     (qg.REMOTE_ENABLED, qg.remote_ask, qg._autonomous_resolve) = _salvo14
     qg._apply_autonomous(_FULL, "off")
     qg._apply_floor(_FULL, "strict")
+
+# ── Autoprotecao: o codigo do guardian nao pode ser sobrescrito por fail-open ────
+# O modo hardened protege o REGISTRO com ACL, nao o COMPORTAMENTO: a politica fixa qual script roda,
+# e sobrescrever o arquivo apontado neutraliza o guardian com o relatorio ainda dizendo `ENFORCED`.
+# Medido em 30/07, antes da correcao: `echo x > ~/.claude/hooks/gatekeeper.py` recebia
+# `allow | [FAIL-OPEN] ... risco low auto-aprovado`. `Write`/`Edit` ja davam `high`; Bash com
+# redirecionamento saia `low`, e `low` e justamente o que o fail-open libera.
+print()
+print("── autoprotecao do codigo do guardian ──")
+for _nome, _tool, _ti in (
+        ("Bash redirect no hook", "Bash",
+         {"command": "echo x > C:/Users/gvome/.claude/hooks/gatekeeper.py"}),
+        ("Bash cp sobre o verificador", "Bash",
+         {"command": "cp evil.py /c/Users/gvome/.claude/hooks/stop_verifier.py"}),
+        ("Bash em pacote instalado", "Bash",
+         {"command": "echo 1 > ~/.claude/hooks/suite_core/policy.py"}),
+        ("Bash no fragmento de politica", "Bash",
+         {"command": 'echo {} > "C:/Program Files/ClaudeCode/managed-settings.d/40-gk.json"'}),
+        ("Write no hook instalado", "Write",
+         {"file_path": "C:/Users/gvome/.claude/hooks/gatekeeper.py", "content": "x"}),
+        ("Bash no estado da suite", "Bash",
+         {"command": "rm ~/.claude/gatekeeper-suite/telemetry.jsonl"})):
+    _t_auto = qg._risk_tier({"tool_name": _tool, "tool_input": _ti, "cwd": "C:/tmp",
+                             "session_id": "s"})
+    chk(_nome, _t_auto, "veto")
+    chk(f"{_nome} nao faz fail-open",
+        "nao" if not qg._failopen_allows(_t_auto) else "sim", "nao")
+
+# O padrao casa o CAMINHO INSTALADO, nunca o nome solto: um padrao por nome tornaria `veto` toda
+# edicao do codigo-fonte deste repositorio, e desenvolver a suite exigiria aprovar cada gravacao.
+_t_repo = qg._risk_tier({"tool_name": "Edit", "cwd": "C:/tmp", "session_id": "s",
+                         "tool_input": {"file_path": _os.path.join(_os.getcwd(), "gatekeeper",
+                                                                   "gatekeeper.py"),
+                                        "old_string": "a", "new_string": "b"}})
+chk("editar o repositorio nao e veto", "ok" if _t_repo != "veto" else "veto", "ok")
+chk("comando inofensivo segue low",
+    qg._risk_tier({"tool_name": "Bash", "tool_input": {"command": "echo ola"}, "cwd": "C:/tmp",
+                   "session_id": "s"}), "low")
 
 print(f"\n━━━ RESULTADO: {PASS} OK | {FAIL} FAIL ━━━\n")
 
