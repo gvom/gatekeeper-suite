@@ -190,6 +190,32 @@ Code can terminate the hook.
 
 Store API keys and Telegram tokens with the guided secret store, a system keyring/environment manager, or another restricted external mechanism. Never commit a real `settings.json`, `secrets.json`, token, or Claude credential file.
 
+## Plan review backends
+
+The review panel uses the Gatekeeper's backend chain. Which of those backends it may use is a
+separate choice, kept in `<config>/gatekeeper-suite/plan_review.json` under `planReview.backends`:
+
+```bash
+gatekeeper-suite install --plan-review --plan-review-backends "ollama,gemini"
+gatekeeper-suite install --plan-review --plan-review-backends ""   # none: headless only
+```
+
+Three states, and they mean different things:
+
+| `planReview.backends` | Meaning |
+|---|---|
+| key absent | never chosen — the whole healthy chain is used, as before |
+| `[]` | chosen none — the review runs on the Claude Code headless path only |
+| `["ollama", ...]` | exactly those, when healthy |
+
+The distinction between *absent* and *empty* is deliberate. Collapsing them would make every
+existing installation lose its backends on the first upgrade — the review would keep working, just
+poorer, which is the kind of regression nobody notices.
+
+Selection filters the chain; it does not reorder it. The order reflects cost and latency and belongs
+to the Gatekeeper. A selected backend whose circuit is open simply does not enter, and if none of the
+selected ones is available the review falls back to headless — the same as choosing none.
+
 ## Known limitations
 
 - Gatekeeper session state is shared across Claude Code windows under the same config directory.

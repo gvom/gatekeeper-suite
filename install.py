@@ -238,7 +238,28 @@ def install_deps(prompt: Optional[Prompt] = None) -> bool:
     return True
 
 
+def _parse_review_backends(raw: Optional[str],
+                           current: Optional[Tuple[str, ...]]) -> Optional[Tuple[str, ...]]:
+    """CSV da linha de comando para a selecao de backends da revisao.
+
+    Tres estados, e os tres significam coisas diferentes:
+
+        flag ausente  -> mantem o que ja estava (`current`)
+        --plan-review-backends ""        -> escolha explicita de NENHUM: so headless
+        --plan-review-backends "a,b"     -> exatamente esses, se estiverem saudaveis
+
+    Nao valido nome de backend aqui: a cadeia muda com credencial e circuito, e recusar na
+    instalacao um backend que estara disponivel depois seria negar por um estado passageiro.
+    Selecionado que nao existe simplesmente nao entra na cascata.
+    """
+    if raw is None:
+        return current
+    nomes = tuple(x.strip().lower() for x in str(raw).split(",") if x.strip())
+    return nomes
+
+
 def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str,
+                      backends: Optional[str] = None,
                       prompt: Optional[Prompt] = None,
                       policy_override: Optional[str] = None) -> dict:
     """Grava a configuracao da revisao de planos e, no modo hardened, a politica.
@@ -259,9 +280,13 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
         enabled=atual.enabled if enabled is None else bool(enabled),
         on_undecided=atual.on_undecided, decision_timeout_s=atual.decision_timeout_s,
         panel_enabled=atual.panel_enabled, max_cost_usd=atual.max_cost_usd,
-        mutable_mcp_tools=atual.mutable_mcp_tools)
+        mutable_mcp_tools=atual.mutable_mcp_tools,
+        backends=_parse_review_backends(backends, atual.backends))
     caminho = write_config(alvo)
-    ui.write(f"  plan review: enabled={str(alvo.enabled).lower()} ({caminho})")
+    escolha = ("todos os saudaveis" if alvo.backends is None
+               else (", ".join(alvo.backends) if alvo.backends else "nenhum (so headless)"))
+    ui.write(f"  plan review: enabled={str(alvo.enabled).lower()} | backends: {escolha} "
+             f"({caminho})")
 
     resultado = {"enabled": alvo.enabled, "securityMode": security_mode, "policy": None}
     if security_mode != "hardened":
@@ -719,6 +744,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-plan-review", dest="plan_review", action="store_false",
         help="disable plan review explicitly (writes planReview.enabled = false)")
     parser.add_argument(
+        "--plan-review-backends", dest="plan_review_backends", default=None,
+        metavar="CSV",
+        help="which backends the review panel may use, e.g. 'ollama,gemini'. Pass an empty "
+             "string to select none, which makes the review use only the Claude Code headless "
+             "path. Omit to keep the current setting.")
+    parser.add_argument(
         "--security-mode", choices=("standard", "hardened"), default="standard",
         help="standard keeps hooks in the user scope (advisory); hardened also installs managed "
              "settings, which needs administrator or root")
@@ -1118,6 +1149,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 1
 
         draft_store.clear()
+
+        # `--plan-review`, `--no-plan-review`, `--plan-review-backends` e `--security-mode` eram
+        # aceitos pelo parser e **nunca lidos**: `apply_plan_review` nao tinha chamador nenhum.
+        # Flag aceita que nao faz nada e pior que flag ausente — quem passou `--plan-review`
+        # acreditou ter ligado a revisao. Roda depois da transacao, e uma falha aqui NAO desfaz a
+        # instalacao: a suite instalada e valida, o que falta e a configuracao da revisao.
+        if getattr(args, "plan_review", None) is not None \
+                or getattr(args, "plan_review_backends", None) is not None \
+                or getattr(args, "security_mode", "standard") != "standard":
+            try:
+                apply_plan_review(
+                    plan.components, enabled=getattr(args, "plan_review", None),
+                    security_mode=getattr(args, "security_mode", "standard"),
+                    backends=getattr(args, "plan_review_backends", None), prompt=prompt)
+            except Exception as exc:
+                prompt.warning(f"plan review configuration failed: {exc}")
 
         prompt.section("Completed")
         prompt.success(f"gatekeeper-suite {manifest.version} setup completed.")

@@ -44,11 +44,22 @@ def _load_gatekeeper():
     return importlib.import_module("gatekeeper")
 
 
-def active_backends() -> List[str]:
-    """Cadeia configurada, sem os que estão com circuito aberto.
+def active_backends(selected: Optional[Sequence[str]] = None) -> List[str]:
+    """Cadeia configurada, sem os que estão com circuito aberto, filtrada pela seleção.
 
     Circuito aberto significa falha recente conhecida. Tentar de novo gastaria o prazo do painel
     para chegar ao mesmo lugar.
+
+    `selected`:
+
+      * `None`  — nenhuma escolha registrada: usa a cadeia inteira, como sempre fez;
+      * `()`    — escolha explícita de nenhum: devolve vazio, e a revisão fica só com o headless;
+      * lista   — interseção com a cadeia, **na ordem da cadeia**. A ordem é do guardião porque é
+        ela que reflete custo e latência; deixar a seleção reordenar faria a escolha de "quais"
+        virar escolha de "em que ordem", que é outra decisão e ninguém pediu.
+
+    Selecionado que não está saudável simplesmente não entra — é o caso "nenhum entre os
+    disponíveis", e nele a revisão também cai para o headless.
     """
     try:
         modulo = _load_gatekeeper()
@@ -58,8 +69,11 @@ def active_backends() -> List[str]:
         cadeia = list(modulo._build_backend_chain())
     except Exception:
         return []
+    permitidos = None if selected is None else {str(x).strip().lower() for x in selected}
     saudaveis = []
     for backend in cadeia:
+        if permitidos is not None and backend.strip().lower() not in permitidos:
+            continue
         try:
             if modulo._backend_circuit_is_open(backend):
                 continue
@@ -118,6 +132,7 @@ def make_caller(backend: str, *, dispatch: Optional[Callable] = None) -> Callabl
 
 
 def build_callers(*, backends: Optional[Sequence[str]] = None,
+                  selected: Optional[Sequence[str]] = None,
                   dispatch: Optional[Callable] = None) -> Tuple[Callable, ...]:
     """Callers para os backends configurados e saudáveis, na ordem da cadeia.
 
@@ -125,5 +140,5 @@ def build_callers(*, backends: Optional[Sequence[str]] = None,
     teto. Quem monta a cascata passa `append_headless=True` ao `Panel`, e assim o mais caro
     (~US$ 0,42) fica no fim — rede de segurança, não primeira escolha.
     """
-    nomes = list(backends) if backends is not None else active_backends()
+    nomes = list(backends) if backends is not None else active_backends(selected)
     return tuple(make_caller(nome, dispatch=dispatch) for nome in nomes)

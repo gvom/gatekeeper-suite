@@ -59,7 +59,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
   decision to take by accident on the smallest interface.
 
+- **The review panel's backends are selectable.** `planReview.backends` chooses which of the
+  Gatekeeper's backends the review may use, set with `--plan-review-backends "ollama,gemini"`.
+  Choosing none — an empty string — makes the review run on the Claude Code headless path alone,
+  which still works because the panel appends headless as its safety net. Absent key and empty list
+  mean different things on purpose: absent is "never chose" and keeps the whole chain, empty is
+  "chose none". Collapsing them would strip the backends from every existing installation on the
+  first upgrade. Selection filters the chain without reordering it — order reflects cost and latency
+  and is the Gatekeeper's decision.
+
 ### Fixed
+- **`--plan-review` and `--security-mode` were parsed and never read.** `apply_plan_review` had no
+  caller at all, so both flags were accepted and did nothing — someone passing `--plan-review`
+  believed they had enabled the review. They are wired now, after the install transaction, and a
+  failure there does not roll the installation back: the suite is installed and valid, only the
+  review configuration is missing.
 - **The local backend silently discarded any system prompt that was not the decision prompt.**
   `OLLAMA_COMPACT_PROMPT` swaps in a compact rule set — correct for the decision, and measured at
   4,000 → 970 tokens — but it applied to *every* caller. Content analysis asked for a JSON with

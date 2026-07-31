@@ -136,7 +136,11 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
             transporte = Panel(orcamento, callers=callers)
         else:
             from .backends import build_callers
-            transporte = Panel(orcamento, callers=build_callers(), append_headless=True)
+            # `append_headless=True` e o que faz a selecao vazia continuar funcionando: sem backend
+            # nenhum, o painel ainda revisa — so que apenas pelo headless do Claude Code, que e
+            # exatamente o comportamento pedido para "nenhum selecionado".
+            escolhidos = build_callers(selected=getattr(config, "backends", None))
+            transporte = Panel(orcamento, callers=escolhidos, append_headless=True)
         painel = engine.PanelInput(
             plan=request.plan, revision_hash=revisao.revision_hash,
             original_intent=intencao.original_request,

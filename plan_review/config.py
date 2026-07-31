@@ -49,6 +49,11 @@ class PlanReviewConfig:
     panel_enabled: bool = False
     max_cost_usd: float = DEFAULT_MAX_COST_USD
     mutable_mcp_tools: Tuple[str, ...] = ()
+    # `None` e `()` sao coisas DIFERENTES e essa distincao evita a regressao obvia: chave ausente
+    # significa "nunca escolhi", e continua usando toda a cadeia saudavel como sempre fez; lista
+    # vazia significa "escolhi nenhum", e a revisao passa a usar so o headless. Colapsar os dois em
+    # `()` faria toda instalacao existente perder os backends no primeiro upgrade.
+    backends: Optional[Tuple[str, ...]] = None
 
     def is_active(self) -> bool:
         return self.present and self.enabled
@@ -98,10 +103,16 @@ def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
     ferramentas = bloco.get("mutableMcpTools") or []
     if not isinstance(ferramentas, list) or any(not isinstance(x, str) for x in ferramentas):
         raise ConfigError("mutableMcpTools deve ser lista de texto")
+    escolhidos = bloco.get("backends", None)
+    if escolhidos is not None:
+        if not isinstance(escolhidos, list) or any(not isinstance(x, str) for x in escolhidos):
+            raise ConfigError("backends deve ser lista de texto ou ausente")
+        escolhidos = tuple(x.strip().lower() for x in escolhidos if x.strip())
     return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
                             decision_timeout_s=prazo, panel_enabled=painel,
                             max_cost_usd=float(custo),
-                            mutable_mcp_tools=tuple(ferramentas))
+                            mutable_mcp_tools=tuple(ferramentas),
+                            backends=escolhidos)
 
 
 def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
@@ -116,5 +127,8 @@ def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
         "panelEnabled": bool(config.panel_enabled),
         "maxCostUsd": config.max_cost_usd,
         "mutableMcpTools": list(config.mutable_mcp_tools),
+        # Omitida quando `None`: gravar `[]` para quem nunca escolheu transformaria "nao configurei"
+        # em "nao quero nenhum", e a revisao perderia os backends sem ninguem ter pedido.
+        **({} if config.backends is None else {"backends": list(config.backends)}),
     }}, mode=0o600)
     return alvo
