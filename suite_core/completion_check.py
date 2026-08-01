@@ -201,10 +201,14 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
     # criou a interacao, e `waiting_user` e um status de fase. Nenhuma delas le a ultima mensagem do
     # assistente nem procura "?" — heuristica de prosa transformaria qualquer frase interrogativa em
     # bloqueio, e qualquer pergunta sem interrogacao em conclusao falsa.
-    if manifest.pending_interaction:
-        return veredito(WAITING_USER,
-                        f"interacao aguardando resolucao: {manifest.pending_interaction}")
     abertas = manifest.open_interactions()
+    # O PONTEIRO so bloqueia se apontar para uma interacao que ainda esta viva. Ele sozinho ja
+    # bloqueou indevidamente: o `finally` que fecha a interacao nao roda quando o processo e morto,
+    # e o ponteiro ficava apontando para um registro preso — WAITING_USER para sempre, que e
+    # literalmente pior que nao ter registro nenhum.
+    pendente = manifest.pending_interaction
+    if pendente and any(i.id == pendente for i in abertas):
+        return veredito(WAITING_USER, f"interacao aguardando resolucao: {pendente}")
     if abertas:
         # O ponteiro cobre a interação corrente; a lista cobre o caso de o processo que a abriu ter
         # morrido antes de fechá-la. `DELEGATED_TERMINAL` não conta como aberta, de propósito: o

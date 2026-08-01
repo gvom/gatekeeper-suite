@@ -432,7 +432,16 @@ class Monitor:
         self._last_abandon_sweep = agora
         try:
             from suite_core.run_manifest import ManifestStore
-            relatorio = ManifestStore().sweep_abandoned(
+            loja = ManifestStore()
+            # Interacao presa por processo morto vem PRIMEIRO: a leitura ja a ignora por idade, mas
+            # o registro continuaria dizendo `WAITING_REMOTE` no `doctor` e no support bundle. Estado
+            # que mente sobre si mesmo custa a proxima investigacao.
+            for manifesto in loja.open_runs():
+                fechadas = loja.expire_interactions(manifesto.session_id)
+                if fechadas:
+                    _log(self._config, f"[MANIFEST] {len(fechadas)} interacao(oes) expirada(s) "
+                                       f"em {manifesto.session_id[:12]}")
+            relatorio = loja.sweep_abandoned(
                 idle_days=self.ABANDON_IDLE_DAYS, dry_run=False)
             if relatorio["marked"]:
                 _log(self._config, f"[MANIFEST] {len(relatorio['marked'])} execucao(oes) "

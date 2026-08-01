@@ -61,6 +61,18 @@ INTERACTION_STATUSES = ("CREATED", "SENT", "WAITING_REMOTE", "RESOLVED_ALLOW", "
 # recusar encerrar para sempre por causa de uma pergunta que voce ja respondeu no terminal.
 INTERACTION_OPEN_STATUSES = ("CREATED", "SENT", "WAITING_REMOTE")
 INTERACTION_CAP = 40
+# Interacao aberta ha mais que isto nao pode ser pergunta viva. O `finally` que fecha a interacao
+# NAO roda quando o processo e morto — prazo do hook estourado, terminal encerrado, maquina
+# reiniciada — e sem expiracao o registro ficaria `WAITING_REMOTE` para sempre, fazendo o
+# verificador recusar encerrar todo turno seguinte. Medido: aconteceu nesta base, com uma interacao
+# presa enquanto outra criada 14 minutos depois fechava normalmente.
+#
+# O limite vem dos tetos reais, nao de um numero redondo: o orcamento do hook e de 380s e o prazo
+# remoto maximo configuravel e de 420s, entao nada vivo passa de ~800s. 900s da margem e mantem curto
+# o tempo em que um registro preso poderia bloquear o encerramento. Uma hora, que foi o primeiro
+# valor que escrevi, deixaria o falso `WAITING_USER` durar quatro vezes mais sem nenhum ganho.
+INTERACTION_MAX_AGE_S = 900.0
+EXPIRED_INTERACTION = "EXPIRED"
 SCHEMA_VERSION = 1
 
 
@@ -213,6 +225,20 @@ class Interaction:
     def is_open(self) -> bool:
         return self.status in INTERACTION_OPEN_STATUSES
 
+    def age_s(self, *, now: Optional[float] = None) -> float:
+        """Idade em segundos. Carimbo ilegivel devolve `inf`: sem saber quando comecou, o lado
+        seguro e tratar como velha — presa para sempre e o defeito que se quer evitar."""
+        if not self.created_at:
+            return float("inf")
+        try:
+            from datetime import datetime, timezone
+            criada = datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
+            if criada.tzinfo is None:
+                criada = criada.replace(tzinfo=timezone.utc)
+            return max(0.0, (time.time() if now is None else now) - criada.timestamp())
+        except (TypeError, ValueError):
+            return float("inf")
+
     def to_dict(self) -> dict:
         return {"id": self.id, "type": self.type, "status": self.status,
                 "description": self.description, "options": list(self.options),
@@ -296,8 +322,27 @@ class RunManifest:
                 return i
         return None
 
-    def open_interactions(self) -> List[Interaction]:
-        return [i for i in self.interactions if i.is_open()]
+    def open_interactions(self, *, now: Optional[float] = None) -> List[Interaction]:
+        """Interacoes realmente abertas: estado aberto **e** idade plausivel.
+
+        A idade e parte da pergunta, nao um detalhe: um registro preso por processo morto e
+        indistinguivel de uma pergunta viva se olharmos so o estado.
+        """
+        agora = time.time() if now is None else now
+        vivas = []
+        for interacao in self.interactions:
+            if not interacao.is_open():
+                continue
+            if interacao.age_s(now=agora) > INTERACTION_MAX_AGE_S:
+                continue
+            vivas.append(interacao)
+        return vivas
+
+    def stale_interactions(self, *, now: Optional[float] = None) -> List[Interaction]:
+        """Abertas por tempo demais — candidatas a expirar na varredura."""
+        agora = time.time() if now is None else now
+        return [i for i in self.interactions
+                if i.is_open() and i.age_s(now=agora) > INTERACTION_MAX_AGE_S]
 
     def pending_suggestions(self) -> List[Suggestion]:
         return [s for s in self.suggestions if s.status == "pending"]
@@ -667,6 +712,32 @@ class ManifestStore:
                            phases=fases)
 
         return self._mutate(session_id, aplicar)
+
+    def expire_interactions(self, session_id: str, *, now: Optional[float] = None) -> List[str]:
+        """Fecha como `EXPIRED` as interacoes abertas ha tempo demais. Devolve os ids fechados.
+
+        A leitura ja as ignora por idade, entao isto nao muda veredito — muda o REGISTRO, que
+        continuaria dizendo `WAITING_REMOTE` num relatorio de saude e num support bundle. Estado que
+        mente sobre si mesmo custa a proxima investigacao.
+        """
+        fechados: List[str] = []
+
+        def aplicar(m: RunManifest) -> RunManifest:
+            presas = m.stale_interactions(now=now)
+            if not presas:
+                return m
+            ids = {i.id for i in presas}
+            fechados.extend(sorted(ids))
+            novas = tuple(
+                replace(i, status=EXPIRED_INTERACTION, resolved_at=i.resolved_at or _now(),
+                        resolution=i.resolution or "expirada: processo encerrado sem fechar")
+                if i.id in ids else i
+                for i in m.interactions)
+            pendente = "" if m.pending_interaction in ids else m.pending_interaction
+            return replace(m, interactions=novas, pending_interaction=pendente)
+
+        self._mutate(session_id, aplicar)
+        return fechados
 
     def sweep_abandoned(self, *, idle_days: float = 3.0, current_session: str = "",
                         dry_run: bool = True) -> dict:

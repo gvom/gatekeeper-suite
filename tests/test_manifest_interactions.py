@@ -376,3 +376,91 @@ class TestHealth(Base):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestInteracaoPresa(Base):
+    """Interação aberta cujo processo morreu não pode bloquear o encerramento para sempre.
+
+    Aconteceu nesta base e foi o `doctor` que pegou: `perm-892899b5` ficou em `WAITING_REMOTE` por
+    38 minutos enquanto uma interação criada 14 minutos DEPOIS fechava normalmente. O `finally` que
+    fecha a interação não roda quando o processo é morto — prazo do hook estourado, terminal
+    encerrado, máquina reiniciada.
+
+    O desenho original protegia o **ponteiro** e esquecia o **registro**: `pending_interaction` era
+    limpo, mas `open_interactions()` continuava devolvendo a presa, e o veredito ficava
+    `WAITING_USER` indefinidamente — exatamente o "pior que não ter registro" que o módulo declara
+    querer evitar.
+    """
+
+    def antiga(self, ident="presa", segundos=None):
+        from dataclasses import replace as _replace
+        from datetime import datetime, timedelta, timezone
+        idade = rm.INTERACTION_MAX_AGE_S + 60 if segundos is None else segundos
+        quando = datetime.now(timezone.utc) - timedelta(seconds=idade)
+        self.abrir(ident)
+
+        def envelhecer(m):
+            novas = tuple(_replace(i, created_at=quando.isoformat()) if i.id == ident else i
+                          for i in m.interactions)
+            return _replace(m, interactions=novas)
+
+        self.store._mutate("s", envelhecer)
+
+    def test_aberta_ha_tempo_demais_nao_conta_como_aberta(self):
+        self.antiga()
+        self.assertEqual(self.store.load("s").open_interactions(), [])
+
+    def test_aberta_recente_continua_contando(self):
+        self.antiga(segundos=30)
+        self.assertEqual(len(self.store.load("s").open_interactions()), 1)
+
+    def test_o_limite_vem_dos_tetos_reais(self):
+        # Orcamento do hook 380s + prazo remoto maximo 420s ~ 800s. 900s da margem sem deixar um
+        # registro preso bloquear por muito tempo.
+        self.assertGreaterEqual(rm.INTERACTION_MAX_AGE_S, 800)
+        self.assertLessEqual(rm.INTERACTION_MAX_AGE_S, 1800)
+
+    def test_carimbo_ilegivel_conta_como_velha(self):
+        from dataclasses import replace as _replace
+        self.abrir("sem-data")
+
+        def quebrar(m):
+            novas = tuple(_replace(i, created_at="nao e data") if i.id == "sem-data" else i
+                          for i in m.interactions)
+            return _replace(m, interactions=novas)
+
+        self.store._mutate("s", quebrar)
+        self.assertEqual(self.store.load("s").open_interactions(), [])
+
+    def test_a_varredura_fecha_como_expirada(self):
+        # A leitura ja a ignora; expirar muda o REGISTRO, que continuaria mentindo no `doctor` e no
+        # support bundle.
+        self.antiga()
+        fechadas = self.store.expire_interactions("s")
+        self.assertEqual(fechadas, ["presa"])
+        interacao = self.store.load("s").interaction("presa")
+        self.assertEqual(interacao.status, rm.EXPIRED_INTERACTION)
+        self.assertTrue(interacao.resolved_at)
+        self.assertIn("expirada", interacao.resolution)
+
+    def test_varredura_nao_toca_em_recente(self):
+        self.antiga(segundos=30)
+        self.assertEqual(self.store.expire_interactions("s"), [])
+        self.assertEqual(self.store.load("s").interaction("presa").status, "WAITING_REMOTE")
+
+    def test_varredura_libera_o_ponteiro(self):
+        self.antiga()
+        self.store.set_pending_interaction("s", "presa")
+        self.store.expire_interactions("s")
+        self.assertEqual(self.store.load("s").pending_interaction, "")
+
+    def test_o_veredito_deixa_de_travar(self):
+        from suite_core import completion_check as cc
+        self.store.record_phase("s", "f1", "done", evidence=["ok"])
+        self.antiga()
+        veredito = cc.verify(self.store.load("s"), cc.Evidence())
+        self.assertNotEqual(veredito.state, cc.WAITING_USER, veredito.reasons)
+
+    def test_o_daemon_varre_interacoes_presas(self):
+        fonte = (RAIZ / "governor" / "monitor.py").read_text(encoding="utf-8")
+        self.assertIn("expire_interactions", fonte)
