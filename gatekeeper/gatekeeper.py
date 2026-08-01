@@ -168,6 +168,25 @@ def _gatekeeper_path(name: str) -> str:
 
 
 # ─── Configuração ────────────────────────────────────────────────────────────
+# ANTES de qualquer constante: reconcilia o ambiente com o `settings.json` atual.
+#
+# Uma configuracao gravada pelo `/config` ou pelo CLI so passava a valer depois de reiniciar a
+# sessao. O motivo: o Claude Code exporta o bloco `env` do arquivo para os hooks no inicio, e daquele
+# ponto em diante o `os.environ` do hook e uma FOTO — o arquivo muda, a foto nao. As dezenas de
+# `os.getenv(...)` abaixo liam a foto.
+#
+# Uma linha aqui resolve para todas: cada invocacao de hook e processo novo, entao basta o ambiente
+# estar certo no import. Converter constante por constante daria o mesmo resultado com sessenta
+# chances de esquecer uma.
+#
+# So mexe no que o retrato do `SessionStart` reconhece como vindo do arquivo. Variavel exportada no
+# shell continua vencendo, que e a precedencia documentada e que ninguem pediu para mudar.
+try:
+    from suite_core.env_snapshot import reconcile as _reconcile_env
+    _ENV_RECONCILED = _reconcile_env()
+except Exception:
+    _ENV_RECONCILED = []
+
 HOOK_VERSION      = "8.3"
 OLLAMA_URL        = os.getenv("GATEKEEPER_OLLAMA_URL",  "http://localhost:11434/api/chat")
 OLLAMA_MODEL      = os.getenv("GATEKEEPER_MODEL",       "qwen2.5")

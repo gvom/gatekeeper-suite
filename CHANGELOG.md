@@ -59,6 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key is deliberately **not** remotely editable: loosening privacy from a phone is the easiest
   decision to take by accident on the smallest interface.
 
+- **Settings written from the CLI or Telegram take effect on the next tool call.** They used to need
+  a session restart, and the cause was a deliberate precedence: a process variable beats
+  `settings.json`, documented as *"exported in the shell: it beats the file, and writing the config
+  would have no effect"*. That rule is right — whoever exports in a shell means to override the file.
+  What it could not distinguish was **origin**: inside a Claude Code session the hook's `os.environ`
+  came from `settings.json` itself, which the platform exports at startup. That value overrides
+  nobody; it is the file arriving by another route, and treating it as a shell export is what made
+  your write look inert. `SessionStart` now records which values the file handed out, so a value the
+  file delivered yields to the current file while a genuine shell export keeps winning — both sides
+  have tests, because the second one is the regression that must not happen. The Guardian reconciles
+  its environment once at import rather than converting sixty `os.getenv` constants one by one: every
+  hook run is a fresh process, so getting the environment right at import is enough, and converting
+  them individually would reach the same place with sixty chances to miss one. The daemon is
+  long-lived and would not re-read the file on its own, so a key marked `needs_restart` now recycles
+  it automatically — otherwise the setting would be saved and idle until the next session, which is
+  the exact symptom this work set out to end.
 - **The command arrives in full on Telegram, in an expandable quote.** It was cut at 400
   characters — our cut, not the platform's, which allows 4096 — and without the whole text there is
   no decision to make: approving a `python - <<'PY'` whose body you never saw is approving blind.

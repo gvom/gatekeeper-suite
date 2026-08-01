@@ -529,7 +529,17 @@ def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
         return segredo, "secret-store"
     if do_processo is not None and do_processo != arquivo.get(key):
         # Exportada no shell: vence o arquivo, e gravar a config nao teria efeito.
-        return do_processo, "process-env"
+        #
+        # Exceto quando o valor do ambiente foi o PROPRIO ARQUIVO que o entregou. Numa sessao do
+        # Claude Code o bloco `env` do `settings.json` e exportado para os hooks no inicio, entao um
+        # valor que diverge do arquivo pode ser apenas a copia velha daquele mesmo arquivo — nao um
+        # override de ninguem. Trata-lo como export de shell era o que fazia sua gravacao pelo
+        # `/config` ou pelo CLI nao valer ate reiniciar a sessao.
+        #
+        # O retrato do `SessionStart` e quem distingue os dois casos. Sem retrato, nada muda.
+        if not _from_file_env(key, do_processo):
+            return do_processo, "process-env"
+        return arquivo.get(key, do_processo), "settings.json:env"
     if key in arquivo:
         return arquivo[key], "settings.json:env"
     if segredo:
@@ -539,13 +549,32 @@ def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
     return padrao, "default"
 
 
+def _from_file_env(key: str, value: object) -> bool:
+    """O valor do ambiente foi entregue pelo `settings.json` no inicio da sessao?
+
+    Falha na leitura do retrato devolve `False`, que preserva a precedencia antiga — sem saber a
+    origem, o lado conservador e continuar respeitando o ambiente.
+    """
+    try:
+        from .env_snapshot import came_from_file
+        return came_from_file(key, value)
+    except Exception:
+        return False
+
+
 def shadowed_by_process_env(key: str) -> bool:
-    """True quando uma variável do processo impede que a gravação tenha efeito."""
+    """True quando uma variável do processo impede que a gravação tenha efeito.
+
+    Valor que veio do proprio arquivo NAO sombreia: avisar ali faria a tela dizer "gravar aqui nao
+    teria efeito" justamente no caso em que a gravacao passa a valer na proxima chamada.
+    """
     do_processo = os.environ.get(key)
     if do_processo is None:
         return False
     if do_processo == _secret_value(key):
         return False        # veio do cofre pelo nosso proprio loader, nao do shell
+    if _from_file_env(key, do_processo):
+        return False        # e a copia do arquivo, entregue no inicio da sessao
     return do_processo != _settings_env().get(key)
 
 

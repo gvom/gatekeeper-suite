@@ -26,6 +26,19 @@ def main() -> int:
     except Exception:
         pass
 
+    # Retrato do ambiente ANTES de qualquer coisa: e o que permite uma configuracao gravada depois
+    # valer na proxima chamada de ferramenta, sem reiniciar a sessao. O Claude Code exporta o bloco
+    # `env` do `settings.json` para os hooks no inicio; sem registrar isso, aquele valor era
+    # confundido com um export de shell e vencia o arquivo para sempre.
+    try:
+        from suite_core.config_registry import SETTINGS
+        from suite_core.env_snapshot import record
+        record(SETTINGS.keys())
+    except Exception:
+        # Sem retrato a precedencia volta a ser a antiga, que e o lado conservador. Nao vale
+        # arriscar o daemon nem a instrucao por causa disto.
+        pass
+
     try:
         from suite_core.instructions import session_context
         # `ensure_ascii=True`: este stdout é lido como JSON e o console do Windows é cp1252. O texto

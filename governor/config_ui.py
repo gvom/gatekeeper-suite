@@ -455,7 +455,15 @@ class ConfigSession:
                                    authorized_chat_id=self.chat_id)
         self.view = "result"
         self._result = resultado
-        return ("✅ " if resultado.ok else "✖ ") + resultado.detail[:180]
+        aviso = ""
+        if resultado.ok and setting.needs_restart:
+            # O daemon e longevo: ao contrario dos hooks, ele nao releria o arquivo sozinho. Sem
+            # reiniciar, a chave ficaria gravada e sem efeito ate a proxima sessao — que e
+            # exatamente o sintoma que este trabalho existe para acabar.
+            reiniciou = self._restart()
+            self.view = "result"
+            aviso = f"\n♻ {reiniciou}"
+        return ("✅ " if resultado.ok else "✖ ") + resultado.detail[:180] + aviso
 
     def _undo(self, indice: object) -> str:
         recentes = writer.recent(limit=PAGE_SIZE)
