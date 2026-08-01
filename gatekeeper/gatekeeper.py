@@ -5988,11 +5988,16 @@ _FALLBACK_PT = {
     "btn_terminal_short": "✖ Terminal",
     "btn_accept": "✔ Aceitar",
     "btn_decline": "✖ Recusar",
+    "btn_auto_on": "🤖  Allow + Autônomo",
+    "btn_auto_off": "🚫  Allow + sair do autônomo",
+    "btn_floor_to": "{icon}  Allow + piso {floor}",
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
     "outcome_local": "🤔 Você pediu decisao local",
     "outcome_auto": "🤖 Aprovado + modo autonomo ATIVADO",
     "outcome_floor": "⬆ Aprovado + piso elevado",
+    "outcome_floor_down": "⬇ Aprovado + piso reduzido",
+    "outcome_auto_off": "🚫 Aprovado + modo autônomo DESLIGADO",
     "answered_terminal": "⌨️ Respondido no terminal",
     "expired_terminal": "⏳ Expirada — responda no terminal",
     "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
@@ -6026,7 +6031,18 @@ def _t(key: str, **formato) -> str:
         #
         # O guardiao e um arquivo unico por desenho. O texto das suas proprias mensagens nao pode
         # depender de import opcional dar certo.
-        return _FALLBACK_PT.get(key, key)
+        texto = _FALLBACK_PT.get(key, key)
+        if not formato:
+            return texto
+        # Formatar TAMBEM aqui. Enquanto nenhuma chave tinha parametro isto passava despercebido,
+        # e o primeiro rotulo parametrizado saiu como "{icon}  Allow + piso {floor}" literal no
+        # Telegram — justo por este caminho, que e o do guardiao instalado, onde `suite_core` nao
+        # esta importavel. Chave sem o parametro esperado devolve o texto cru em vez de levantar:
+        # rotulo feio ainda deixa decidir, excecao aqui derruba o teclado inteiro.
+        try:
+            return texto.format(**formato)
+        except (KeyError, IndexError, ValueError):
+            return texto
 
 
 ASK_EXPIRED_LABEL = "⏳ Expirada — responda no terminal"
@@ -6128,8 +6144,10 @@ _REMOTE_OUTCOME_KEYS = {
     "d": "outcome_deny",
     "l": "outcome_local",
     "A": "outcome_auto",
-    # Fallback: o desfecho real de "U" e montado no callback, com o piso resultante.
+    # Fallback: o desfecho real de "U"/"B" e montado no callback, com o piso resultante.
     "U": "outcome_floor",
+    "B": "outcome_floor_down",
+    "C": "outcome_auto_off",
 }
 
 
@@ -6794,37 +6812,65 @@ def _handle_question_event(event: dict) -> None:
 def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     """Teclado da pergunta de permissao, montado a partir do estado do modo autonomo.
 
-    A primeira linha nunca muda. A segunda depende do que ainda faz sentido pedir:
+    A primeira linha nunca muda. O resto depende do que ainda faz sentido pedir:
 
       autonomo inativo          -> "Allow + Autonomo"  (ativa para o resto da sessao)
-      ativo, com piso acima     -> "Allow + subir p/ '<proximo>'"
-      ativo no ultimo piso      -> nada
-      piso fixado pelo projeto  -> nada
+      ativo em 'strict'         -> subir p/ balanced          | sair do autonomo
+      ativo em 'balanced'       -> descer p/ strict, subir p/ open | sair do autonomo
+      ativo em 'open'           -> descer p/ balanced         | sair do autonomo
+      piso fixado pelo projeto  -> so "sair do autonomo"
 
-    Com o modo ja ativo, o botao de ativar chamava `_apply_autonomous(sid, "on")` outra vez:
-    idempotente e sem efeito. O rotulo cita o piso de destino para o dono saber para onde vai
-    antes de clicar; `U` e codigo novo porque `A` tem de continuar significando "ativar" —
-    um botao antigo nao pode passar a fazer algo que nao anunciou.
+    Antes so existia "subir". Quem configurasse `GATEKEEPER_AUTO_FLOOR=open` ativava o modo
+    ja no topo, nao havia piso acima, e a linha inteira sumia — o teclado parecia nao reagir
+    ao clique que acabara de ativar o modo. Com as duas direcoes e a saida, todo estado ativo
+    oferece pelo menos uma acao, e o dono sempre ve para onde pode ir.
+
+    Codigos: `A` ativar, `U` subir, `B` baixar, `C` cancelar. Nenhum reaproveita letra ja
+    usada, e nenhum se distingue de outro apenas pela caixa: `d`/`D` num callback que decide
+    permissao seria uma troca de significado a um bit de distancia. Um botao antigo tambem
+    nunca passa a fazer o que nao anunciou quando foi enviado.
+
+    Cor: `style` existe na Bot API desde a 9.4 e so tem tres valores (verde/vermelho/azul).
+    Fica reservado ao que e terminal — allow, deny, local — e ao liga-desliga do autonomo.
+    Botao de piso nao leva cor nenhuma: sao movimentos reversiveis, e pintar um deles de
+    vermelho ao lado do Deny convidaria ao clique errado no lugar mais caro possivel.
     """
     rows = [[
-        {"text": _t("btn_allow"), "callback_data": f"a:{nonce}"},
-        {"text": _t("btn_deny"),  "callback_data": f"d:{nonce}"},
-        {"text": _t("btn_local"), "callback_data": f"l:{nonce}"},
+        {"text": _t("btn_allow"), "callback_data": f"a:{nonce}", "style": "success"},
+        {"text": _t("btn_deny"),  "callback_data": f"d:{nonce}", "style": "danger"},
+        {"text": _t("btn_local"), "callback_data": f"l:{nonce}", "style": "primary"},
     ]]
     try:
         active = _is_autonomous(session_id) if session_id else False
     except Exception:
         active = False
     if not active:
-        rows.append([{"text": "🤖 Allow + Autônomo", "callback_data": f"A:{nonce}"}])
+        rows.append([{"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}",
+                      "style": "primary"}])
         return {"inline_keyboard": rows}
+    # Com o modo ativo, sair dele e sempre oferecido — inclusive com o piso fixado pelo projeto,
+    # porque desligar o autonomo nao e mudanca de piso e a politica do projeto nao a impede.
+    sair = [{"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}", "style": "primary"}]
     if _floor_pinned_by_project():
-        log("[AUTO] piso fixado pela politica do projeto; sem botao de subir nivel")
+        log("[AUTO] piso fixado pela politica do projeto; sem botoes de piso")
+        rows.append(sair)
         return {"inline_keyboard": rows}
-    target = _next_floor(_auto_floor(session_id))
-    if target:
-        rows.append([{"text": f"⬆ Allow + subir p/ '{target}'",
-                      "callback_data": f"U:{nonce}"}])
+    atual = _auto_floor(session_id)
+    piso: list = []
+    abaixo = _prev_floor(atual)
+    if abaixo:
+        piso.append({"text": _t("btn_floor_to", icon="⬇", floor=abaixo),
+                     "callback_data": f"B:{nonce}"})
+    acima = _next_floor(atual)
+    if acima:
+        # `⚠` no lugar de `⬆` quando o destino e o piso que resolve tudo: o rotulo e a unica
+        # coisa que distingue as duas subidas, ja que nenhum botao de piso leva cor.
+        piso.append({"text": _t("btn_floor_to", icon="⚠" if acima == "open" else "⬆",
+                                floor=acima),
+                     "callback_data": f"U:{nonce}"})
+    if piso:
+        rows.append(piso)
+    rows.append(sair)
     return {"inline_keyboard": rows}
 
 
@@ -7037,19 +7083,21 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
                 _outcome = _REMOTE_OUTCOME.get(code, "Resolvido")
                 _ack = "Recebido pelo Guardian"
                 _floor_result: Optional[Tuple[bool, str, str]] = None
-                if code == "U":
-                    # Allow + subir exatamente um piso. Parte do piso RELIDO agora, nao do que
+                if code in ("U", "B"):
+                    # Allow + mover exatamente um piso. Parte do piso RELIDO agora, nao do que
                     # o teclado assumiu quando a mensagem foi montada.
+                    _subindo = code == "U"
+                    _mover = _raise_floor if _subindo else _lower_floor
                     try:
-                        _floor_result = _raise_floor(event.get("session_id", ""))
+                        _floor_result = _mover(event.get("session_id", ""))
                     except Exception as e:
-                        log(f"[REMOTE] falha ao subir piso: {type(e).__name__}: {e}")
+                        log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
                         _floor_result = (False, _auto_floor(event.get("session_id", "")),
                                          f"[ERRO] {type(e).__name__}")
-                    _raised, _floor_now, _floor_msg = _floor_result
+                    _moved, _floor_now, _floor_msg = _floor_result
                     log(f"[REMOTE] {_floor_msg}")
-                    if _raised:
-                        _outcome = f"🤖 Aprovado + piso agora '{_floor_now}'"
+                    if _moved:
+                        _outcome = f"{'⬆' if _subindo else '⬇'} Aprovado + piso agora '{_floor_now}'"
                         _ack = f"Piso: {_floor_now}"
                     else:
                         # Nunca um sucesso silencioso: aprova e diz por que o piso nao mudou.
@@ -7062,6 +7110,21 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
                         log(f"[REMOTE] {_amsg}")
                     except Exception as e:
                         log(f"[REMOTE] falha ao ativar autonomo: {e}")
+                elif code == "C":
+                    # Allow + desligar o modo autonomo. Diferente de "A", a falha aqui PRECISA
+                    # aparecer: se o desligamento nao gravou, a sessao segue resolvendo sozinha
+                    # e o dono acabou de ser informado do contrario.
+                    try:
+                        _amsg = _apply_autonomous(event.get("session_id", ""), "off")
+                        log(f"[REMOTE] {_amsg}")
+                        if _is_autonomous(event.get("session_id", "")):
+                            _outcome = ("⚠ Aprovado — o modo autonomo NAO desligou.\n"
+                                        f"{_amsg}")
+                            _ack = "Autonomo continua ativo"
+                    except Exception as e:
+                        log(f"[REMOTE] falha ao desligar autonomo: {e}")
+                        _outcome = f"⚠ Aprovado — falha ao desligar o autonomo: {type(e).__name__}"
+                        _ack = "Falha ao desligar"
                 try:
                     _tg_api("answerCallbackQuery", {
                         "callback_query_id": cq.get("id"), "text": _ack,
@@ -7073,13 +7136,16 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
                     _msg.get("message_id") or message_id, _msg.get("text"), _outcome,
                     nonce=nonce,
                 )
-                if code == "U":
-                    _raised, _floor_now, _floor_msg = _floor_result or (False, "?", "")
+                if code in ("U", "B"):
+                    _moved, _floor_now, _floor_msg = _floor_result or (False, "?", "")
+                    _verbo = "subiu" if code == "U" else "desceu"
                     return "allow", (
-                        f"[REMOTE] aprovado + piso subiu para '{_floor_now}'" if _raised
+                        f"[REMOTE] aprovado + piso {_verbo} para '{_floor_now}'" if _moved
                         else f"[REMOTE] aprovado; piso segue '{_floor_now}' -- {_floor_msg}")
                 if code == "A":
                     return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
+                if code == "C":
+                    return "allow", "[REMOTE] aprovado + modo autonomo DESLIGADO pelo dono"
                 dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
                 log(f"[REMOTE] decisao remota autenticada: {dec}")
                 return dec, rs
@@ -7212,12 +7278,24 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
             data["auto_floor"] = _normalize_floor(floor)
         fl = _auto_floor(sid, data)
         _save_session_full(sid, data.get("history", []), data)
+        # Confirma relendo, pela mesma razao que `_shift_floor`: `_save_session_full` engole
+        # excecao e nao devolve nada. Anunciar "ATIVADO" sobre uma gravacao que falhou faz o
+        # dono parar de conferir cada chamada acreditando que a sessao resolve sozinha — e ela
+        # nao resolve. O erro cala em vez de gritar, que e a pior forma de errar aqui.
+        if not _is_autonomous(sid):
+            return (f"[ERRO] o modo autonomo nao persistiu; segue inativo. "
+                    f"Verifique permissao de escrita em {SESSION_FILE}.")
         ttl = f" (expira em ~{AUTONOMOUS_TTL // 60} min)" if AUTONOMOUS_TTL else ""
         return (f"[OK] Modo autonomo ATIVADO (sessao {sid[:8]}{ttl}) -- piso '{fl}': "
                 f"{_FLOOR_LEGEND[fl]}. Troque com 'gk floor <nivel>'.")
     if sub in ("off", "disable", "false", "0"):
         data.pop("autonomous", None)
         _save_session_full(sid, data.get("history", []), data)
+        # Desligar tem simetria com ligar, e aqui a falha e mais grave: o dono foi informado de
+        # que o freio voltou, e a sessao continuaria resolvendo sozinha em silencio.
+        if _is_autonomous(sid):
+            return (f"[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
+                    f"Verifique permissao de escrita em {SESSION_FILE}.")
         return f"[OK] Modo autonomo DESATIVADO para a sessao {sid[:8]}."
     active = _is_autonomous(sid, data)
     fl = _auto_floor(sid, data)
@@ -7261,6 +7339,20 @@ def _next_floor(current) -> Optional[str]:
     return _FLOORS[index + 1] if index + 1 < len(_FLOORS) else None
 
 
+def _prev_floor(current) -> Optional[str]:
+    """Piso imediatamente abaixo, ou None se `current` ja e o primeiro.
+
+    Nao usa `index - 1`: em Python isso da a ULTIMA posicao quando o indice e 0, e um botao
+    de "descer" no piso mais rigido acabaria promovendo a sessao direto para 'open' — o
+    oposto exato do que o clique pediu, no lugar onde o erro custa mais caro.
+    """
+    try:
+        index = _FLOORS.index(_normalize_floor(current))
+    except ValueError:
+        return None
+    return _FLOORS[index - 1] if index > 0 else None
+
+
 def _floor_pinned_by_project() -> bool:
     """True quando `.gatekeeper-suite.json` fixa o piso.
 
@@ -7275,16 +7367,21 @@ def _floor_pinned_by_project() -> bool:
         return False
 
 
-def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
-    """Sobe exatamente um piso. Devolve (subiu, piso_final, mensagem).
+def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
+    """Move exatamente um piso, para cima (`step=+1`) ou para baixo (`-1`).
 
     Le o piso corrente NO MOMENTO DA CHAMADA: o teclado pode ter sido montado minutos antes,
-    e outro escritor pode ter mexido no piso nesse intervalo. O incremento parte do valor
+    e outro escritor pode ter mexido no piso nesse intervalo. O deslocamento parte do valor
     relido, nunca do que o botao assumiu.
 
     Confirma a gravacao relendo. `_save_session_full` engole excecao e nao devolve nada, logo
-    a unica prova de persistencia e ler de volta — e um piso que nao subiu nao pode ser
-    anunciado como subido.
+    a unica prova de persistencia e ler de volta — e um piso que nao mudou nao pode ser
+    anunciado como mudado.
+
+    Subir e descer sao a mesma operacao com sinal trocado, e mante-las no mesmo corpo e o que
+    garante que descer herda as quatro protecoes de subir: releitura, piso fixado pelo projeto,
+    limite da faixa e confirmacao de escrita. Duas copias divergem na primeira correcao que
+    alguem fizer em so uma delas.
     """
     data: dict = {}
     try:
@@ -7300,9 +7397,10 @@ def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
     if _floor_pinned_by_project():
         return False, current, (f"[!] Piso fixado em .gatekeeper-suite.json ('{current}'); "
                                 f"a sessao nao pode sobrepor.")
-    target = _next_floor(current)
+    target = _next_floor(current) if step > 0 else _prev_floor(current)
     if target is None:
-        return False, current, f"[!] Piso ja esta no maximo ('{current}')."
+        extremo = "maximo" if step > 0 else "minimo"
+        return False, current, f"[!] Piso ja esta no {extremo} ('{current}')."
     data["session_id"] = sid
     data["auto_floor"] = target
     _save_session_full(sid, data.get("history", []), data)
@@ -7310,13 +7408,31 @@ def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
     if confirmed != target:
         return False, confirmed, (f"[ERRO] o piso nao persistiu; segue '{confirmed}'. "
                                   f"Verifique permissao de escrita em {SESSION_FILE}.")
-    log(f"[AUTO] piso subiu {current} -> {target}")
+    verbo = "subiu" if step > 0 else "desceu"
+    log(f"[AUTO] piso {verbo} {current} -> {target}")
     try:
         from suite_core.telemetry import record_event
-        record_event("gatekeeper_floor_raised", {"from": current, "to": target})
+        record_event("gatekeeper_floor_raised" if step > 0 else "gatekeeper_floor_lowered",
+                     {"from": current, "to": target})
     except Exception:
         pass
-    return True, target, f"[OK] Piso subiu para '{target}' -- {_FLOOR_LEGEND[target]}."
+    return True, target, f"[OK] Piso {verbo} para '{target}' -- {_FLOOR_LEGEND[target]}."
+
+
+def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
+    """Sobe exatamente um piso. Devolve (subiu, piso_final, mensagem)."""
+    return _shift_floor(sid, +1)
+
+
+def _lower_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
+    """Desce exatamente um piso. Devolve (desceu, piso_final, mensagem).
+
+    Descer APERTA o guardiao, entao nao tem porta de escape que subir tem: mesmo com o piso
+    fixado pela politica do projeto o resultado seria gravar algo que `_auto_floor` ignora, e
+    anunciar um aperto que nao aconteceu e tao ruim quanto anunciar uma liberacao que nao
+    aconteceu. Por isso a checagem de piso fixado vale para as duas direcoes.
+    """
+    return _shift_floor(sid, -1)
 
 
 def _help_report() -> str:

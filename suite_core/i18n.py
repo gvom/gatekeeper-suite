@@ -101,12 +101,26 @@ GATEKEEPER = {
     "btn_accept": {"pt": "✔ Aceitar", "en": "✔ Accept"},
     "btn_decline": {"pt": "✖ Recusar", "en": "✖ Decline"},
 
+    # Botões do modo autônomo. O espaço duplo depois do ícone é intencional: no cliente do
+    # Telegram um único espaço deixa emoji e texto colados dentro da cápsula do botão.
+    "btn_auto_on": {"pt": "🤖  Allow + Autônomo", "en": "🤖  Allow + Autonomous"},
+    "btn_auto_off": {"pt": "🚫  Allow + sair do autônomo",
+                     "en": "🚫  Allow + leave autonomous"},
+    # `icon` varia com o destino (⬆ subir, ⬇ descer, ⚠ subir para 'open') e por isso entra como
+    # parâmetro: um rótulo por direção multiplicaria as chaves sem mudar a frase.
+    "btn_floor_to": {"pt": "{icon}  Allow + piso {floor}",
+                     "en": "{icon}  Allow + {floor} floor"},
+
     "outcome_allow": {"pt": "✅ Aprovado por você", "en": "✅ Approved by you"},
     "outcome_deny": {"pt": "❌ Negado por você", "en": "❌ Denied by you"},
     "outcome_local": {"pt": "🤔 Você pediu decisao local", "en": "🤔 You asked to decide locally"},
     "outcome_auto": {"pt": "🤖 Aprovado + modo autonomo ATIVADO",
                      "en": "🤖 Approved + autonomous mode ENABLED"},
     "outcome_floor": {"pt": "⬆ Aprovado + piso elevado", "en": "⬆ Approved + floor raised"},
+    "outcome_floor_down": {"pt": "⬇ Aprovado + piso reduzido",
+                           "en": "⬇ Approved + floor lowered"},
+    "outcome_auto_off": {"pt": "🚫 Aprovado + modo autônomo DESLIGADO",
+                         "en": "🚫 Approved + autonomous mode DISABLED"},
     "answered_terminal": {"pt": "⌨️ Respondido no terminal", "en": "⌨️ Answered in the terminal"},
     "expired_terminal": {"pt": "⏳ Expirada — responda no terminal",
                          "en": "⏳ Expired — answer in the terminal"},

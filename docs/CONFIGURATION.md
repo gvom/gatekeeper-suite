@@ -175,6 +175,37 @@ Code can terminate the hook.
 - `gk auto off|status` — disable or inspect autonomous mode.
 - `gk floor [strict|balanced|open]` — display or change the floor.
 
+## Telegram approval buttons
+
+The first row is always the decision itself. The rest tracks autonomous state, so every active
+state offers at least one action:
+
+| State | Buttons below the first row |
+| --- | --- |
+| Autonomous off | `Allow + Autonomous` |
+| Active, `strict` | `Allow + balanced floor` · `Allow + leave autonomous` |
+| Active, `balanced` | `Allow + strict floor` · `Allow + open floor` · `Allow + leave autonomous` |
+| Active, `open` | `Allow + balanced floor` · `Allow + leave autonomous` |
+| Floor pinned by `.gatekeeper-suite.json` | `Allow + leave autonomous` only |
+
+Every one of these approves the pending call and applies its change immediately — each hook run is
+a new process that re-reads the session file, so the next tool call already sees the new floor.
+Floor changes read the current floor at click time, not the one the keyboard assumed when the
+message was built, and confirm the write by reading it back; a floor that did not move is never
+announced as moved.
+
+Leaving autonomous mode does not reset the floor, so re-enabling returns to the floor you had
+chosen. It is offered even when the project pins the floor, because leaving the mode is not a
+floor change — otherwise a pinned project could trap a session in autonomous mode with no way out
+from the phone.
+
+Button colour uses the Bot API `style` field (available since Bot API 9.4), which offers only
+green, red and blue. It is reserved for terminal decisions — green `Allow`, red `Deny`, blue
+`Local` — and for the autonomous on/off switch, which is blue. Floor buttons carry no colour on
+purpose: they are reversible moves, and a red button that approves sitting next to the red `Deny`
+that refuses is a misclick waiting to happen. The floor buttons distinguish themselves by label,
+with `⚠` marking the move to `open`.
+
 ## Manual `settings.json` example
 
 ```json

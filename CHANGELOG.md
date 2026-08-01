@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **Enabling or disabling autonomous mode announced success without checking the write.**
+  `_save_session_full` swallows exceptions and returns nothing, so `[OK] Modo autonomo ATIVADO` was
+  printed whether or not anything reached disk. The floor path already re-read to confirm; the mode
+  switch did not. Announcing an activation that did not happen makes the owner stop reviewing calls
+  believing the session resolves on its own, and announcing a *deactivation* that did not happen is
+  worse: the owner is told the brake is back while the session keeps resolving silently. Both now
+  re-read and report `[ERRO]` with the session file path when the state did not change.
+- **`_t` did not substitute parameters on the fallback path.** The guardian ships as a single file,
+  so `from suite_core.i18n import ...` can fail and the local mirror is what renders the text. While
+  no label took parameters this was invisible; the first parameterised label — the floor buttons —
+  came out as the literal `{icon}  Allow + piso {floor}` in Telegram, and only on the path used by
+  the installed copy. A missing parameter now yields the raw text instead of raising: an ugly label
+  still lets the owner decide, while an exception would take the whole keyboard down.
 - **The Gatekeeper crashed on every `ask`/`deny` decision, and a crashing hook fails OPEN.** `main()`
   read `cwd` as a module global and no such global exists, so a `NameError` escaped on every
   non-`allow` decision: the hook exited 1 with no output, and the Claude Code default for a broken
@@ -30,6 +43,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   offered: widening a permission beyond a suggestion that never arrived would be inventing authority.
 
 ### Added
+- **The Telegram keyboard moves the autonomous floor in both directions, and offers a way out.**
+  Only "raise" existed, so the keyboard could offer nothing at all: with `GATEKEEPER_AUTO_FLOOR=open`
+  configured, `Allow + Autonomous` activated the mode straight at the top floor, there was no floor
+  above, and the whole second row vanished — the keyboard looked like it had ignored the click that
+  had just enabled the mode. Measured: activation does work (`_is_autonomous` flips to true) and the
+  label does change when a floor is available; the configured default was hiding both. Active states
+  now offer a descent, an ascent where one exists, and `Allow + leave autonomous` always. Leaving
+  the mode is offered even when `.gatekeeper-suite.json` pins the floor, since that is not a floor
+  change — a pinned project could otherwise trap a session in autonomous mode with no way out from
+  the phone. `_prev_floor` refuses to wrap: `_FLOORS[index - 1]` at index 0 returns the *last*
+  element, so a "descend" click at the strictest floor would have promoted the session straight to
+  the floor that resolves everything. Raise and lower share one body so a later fix to one cannot
+  silently skip the other's re-read, pin check, range clamp and write confirmation.
+- **Buttons carry colour.** The Bot API `style` field (since Bot API 9.4) offers green, red and blue.
+  Green `Allow`, red `Deny`, blue `Local`, blue for the autonomous on/off switch. Floor buttons are
+  deliberately left uncoloured: they are reversible moves, and a red button that approves sitting
+  next to the red `Deny` that refuses is a misclick waiting to happen in the one place it costs
+  most. They separate by label instead, with `⚠` marking the move to `open`.
 - **The backend gets computed path facts instead of hints.** Reported case, with the backend's own
   words: `cd "<project>" && python -m pytest tests/test_x.py` came back as *"pode indicar uma
   execução fora do projeto"*. The cause is mechanical — the command `cd`s into the root and then uses

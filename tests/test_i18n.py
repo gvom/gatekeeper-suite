@@ -207,6 +207,44 @@ class TestGuardiao(unittest.TestCase):
             i18n.language = original
             m._UI_LANG = None
 
+    def test_o_fallback_tambem_formata(self):
+        """Rótulo com parâmetro tem de ser substituído também sem `suite_core`.
+
+        Enquanto nenhuma chave tinha parâmetro, o fallback podia devolver o texto direto do
+        dicionário e ninguém notava. O primeiro rótulo parametrizado — os botões de piso — saiu
+        como `{icon}  Allow + piso {floor}` literal, e justamente por este caminho, que é o do
+        guardião instalado como arquivo único. O harness pegou; este teste é para não depender
+        de ele estar olhando na próxima vez.
+        """
+        m = self.carregar("pt")
+        original = i18n.language
+
+        def explode(**_kw):
+            raise ImportError("suite_core fora do sys.path")
+
+        i18n.language = explode
+        try:
+            m._UI_LANG = None
+            rotulo = m._t("btn_floor_to", icon="⬆", floor="balanced")
+            self.assertEqual(rotulo, "⬆  Allow + piso balanced")
+            self.assertNotIn("{", rotulo, "o template vazou para o botão")
+        finally:
+            i18n.language = original
+            m._UI_LANG = None
+
+    def test_parametro_faltando_nao_derruba_o_teclado(self):
+        """Chave sem o parâmetro esperado devolve o texto cru em vez de levantar: rótulo feio
+        ainda deixa o dono decidir, exceção derrubaria o teclado inteiro."""
+        m = self.carregar("pt")
+        original = i18n.language
+        i18n.language = lambda **_kw: (_ for _ in ()).throw(ImportError("sem suite_core"))
+        try:
+            m._UI_LANG = None
+            self.assertIsInstance(m._t("btn_floor_to", icon="⬆"), str)
+        finally:
+            i18n.language = original
+            m._UI_LANG = None
+
 
 class TestStatusUsaOIdiomaDaConfiguracao(unittest.TestCase):
     def test_config_trigger_resolve_pelo_registro(self):

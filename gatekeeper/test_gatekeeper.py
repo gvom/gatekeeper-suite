@@ -919,11 +919,14 @@ chk("arquivo do projeto segue 'project'",
                        "content": _PLANO_MD}, CWD), "project")
 
 # ═══════════════════════════════════════════════════════════════════════════
-# "Allow + Autônomo" vira "Allow + subir nível" quando o modo já está ativo.
-# Com o modo ligado, o botão de ativar chamava _apply_autonomous(sid, "on") de
-# novo — idempotente e inútil. A ação que faz sentido nesse ponto é subir o piso.
+# O teclado remoto acompanha o estado do modo autônomo, nas duas direções.
+#
+# Só existia "subir". Quem configurasse GATEKEEPER_AUTO_FLOOR=open ativava o modo
+# já no topo, não havia piso acima, e a segunda linha sumia inteira — o teclado
+# parecia não reagir ao clique que acabara de ativar o modo. Agora todo estado
+# ativo oferece pelo menos uma ação, e sair do modo é sempre uma delas.
 # ═══════════════════════════════════════════════════════════════════════════
-print("\n── teclado remoto: ativar vs subir de piso ──")
+print("\n── teclado remoto: ativar, mover piso, sair ──")
 
 def _kb_codes(nonce, session_id):
     kb = qg._permission_keyboard(nonce, session_id)["inline_keyboard"]
@@ -933,6 +936,10 @@ def _kb_labels(nonce, session_id):
     kb = qg._permission_keyboard(nonce, session_id)["inline_keyboard"]
     return [b["text"] for row in kb for b in row]
 
+def _kb_styles(nonce, session_id):
+    kb = qg._permission_keyboard(nonce, session_id)["inline_keyboard"]
+    return {b["callback_data"].split(":", 1)[0]: b.get("style") for row in kb for b in row}
+
 _NONCE = "deadbeef"
 qg._apply_autonomous(_FULL, "off")
 _codes = _kb_codes(_NONCE, _FULL)
@@ -941,38 +948,86 @@ chk("autonomo inativo -> oferece ativar", "ok" if _codes[1:] == [["A"]] else "fa
 
 qg._apply_autonomous(_FULL, "on", floor="strict")
 _codes = _kb_codes(_NONCE, _FULL)
-chk("ativo em strict -> oferece subir", "ok" if _codes[1:] == [["U"]] else "fail", "ok")
+chk("ativo em strict -> subir e sair", "ok" if _codes[1:] == [["U"], ["C"]] else "fail", "ok")
 chk("nao oferece ativar de novo", "ok" if "A" not in [c for r in _codes for c in r] else "fail", "ok")
 chk("rotulo diz para onde vai (balanced)",
     "ok" if any("balanced" in t for t in _kb_labels(_NONCE, _FULL)) else "fail", "ok")
+chk("no piso mais rigido nao oferece descer",
+    "ok" if "B" not in [c for r in _codes for c in r] else "fail", "ok")
 
 qg._apply_floor(_FULL, "balanced")
-chk("ativo em balanced -> rotulo cita open",
-    "ok" if any("open" in t for t in _kb_labels(_NONCE, _FULL)) else "fail", "ok")
+_codes = _kb_codes(_NONCE, _FULL)
+chk("ativo em balanced -> descer, subir e sair",
+    "ok" if _codes[1:] == [["B", "U"], ["C"]] else "fail", "ok")
+_labels = _kb_labels(_NONCE, _FULL)
+chk("ativo em balanced -> rotulo cita open", "ok" if any("open" in t for t in _labels) else "fail", "ok")
+chk("ativo em balanced -> rotulo cita strict", "ok" if any("strict" in t for t in _labels) else "fail", "ok")
+# O destino 'open' e o unico que troca o icone: como nenhum botao de piso leva cor, o rotulo e a
+# unica coisa que separa "subir mais um" de "subir para o piso que resolve tudo".
+chk("subir para open usa o icone de alerta",
+    "ok" if any(t.startswith("⚠") and "open" in t for t in _labels) else "fail", "ok")
 
 qg._apply_floor(_FULL, "open")
 _codes = _kb_codes(_NONCE, _FULL)
-chk("no ultimo piso -> so a primeira linha", "ok" if len(_codes) == 1 else "fail", "ok")
+chk("no ultimo piso -> descer e sair", "ok" if _codes[1:] == [["B"], ["C"]] else "fail", "ok")
 chk("primeira linha intacta no ultimo piso", str(_codes[0]), "['a', 'd', 'l']")
+chk("no ultimo piso nao oferece subir",
+    "ok" if "U" not in [c for r in _codes for c in r] else "fail", "ok")
+
+# Cor: `style` da Bot API 9.4 so tem verde/vermelho/azul. Fica reservado ao que e terminal e ao
+# liga-desliga do autonomo. Piso NAO leva cor — um botao vermelho que aprova, ao lado do Deny
+# vermelho que nega, e um clique errado esperando acontecer.
+qg._apply_floor(_FULL, "balanced")
+_styles = _kb_styles(_NONCE, _FULL)
+chk("allow verde", _styles.get("a"), "success")
+chk("deny vermelho", _styles.get("d"), "danger")
+chk("local azul", _styles.get("l"), "primary")
+chk("sair do autonomo azul", _styles.get("C"), "primary")
+chk("botao de subir piso sem cor", "ok" if _styles.get("U") is None else "fail", "ok")
+chk("botao de descer piso sem cor", "ok" if _styles.get("B") is None else "fail", "ok")
+qg._apply_autonomous(_FULL, "off")
+chk("botao de ativar autonomo azul", _kb_styles(_NONCE, _FULL).get("A"), "primary")
+chk("vermelho e exclusivo do deny",
+    "ok" if [c for c, s in _kb_styles(_NONCE, _FULL).items() if s == "danger"] == ["d"] else "fail",
+    "ok")
 
 # Piso fixado pela politica de projeto: escrever no session file nao muda nada, porque
 # `_auto_floor` da copia instalada faz project_floor sobrescrever a sessao. Oferecer o
-# botao seria mentir.
-qg._apply_floor(_FULL, "strict")
+# botao seria mentir. Sair do modo NAO e mudanca de piso, entao continua oferecido — senao
+# a politica do projeto prenderia a sessao no modo autonomo sem saida pelo Telegram.
+qg._apply_autonomous(_FULL, "on", floor="strict")
 _saved_pin = qg._floor_pinned_by_project
 qg._floor_pinned_by_project = lambda: True
 try:
     _codes = _kb_codes(_NONCE, _FULL)
-    chk("piso fixado pelo projeto -> sem botao de subir",
-        "ok" if len(_codes) == 1 else "fail", "ok")
+    chk("piso fixado pelo projeto -> sem botoes de piso",
+        "ok" if _codes[1:] == [["C"]] else "fail", "ok")
+    chk("piso fixado pelo projeto -> ainda da para sair",
+        "ok" if "C" in [c for r in _codes for c in r] else "fail", "ok")
+    _desceu, _piso_fix, _ = qg._lower_floor(_FULL)
+    chk("piso fixado pelo projeto -> descer tambem recusa",
+        "ok" if not _desceu else "fail", "ok")
 finally:
     qg._floor_pinned_by_project = _saved_pin
+qg._apply_autonomous(_FULL, "off")
 
 # ─── o incremento em si ───────────────────────────────────────────────────────
 chk("proximo de strict", qg._next_floor("strict"), "balanced")
 chk("proximo de balanced", qg._next_floor("balanced"), "open")
 chk("proximo de open e None (clamp no topo)",
     "ok" if qg._next_floor("open") is None else "fail", "ok")
+
+chk("anterior de open", qg._prev_floor("open"), "balanced")
+chk("anterior de balanced", qg._prev_floor("balanced"), "strict")
+# `_FLOORS[index - 1]` com index 0 devolveria 'open', a ULTIMA posicao: um clique em "descer"
+# no piso mais rigido promoveria a sessao ao piso que resolve tudo. Erro silencioso, direcao
+# invertida, no lugar onde custa mais caro.
+chk("anterior de strict e None, nao da a volta na lista",
+    "ok" if qg._prev_floor("strict") is None else "fail", "ok")
+# Piso desconhecido normaliza para 'strict' antes de procurar o vizinho, entao descer dali nao
+# tem destino. Um valor corrompido no session file nunca vira um piso mais permissivo.
+chk("piso desconhecido nao vira vizinho mais permissivo",
+    "ok" if qg._prev_floor("nao-existe") is None else "fail", "ok")
 
 qg._apply_autonomous(_FULL, "on", floor="strict")
 _ok1, _fl1, _ = qg._raise_floor(_FULL)
@@ -995,6 +1050,29 @@ try:
 finally:
     qg._save_session_full = _saved_save
 chk("piso no disco intacto apos falha", qg._auto_floor(_FULL), "strict")
+
+# ─── descer, com as mesmas provas exigidas de subir ──────────────────────────
+# Subir e descer compartilham corpo (`_shift_floor`) exatamente para que descer nao possa
+# perder uma das quatro protecoes numa correcao futura feita so de um lado.
+qg._apply_floor(_FULL, "open")
+_dk1, _dfl1, _ = qg._lower_floor(_FULL)
+chk("desceu exatamente um nivel", f"{_dk1}:{_dfl1}", "True:balanced")
+_dk2, _dfl2, _ = qg._lower_floor(_FULL)
+chk("segundo passo chega em strict", f"{_dk2}:{_dfl2}", "True:strict")
+_dk3, _dfl3, _ = qg._lower_floor(_FULL)
+chk("no piso mais rigido nao desce", f"{_dk3}:{_dfl3}", "False:strict")
+chk("piso persistido continua strict", qg._auto_floor(_FULL), "strict")
+
+qg._apply_floor(_FULL, "balanced")
+_saved_save = qg._save_session_full
+qg._save_session_full = lambda sid, hist, data: None
+try:
+    _dkF, _dflF, _ = qg._lower_floor(_FULL)
+    chk("descer com persistencia falha -> nao anuncia sucesso", "ok" if not _dkF else "fail", "ok")
+    chk("descer com persistencia falha -> devolve o piso antigo", _dflF, "balanced")
+finally:
+    qg._save_session_full = _saved_save
+chk("piso no disco intacto apos falha ao descer", qg._auto_floor(_FULL), "balanced")
 
 # Alteracao concorrente: o teclado foi montado com 'strict', mas outro escritor levou o
 # piso a 'open' antes do clique. O incremento parte do valor RELIDO, nao do assumido.
@@ -1075,10 +1153,64 @@ _d, _r, _edits, _answers = _run_callback("A", "strict")
 chk("A antigo -> allow", _d, "allow")
 chk("A antigo NAO sobe piso", qg._auto_floor(_FULL), "strict")
 
+# ─── 'B': aprova e desce um piso ─────────────────────────────────────────────
+print("\n── callback 'B': aprova e desce um piso ──")
+_d, _r, _edits, _answers = _run_callback("B", "open")
+chk("callback B -> allow", _d, "allow")
+chk("callback B -> piso desceu para balanced", qg._auto_floor(_FULL), "balanced")
+chk("callback B -> mensagem editada mostra o piso novo",
+    "ok" if _edits and "balanced" in _edits[-1].get("text", "") else "fail", "ok")
+
+_d, _r, _edits, _answers = _run_callback("B", "strict")
+chk("B no piso mais rigido -> ainda aprova", _d, "allow")
+chk("B no piso mais rigido -> piso intacto", qg._auto_floor(_FULL), "strict")
+chk("B no piso mais rigido -> desfecho explica",
+    "ok" if _edits and "strict" in _edits[-1].get("text", "") else "fail", "ok")
+
+# ─── 'C': aprova e desliga o modo autonomo ───────────────────────────────────
+print("\n── callback 'C': aprova e sai do modo autonomo ──")
+_d, _r, _edits, _answers = _run_callback("C", "balanced")
+chk("callback C -> allow", _d, "allow")
+chk("callback C -> autonomo desligado",
+    "ok" if not qg._is_autonomous(_FULL) else "fail", "ok")
+# Sair do modo nao mexe no piso: religar depois volta para onde o dono tinha deixado, em vez de
+# ressuscitar em 'strict' e dar a impressao de que o piso escolhido se perdeu.
+chk("callback C -> piso preservado para a proxima ativacao", qg._auto_floor(_FULL), "balanced")
+
+# Desligamento que nao grava: o dono acabou de ser informado de que o freio voltou, e a sessao
+# seguiria resolvendo sozinha. Isso PRECISA aparecer na mensagem, nao so no log.
+_saved_save = qg._save_session_full
+qg._apply_autonomous(_FULL, "on", floor="strict")
+qg._save_session_full = lambda sid, hist, data: None
+try:
+    _d, _r, _edits, _answers = qg._apply_autonomous(_FULL, "off"), None, None, None
+    chk("desligar sem gravar -> erro explicito, nao [OK]",
+        "ok" if str(_d).startswith("[ERRO]") and "ATIVO" in str(_d) else "fail", "ok")
+finally:
+    qg._save_session_full = _saved_save
+chk("autonomo continua ativo apos a falha de gravacao",
+    "ok" if qg._is_autonomous(_FULL) else "fail", "ok")
+
+# Ativar sem gravar tem a simetria oposta e a mesma exigencia: nao anunciar o que nao houve.
+qg._apply_autonomous(_FULL, "off")
+qg._save_session_full = lambda sid, hist, data: None
+try:
+    _m = qg._apply_autonomous(_FULL, "on", floor="strict")
+    chk("ativar sem gravar -> erro explicito, nao [OK]",
+        "ok" if _m.startswith("[ERRO]") else "fail", "ok")
+finally:
+    qg._save_session_full = _saved_save
+
 # Fluxo normal intacto: protecao contra regressao.
 for _code, _esperado in (("a", "allow"), ("d", "deny"), ("l", "ask")):
     _d, _r, _e, _a = _run_callback(_code, "strict")
     chk(f"fluxo normal '{_code}' inalterado", _d, _esperado)
+
+# Codigo desconhecido continua degradando para 'ask'. Todo botao novo TEM de ser tratado no
+# callback: o CAS ja consumiu o nonce quando o codigo chega aqui, entao um codigo esquecido
+# viraria uma pergunta que o dono ja respondeu voltando para o terminal.
+_d, _r, _e, _a = _run_callback("Z", "strict")
+chk("codigo desconhecido -> ask (fail-safe)", _d, "ask")
 qg._apply_autonomous(_FULL, "off")
 qg._apply_floor(_FULL, "strict")
 
