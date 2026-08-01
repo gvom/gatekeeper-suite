@@ -13,13 +13,22 @@ _PATH_ENVS = (
     "GOVERNOR_LOCK_FILE_PATH",
     "GOVERNOR_INFLIGHT_DIR_PATH",
 )
-_TUNING_ENVS = (
-    "GOVERNOR_HOOK_WAIT_TIMEOUT_MS",
-    "GOVERNOR_RESET_CHECK_INTERVAL_MS",
-    "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE",
-    "GOVERNOR_HEARTBEAT_INTERVAL_MS",
-    "GATEKEEPER_REMOTE",
-)
+# Fora do prefixo `GOVERNOR_`, então não é pego pela varredura abaixo.
+_TUNING_ENVS = ("GATEKEEPER_REMOTE",)
+
+
+def _envs_a_neutralizar():
+    """Todo `GOVERNOR_*` do ambiente, não uma lista escrita à mão.
+
+    A lista enumerada que existia aqui cobria cinco chaves e ficou para trás quando
+    `GOVERNOR_MAX_USAGE_SEVEN_DAY` nasceu: quem configurasse esse teto no `settings.json` via
+    ambiente injetado herdava o valor dentro do teste e via `test_each_window_carries_its_own_ceiling`
+    reprovar com o número da própria máquina — 99 no lugar do 97 que o teste declara. Passava no CI,
+    reprovava na máquina de quem usa o produto, e a lista não tinha como avisar que estava incompleta.
+
+    Varrer o prefixo não tem esse modo de falha: chave de sintonia nova já nasce isolada.
+    """
+    return tuple(k for k in os.environ if k.startswith("GOVERNOR_")) + _TUNING_ENVS
 
 
 class GovernorTestCase(unittest.TestCase):
@@ -35,8 +44,13 @@ class GovernorTestCase(unittest.TestCase):
         os.environ["GOVERNOR_LOG_FILE_PATH"] = os.path.join(self.tmpdir, "governor.log")
         os.environ["GOVERNOR_LOCK_FILE_PATH"] = os.path.join(self.tmpdir, "monitor.lock")
         os.environ["GOVERNOR_INFLIGHT_DIR_PATH"] = os.path.join(self.tmpdir, "inflight")
-        for k in _TUNING_ENVS:
-            os.environ.pop(k, None)
+        # Guardar antes de remover: o processo de teste herda a sintonia real de quem roda, e
+        # devolvê-la no fim evita que a primeira classe de teste a apague para todas as seguintes.
+        self._env_anterior = {}
+        for k in _envs_a_neutralizar():
+            if k in _PATH_ENVS:
+                continue  # o setUp define esses logo abaixo, apontando para o tmpdir
+            self._env_anterior[k] = os.environ.pop(k, None)
         self.cfg = load_config()
 
     def reload_cfg(self):
@@ -44,8 +58,11 @@ class GovernorTestCase(unittest.TestCase):
         return self.cfg
 
     def tearDown(self):
-        for k in _PATH_ENVS + _TUNING_ENVS:
+        for k in _envs_a_neutralizar():
             os.environ.pop(k, None)
+        for k, valor in getattr(self, "_env_anterior", {}).items():
+            if valor is not None:
+                os.environ[k] = valor
         if self._previous_config_dir is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:
