@@ -17,6 +17,7 @@ regexes = [
   '''0759030425:QYFNythRv4j3D_3uLl\-UOIa8p24ME1N_Gdz''',
   '''123456789012:prod\-payments\-settlement\-queue''',
   '''7341484905:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL''',
+  '''AIzaSecretoQualquer1234''',
   '''AIzaVP1h8EwmbXvYv0MllcWoljVvueER7WvBC21''',
   '''AIzalu7DRu8ymoUxQj\-VgO\-S6jpsBENVWsPhyG\-''',
   '''AKIA1VF38N70ISAO58AJ''',
@@ -28,11 +29,15 @@ regexes = [
   '''ghp_Q0OOqBu3W8aU055B7iraBQOA7RGsi59fHjCa''',
   '''ghp_aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4''',
   '''github_pat_9UrMCTUhpdySZo5SS4phOw_Ru60Zov0cnBCelzBClvKrjNIi05tifYtE8my''',
-  '''gldt\-cAeNUi8bNyp5mDAiAfyVxK2p''',
+  # Sem o sufixo `xK2p` de proposito: as regras `gldt-`/`glrt-` capturam 20 caracteres depois do
+  # prefixo, entao o segredo que o gitleaks testa contra esta lista e mais CURTO que o fixture. Com
+  # o valor inteiro aqui o padrao fica maior que o segredo e a entrada nunca casa — foi o que
+  # aconteceu, e as duas passaram batido ate a varredura rodar o binario de verdade.
+  '''gldt\-cAeNUi8bNyp5mDAiAfyV''',
   '''glpat\-iiO2V6UtNMEHjNEu''',
   '''glpat\-xJ3kL9mN2pQ5rS8tU1vW''',
   '''glptt\-9ff109779a1b2c3d4e5f6071''',
-  '''glrt\-jfadRxKITSsM1_Z4FUnFxK2p''',
+  '''glrt\-jfadRxKITSsM1_Z4FUnF''',
   '''hf_QwErTyUiOpAsDfGhJkLzXcVbNmQwErTy''',
   '''npm_aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4''',
   '''sk\-abcdef0123456789abcdef''',
@@ -46,4 +51,18 @@ regexes = [
   '''xoxb\-03723415159\-008018472912\-FpQJw1SXRQHzH2udqjcZoXq1''',
   '''xoxb\-492084742204\-dRJmKEoye9VrL2\-ghp_Q0OOqBu3W8aU055B7iraBQOA7RGsi59fHjCa''',
   '''xoxd\-15tI\-vQc_W8B78sGOsMoO0qz13tyodIdkAzimF3a9XShg''',
+
+  # Os dois abaixo nao sao valores de token, e por isso nao seguem o formato dos de cima.
+  #
+  # O primeiro e a ancora do teste que garante que o rodape de um PEM nao engole o `password=`
+  # seguinte. O valor liberado e a cauda hexadecimal, que so existe nesse teste.
+  '''\-\-\-\-\-END\-\-\-\-\-a503f63b8f8d49fbe8cd092fc33f''',
+  #
+  # O segundo e a chave PEM que `test_gatekeeper.py` SINTETIZA em tempo de execucao com
+  # `os.urandom`. No codigo-fonte so existe o cabecalho, e o gitleaks captura o cabecalho junto com
+  # a expressao que o gera. Liberar `BEGIN RSA PRIVATE KEY` puro calaria qualquer chave real colada
+  # no repositorio — o oposto do que este arquivo existe para fazer. Entao o padrao exige a
+  # chamada `_os2.urandom(48)` dentro do trecho: chave real colada nao tem expressao Python no meio
+  # dela e continua sendo detectada, inclusive nesse mesmo arquivo.
+  '''BEGIN RSA PRIVATE KEY\-\-\-\-\-[\s\S]{0,80}_os2\.urandom\(48\)''',
 ]

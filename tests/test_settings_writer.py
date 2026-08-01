@@ -198,7 +198,7 @@ class AuditTests(WriterTestCase):
 
     def test_the_audit_never_records_a_secret(self):
         # Mesmo que a chave chegue aqui por caminho anomalo, o valor nao pode ir para o disco.
-        sw.set_key("GATEKEEPER_REMOTE_TOKEN", "8878757267:AAGJsegredointeiro", chat_id="42")
+        sw.set_key("GATEKEEPER_REMOTE_TOKEN", "0000000000:AAGJsegredointeiro", chat_id="42")
         bruto = sw.audit_path().read_text(encoding="utf-8")
         self.assertNotIn("AAGJsegredointeiro", bruto)
         self.assertNotIn("segredointeiro", bruto)

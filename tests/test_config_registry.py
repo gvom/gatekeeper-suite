@@ -143,7 +143,7 @@ class SchemaTests(unittest.TestCase):
 
 class MaskTests(unittest.TestCase):
     def test_a_secret_never_comes_back_whole(self):
-        segredo = "8878757267:AAGJabcdefghijklmnopqrstuvwxyz0123456"
+        segredo = "0000000000:AAGJabcdefghijklmnopqrstuvwxyz0123456"
         mascarado = reg.mask("GATEKEEPER_REMOTE_TOKEN", segredo)
         self.assertNotIn(segredo, mascarado)
         self.assertNotIn(segredo[:20], mascarado)
@@ -298,7 +298,7 @@ class EffectiveSourceTests(unittest.TestCase):
 
     def test_a_snapshot_covers_every_setting_without_leaking_a_secret(self):
         from suite_core.secrets import SecretStore
-        SecretStore().write({"GATEKEEPER_REMOTE_TOKEN": "8878757267:AAGJsegredointeiro"})
+        SecretStore().write({"GATEKEEPER_REMOTE_TOKEN": "0000000000:AAGJsegredointeiro"})
         linhas = reg.snapshot()
         self.assertEqual(len(linhas), len(reg.SETTINGS))
         bruto = json.dumps(linhas, ensure_ascii=False)

@@ -258,7 +258,7 @@ class EditTests(ConfigUITestCase):
 
     def test_a_secret_is_shown_masked_and_never_whole(self):
         from suite_core.secrets import SecretStore
-        SecretStore().write({"GATEKEEPER_REMOTE_TOKEN": "8878757267:AAGJsegredointeiro"})
+        SecretStore().write({"GATEKEEPER_REMOTE_TOKEN": "0000000000:AAGJsegredointeiro"})
         self.sessao.open()
         self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_REMOTE_TOKEN')}")
         texto = self._texto()
