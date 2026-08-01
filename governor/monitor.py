@@ -205,13 +205,33 @@ class Monitor:
             return 0
 
     @staticmethod
-    def _clock_text(iso: Optional[str]) -> str:
-        if not iso:
-            return "desconhecido"
+    def _ui_lang() -> str:
+        """Idioma da interface. Falha de resolucao cai em `pt`, que e o padrao da suite."""
         try:
-            return datetime.fromisoformat(iso).strftime("%d/%m %H:%M")
-        except (TypeError, ValueError):
-            return str(iso)
+            from suite_core.i18n import language
+            return language()
+        except Exception:
+            return "pt"
+
+    @classmethod
+    def _clock_text(cls, iso: Optional[str]) -> str:
+        """Instante por extenso, no fuso local de quem le.
+
+        A versao anterior fazia `fromisoformat(iso).strftime("%d/%m %H:%M")` e **nao convertia fuso
+        nenhum**: um instante gravado em UTC saia com os numeros de UTC, entao "reset previsto 16:45"
+        queria dizer 13:45 para quem esta em GMT-3. Formatar hora errada e pior que nao formatar —
+        o ISO cru pelo menos declarava o `+00:00`.
+        """
+        try:
+            from suite_core.datetime_format import humanize
+            return humanize(iso, lang=cls._ui_lang())
+        except Exception:
+            if not iso:
+                return "desconhecido"
+            try:
+                return datetime.fromisoformat(str(iso)).astimezone().strftime("%d/%m %H:%M")
+            except (TypeError, ValueError):
+                return str(iso)
 
     def _pause_text(self, *, reason: str, window: Optional[str], utilization: float,
                     reset_at: Optional[str]) -> str:
@@ -556,8 +576,15 @@ class Monitor:
         now = self._clock()
         if self._config.heartbeat_interval_ms and self._last_heartbeat is not None and (now - self._last_heartbeat) * 1000.0 >= self._config.heartbeat_interval_ms:
             self._last_heartbeat = now
+            # O ISO cru ia direto para o Telegram: `reset=2026-07-31T16:45:00+00:00`, em UTC e com
+            # carimbo de maquina no meio de uma frase escrita para uma pessoa. Agora e a mesma
+            # formatacao da notificacao de pausa, no fuso local e por extenso.
+            _reset = self._reset_at_iso(window) or current.expected_reset_at
+            _uso = f"{window.utilization:.0f}%" if window else "indisponível"
             self._notify(
-                f"Governor: ainda pausado; janela={pressure or 'desconhecida'}, uso={window.utilization if window else 'indisponível'}, reset={self._reset_at_iso(window) or current.expected_reset_at or 'desconhecido'}.",
+                f"⏳ Governor: ainda pausado.\n"
+                f"Recurso: janela {pressure or 'desconhecida'} em {_uso}\n"
+                f"Reset previsto: {self._clock_text(_reset)}",
                 "heartbeat",
             )
 

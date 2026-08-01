@@ -23,6 +23,7 @@ import time
 from typing import Callable, List, Optional, Tuple
 
 from suite_core import config_registry as registry
+from suite_core import config_groups as groups
 from suite_core import settings_writer as writer
 from suite_core.paths import atomic_write_json, load_json, suite_dir
 
@@ -36,6 +37,51 @@ _ORDER: Tuple[str, ...] = tuple(registry.SETTINGS)
 def index_of(key: str) -> int:
     """Índice global e estável de uma chave. É o que vai no `callback_data`."""
     return _ORDER.index(key)
+
+
+def _build_group_catalog() -> Tuple[Tuple[str, str], ...]:
+    """Catálogo achatado `(categoria, caminho)` de todos os grupos, em ordem estável.
+
+    O índice nesta tupla é o que viaja no `callback_data` — nunca o caminho. O orçamento é de 64
+    bytes, e `provedor/openrouter` já consumiria 20 deles antes do nonce e do verbo. Com índice, a
+    profundidade do aninhamento não custa byte nenhum, o que é o que permite sub-subcategoria.
+
+    Ordem estável importa pelo mesmo motivo dos índices globais de chave: um callback de uma tela
+    antiga não pode passar a apontar para outro grupo depois de alguém acrescentar uma configuração.
+    """
+    catalogo = []
+    for categoria in registry.categories():
+        caminhos = {groups.subcategory_for(s.key, categoria)
+                    for s in registry.by_category(categoria)}
+        caminhos.discard("")
+        # Cada nível intermediário também é um destino navegável: `provedor` existe como tela,
+        # mesmo que nenhuma chave tenha exatamente esse caminho.
+        completos = set()
+        for caminho in caminhos:
+            partes = caminho.split("/")
+            for fim in range(1, len(partes) + 1):
+                completos.add("/".join(partes[:fim]))
+        for caminho in sorted(completos):
+            catalogo.append((categoria, caminho))
+    return tuple(catalogo)
+
+
+_GROUPS: Tuple[Tuple[str, str], ...] = _build_group_catalog()
+
+
+def group_index(categoria: str, caminho: str) -> int:
+    try:
+        return _GROUPS.index((categoria, caminho))
+    except ValueError:
+        return -1
+
+
+def group_at(index: object) -> Optional[Tuple[str, str]]:
+    try:
+        posicao = int(index)
+    except (TypeError, ValueError):
+        return None
+    return _GROUPS[posicao] if 0 <= posicao < len(_GROUPS) else None
 
 
 def key_at(index: object) -> Optional[str]:
@@ -184,6 +230,8 @@ class ConfigSession:
         self.nonce = ""
         self.message_id: Optional[int] = None
         self.view = "home"
+        # Caminho da subcategoria corrente ("" = topo da categoria).
+        self.group = ""
         self.category = 0
         self.page = 0
         self.query = ""
@@ -200,6 +248,7 @@ class ConfigSession:
         self.nonce = str(dados.get("nonce") or "")
         self.message_id = dados.get("messageId")
         self.view = str(dados.get("view") or "home")
+        self.group = str(dados.get("group") or "")
         self.category = int(dados.get("category") or 0)
         self.page = int(dados.get("page") or 0)
         self.query = str(dados.get("query") or "")
@@ -208,6 +257,7 @@ class ConfigSession:
         try:
             atomic_write_json(_state_path(), {
                 "nonce": self.nonce, "messageId": self.message_id, "view": self.view,
+                "group": self.group,
                 "category": self.category, "page": self.page, "query": self.query,
                 "chatId": self.chat_id, "ts": self._clock(),
             }, mode=0o600)
@@ -279,6 +329,26 @@ class ConfigSession:
             self.view = "cat"
             if self.category != anterior:
                 self.page = 0
+            # Entrar numa categoria sempre comeca no topo dela. Sem isto, voltar de um detalhe
+            # devolveria para o ultimo grupo visitado de OUTRA categoria.
+            if argumentos:
+                self.group = ""
+            return "ok"
+        if verbo == "grp":
+            # Argumento vazio sobe um nivel; com indice, entra no grupo. O indice vem do catalogo
+            # achatado, entao o `callback_data` nao cresce com a profundidade.
+            if not argumentos or argumentos[0] == "":
+                self.group = self.group.rsplit("/", 1)[0] if "/" in self.group else ""
+                self.page = 0
+                return "ok"
+            destino = group_at(argumentos[0])
+            if destino is None:
+                return _t("invalid")
+            categoria, caminho = destino
+            categorias = registry.categories()
+            if categoria in categorias:
+                self.category = categorias.index(categoria)
+            self.group, self.page, self.view = caminho, 0, "cat"
             return "ok"
         if verbo == "page":
             self.page = max(0, int(argumentos[0]))
@@ -297,9 +367,13 @@ class ConfigSession:
                 categorias = registry.categories()
                 categoria = registry.SETTINGS[key].category
                 if categoria in categorias:
-                    novo = categorias.index(categoria)
-                    if novo != self.category:
-                        self.category, self.page = novo, self._page_of(key)
+                    self.category = categorias.index(categoria)
+                # O grupo tambem e sincronizado, pelo mesmo motivo da categoria: sem isto o
+                # breadcrumb nomearia o grupo da tela anterior e o "Voltar" devolveria para uma
+                # lista que nao contem a chave aberta.
+                self.group = groups.subcategory_for(key, categoria)
+                # Depois de fixar categoria E grupo: a pagina e relativa a lista filtrada.
+                self.page = self._page_of(key)
             self.view = "key"
             return "ok"
         if verbo == "tog":
@@ -317,12 +391,20 @@ class ConfigSession:
         return "comando desconhecido"
 
     def _page_of(self, key: str) -> int:
-        """Página em que a chave aparece na própria categoria.
+        """Página em que a chave aparece na lista que a contém.
 
         Voltar para a página 1 quando a chave está na quarta é tão desorientador quanto voltar
         para a categoria errada.
+
+        A lista é a da **subcategoria** quando a categoria é subdividida. Contar sobre a categoria
+        inteira daria uma página que não existe na tela filtrada, e o "Voltar" cairia num lugar que
+        não contém a chave — exatamente o defeito que este método existe para evitar.
         """
-        itens = registry.by_category(registry.SETTINGS[key].category)
+        categoria = registry.SETTINGS[key].category
+        itens = registry.by_category(categoria)
+        if categoria in groups.SUBDIVIDED:
+            alvo = groups.subcategory_for(key, categoria)
+            itens = [s for s in itens if groups.subcategory_for(s.key, categoria) == alvo]
         for posicao, setting in enumerate(itens):
             if setting.key == key:
                 return posicao // PAGE_SIZE
@@ -336,7 +418,12 @@ class ConfigSession:
         categoria = (registry.SETTINGS[key].category if key
                      else self._current_items()[0])
         icone, nome = _category_label(categoria, lang)
-        return f"⚙ <b>{_t('title', lang)}</b> › {icone} {nome}"
+        trilha = f"⚙ <b>{_t('title', lang)}</b> › {icone} {nome}"
+        # O caminho do grupo entra no breadcrumb: sem ele, duas telas diferentes teriam o mesmo
+        # titulo e nao daria para saber onde se esta.
+        if self.group:
+            trilha += f" › {groups.path_label(self.group, lang=lang)}"
+        return trilha
 
     def _resolve(self, indice: object) -> Tuple[Optional[registry.Setting], str]:
         key = key_at(indice)
@@ -421,6 +508,12 @@ class ConfigSession:
 
     def _footer(self, voltar: str = "home") -> list:
         lang = language()
+        # Dentro de uma subcategoria, "Voltar" sobe UM nivel em vez de saltar para a home. Sem isto
+        # a folha ficaria presa: o `cat` sem argumento nao mexe no grupo, entao a tela se
+        # redesenharia igual e o botao pareceria quebrado.
+        if voltar == "home" and self.group and self.view == "cat":
+            return [self._b(f"⬅ {_t('back', lang)}", "grp", ""),
+                    self._b(f"✖ {_t('close', lang)}", "close")]
         return [self._b(f"⬅ {_t('back', lang)}", voltar),
                 self._b(f"✖ {_t('close', lang)}", "close")]
 
@@ -452,9 +545,68 @@ class ConfigSession:
             return f"busca “{self.query}”", registry.search(self.query)
         categorias = registry.categories()
         indice = min(max(0, self.category), len(categorias) - 1)
-        return categorias[indice], registry.by_category(categorias[indice])
+        categoria = categorias[indice]
+        itens = registry.by_category(categoria)
+        if categoria in groups.SUBDIVIDED:
+            # Dentro de um grupo, so as chaves DELE. `startswith` cobre o aninhamento: estar em
+            # `provedor` mostraria as chaves de todos os provedores se este fosse uma folha — e nao
+            # e, porque `_current_groups` desvia para os filhos antes de chegar aqui.
+            alvo = self.group
+            itens = [s for s in itens
+                     if alvo and groups.subcategory_for(s.key, categoria) == alvo]
+        return categoria, itens
+
+    def _render_groups(self, caminhos: List[str]) -> Tuple[str, dict]:
+        """Tela de grupos: um botao por subcategoria, com a contagem de chaves dentro.
+
+        A contagem existe para a escolha ser informada: "Por provedor (25)" diz que ali dentro ha
+        mais niveis, enquanto "Privacidade (1)" diz que e um toque so.
+        """
+        lang = language()
+        categoria = registry.categories()[min(max(0, self.category),
+                                             len(registry.categories()) - 1)]
+        todas = registry.by_category(categoria)
+        linhas = [self._crumb(), "", f"<i>{_t('choose', lang)}</i>", ""]
+        rows = []
+        for caminho in caminhos:
+            prefixo = caminho + "/"
+            quantas = sum(1 for s in todas
+                          if (lambda c: c == caminho or c.startswith(prefixo))(
+                              groups.subcategory_for(s.key, categoria)))
+            rotulo = groups.label(caminho.rsplit("/", 1)[-1], lang=lang)
+            rows.append([self._b(f"{rotulo} ({quantas})", "grp",
+                                 group_index(categoria, caminho))])
+            linhas.append(f"• <b>{rotulo}</b> — {quantas}")
+        rodape = []
+        if self.group:
+            rodape.append(self._b(f"‹ {_t('back', lang)}", "grp", ""))
+        else:
+            rodape.append(self._b(f"‹ {_t('back', lang)}", "home", ""))
+        rodape.append(self._b(f"✖ {_t('close', lang)}", "close", ""))
+        rows.append(rodape)
+        return "\n".join(linhas), {"inline_keyboard": rows}
+
+    def _current_groups(self) -> List[str]:
+        """Grupos a mostrar nesta tela, ou vazio quando a tela mostra chaves.
+
+        Regra: a tela mostra grupos OU chaves, nunca os dois. Misturar e o que deixa a categoria
+        pesada — foi o motivo de existir a subcategoria.
+        """
+        if self.view == "search":
+            return []
+        categorias = registry.categories()
+        indice = min(max(0, self.category), len(categorias) - 1)
+        categoria = categorias[indice]
+        if categoria not in groups.SUBDIVIDED:
+            return []
+        caminhos = sorted({groups.subcategory_for(s.key, categoria)
+                           for s in registry.by_category(categoria)} - {""})
+        return groups.children(caminhos, self.group)
 
     def _render_list(self) -> Tuple[str, dict]:
+        subgrupos = self._current_groups()
+        if subgrupos:
+            return self._render_groups(subgrupos)
         titulo, itens = self._current_items()
         paginas = max(1, (len(itens) + PAGE_SIZE - 1) // PAGE_SIZE)
         self.page = min(self.page, paginas - 1)
@@ -501,8 +653,24 @@ class ConfigSession:
         setting = registry.SETTINGS[key]
         valor, origem = registry.effective(key)
         lang = language()
+        # A `description` diz o que a chave E, e cabe num botao. Nao basta para decidir: "Teto por
+        # backend na cadeia" nao conta que baixa-lo faz backend lento ser pulado. A ajuda diz o que
+        # MUDA, e vai em citacao expansivel — completa, sem empurrar os botoes para fora da tela.
+        ajuda = ""
+        try:
+            from suite_core.config_help import help_for
+            texto_ajuda = help_for(key)
+            if texto_ajuda and texto_ajuda != setting.description:
+                ajuda = ("<blockquote expandable>"
+                         + texto_ajuda.replace("&", "&amp;").replace("<", "&lt;")
+                                      .replace(">", "&gt;") + "</blockquote>")
+        except Exception:
+            ajuda = ""
         linhas = [self._crumb(key), "",
-                  f"<b>{_short(key)}</b>", f"<i>{setting.description}</i>", "",
+                  f"<b>{_short(key)}</b>", f"<i>{setting.description}</i>"]
+        if ajuda:
+            linhas.append(ajuda)
+        linhas += ["",
                   f"{_t('value', lang)}:  <code>{_shown(setting, valor, lang)}</code>",
                   f"{_t('default', lang)}: {_shown(setting, setting.default, lang)}",
                   f"{_t('source', lang)}: {origem}"]

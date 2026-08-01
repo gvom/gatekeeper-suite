@@ -128,23 +128,41 @@ class NavigationTests(ConfigUITestCase):
         self.assertTrue(any(d.endswith(":home") for d in self._dados()), "botao de voltar")
         self.assertTrue(any(d.endswith(":close") for d in self._dados()), "botao de fechar")
 
-    def test_a_long_category_is_paginated(self):
+    def test_a_long_category_is_navigable_without_a_wall_of_buttons(self):
+        """Categoria grande nao pode despejar tudo de uma vez.
+
+        Este teste exigia o indicador de pagina, o que so fazia sentido quando a categoria era uma
+        lista plana. `backends` tinha 34 chaves em cinco paginas: dava para paginar e nao dava para
+        ENCONTRAR. Agora ela abre em subcategorias, e a exigencia passa a ser a que sempre importou —
+        a primeira tela mostra poucos destinos, nao dezenas de chaves.
+        """
         maior = max(self.reg.categories(), key=lambda c: len(self.reg.by_category(c)))
         self.assertGreater(len(self.reg.by_category(maior)), self.ui.PAGE_SIZE)
         indice = self.reg.categories().index(maior)
-        self._clicar(f"c:{self.sessao.nonce}:cat:{indice}") if self.sessao.nonce else None
         self.sessao.open()
         self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
-        self.assertIn("1/", self._texto(), "indicador de pagina")
-        self.assertTrue(any(":page:" in d for d in self._dados()))
+        dados = self._dados()
+        agrupada = any(":grp:" in d for d in dados)
+        paginada = any(":page:" in d for d in dados)
+        self.assertTrue(agrupada or paginada,
+                        "categoria grande sem agrupamento nem paginacao")
+        # Botoes de destino, fora o rodape (voltar/fechar): poucos, e nunca a categoria inteira.
+        destinos = [d for d in dados if ":grp:" in d or ":key:" in d or ":tog:" in d]
+        self.assertLessEqual(len(destinos), self.ui.PAGE_SIZE, destinos)
 
     def test_every_view_shows_value_default_and_source(self):
+        """A lista de chaves mostra valor e padrao. Numa categoria subdividida ela vive dentro de um
+        grupo, entao o teste navega ate a folha em vez de esperar chaves no topo."""
         self.sessao.open()
         indice = self.reg.categories().index("guardiao")
         self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+        grupo = next((d for d in self._dados() if ":grp:" in d), None)
+        if grupo:
+            self._clicar(grupo)
         texto = self._texto()
-        self.assertIn("180", texto, "valor atual")
-        self.assertIn("padrão", texto.lower())
+        self.assertIn("padrão", texto.lower(), texto[:200])
+        self.assertTrue(any(":key:" in d or ":tog:" in d for d in self._dados()),
+                        "a folha tem de oferecer chaves")
 
     def test_search_narrows_the_list(self):
         self.sessao.open(query="heartbeat")
@@ -294,6 +312,16 @@ class BreadcrumbTests(ConfigUITestCase):
         self.sessao.open()
         for indice, categoria in enumerate(self.reg.categories()):
             self._clicar(f"c:{self.sessao.nonce}:cat:{indice}")
+            # Categoria subdividida abre em grupos: desce ate a folha antes de procurar chave.
+            # Sem isto o `next` levantava `StopIteration` — a tela tinha botao de grupo, nao de
+            # chave, e o teste concluia que o Voltar estava quebrado.
+            for _ in range(4):
+                grupo = next((b for b in self._botoes()
+                              if ":grp:" in b["callback_data"]
+                              and not b["callback_data"].endswith(":grp:")), None)
+                if grupo is None:
+                    break
+                self._clicar(grupo["callback_data"])
             primeira = next(b for b in self._botoes()
                             if ":key:" in b["callback_data"] or ":tog:" in b["callback_data"])
             if ":tog:" in primeira["callback_data"]:

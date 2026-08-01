@@ -107,9 +107,19 @@ class PauseNoticeTests(GovernorTestCase):
         self.assertIn("subagente", texto.lower())
 
     def test_the_expected_reset_is_included_when_it_exists(self):
+        """O instante aparece no FUSO LOCAL de quem lê, não em UTC.
+
+        Este teste afirmava `18:30`, que é a hora UTC — e passava porque o formatador não convertia
+        fuso nenhum. Para quem está em GMT-3 a mensagem dizia 18:30 quando o reset era às 15:30, o
+        que é pior que não formatar: o ISO cru pelo menos declarava o `+00:00`. Agora a expectativa é
+        calculada a partir do mesmo instante, então o teste vale em qualquer fuso.
+        """
         reset = datetime(2026, 7, 30, 18, 30, tzinfo=timezone.utc)
         texto = self._pausa(reset=reset)[0]["texto"]
-        self.assertIn("18:30", texto)
+        esperado = reset.astimezone().strftime("%H:%M")
+        self.assertIn(esperado, texto, texto)
+        self.assertIn(str(reset.astimezone().year), texto)
+        self.assertNotIn("+00:00", texto, "voltou a imprimir ISO cru")
 
     def test_an_absent_reset_is_not_invented(self):
         self.provider.set_snapshot(snapshot(99.0, reset=None))
