@@ -33,8 +33,16 @@ FASE_PADRAO = "implementacao"
 OBJETIVO_PADRAO = "Execucao do plano aprovado"
 
 # `## Fase 3 — título`, `### Phase 1: título`, `## Degrau A`, `## Etapa 2`, `## Step 4`.
+#
+# `(?![a-z])` depois da palavra-chave existe para o PLURAL não virar fase. Sem ele, `## Fases` —
+# que é como se escreve o cabeçalho da seção que CONTÉM as fases — casava `fase` e depois lia o
+# `s` como identificador, produzindo uma fase fantasma de id e título `fase-s`. Medido: um plano
+# com seção `## Fases` e subfases reais abria o manifesto com quatro fases, sendo a primeira um
+# fantasma. Ninguém nunca a conclui, então a execução jamais chegaria a `COMPLETED`: ficaria
+# tentando retomar o fantasma até bater o teto de ciclos. Vale igual para `Phases`, `Etapas` e
+# `Steps`.
 _CABECALHO_FASE = re.compile(
-    r"^\s{0,3}#{2,4}\s*(?:fase|phase|degrau|etapa|step)\s*"
+    r"^\s{0,3}#{2,4}\s*(?:fase|phase|degrau|etapa|step)(?![a-z])\s*"
     r"([0-9]+(?:\.[0-9]+)?|[a-z](?![a-z]))?\s*[:—–\-]?\s*(.*)$",
     re.IGNORECASE)
 _TITULO = re.compile(r"^\s{0,3}#\s+(.+?)\s*$")

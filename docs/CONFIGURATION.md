@@ -36,6 +36,7 @@ checked for reachability when used.
 | `GATEKEEPER_SMART_REVIEW` | `false` in code | Enables deeper static+LLM review. Wizard presets enable it. |
 | `GATEKEEPER_FAILOPEN_MAX_RISK` | `medium` | Highest risk tier automatically allowed when all guard backends fail: `off`, `zero`, `low`, `medium`. |
 | `GATEKEEPER_AUTO_FLOOR` | `strict` | Autonomous floor: `strict`, `balanced`, or `open`. |
+| `GATEKEEPER_ASYNC_MAX_QUIET_S` | `1800` | How long a background task with no sign of life may keep suppressing the completion notice and the automatic resume. A task still writing output is never discarded, however long it runs. |
 | `GATEKEEPER_THIRD_PARTY_MINIMAL` | `true` | Sends a minimal/redacted payload to non-local providers. |
 | `GATEKEEPER_CLAUDE_HEADLESS` | `true` | Allows isolated `claude -p` fallback; consumes the Claude account limit. |
 | `GATEKEEPER_CLAUDE_HEADLESS_MODEL` | `haiku` | Model alias for the headless fallback. |

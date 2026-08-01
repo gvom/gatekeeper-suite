@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **One finished background task silenced the completion notice and the automatic resume for two
+  days.** `completion_check` took the `Stop` payload's `background_tasks` list at face value, with no
+  bound: any id present made the verdict `WAITING_TOOL`, which is neither a completion state nor a
+  resumable one. So no Telegram notice, and no `decision: block` to continue work that stopped with
+  steps left — both from the same cause. Measured on this installation: task `b17xfx2i9` finished on
+  30/07 at 12:05, its output file untouched since and holding a completed result, and the harness
+  kept reporting it as live in **every** `Stop` from 30/07 17:15 to 01/08 17:15. Twenty-four verdicts
+  in a row. The machinery itself was fine — of the two verdicts that escaped the dead id, one blocked
+  and resumed and the other notified. What makes this shape dangerous in a guardian is that silence
+  does not look like a defect; it looks like there was nothing to say. `suite_core/async_watch.py`
+  now requires two independent signals before ignoring a task: age since first sighting, and whether
+  its output file moved inside the window. A five-minute test run that prints nothing is young and
+  survives; a two-day-old task that has not written in two days does not. Ignored tasks are named in
+  the verdict warnings — discarding them quietly would trade one invisible failure for another.
+  Tunable via `GATEKEEPER_ASYNC_MAX_QUIET_S` (default 30 min, floor 2 min).
+- **A `## Fases` section header became a phantom phase.** The heading pattern matched `fase` and then
+  read the plural's `s` as the phase identifier, so writing a plan the natural way — a `## Fases`
+  section with the real phases under it — opened the manifest with an extra phase whose id and title
+  were both `fase-s`. Nobody ever completes it, so the run could never reach `COMPLETED`: it would
+  keep trying to resume the phantom until it hit the cycle cap. Same for `Phases`, `Etapas`, `Steps`.
 - **Enabling or disabling autonomous mode announced success without checking the write.**
   `_save_session_full` swallows exceptions and returns nothing, so `[OK] Modo autonomo ATIVADO` was
   printed whether or not anything reached disk. The floor path already re-read to confirm; the mode

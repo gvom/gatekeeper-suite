@@ -101,6 +101,13 @@ _GUARDIAO = {
     "GATEKEEPER_SESSION_HISTORY":
         "Quantas decisoes ficam no historico da sessao, usado como contexto. Mais historico da mais "
         "contexto ao backend e aumenta o prompt.",
+    "GATEKEEPER_ASYNC_MAX_QUIET_S":
+        "Ate quando uma tarefa em segundo plano sem sinal de vida ainda impede o aviso de conclusao "
+        "e a retomada automatica. O Claude Code as vezes deixa na lista uma tarefa que ja terminou, e "
+        "sem este teto ela cala o verificador para sempre: nesta maquina uma tarefa morta calou 24 "
+        "encerramentos seguidos ao longo de dois dias. Tarefa que continua escrevendo na saida nunca "
+        "e descartada, por mais que demore. Aumentar tolera tarefas longas e silenciosas; diminuir "
+        "recupera o aviso mais cedo.",
     "GATEKEEPER_HOOK_BUDGET":
         "Orcamento total da invocacao do hook, incluindo rede e espera remota. E o teto que impede o "
         "Claude Code de matar o processo no meio — e processo morto libera a ferramenta.",

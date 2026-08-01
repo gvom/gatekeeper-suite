@@ -91,6 +91,26 @@ class TestExtracao(unittest.TestCase):
         fases = mb.extract_phases("## Fase 1 - a\n## Fase 1 - a de novo\n")
         self.assertEqual(len(fases), 1)
 
+    def test_o_plural_e_secao_e_nao_fase(self):
+        """`## Fases` é o cabeçalho da seção que contém as fases, não uma fase.
+
+        A alternância casava `fase` e depois lia o `s` do plural como identificador, criando uma
+        fase fantasma de id e título `fase-s`. Medido: um plano com seção `## Fases` e duas
+        subfases reais abria o manifesto com três, sendo a primeira o fantasma. Ninguém a conclui,
+        então a execução nunca chegaria a `COMPLETED` — ficaria tentando retomar o fantasma até
+        bater o teto de ciclos, que é o modo de falha mais caro que este extrator pode produzir.
+        """
+        for cabecalho in ("## Fases", "## Phases", "## Etapas", "## Steps"):
+            with self.subTest(cabecalho=cabecalho):
+                plano = f"# Objetivo\n\n{cabecalho}\n\n### Fase 1 - coletar\nx\n\n### Fase 2 - aplicar\ny\n"
+                ids = [f["id"] for f in mb.extract_phases(plano)]
+                self.assertEqual(ids, ["fase-1", "fase-2"], f"fantasma em {cabecalho}")
+
+    def test_secao_de_fases_sozinha_cai_no_padrao(self):
+        """Sem nenhuma fase nomeada, uma fase única e honesta vale mais que um fantasma."""
+        fases = mb.extract_phases("# Objetivo\n\n## Fases\ntexto solto\n")
+        self.assertEqual([f["id"] for f in fases], [mb.FASE_PADRAO])
+
     def test_hash_ignora_espaco_e_crlf(self):
         self.assertEqual(mb.plan_hash("# a\n\n## b  \n"), mb.plan_hash("# a\r\n\r\n## b\r\n"))
 

@@ -77,7 +77,11 @@ class Evidence:
     complete: bool = True
     failures: Tuple[str, ...] = ()          # impediram a coleta: o veredito não é confiável
     notes: Tuple[str, ...] = ()             # limitações de detecção, para auditoria
-    background_tasks: Tuple[str, ...] = ()
+    background_tasks: Tuple[str, ...] = ()   # já filtradas: só as que ainda dão sinal de vida
+    # Reportadas pelo harness mas sem sinal de vida dentro da janela. Ficam registradas para o
+    # aviso poder dizer o que foi ignorado — descartar em silêncio seria trocar um modo de falha
+    # invisível por outro.
+    stale_background_tasks: Tuple[str, ...] = ()
     session_crons: Tuple[str, ...] = ()
     missing_files: Tuple[str, ...] = ()
     changed_files: Tuple[str, ...] = ()
@@ -123,6 +127,12 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
     olhado = list(_audit_lines(manifest, evidence))
     modo = MODE_MANIFEST if manifest is not None else MODE_EVIDENCE_ONLY
     avisos = []
+    if evidence.stale_background_tasks:
+        # Declarar o encerramento enquanto o harness ainda jura que ha tarefa rodando e uma
+        # afirmacao forte, e quem le "concluido" precisa saber sobre o que ela passou por cima.
+        # Descartar em silencio trocaria um modo de falha invisivel por outro.
+        from .async_watch import describe as _descrever_obsoletas
+        avisos.append(_descrever_obsoletas(evidence.stale_background_tasks))
     base = dict(mode=modo, evidence_considered=tuple(olhado),
                 changed_files=tuple(evidence.changed_files))
 
@@ -435,9 +445,26 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
     # gerou subagente. Até haver medição, o coletor não finge contar: informa que não sabe.
     notas.append("deteccao de subagente nao verificada nesta instalacao")
 
+    # Trabalho assíncrono passa por triagem de idade e prova de vida antes de poder calar o
+    # verificador. Sem isso, um único ID que o harness esqueça de retirar da lista mantém a
+    # execução em `WAITING_TOOL` para sempre — sem aviso e sem retomada. Medido: aconteceu por
+    # dois dias seguidos com a mesma tarefa, já concluída. Ver `suite_core/async_watch.py`.
+    from . import async_watch
+    sessao = str((payload or {}).get("session_id") or "")
+    try:
+        vivas, obsoletas = async_watch.partition(
+            _ids((payload or {}).get("background_tasks")), session_id=sessao, now=agora)
+    except Exception as erro:
+        # Triagem que falhou não pode inventar conclusão: mantém tudo como estava antes dela.
+        vivas, obsoletas = _ids((payload or {}).get("background_tasks")), ()
+        notas.append(f"triagem de trabalho assincrono falhou ({type(erro).__name__})")
+    if obsoletas:
+        notas.append(async_watch.describe(obsoletas))
+
     return Evidence(
         complete=not falhas, failures=tuple(falhas), notes=tuple(notas),
-        background_tasks=_ids((payload or {}).get("background_tasks")),
+        background_tasks=vivas,
+        stale_background_tasks=obsoletas,
         session_crons=_ids((payload or {}).get("session_crons")),
         missing_files=tuple(ausentes),
         governor_paused=pausado, governor_reason=motivo, governor_reset_at=reset,
