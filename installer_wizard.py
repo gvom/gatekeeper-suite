@@ -307,8 +307,14 @@ class Prompt:
             threshold = plan.env.get("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", "preserve existing")
             self.write(f"  Governor pause threshold: {threshold}%" if threshold != "preserve existing" else
                        "  Governor pause threshold: preserve existing")
+        # Chave ausente do plano significa "este install nao mexe nisso", nao "desligado" — e todo
+        # o resto deste painel ja diz "preserve existing" nesse caso. Dizer "disabled" fazia uma
+        # reinstalacao com `--no-config` anunciar que o Telegram seria desligado quando a secao de
+        # configuracao logo abaixo dizia, corretamente, que nada mudaria. Assustar quem revisa a
+        # mudanca com uma informacao falsa e o oposto do que este painel existe para fazer.
         remote = plan.env.get("GATEKEEPER_REMOTE")
-        self.write("  Telegram: enabled" if remote == "telegram" else "  Telegram: disabled")
+        self.write("  Telegram: " + ("enabled" if remote == "telegram"
+                                     else "disabled" if remote else "preserve existing"))
         secret_count = sum(1 for key, value in plan.env.items() if value and _is_secret_key(key))
         if secret_count:
             self.write(f"  Secrets: {secret_count} configured value(s), hidden")
