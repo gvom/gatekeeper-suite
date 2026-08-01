@@ -449,9 +449,34 @@ class Monitor:
         except Exception as erro:
             _log(self._config, f"[MANIFEST] varredura de abandono falhou ({type(erro).__name__})")
 
+    def _check_for_updates(self) -> None:
+        """Verifica uma vez por dia e avisa uma vez por versao. NUNCA aplica.
+
+        Aplicar sozinho faria codigo novo passar a decidir sobre os comandos do dono sem ele ter
+        olhado — e numa instalacao de repositorio ainda arriscaria trabalho local nao commitado.
+        O aviso da o mesmo beneficio sem nenhum dos dois riscos.
+        """
+        try:
+            from suite_core.manifest import ManifestStore as InstallManifest
+            from suite_core.update import due, mark_notified, refresh, should_notify
+            if due():
+                manifesto = InstallManifest().read()
+                refresh(manifesto.version if manifesto else "0.0.0")
+            nova = should_notify()
+            if nova:
+                self._notify(
+                    f"⬆ Gatekeeper Suite {nova} disponivel.\n"
+                    "Aplicar continua sendo um comando seu: "
+                    "`gatekeeper-suite update --apply`.",
+                    "update")
+                mark_notified(nova)
+        except Exception as erro:
+            _log(self._config, f"[UPDATE] verificacao falhou ({type(erro).__name__})")
+
     def run_once(self) -> None:
         self._serve_config_ui()
         self._sweep_abandoned_runs()
+        self._check_for_updates()
         try:
             snapshot = self._provider.fetch_usage()
         except MetricsUnavailable as error:

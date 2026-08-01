@@ -18,6 +18,7 @@ transformaria um arquivo que já é longo no lugar onde ninguém acha nada.
 from __future__ import annotations
 
 import os
+import time
 from typing import Optional, Tuple
 
 from .paths import config_base_dir, load_json, settings_path, suite_dir
@@ -261,6 +262,31 @@ def checks() -> list:
             f"{len(abertas)} interaction(s) awaiting resolution: {descricao}",
             "Answer them or let them expire; while one is open the closure verifier reports "
             "WAITING_USER and will not finish the turn.")
+
+    # ── atualizacao ─────────────────────────────────────────────────────────
+    # Le APENAS o cache. Um diagnostico que depende de rede fica lento e mente quando a maquina
+    # esta offline; quem consulta o registro e o daemon, uma vez por dia.
+    try:
+        from .update import CACHE_MAX_AGE_S, read_cache
+        cache = read_cache()
+        idade = time.time() - float(cache.get("checkedAt") or 0) if cache else None
+        if not cache or idade is None:
+            add("update_available", DEGRADED, "no update check recorded yet",
+                "The daemon checks once a day; run `gatekeeper-suite update` to check now.")
+        elif idade > CACHE_MAX_AGE_S:
+            add("update_available", DEGRADED,
+                f"last update check was {idade / 86400:.0f} day(s) ago",
+                "The daemon may not be running; `gatekeeper-suite update` checks on demand.")
+        elif cache.get("error"):
+            add("update_available", DEGRADED, f"last check failed: {str(cache['error'])[:80]}")
+        elif cache.get("updateAvailable"):
+            add("update_available", DEGRADED,
+                f"version {cache.get('latest')} available (installed {cache.get('current')})",
+                "Applying is a manual step on purpose: `gatekeeper-suite update --apply`.")
+        else:
+            add("update_available", OK, f"up to date ({cache.get('current')})")
+    except Exception as erro:
+        add("update_available", DEGRADED, f"update state unreadable ({type(erro).__name__})")
 
     # ── verificador de encerramento ─────────────────────────────────────────
     if _hook_registered(dados, "Stop", "stop_verifier"):

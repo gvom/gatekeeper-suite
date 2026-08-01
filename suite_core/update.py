@@ -72,3 +72,90 @@ def check_npm_latest(
         return UpdateInfo(current, latest, is_newer(latest, current), "npm")
     except (urllib.error.HTTPError, urllib.error.URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
         return UpdateInfo(current, None, False, "npm", f"{type(exc).__name__}: update check unavailable")
+
+
+# ─── verificação periódica: avisar, nunca aplicar sozinho ────────────────────
+# A aplicação continua sendo um comando seu. Auto-atualizar um guardião de segurança faria código
+# novo passar a decidir sobre os seus comandos sem você ter olhado — e numa instalação de
+# repositório ainda arriscaria trabalho local não commitado. Avisar dá o mesmo benefício sem
+# nenhum dos dois riscos.
+
+CACHE_NAME = "update-check.json"
+# Uma vez por dia é suficiente para uma suíte que muda em dias, e mantém o custo em uma requisição.
+CHECK_INTERVAL_S = 24 * 3600.0
+# Resultado velho não descreve mais o registro. Além disto o cache é ignorado, e o `doctor` diz que
+# a verificação está vencida em vez de repetir um número que pode ter mudado.
+CACHE_MAX_AGE_S = 7 * 24 * 3600.0
+
+
+def cache_path():
+    from .paths import suite_dir
+    return suite_dir() / CACHE_NAME
+
+
+def read_cache() -> dict:
+    """Último resultado conhecido. Nunca levanta e nunca toca a rede."""
+    try:
+        from .paths import load_json
+        dados = load_json(cache_path(), {}) or {}
+    except Exception:
+        return {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def _write_cache(dados: dict) -> None:
+    try:
+        from .paths import atomic_write_json
+        atomic_write_json(cache_path(), dados, mode=0o600)
+    except Exception:
+        pass
+
+
+def due(*, now: Optional[float] = None, interval_s: float = CHECK_INTERVAL_S) -> bool:
+    """Está na hora de verificar de novo?"""
+    import time
+    agora = time.time() if now is None else now
+    try:
+        ultimo = float(read_cache().get("checkedAt") or 0)
+    except (TypeError, ValueError):
+        return True
+    return (agora - ultimo) >= interval_s
+
+
+def refresh(current: str, *, timeout: float = 8.0, checker: Optional[Callable] = None,
+            now: Optional[float] = None) -> UpdateInfo:
+    """Consulta o registro e grava o resultado. É o único ponto que toca a rede.
+
+    Chamado pelo daemon, nunca pelo `doctor`: um diagnóstico que depende de rede fica lento e mente
+    quando a máquina está offline.
+    """
+    import time
+    consulta = checker or check_npm_latest
+    info = consulta(current, timeout=timeout)
+    _write_cache({
+        "checkedAt": time.time() if now is None else now,
+        "current": current,
+        "latest": info.latest,
+        "updateAvailable": bool(info.update_available),
+        "error": info.error or "",
+        "notifiedFor": read_cache().get("notifiedFor") or "",
+    })
+    return info
+
+
+def mark_notified(version: str) -> None:
+    """Registra que o aviso desta versão já foi dado. Um aviso por versão, não por ciclo."""
+    dados = read_cache()
+    dados["notifiedFor"] = str(version or "")
+    _write_cache(dados)
+
+
+def should_notify() -> Optional[str]:
+    """Versão a anunciar, ou `None`. Já considera o que foi anunciado antes."""
+    dados = read_cache()
+    if not dados.get("updateAvailable"):
+        return None
+    ultima = str(dados.get("latest") or "")
+    if not ultima or ultima == str(dados.get("notifiedFor") or ""):
+        return None
+    return ultima

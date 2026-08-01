@@ -6056,7 +6056,7 @@ def _remote_ask_expire(nonce: str, message_id: object = None) -> str:
     text = str(entry.get("text") or "")
     if text:
         kind = _remote_resolve_message(mid, text, ASK_EXPIRED_LABEL,
-                                       wall_clock=ASK_EXPIRE_WALL_CLOCK)
+                                       wall_clock=ASK_EXPIRE_WALL_CLOCK, nonce=nonce)
     else:
         kind = _remote_clear_keyboard(mid, wall_clock=ASK_EXPIRE_WALL_CLOCK)
     if kind in (TG_OK, TG_BENIGN):
@@ -6182,12 +6182,40 @@ def _remote_clear_keyboard(message_id: object,
     return kind
 
 
+def _remote_stored_text(nonce: str) -> str:
+    """O HTML que ENVIAMOS, guardado no store no momento do envio.
+
+    O callback do Telegram entrega `message.text` ja RENDERIZADO — sem as tags. Reescrever a
+    mensagem com ele apagava a citacao expansivel do comando, que e justamente o que faz o texto
+    completo caber na tela sem empurrar os botoes para fora. O store tem o original.
+    """
+    if not nonce:
+        return ""
+    try:
+        entrada = (_remote_ask_load().get("asks") or {}).get(nonce)
+        return str(entrada.get("text") or "") if isinstance(entrada, dict) else ""
+    except Exception:
+        return ""
+
+
 def _remote_resolve_message(message_id: object, base_text: str, outcome: str,
-                            wall_clock: Optional[float] = None) -> str:
+                            wall_clock: Optional[float] = None,
+                            nonce: str = "") -> str:
     """Registra o resultado na propria mensagem e retira os botoes. Devolve a classe.
 
     `editMessageText` exige o texto COMPLETO, e o texto so esta disponivel quando vem do
     callback. Sem ele, o chamador deve usar `_remote_clear_keyboard`.
+
+    **Preserva a formatacao.** Dois defeitos moravam aqui, ambos nascidos quando o comando passou a
+    ir em citacao expansivel:
+
+      * o callback entrega o texto RENDERIZADO, sem tags, e reescrever com ele apagava a citacao;
+      * o caminho de EXPIRACAO passa o HTML guardado no store, e a edicao ia sem `parse_mode`, entao
+        a mensagem mostraria `<blockquote expandable>` literal na tela.
+
+    A correcao serve aos dois: prefere o HTML do store e edita sempre com `parse_mode=HTML`. Se o
+    Telegram recusar a formatacao, reenvia em texto puro — o pior caso volta a ser o de antes, nunca
+    uma mensagem que fica sem editar com o teclado vivo.
     """
     if not message_id:
         return TG_TERMINAL
@@ -6195,10 +6223,19 @@ def _remote_resolve_message(message_id: object, base_text: str, outcome: str,
         "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
         "reply_markup": {"inline_keyboard": []},
     }
-    text = (str(base_text or "").strip() + f"\n\n{outcome}").strip()
+    guardado = _remote_stored_text(nonce)
+    corpo = guardado or _tg_escape(str(base_text or "").strip())
+    text = (corpo.strip() + "\n\n" + _tg_escape(outcome)).strip()
+    simples = (str(base_text or "").strip() + "\n\n" + str(outcome)).strip()
     try:
-        resp = _tg_send("editMessageText", dict(payload, text=text), 10,
-                        wall_clock)
+        resp = _tg_send("editMessageText",
+                        dict(payload, text=text, parse_mode="HTML"), 10, wall_clock)
+        _classe, _espera = _tg_classify(resp)
+        if _classe not in (TG_OK, TG_BENIGN):
+            # Markup invalido faz o Telegram recusar a mensagem INTEIRA, e uma mensagem nao editada
+            # deixaria o teclado vivo — pior que perder a formatacao.
+            log(f"[REMOTE] edicao HTML recusada ({str(resp)[:100]}); reenviando em texto puro")
+            resp = _tg_send("editMessageText", dict(payload, text=simples), 10, wall_clock)
     except Exception as e:
         log(f"[REMOTE] editMessageText falhou: {type(e).__name__}: {e}")
         return _remote_clear_keyboard(message_id, wall_clock=wall_clock)
@@ -7034,6 +7071,7 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
                 _msg = cq.get("message") or {}
                 _remote_resolve_message(
                     _msg.get("message_id") or message_id, _msg.get("text"), _outcome,
+                    nonce=nonce,
                 )
                 if code == "U":
                     _raised, _floor_now, _floor_msg = _floor_result or (False, "?", "")

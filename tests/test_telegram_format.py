@@ -204,3 +204,103 @@ class TestIntegracaoNoGuardiao(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestReescritaAposResposta(unittest.TestCase):
+    """Responder não pode apagar a formatação da mensagem.
+
+    Dois defeitos, ambos nascidos quando o comando passou a ir em citação expansível:
+
+      * o callback do Telegram entrega `message.text` **renderizado**, sem tags. Reescrever com ele
+        apagava a citação — o comando voltava a aparecer cru e a mensagem perdia o padrão;
+      * o caminho de **expiração** passa o HTML guardado no store, e a edição ia sem `parse_mode`:
+        a mensagem mostraria `<blockquote expandable>` literal na tela. Esse ninguém tinha visto
+        ainda, porque exige uma pergunta vencer o prazo.
+
+    A correção é a mesma para os dois: preferir o HTML do store e editar sempre com HTML.
+    """
+
+    def carregar(self):
+        import importlib.util
+        import os
+        import tempfile
+        os.environ.setdefault("CLAUDE_CONFIG_DIR", tempfile.mkdtemp(prefix="resolve-"))
+        spec = importlib.util.spec_from_file_location(
+            "qg_resolve", str(RAIZ / "gatekeeper" / "gatekeeper.py"))
+        modulo = importlib.util.module_from_spec(spec)
+        sys.modules["qg_resolve"] = modulo
+        spec.loader.exec_module(modulo)
+        import tempfile as _t
+        modulo.REMOTE_TOKEN = "fake"
+        modulo.REMOTE_CHAT_ID = "123"
+        modulo.REMOTE_ASK_FILE = str(Path(_t.mkdtemp()) / "asks.json")
+        return modulo
+
+    HTML = ("Guardian pede confirmacao\n"
+            "<blockquote expandable>python -c &quot;print(1)&quot;</blockquote>")
+
+    def editar(self, qg, *, nonce="", respostas=None):
+        chamadas = []
+        fila = list(respostas or [])
+
+        def api(metodo, payload, timeout, **_kw):
+            chamadas.append(payload)
+            return fila.pop(0) if fila else {"ok": True, "result": {}}
+
+        qg._tg_api = api
+        qg._remote_resolve_message(42, "texto RENDERIZADO sem tags",
+                                   "✅ Aprovado por você", nonce=nonce)
+        return chamadas
+
+    def test_a_citacao_sobrevive_a_resposta(self):
+        qg = self.carregar()
+        qg._remote_ask_open("escopo", "n1", self.HTML)
+        chamadas = self.editar(qg, nonce="n1")
+        self.assertEqual(chamadas[0]["parse_mode"], "HTML")
+        self.assertIn("<blockquote expandable>", chamadas[0]["text"])
+        self.assertIn("Aprovado por", chamadas[0]["text"])
+
+    def test_o_texto_renderizado_do_callback_nao_e_usado(self):
+        qg = self.carregar()
+        qg._remote_ask_open("escopo", "n1", self.HTML)
+        chamadas = self.editar(qg, nonce="n1")
+        self.assertNotIn("RENDERIZADO", chamadas[0]["text"])
+
+    def test_o_teclado_e_retirado(self):
+        qg = self.carregar()
+        qg._remote_ask_open("escopo", "n1", self.HTML)
+        chamadas = self.editar(qg, nonce="n1")
+        self.assertEqual(chamadas[0]["reply_markup"], {"inline_keyboard": []})
+
+    def test_sem_nonce_o_texto_do_callback_e_escapado(self):
+        # Sem store nao ha HTML original; escapar evita que `<` do comando quebre a mensagem.
+        qg = self.carregar()
+        chamadas = self.editar(qg)
+        self.assertEqual(chamadas[0]["parse_mode"], "HTML")
+        self.assertIn("texto RENDERIZADO", chamadas[0]["text"])
+
+    def test_html_recusado_cai_para_texto_puro(self):
+        """Markup inválido faz o Telegram recusar a mensagem inteira, e uma mensagem não editada
+        deixaria o teclado vivo — pior que perder a formatação."""
+        qg = self.carregar()
+        qg._remote_ask_open("escopo", "n1", self.HTML)
+        chamadas = self.editar(qg, nonce="n1",
+                               respostas=[{"ok": False, "description": "can't parse entities"},
+                                          {"ok": True, "result": {}}])
+        self.assertEqual(len(chamadas), 2)
+        self.assertNotIn("parse_mode", chamadas[1])
+        self.assertIn("Aprovado por", chamadas[1]["text"])
+
+    def test_expiracao_tambem_usa_html(self):
+        # O caminho de expiracao passava o HTML do store para uma edicao sem `parse_mode`.
+        fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        trecho = fonte.split("ASK_EXPIRED_LABEL,", 1)[1][:200]
+        self.assertIn("nonce=nonce", trecho)
+
+    def test_o_desfecho_e_escapado(self):
+        qg = self.carregar()
+        qg._remote_ask_open("escopo", "n1", self.HTML)
+        chamadas = []
+        qg._tg_api = lambda m, p, t, **k: (chamadas.append(p), {"ok": True, "result": {}})[1]
+        qg._remote_resolve_message(42, "x", "<script>", nonce="n1")
+        self.assertIn("&lt;script&gt;", chamadas[0]["text"])

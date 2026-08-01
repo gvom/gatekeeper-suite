@@ -128,7 +128,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   first upgrade. Selection filters the chain without reordering it — order reflects cost and latency
   and is the Gatekeeper's decision.
 
+### Added
+- **The daemon notices a new version and says so — it never applies one.** What existed was a manual
+  check (`gatekeeper-suite update`) against the npm registry, and `--apply` refused on a repository
+  installation, which is this machine. Nothing checked periodically and nothing told you. The daemon
+  now checks once a day, `doctor` gained an `update_available` item, and Telegram gets one notice per
+  version — not one per cycle, which would train you to ignore it. Applying stays a command of yours,
+  and the reason is in the code: auto-updating a security guardian would let new code start deciding
+  about your commands without you having looked, and on a repository install it would risk
+  uncommitted local work. `doctor` reads **only the cache**: a diagnostic that depends on the network
+  is slow and lies when the machine is offline.
+
 ### Fixed
+- **Answering a request erased the message formatting.** Two defects, both born when the command
+  started travelling in an expandable quote. The one you see: Telegram's callback delivers
+  `message.text` already **rendered**, without tags, and rewriting the message with it dropped the
+  quote — so the command came back raw and the message lost its shape. The one nobody had hit yet:
+  the **expiry** path passes the HTML held in the store into the same edit, which went without
+  `parse_mode`, so an expired request would have shown a literal `<blockquote expandable>` on screen.
+  One fix serves both — prefer the stored HTML and always edit with `parse_mode=HTML`, falling back
+  to plain text if Telegram refuses, so the worst case is losing the formatting rather than leaving a
+  message unedited with its keyboard still live.
 - **Content analysis could deny legitimate work on one model's word.** Measured twice, both times
   blocking real work: a script that only recorded manifest phases came back as "executa comando
   remoto e altera estado do projeto", and a heredoc doing a text substitution in a file came back as
