@@ -2369,6 +2369,17 @@ print("\n── _tg_api: classificacao e teto ──")
 # `urlopen` levanta HTTPError em qualquer 4xx/5xx e DESCARTA o corpo JSON. Sem o corpo nao se
 # distingue sucesso idempotente de irrecuperavel, nem se le `retry_after` — entao "nova
 # tentativa controlada" nao teria dado nenhum para decidir.
+#
+# Estes casos falsificavam `_http_post_json_urllib` fazendo-o LEVANTAR `HTTPError`. A funcao real
+# nunca faz isso: ela e a camada HTTP dos backends de LLM e converte `HTTPError` em
+# `BackendFailure` antes de devolver. O duble tinha um contrato que o original nao tem, entao a
+# suite inteira dava verde sobre um caminho que em producao subia como excecao — `_tg_classify`
+# nunca rodava, `retry_after` nunca era respeitado, o 409 nunca encerrava o laco de polling e a
+# limpeza de teclado classificava "mensagem nao editavel" como desconhecido, retentando para
+# sempre. E o mesmo defeito que a secao 0 do GAP-20260726-01 descreve tres vezes: duble com
+# assinatura ou contrato diferente do original faz o teste provar nada.
+#
+# Agora o transporte e exercitado onde ele de fato fala com o mundo: `urllib.request.urlopen`.
 _TG_CASES = [
     ("message is not modified", 400, None, "benign"),
     ("message to edit not found", 400, None, "terminal"),
@@ -2388,52 +2399,141 @@ chk("429 devolve o retry_after do Telegram",
                          "parameters": {"retry_after": 7}})[1]), "7.0")
 chk("resposta nao-dict nao explode", qg._tg_classify(None)[0], "unknown")
 
-def _tg_with(transport):
-    saved = (qg._http_post_json_urllib, qg.REMOTE_TOKEN)
-    qg._http_post_json_urllib = transport
+import inspect as _insp2, io as _io2, urllib.error as _uerr, urllib.request as _ureq2
+
+
+class _FakeHeaders(dict):
+    """`HTTPError.headers` precisa de `.get`; um dict nu ja serve, mas explicito e mais claro."""
+
+    def get(self, key, default=None):
+        return dict.get(self, key, default)
+
+
+def _tg_resposta(status, corpo, *, wall_clock=None, method="editMessageText"):
+    """Roda `_tg_api` DE VERDADE contra um `urlopen` falsificado.
+
+    Substituir `urlopen` e o unico ponto em que o duble nao pode divergir do original: e a
+    fronteira com a rede, e o contrato dela e o da biblioteca padrao, nao um que nos inventamos.
+    """
+    bruto = corpo if isinstance(corpo, (bytes, bytearray)) else _json.dumps(corpo).encode()
+
+    class _Resposta:
+        def read(self):
+            return bruto
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake(req, timeout=None):
+        if status == 200:
+            return _Resposta()
+        raise _uerr.HTTPError(req.full_url, status, "erro", _FakeHeaders(),
+                              _io2.BytesIO(bruto))
+
+    salvos = (_ureq2.urlopen, qg.REMOTE_TOKEN)
+    _ureq2.urlopen = _fake
     qg.REMOTE_TOKEN = "t"
     try:
-        return qg._tg_api("editMessageText", {}, 5)
+        return qg._tg_api(method, {}, 5, wall_clock=wall_clock)
     finally:
-        (qg._http_post_json_urllib, qg.REMOTE_TOKEN) = saved
+        (_ureq2.urlopen, qg.REMOTE_TOKEN) = salvos
+
+
+# Sucesso: o corpo chega inteiro.
+_r = _tg_resposta(200, {"ok": True, "result": {"message_id": 42}})
+chk("sucesso devolve o corpo", str((_r.get("result") or {}).get("message_id")), "42")
+chk("sucesso classifica como ok", qg._tg_classify(_r)[0], "ok")
 
 # HTTPError com corpo: o dict do Telegram tem de chegar ao chamador, nao a excecao.
-import urllib.error as _uerr, io as _io2
-def _raise_http(*_a, **_k):
-    body = _json.dumps({"ok": False, "error_code": 400,
-                        "description": "Bad Request: message is not modified"}).encode()
-    raise _uerr.HTTPError("http://x", 400, "Bad Request", {}, _io2.BytesIO(body))
-_r = _tg_with(_raise_http)
+_r = _tg_resposta(400, {"ok": False, "error_code": 400,
+                        "description": "Bad Request: message is not modified"})
 chk("HTTPError -> dict em vez de excecao", "ok" if isinstance(_r, dict) else "fail", "ok")
 chk("HTTPError preserva error_code", str(_r.get("error_code")), "400")
 chk("HTTPError preserva description e classifica",
     qg._tg_classify(_r)[0], "benign")
 
+# 429: o caso que fazia o laco de polling queimar o prazo com `sleep(1)` em vez de esperar o
+# que o proprio Telegram mandou esperar (`gatekeeper.py:7048`).
+_r = _tg_resposta(429, {"ok": False, "error_code": 429,
+                        "description": "Too Many Requests: retry after 7",
+                        "parameters": {"retry_after": 7}})
+chk("429 chega como dict", "ok" if isinstance(_r, dict) else "fail", "ok")
+chk("429 preserva retry_after pelo transporte",
+    str((_r.get("parameters") or {}).get("retry_after")), "7")
+chk("429 classifica como retry", qg._tg_classify(_r)[0], "retry")
+chk("429 entrega a espera pedida", str(qg._tg_classify(_r)[1]), "7.0")
+
+# 409: outro poller no mesmo token. Sem o dict o laco nunca alcancava o `break` de `:7043`, e o
+# dono ficava sem saber por que nada chegava do celular.
+_r = _tg_resposta(409, {"ok": False, "error_code": 409,
+                        "description": "Conflict: terminated by other getUpdates request"})
+chk("409 chega como dict", "ok" if isinstance(_r, dict) else "fail", "ok")
+chk("409 classifica como conflito", qg._tg_classify(_r)[0], "conflict")
+
+# Irrecuperavel: e o que a varredura precisa distinguir para PARAR de tentar.
+_r = _tg_resposta(400, {"ok": False, "error_code": 400,
+                        "description": "Bad Request: message to edit not found"})
+chk("erro terminal classifica como terminal", qg._tg_classify(_r)[0], "terminal")
+
 # HTTPError sem corpo JSON: nao pode explodir, e cai em unknown.
-def _raise_empty(*_a, **_k):
-    raise _uerr.HTTPError("http://x", 502, "Bad Gateway", {}, _io2.BytesIO(b"<html>"))
-_r = _tg_with(_raise_empty)
+_r = _tg_resposta(502, b"<html>")
 chk("HTTPError sem JSON -> dict", str(_r.get("error_code")), "502")
 chk("HTTPError sem JSON -> unknown", qg._tg_classify(_r)[0], "unknown")
+chk("HTTPError sem JSON marca ok=False", str(_r.get("ok")), "False")
+
+# Falha de TRANSPORTE continua levantando. Nao houve resposta, logo nao ha corpo — e os
+# chamadores ja registram esse caso pelo nome da excecao. Transforma-lo em dict apagaria a
+# diferenca entre "o Telegram recusou" e "a rede caiu".
+def _tg_transporte_morto(exc):
+    salvos = (_ureq2.urlopen, qg.REMOTE_TOKEN)
+
+    def _fake(req, timeout=None):
+        raise exc
+    _ureq2.urlopen = _fake
+    qg.REMOTE_TOKEN = "t"
+    try:
+        qg._tg_api("editMessageText", {}, 5)
+        return "sem excecao"
+    except Exception as e:
+        return type(e).__name__
+    finally:
+        (_ureq2.urlopen, qg.REMOTE_TOKEN) = salvos
+
+chk("falha de transporte continua levantando",
+    _tg_transporte_morto(_uerr.URLError("nome nao resolvido")), "URLError")
+
+# A camada HTTP dos backends de LLM nao pode voltar a ser usada aqui: os contratos sao opostos.
+# Ela levanta para a cadeia de fallback decidir; esta devolve para o chamador ler o corpo.
+# Procura a CHAMADA, nao a mencao — o docstring cita o nome de proposito.
+chk("_tg_api nao roteia pela camada HTTP de LLM",
+    "ok" if "_http_post_json_urllib(" not in _insp2.getsource(qg._tg_api) else "fail", "ok")
 
 # Teto de parede: o `timeout` do urlopen e por operacao de socket e o getaddrinfo roda fora
 # dele — medido, um timeout=2 retornou em 59,2s. Onde o usuario espera, o teto e este.
-def _slow(*_a, **_k):
+def _slow(req, timeout=None):
     _t.sleep(30)
-    return "{}", False
-_saved = (qg._http_post_json_urllib, qg.REMOTE_TOKEN)
-qg._http_post_json_urllib = _slow
+    raise AssertionError("o teto deveria ter desistido antes desta linha")
+_saved = (_ureq2.urlopen, qg.REMOTE_TOKEN)
+_ureq2.urlopen = _slow
 qg.REMOTE_TOKEN = "t"
 try:
     _t0 = _t.time()
     _r = qg._tg_api("editMessageText", {}, 30, wall_clock=1.0)
     _elapsed = _t.time() - _t0
 finally:
-    (qg._http_post_json_urllib, qg.REMOTE_TOKEN) = _saved
+    (_ureq2.urlopen, qg.REMOTE_TOKEN) = _saved
 chk("teto de parede respeitado", "ok" if _elapsed < 3.0 else f"fail ({_elapsed:.1f}s)", "ok")
 chk("teto de parede devolve ok=False", str(_r.get("ok")), "False")
 chk("estouro de teto nao vira benigno nem terminal",
     "ok" if qg._tg_classify(_r)[0] in ("unknown",) else "fail", "ok")
+
+# O teto tem de valer tambem sobre o caminho de erro, que agora e outro codigo.
+_r = _tg_resposta(429, {"ok": False, "error_code": 429, "description": "Too Many Requests"},
+                  wall_clock=5.0)
+chk("teto de parede nao quebra o dict de erro", str(_r.get("error_code")), "429")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # CLAUDE_CONFIG_DIR: o estado do guardiao segue o diretorio de configuracao

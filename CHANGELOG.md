@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **Every HTTP error from the Telegram Bot API reached the callers as an exception, not as the
+  body — so the whole error taxonomy built for it never ran.** `_tg_api` documents, in its first
+  line, that it always returns a dict carrying `ok`, `error_code`, `description` and `parameters`.
+  It routed through `_http_post_json_urllib`, which is the HTTP layer of the *LLM backends* and
+  converts `HTTPError` into `BackendFailure` before any of this code sees the body. The handler
+  inside `_tg_api` was therefore unreachable, and three deliberate pieces of behaviour downstream
+  were dead with it: a `429` no longer honoured the `retry_after` the Telegram itself sent and the
+  polling loop burned the deadline one second at a time; a `409` no longer ended the loop with
+  "another poller on this token", so the owner was left wondering why nothing arrived on the phone;
+  and `_remote_clear_keyboard` classified every HTTP error as `TG_UNKNOWN`, so a message the Bot API
+  had already declared uneditable stayed in the cleanup queue forever. Two layers with opposite
+  contracts — the LLM one raises so the fallback chain can decide, the Telegram one returns so the
+  caller can read the body — and sharing an implementation between them was the defect. `_tg_api`
+  now performs its own request. Transport failure (DNS, refused connection, blown socket) still
+  raises: there was no answer, so there is no body, and the callers already log that case by
+  exception name.
+
+  The tests did not catch it because the double lied. They replaced
+  `_http_post_json_urllib` with a stand-in that *raises* `HTTPError` — something the real function
+  never does — so the suite went green over a path that failed differently in production. That is
+  the third time this shape appears in this subsystem; the two earlier ones are recorded in section
+  0 of `docs/context/permissoes-remotas-GAP-20260726-01-ciclo-de-vida-e-relay.md`. The transport is
+  now exercised where it actually meets the world, at `urllib.request.urlopen`, and there is a check
+  that fails if `_tg_api` ever calls the LLM layer again.
 - **One finished background task silenced the completion notice and the automatic resume for two
   days.** `completion_check` took the `Stop` payload's `background_tasks` list at face value, with no
   bound: any id present made the verdict `WAITING_TOOL`, which is neither a completion state nor a

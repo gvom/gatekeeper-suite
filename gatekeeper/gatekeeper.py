@@ -5583,31 +5583,48 @@ def _tg_api(method: str, params: dict, timeout: int,
     `timeout=2` retornou em 59,2s contra um servidor lento. Onde a latencia e visivel para o
     usuario, esse teto e o que limita de fato. A requisicao pode seguir viva numa thread
     daemon; o processo do hook nao espera por ela.
+
+    A requisicao NAO passa por `_http_post_json_urllib`. Aquela funcao e a camada HTTP dos
+    backends de LLM e converte `HTTPError` em `BackendFailure` antes de qualquer um daqui ver o
+    corpo — o que tornava o tratamento de erro abaixo inalcancavel e quebrava, em silencio, a
+    promessa da primeira linha deste docstring. Medido: um 429 da Bot API chegava aos chamadores
+    como `BackendFailure`, entao `_tg_classify` nunca rodava, `retry_after` nunca era respeitado
+    (`:7048`), o 409 nunca encerrava o laco (`:7043`) e `_remote_clear_keyboard` classificava todo
+    erro HTTP como `TG_UNKNOWN`, fazendo a varredura retentar para sempre uma mensagem que a Bot
+    API ja dissera nao ser editavel. Sao duas camadas com contratos opostos: a de LLM levanta para
+    a cadeia de fallback decidir, a do Telegram devolve para o chamador ler o corpo. Compartilhar
+    uma implementacao entre elas foi o defeito.
+
+    Falha de TRANSPORTE (DNS, conexao recusada, socket estourado) continua levantando: nao houve
+    resposta do Telegram, entao nao ha corpo para devolver, e os chamadores ja registram esse caso
+    com o nome da excecao. Erro HTTP e o oposto — o Telegram respondeu, e a resposta e o dado.
     """
     url = f"https://api.telegram.org/bot{REMOTE_TOKEN}/{method}"
 
-    def _call() -> dict:
+    def _corpo(raw: str) -> dict:
         try:
-            body, _ = _http_post_json_urllib(
-                url, params, {"Content-Type": "application/json"}, timeout, "POST"
-            )
+            parsed = json.loads(raw)
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _call() -> dict:
+        req = urllib.request.Request(
+            url, data=json.dumps(params).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return _corpo(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as e:
             try:
                 raw = e.read().decode("utf-8", errors="replace")
             except Exception:
                 raw = ""
-            try:
-                parsed = json.loads(raw)
-            except Exception:
-                parsed = {}
-            if not isinstance(parsed, dict):
-                parsed = {}
+            parsed = _corpo(raw)
             parsed.setdefault("ok", False)
             parsed.setdefault("error_code", getattr(e, "code", None))
             parsed.setdefault("description", str(e))
             return parsed
-        data = json.loads(body)
-        return data if isinstance(data, dict) else {}
 
     if not wall_clock or wall_clock <= 0:
         return _call()
