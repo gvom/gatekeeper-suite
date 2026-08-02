@@ -62,7 +62,49 @@ Presets configure policy defaults; they do not automatically enable autonomous m
 | `GATEKEEPER_REMOTE` | — | Set to `telegram` to enable remote approval/notification. |
 | `GATEKEEPER_REMOTE_TOKEN` | — | Bot token. Entered with hidden terminal input by the wizard. |
 | `GATEKEEPER_REMOTE_CHAT_ID` | — | The only chat ID authorized to answer. Numeric, e.g. `1234567890`; negative for groups. |
-| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. |
+| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. In `hybrid` mode this no longer bounds a permission — questions and elicitations still use it. |
+| `GATEKEEPER_REMOTE_MODE` | `legacy` | Permission flow. See below. Missing or unrecognised value means `legacy`. |
+
+### Permission flow: `legacy` and `hybrid`
+
+| | `legacy` | `hybrid` |
+|---|---|---|
+| Local prompt appears immediately | no | yes |
+| Answer from Telegram | yes | yes |
+| First answer wins | no | yes |
+| Poller | the hook itself, under a lease | a singleton broker |
+| Own channel | no | yes |
+| Local OpenTelemetry | no | yes |
+| Research preview | no | yes |
+
+`legacy` is the default and stays the default while `hybrid` is experimental. An existing
+installation never changes behaviour on upgrade: the variable is absent, and absent means
+`legacy`. Switching modes never deletes the other mode's configuration, and there is no
+automatic fallback from `hybrid` to `legacy` — falling back would start polling `getUpdates`
+while the broker may still hold the token, and the two would fight over `409`.
+
+A switch takes effect on the next session. The Claude Code session exports the `env` block once
+at start, and `GATEKEEPER_REMOTE_MODE` is deliberately not editable from Telegram — switching the
+mode through the very channel the mode governs would be the worst possible origin for the switch.
+Within a running process the mode is resolved once and kept, so a long-lived one never changes
+channel mid-operation.
+
+`AskUserQuestion` and MCP elicitation do not go through the permission relay in either mode. In
+`hybrid` they still reach Telegram, but through the broker rather than the relay.
+
+These are read only while `GATEKEEPER_REMOTE_MODE=hybrid`:
+
+| Variable | Default | Range | Description |
+|----------|---------|-------|-------------|
+| `GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION` | `2.1.216` | — | Minimum Claude Code version the hybrid preflight accepts. Below it, interrupted-decision semantics differ and the losing dialog does not close cleanly. |
+| `GATEKEEPER_HYBRID_BROKER_START_TIMEOUT` | `5` | 1–60 s | How long to wait for the broker before declaring the hybrid degraded. |
+| `GATEKEEPER_HYBRID_CONTEXT_TTL` | `120` | 30–900 s | How long a registered context stays eligible to be attached to a relay request. |
+| `GATEKEEPER_HYBRID_UPDATE_RETENTION` | `600` | 60–3600 s | How long the broker keeps an update for consumers that have not read it yet. |
+| `GATEKEEPER_HYBRID_DEGRADED_POLICY` | `local` | `local`, `abort` | What to do when the hybrid is on and the broker does not answer. `local` leaves the decision to the terminal; `abort` fails loudly. Approving is never an option. |
+
+A value outside the range is clamped to the nearest limit; an unreadable one falls back to the
+default. Both cases produce a diagnostic, which the doctor starts surfacing in a later phase.
+
 
 Governor reuses these variables for pause, heartbeat, resume, recovery, and completion
 notifications. Each class has its own switch, so turning one off does not silence the others:

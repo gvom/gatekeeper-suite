@@ -63,6 +63,11 @@ _FLOORS = ("strict", "balanced", "open")
 # texto livre e não há parsing de entrada do usuário.
 _TIMEOUT_LADDER = ("60", "120", "180", "240", "300")
 _REMOTE_LADDER = ("30", "60", "120", "240", "420")
+_MODES = ("legacy", "hybrid")
+_DEGRADED = ("local", "abort")
+_BROKER_START_LADDER = ("3", "5", "10", "20", "30")
+_CONTEXT_TTL_LADDER = ("60", "120", "300", "600", "900")
+_RETENTION_LADDER = ("300", "600", "1200", "1800", "3600")
 _INTERVAL_LADDER = ("15000", "30000", "60000", "120000")
 
 _INVENTORY: Tuple[Setting, ...] = (
@@ -100,6 +105,35 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "60",
        "Quanto tempo esperar sua resposta antes de cair no terminal.",
        ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60)),
+    # O modo NAO entra em `GATEKEEPER_REMOTE`. Canal e modo sao eixos independentes: juntar os
+    # dois num valor so (`telegram-hybrid`) obrigaria toda leitura do canal a virar um parser, e
+    # quebraria as instalacoes que ja gravaram `telegram`.
+    _s("GATEKEEPER_REMOTE_MODE", "remoto", "enum", "legacy",
+       "Fluxo da permissao remota: legado estavel ou hibrido experimental.",
+       choices=_MODES, sensitivity="critical", needs_restart=True),
+
+    # ─── híbrido (experimental) ─────────────────────────────────────────────────
+    _s("GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION", "remoto", "text", "2.1.216",
+       "Versao minima do Claude Code exigida pelo hibrido.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_HYBRID_BROKER_START_TIMEOUT", "remoto", "duration_s", "5",
+       "Quanto esperar o broker subir antes de considerar o hibrido degradado.",
+       ladder=_BROKER_START_LADDER, minimum=1, maximum=60, remote_editable=True, steps=(1, 5),
+       needs_restart=True),
+    # `critical` e nao editavel remotamente pelo mesmo motivo do modo: e a janela que decide se a
+    # permissao chega com a justificativa da ferramenta certa. Estica-la pelo celular seria
+    # aprovar X vendo o motivo de Y.
+    _s("GATEKEEPER_HYBRID_CONTEXT_TTL", "remoto", "duration_s", "120",
+       "Por quanto tempo um contexto de permissao continua ligavel a um pedido do relay.",
+       ladder=_CONTEXT_TTL_LADDER, minimum=30, maximum=900, sensitivity="critical",
+       needs_restart=True),
+    _s("GATEKEEPER_HYBRID_UPDATE_RETENTION", "remoto", "duration_s", "600",
+       "Por quanto tempo o broker retem um update para os consumidores que ainda nao o leram.",
+       ladder=_RETENTION_LADDER, minimum=60, maximum=3600, remote_editable=True,
+       steps=(60, 300), needs_restart=True),
+    _s("GATEKEEPER_HYBRID_DEGRADED_POLICY", "remoto", "enum", "local",
+       "O que fazer quando o hibrido esta ativo e o broker nao responde.",
+       choices=_DEGRADED, sensitivity="critical"),
 
     # ─── decisão do guardião ────────────────────────────────────────────────────
     _s("GATEKEEPER_TIMEOUT", "guardiao", "duration_s", "180",

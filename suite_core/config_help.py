@@ -367,7 +367,36 @@ _OUTROS = {
         "Token do bot. Guardado no cofre, nunca transmitido e nunca editavel pelo Telegram.",
     "GATEKEEPER_REMOTE_TIMEOUT":
         "Quanto esperar a sua resposta antes de devolver a decisao ao terminal. Maior da mais tempo "
-        "para voce responder e prende a ferramenta esperando.",
+        "para voce responder e prende a ferramenta esperando. No modo hibrido a permissao nao usa "
+        "este prazo — pergunta e elicitacao continuam usando.",
+    "GATEKEEPER_REMOTE_MODE":
+        "Fluxo da permissao remota. `legacy` e o comportamento de sempre: a suite envia os botoes e "
+        "fica esperando a sua resposta antes de liberar o terminal. `hybrid` abre o dialogo do "
+        "terminal na hora e deixa o Telegram responder em paralelo, valendo o primeiro que chegar; "
+        "exige broker, channel e uma versao recente do Claude Code, e ainda e experimental. A troca "
+        "vale a partir da proxima chamada de ferramenta; um processo ja em curso mantem o modo com "
+        "que comecou, para nao trocar de canal no meio de uma operacao. Trocar nao apaga a "
+        "configuracao do outro modo.",
+    "GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION":
+        "Versao minima do Claude Code aceita pelo preflight do hibrido. Abaixo dela a semantica de "
+        "decisao interrompida e diferente e o dialogo perdedor nao fecha direito. Baixar este valor "
+        "nao conserta o problema, so esconde o aviso.",
+    "GATEKEEPER_HYBRID_BROKER_START_TIMEOUT":
+        "Quanto esperar o broker subir antes de declarar o hibrido degradado. Maior tolera maquina "
+        "lenta e atrasa o primeiro pedido; menor devolve o controle ao terminal mais cedo.",
+    "GATEKEEPER_HYBRID_CONTEXT_TTL":
+        "Por quanto tempo o contexto que o hook registrou continua elegivel para ser ligado a um "
+        "pedido do relay. Curto demais faz a permissao chegar sem o motivo do guardiao; longo "
+        "demais aumenta a chance de ligar o contexto de outra ferramenta.",
+    "GATEKEEPER_HYBRID_UPDATE_RETENTION":
+        "Por quanto tempo o broker guarda um update do Telegram para os consumidores que ainda nao o "
+        "leram. Curto demais faz um fluxo lento perder o proprio callback; longo demais so ocupa "
+        "memoria, porque o Telegram ja descarta em 24h.",
+    "GATEKEEPER_HYBRID_DEGRADED_POLICY":
+        "O que fazer quando o hibrido esta ativo e o broker nao responde. `local` registra o aviso e "
+        "deixa a decisao com o terminal; `abort` falha alto. Nao existe cair para o legado: isso "
+        "comecaria a pescar o Telegram enquanto o broker ainda pode deter o token, e os dois "
+        "brigariam por 409. Aprovar nunca e opcao.",
     "GATEKEEPER_UI_LANGUAGE":
         "Idioma da interface: a tela de configuracao, os pedidos de permissao, os avisos do governor "
         "e o relatorio de status. Vale imediatamente.",

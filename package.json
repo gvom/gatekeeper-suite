@@ -15,7 +15,7 @@
     "installer_wizard.py",
     "scripts/*.py",
     "scripts/*.js",
-    "suite_core/*.py",
+    "suite_core/**/*.py",
     "suite_cli.py",
     "uninstall.py",
     "requirements.txt",

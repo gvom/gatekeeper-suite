@@ -2071,7 +2071,7 @@ _ANCORA_FALHAVA = [
     # `\b` inicial: na URL canonica o token vem colado no literal `bot`, e entre 't' e digito
     # nao existe fronteira de palavra. Era a forma EXATA em que o token desta suite aparece.
     ("Telegram na URL bot<token> (900/900)",
-     'curl -s "https://api.telegram.org/bot7341484905:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL/getMe"',
+     'curl -s "https://api.telegram.org/bot0000000000:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL/getMe"',
      "OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL"),
     # `\b` final apos quantificador EXATO, sobre classe que contem '-': sem backtracking.
     ("chave Google terminando em '-' (283/20000)",

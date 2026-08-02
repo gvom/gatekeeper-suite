@@ -174,9 +174,15 @@ test('help and version do not require Python', async () => {
 
 test('package manifest includes source globs instead of cache-prone directories', () => {
   const metadata = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.ok(metadata.files.includes('suite_core/*.py'));
+  // `**` e obrigatorio, nao cosmetico: um `*` nao atravessa `/`, e `suite_core/remote/` e o
+  // primeiro subpacote que `suite_core` teve. Com o glob de um nivel o tarball saia sem ele, e
+  // nada aqui nem no `prepack` detectava — `verify-npm-package.js` olha a arvore do repositorio,
+  // nao o tarball.
+  assert.ok(metadata.files.includes('suite_core/**/*.py'));
+  assert.ok(!metadata.files.includes('suite_core/*.py'));
   assert.ok(metadata.files.includes('scripts/*.py'));
   assert.ok(metadata.files.includes('scripts/*.js'));
+  // Diretorio nu arrastaria `__pycache__`, que era o defeito original.
   assert.ok(!metadata.files.includes('suite_core/'));
   assert.ok(!metadata.files.includes('scripts/'));
 });

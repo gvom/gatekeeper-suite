@@ -12,6 +12,13 @@ const required = [
   'suite_cli.py',
   'suite_core/health.py',
   'suite_core/transaction.py',
+  // Primeiro subpacote de `suite_core`. Este script confere a ARVORE, nao o tarball — quem
+  // protege o glob `suite_core/**/*.py` do `files` e o teste de manifesto em
+  // `tests-node/launcher.test.js`. As tres entradas aqui pegam o outro erro: o arquivo sumir do
+  // repositorio.
+  'suite_core/remote/__init__.py',
+  'suite_core/remote/mode.py',
+  'suite_core/remote/hybrid_config.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',

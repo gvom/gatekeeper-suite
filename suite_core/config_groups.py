@@ -82,6 +82,12 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
      "barreira"),
     ("governor", r"^GOVERNOR_(MONITORING_INTERVAL_MS|METRICS_|STATE_CHANGE_NOTIFICATION_MODE)",
      "metricas"),
+    # ── remoto ──────────────────────────────────────────────────────────────
+    # `remoto` era a categoria pequena que nao valia subdividir: quatro chaves. Com o modo e os
+    # cinco ajustes do hibrido sao dez, e dez nao cabe em `PAGE_SIZE = 8`.
+    ("remoto", r"^GATEKEEPER_HYBRID_", "hibrido"),
+    ("remoto", r"^GATEKEEPER_REMOTE_(TOKEN|CHAT_ID)$", "credenciais"),
+    ("remoto", r"^GATEKEEPER_REMOTE(_MODE|_TIMEOUT)?$", "canal"),
 )
 
 # Rótulos dos grupos. Faltando, o próprio identificador é mostrado — grupo sem rótulo é feio, grupo
@@ -106,6 +112,9 @@ LABELS: Dict[str, Dict[str, str]] = {
     "barreira": {"pt": "Barreira", "en": "Barrier"},
     "metricas": {"pt": "Metricas e daemon", "en": "Metrics and daemon"},
     "arquivos": {"pt": "Arquivos de estado", "en": "State files"},
+    "canal": {"pt": "Canal e modo", "en": "Channel and mode"},
+    "credenciais": {"pt": "Credenciais", "en": "Credentials"},
+    "hibrido": {"pt": "Modo hibrido", "en": "Hybrid mode"},
     OTHERS: {"pt": "Outros", "en": "Other"},
 }
 
@@ -151,7 +160,7 @@ def subcategory_for(key: str, category: str) -> str:
 
 # Categorias que ganham navegação em dois níveis. As pequenas ficam de fora de propósito: subdividir
 # 4 chaves em grupos de 2 acrescenta um toque e não remove informação nenhuma da tela.
-SUBDIVIDED = ("guardiao", "backends", "governor", "http")
+SUBDIVIDED = ("guardiao", "backends", "governor", "http", "remoto")
 
 
 def label(group: str, *, lang: str = "pt") -> str:

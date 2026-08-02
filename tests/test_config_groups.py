@@ -49,7 +49,10 @@ class TestCobertura(unittest.TestCase):
 
     def test_categoria_pequena_nao_e_subdividida(self):
         # Subdividir 4 chaves em grupos de 2 acrescenta um toque e nao remove informacao da tela.
-        for categoria in ("notificacoes", "remoto", "interface"):
+        # `remoto` saiu desta lista quando o modo remoto e os cinco ajustes do hibrido a levaram
+        # de 4 para 10 chaves: dez nao cabe em `PAGE_SIZE = 8`, entao a justificativa acima deixou
+        # de valer para ela.
+        for categoria in ("notificacoes", "interface"):
             self.assertNotIn(categoria, cg.SUBDIVIDED)
             for s in cr.by_category(categoria):
                 self.assertEqual(cg.subcategory_for(s.key, categoria), "")

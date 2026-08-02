@@ -16,6 +16,9 @@ description = "Dummy/test-only fake secrets (not real credentials)"
 regexes = [
   '''0759030425:QYFNythRv4j3D_3uLl\-UOIa8p24ME1N_Gdz''',
   '''123456789012:prod\-payments\-settlement\-queue''',
+  '''0000000000:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL''',
+  # Ocorrencia historica do mesmo fixture, ja fora da arvore. Fica porque o job clona com
+  # `fetch-depth: 0` e uma varredura de historico completo alcanca os commits que ainda a contem.
   '''7341484905:OjwSAlU5AkojaeNcgrYLFPTFzua0GsGALGL''',
   '''AIzaSecretoQualquer1234''',
   '''AIzaVP1h8EwmbXvYv0MllcWoljVvueER7WvBC21''',
