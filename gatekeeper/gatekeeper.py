@@ -487,6 +487,34 @@ REMOTE_TOKEN   = os.getenv("GATEKEEPER_REMOTE_TOKEN", "")
 REMOTE_CHAT_ID = os.getenv("GATEKEEPER_REMOTE_CHAT_ID", "")
 REMOTE_TIMEOUT = int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "60"))
 
+# Modo do fluxo de permissao remota. Congelado no import como todas as constantes remotas acima,
+# e DERIVADO de `suite_core.remote` — este arquivo nao interpreta `GATEKEEPER_REMOTE_MODE`, senao
+# passariam a existir duas leituras que podem discordar.
+#
+# O import e best-effort como todos os outros de `suite_core` aqui: so `gatekeeper.py` vai para
+# `<config>/hooks/` garantidamente. Sem o pacote, o modo e `legacy` — o comportamento de sempre,
+# que e o unico seguro para uma instalacao onde o resto nao chegou.
+try:
+    from suite_core.remote import RemoteMode as _RemoteMode, active_mode as _active_mode
+    REMOTE_MODE = _active_mode().value
+except Exception:
+    _RemoteMode = None
+    REMOTE_MODE = "legacy"
+REMOTE_HYBRID = REMOTE_MODE == "hybrid"
+
+class _RemoteTransportUnavailable(RuntimeError):
+    """Transporte remoto indisponivel — o modo pede o broker e ele nao respondeu.
+
+    Classe LOCAL, sempre, mesmo quando `suite_core.remote` importa e tem a propria. A razao e de
+    identidade: o tipo do `except` e resolvido no import, e o transporte e resolvido a cada chamada
+    de `_tg_api`. Se um resolvesse e o outro nao, `except _RemoteTransportUnavailable` deixaria de
+    casar com a excecao levantada e os tres ramos dos lacos de polling cairiam no `except Exception`
+    generico — o laco de 1 em 1 segundo ate o prazo que eles existem para evitar.
+
+    `_tg_api` traduz a excecao do pacote para esta no ponto da delegacao. Uma identidade, um
+    `except`.
+    """
+
 # --- Fallback final: subagente claude -p headless (Fase 5C) ------------------
 CLAUDE_HEADLESS_FALLBACK = os.getenv("GATEKEEPER_CLAUDE_HEADLESS", "true").lower() == "true"
 CLAUDE_HEADLESS_MODEL    = os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MODEL", "haiku")
@@ -5519,22 +5547,36 @@ def _validate_config_once() -> None:
 # Classes de desfecho de uma chamada ao Telegram. Sem elas nao existe "nova tentativa
 # controlada": `message is not modified` e SUCESSO idempotente, `message to edit not found` e
 # irrecuperavel, 429 pede espera e 409 significa outro poller no mesmo token.
-TG_OK = "ok"
-TG_BENIGN = "benign"
-TG_TERMINAL = "terminal"
-TG_RETRY = "retry"
-TG_CONFLICT = "conflict"
-TG_UNKNOWN = "unknown"
+# Classes de desfecho e marcas de erro. Vinham duplicadas de `suite_core.remote.telegram_direct`
+# enquanto o transporte nao era compartilhado; agora sao IMPORTADAS de la, com o mesmo fallback
+# best-effort do resto. Duas copias com um teste de paridade era a ponte; a ponte acabou.
+try:
+    from suite_core.remote import (
+        TG_BENIGN, TG_CONFLICT, TG_OK, TG_RETRY, TG_TERMINAL, TG_UNKNOWN,
+        classify_telegram_response as _tg_classify_shared,
+    )
+    from suite_core.remote.telegram_direct import BENIGN_MARKS as _TG_BENIGN_MARKS
+    from suite_core.remote.telegram_direct import TERMINAL_MARKS as _TG_TERMINAL_MARKS
+except Exception:
+    _tg_classify_shared = None
+    TG_OK = "ok"
+    TG_BENIGN = "benign"
+    TG_TERMINAL = "terminal"
+    TG_RETRY = "retry"
+    TG_CONFLICT = "conflict"
+    TG_UNKNOWN = "unknown"
 
-_TG_BENIGN_MARKS = ("message is not modified",)
-_TG_TERMINAL_MARKS = (
-    "message to edit not found", "message_id_invalid", "message can't be edited",
-    "message to delete not found", "chat not found", "bot was blocked by the user",
-)
+    _TG_BENIGN_MARKS = ("message is not modified",)
+    _TG_TERMINAL_MARKS = (
+        "message to edit not found", "message_id_invalid", "message can't be edited",
+        "message to delete not found", "chat not found", "bot was blocked by the user",
+    )
 
 
 def _tg_classify(resp: dict) -> Tuple[str, float]:
     """Classifica a resposta do Telegram em (classe, segundos de espera sugeridos)."""
+    if _tg_classify_shared is not None:
+        return _tg_classify_shared(resp)
     if not isinstance(resp, dict):
         return TG_UNKNOWN, 0.0
     if resp.get("ok"):
@@ -5571,7 +5613,7 @@ def _tg_send(method: str, params: dict, timeout: int,
 
 def _tg_api(method: str, params: dict, timeout: int,
             wall_clock: Optional[float] = None) -> dict:
-    """Chama a Bot API e devolve SEMPRE um dict.
+    """Chama a Bot API pelo caminho que o modo corrente determina, e devolve SEMPRE um dict.
 
     Em erro HTTP devolve o corpo do proprio Telegram (`ok`, `error_code`, `description`,
     `parameters`) em vez de propagar: `urlopen` levanta `HTTPError` em qualquer 4xx/5xx e
@@ -5598,8 +5640,47 @@ def _tg_api(method: str, params: dict, timeout: int,
     Falha de TRANSPORTE (DNS, conexao recusada, socket estourado) continua levantando: nao houve
     resposta do Telegram, entao nao ha corpo para devolver, e os chamadores ja registram esse caso
     com o nome da excecao. Erro HTTP e o oposto — o Telegram respondeu, e a resposta e o dado.
+
+    O caminho normal delega a `suite_core.remote.telegram_transport`, que escolhe entre a chamada
+    direta e o broker conforme o modo. O corpo abaixo e o FALLBACK para quando `suite_core` nao
+    importa: os imports desse pacote sao best-effort neste arquivo, e sem fallback um pacote
+    ausente mataria o remoto inteiro em vez de degradar. As duas implementacoes tem o mesmo
+    contrato — classificacao, corpo de erro, teto de parede E recusa local por token ou metodo
+    malformado — e ha teste que compara as duas sobre os mesmos casos, incluindo os malformados.
+
+    O token vai por parametro, e nao lido do ambiente pelo transporte: `REMOTE_TOKEN` e a
+    constante que os testes substituem, e ler `os.environ` la dentro tornaria a substituicao
+    inerte.
     """
-    url = f"https://api.telegram.org/bot{REMOTE_TOKEN}/{method}"
+    try:
+        from suite_core.remote import RemoteTransportUnavailable as _RTU
+        from suite_core.remote import telegram_api as _telegram_api
+    except Exception:
+        pass
+    else:
+        try:
+            return _telegram_api(method, params, timeout,
+                                 wall_clock=wall_clock, token=REMOTE_TOKEN)
+        except _RTU as erro:
+            # Traduz para a classe local: e ela que os `except` dos lacos conhecem, e o import
+            # acima pode resolver numa chamada e nao na seguinte.
+            raise _RemoteTransportUnavailable(str(erro)) from erro
+
+    # As MESMAS guardas de `suite_core.remote.telegram_direct`. Sem elas, um token com espaco ou
+    # quebra de linha NO MEIO faz `http.client` levantar `InvalidURL` com a URL inteira na
+    # mensagem — e a ancora de `redact()` exige 30+ caracteres contiguos, entao o caractere no meio
+    # parte o segredo, a regra nao casa e o token vai em claro para o log. Um `.env` colado com
+    # quebra de linha basta. As duas implementacoes tem de recusar igual, senao a degradacao troca
+    # uma indisponibilidade por um vazamento.
+    _token = str(REMOTE_TOKEN or "").strip()
+    if not _token or not re.match(r"^[A-Za-z0-9_:.-]+\Z", _token):
+        return {"ok": False, "error_code": None,
+                "description": "local: bot token ausente ou com formato invalido"}
+    if not re.match(r"^[A-Za-z][A-Za-z0-9]{0,31}\Z", str(method or "")):
+        return {"ok": False, "error_code": None,
+                "description": "local: nome de metodo invalido"}
+
+    url = f"https://api.telegram.org/bot{_token}/{method}"
 
     def _corpo(raw: str) -> dict:
         try:
@@ -6521,6 +6602,11 @@ def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dic
                         "offset": offset, "timeout": wait,
                         "allowed_updates": ["callback_query"],
                     }, wait + 10)
+                except _RemoteTransportUnavailable as e:
+                    # Configuracao, nao intermitencia: insistir a 1 Hz ate o prazo so enche o log e
+                    # queima a espera em silencio — o mesmo defeito que o reparo do 409 corrigiu.
+                    log(f"[QUESTION] transporte remoto indisponivel: {e}")
+                    return None
                 except Exception as e:
                     log(f"[QUESTION] getUpdates erro: {type(e).__name__}: {e}")
                     time.sleep(1)
@@ -6666,6 +6752,11 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
                 updates = _tg_api("getUpdates", {
                     "offset": offset, "timeout": wait, "allowed_updates": ["callback_query"],
                 }, wait + 10)
+            except _RemoteTransportUnavailable as e:
+                # Configuracao, nao intermitencia: insistir a 1 Hz ate o prazo so enche o log e
+                # queima a espera em silencio — o mesmo defeito que o reparo do 409 corrigiu.
+                log(f"[ELICIT] transporte remoto indisponivel: {e}")
+                return None
             except Exception as e:
                 log(f"[ELICIT] getUpdates erro: {type(e).__name__}: {e}")
                 time.sleep(1)
@@ -6891,8 +6982,33 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     return {"inline_keyboard": rows}
 
 
-def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
-                      tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║ BEGIN LEGACY REMOTE PERMISSION MODE                                      ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+# Entre este marcador e o END fica UMA funcao: `_remote_ask_legacy`, o laco que espera a resposta
+# do Telegram antes de devolver ao terminal.
+#
+# O resto do modo legado esta ACIMA, e nao dentro — e isto precisa estar escrito porque a primeira
+# versao deste comentario afirmava o contrario, e quem apagasse "a regiao" deixaria umas 500 linhas
+# mortas. A ordem no arquivo e por dependencia: a store e a maquina de estados existem antes de quem
+# as usa. Sai junto com o legado, la de cima:
+#
+#   REMOTE_ASK_FILE                              (~:205)   caminho do estado
+#   ASK_PENDING .. _ASK_SETTLED, ASK_TOMB_TTL    (~:5712)  estados e janelas
+#   _remote_ask_deadline .. _remote_ask_sent      (~:5734)  store indexada por nonce, CAS, lease
+#   _remote_ask_expire, _remote_ask_sweep        (~:6124)  expiracao e varredura
+#   _remote_clear_keyboard, _remote_stored_text,
+#   _remote_resolve_message, _OutcomeCatalog     (~:6249)  finalizacao da mensagem de permissao
+#   _permission_keyboard                         (~:6895)  teclado de decisao (so o legado usa)
+#
+# O que NAO e legado e continua valendo nos dois modos, apesar de morar no meio disso:
+# `_tg_api`/`_tg_send` (transporte), `_question_ask_remote` (AskUserQuestion), `_remote_choice`
+# (elicitacao MCP), `_question_*` (teclado e formulario de perguntas) e a formatacao. Nada disso
+# dependeu do fluxo de permissao em nenhum momento.
+
+
+def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
+                       tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
 
     Seguranca: valida chat_id do respondente (allowlist), nonce one-shot por
@@ -7051,6 +7167,13 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
                     "offset": offset, "timeout": wait,
                     "allowed_updates": ["callback_query"],
                 }, wait + 10)
+            except _RemoteTransportUnavailable as e:
+                # Configuracao, nao intermitencia: insistir a 1 Hz ate o prazo so enche o log e
+                # queima a espera em silencio — o mesmo defeito que o reparo do 409 corrigiu.
+                # `break`, nao `return`: o `finally` la embaixo e quem retira o teclado da
+                # mensagem, e sair por cima dele deixaria botoes vivos no chat.
+                log(f"[REMOTE] transporte remoto indisponivel: {e}")
+                break
             except Exception as e:
                 log(f"[REMOTE] getUpdates erro: {type(e).__name__}: {e}")
                 time.sleep(1)
@@ -7184,6 +7307,11 @@ def _remote_ask_inner(event: dict, tool_name: str, tool_input: dict,
             except Exception as e:
                 log(f"[REMOTE] finalizacao da expiracao falhou: {type(e).__name__}: {e}")
 
+
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║ END LEGACY REMOTE PERMISSION MODE                                        ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+
 # Desfecho da interacao, anotado pelo proprio ponto que decide. Sem isto o invocador teria de
 # adivinhar como a pergunta acabou — os tratadores de `AskUserQuestion` e `Elicitation` saem por
 # `sys.exit()` de dentro do fluxo, e um `finally` de fora nao ve a escolha.
@@ -7245,9 +7373,55 @@ def _manifest_close_interaction(session_id: str, interaction_id: str, *,
         log(f"[MANIFEST] fechamento de interacao ignorado: {type(erro).__name__}: {erro}")
 
 
+def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
+                       tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
+    """Modo hibrido: devolve `ask` na hora e deixa o dialogo do terminal conduzir.
+
+    Nesta fase o corpo e apenas a degradacao. O que falta — registrar o contexto redigido no
+    broker, mandar UMA mensagem sem botoes e correlacionar com o `permission_request` do channel —
+    depende do broker, que ainda nao existe. Ate la, o hibrido selecionado se comporta como um
+    hibrido degradado, que e exatamente o que ele e.
+
+    O que ja e definitivo aqui e o que NAO pode acontecer:
+
+      * nunca chamar o transporte direto. Comecar a pescar o Telegram enquanto o broker pode deter
+        o token e como se produzem dois `getUpdates` num token so;
+      * nunca migrar em silencio para o legado. Quem decide e a politica de degradacao;
+      * nunca devolver `allow`. Degradacao nao aprova nada — na duvida o terminal pergunta.
+    """
+    try:
+        from suite_core.remote import DegradedPolicy, degraded_policy
+    except Exception:
+        log("[REMOTE] modo hibrido pedido mas suite_core.remote nao importa; ask local")
+        return "ask", reason
+
+    if degraded_policy() is DegradedPolicy.ABORT:
+        # `abort` e para quem prefere parar a seguir sem o canal remoto. Continua sendo `ask`
+        # (jamais `allow`), mas com um motivo que nomeia a causa — senao o dono le "confirmacao
+        # local necessaria" e nunca descobre que o hibrido esta fora do ar.
+        log("[REMOTE] hibrido indisponivel e a politica e `abort`; ask local com diagnostico")
+        return "ask", ("[REMOTE] modo hibrido ativo mas o broker ainda nao esta disponivel "
+                       "(GATEKEEPER_HYBRID_DEGRADED_POLICY=abort)")
+    log("[REMOTE] hibrido ainda sem broker; decisao fica no terminal")
+    return "ask", reason
+
+
+# O despacho e uma TABELA, nao uma cadeia de `if`. A diferenca aparece na remocao: tirar um modo e
+# apagar a entrada e a funcao. E ha teste comparando as chaves com os membros de `RemoteMode`, que
+# falha alto se alguem acrescentar um modo sem handler — seria `KeyError` em tempo de decisao.
+_REMOTE_PERMISSION_HANDLERS = {
+    "legacy": _remote_ask_legacy,
+    "hybrid": _remote_ask_hybrid,
+}
+
+
 def remote_ask(event: dict, tool_name: str, tool_input: dict,
                tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
-    """`_remote_ask_inner` com a pergunta registrada no manifesto enquanto esta aberta.
+    """Despacha a permissao remota para o handler do modo, registrada no manifesto enquanto aberta.
+
+    Modo desconhecido cai no legado em vez de levantar. Nao deveria acontecer — `active_mode()` ja
+    normaliza —, mas levantar aqui derrubaria a decisao do guardiao por causa de uma tabela, e o
+    legado e o comportamento seguro.
 
     O `finally` limpa em qualquer saida — resposta, prazo vencido, transporte morto. Deixar o
     vinculo preso apos a resolucao seria pior que nao ter vinculo: o verificador passaria a recusar
@@ -7259,7 +7433,8 @@ def remote_ask(event: dict, tool_name: str, tool_input: dict,
                                description=f"{tool_name}: {reason}",
                                options=("Aprovar", "Negar", "Terminal"))
     try:
-        decisao, motivo = _remote_ask_inner(event, tool_name, tool_input, tier, reason, cache_key)
+        handler = _REMOTE_PERMISSION_HANDLERS.get(REMOTE_MODE, _remote_ask_legacy)
+        decisao, motivo = handler(event, tool_name, tool_input, tier, reason, cache_key)
         _note_interaction_outcome(
             {"allow": "RESOLVED_ALLOW", "deny": "RESOLVED_DENY"}.get(decisao,
                                                                     "DELEGATED_TERMINAL"),

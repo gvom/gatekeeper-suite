@@ -736,6 +736,98 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                 self.assertIn(alvo, script)
                 self.assertIn(alvo.rsplit("/", 1)[1], self.doc)
 
+    def test_o_procedimento_cobre_o_guardiao(self):
+        """A primeira versao nao mencionava `gatekeeper.py`, e executa-la deixava dois casos
+        vermelhos no harness mais uma delegacao quebrada que nenhum teste via: sem
+        `telegram_transport`, `_tg_api` voltava permanentemente ao fallback inline, e o check de
+        delegacao continuava verde porque so procura texto no fonte."""
+        for alvo in ("gatekeeper.py", "_remote_ask_hybrid", "_REMOTE_PERMISSION_HANDLERS",
+                     "direct_telegram_api", "_RemoteTransportUnavailable", "session_frozen",
+                     # O caminho completo do import: `from suite_core.remote import
+                     # direct_telegram_api` da ImportError engolido e fallback permanente.
+                     "suite_core.remote.telegram_direct",
+                     # Os marcadores do bloco do harness, e as chaves do passo 7 que faltavam.
+                     "HYBRID-ONLY HARNESS CHECKS", "_MODES", "CONFIGURATION.md"):
+            with self.subTest(alvo=alvo):
+                self.assertIn(alvo, self.doc, f"{alvo} nao esta no procedimento")
+
+    def test_os_alvos_do_guardiao_existem(self):
+        fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        for alvo in ("def _remote_ask_hybrid(", "_REMOTE_PERMISSION_HANDLERS = {",
+                     "class _RemoteTransportUnavailable("):
+            with self.subTest(alvo=alvo):
+                self.assertIn(alvo, fonte)
+        # Os tres ramos existem, um por laco de polling.
+        self.assertEqual(fonte.count("except _RemoteTransportUnavailable as e:"), 3)
+
+    def test_o_passo_do_harness_aponta_para_um_bloco_autocontido(self):
+        """O passo 8b manda apagar um bloco delimitado. Ele so e uma acao completa se o bloco for
+        autocontido: nada dentro referenciado de fora, nada fora dependendo dele. Duas versoes
+        erraram aqui — `_insp2` dentro e usado fora abortava o harness sem contagem.
+
+        Este teste morde os dois lados: se os marcadores sumirem, se um simbolo do hibrido escapar
+        do bloco, ou se um nome definido dentro passar a ser usado depois do END."""
+        import re
+        h = (RAIZ / "gatekeeper" / "test_gatekeeper.py").read_text(encoding="utf-8")
+        self.assertIn("# >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>", self.doc)
+        ini = h.index("# >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>")
+        fim = h.index("# <<< END HYBRID-ONLY HARNESS CHECKS <<<")
+        dentro, depois = h[ini:fim], h[fim:]
+
+        # (a) todo simbolo que a remocao apaga esta DENTRO.
+        for simbolo in ("_remote_ask_hybrid", "_RemoteTransportUnavailable",
+                        '_REMOTE_PERMISSION_HANDLERS["hybrid"]'):
+            with self.subTest(simbolo=simbolo, lado="dentro"):
+                self.assertIn(simbolo, dentro)
+            with self.subTest(simbolo=simbolo, lado="depois"):
+                self.assertNotIn(simbolo, depois, f"{simbolo} escapou do bloco removivel")
+
+        # (b) nenhum nome de topo ligado dentro e usado depois. E o que garante que apagar o bloco
+        # nao deixa `NameError` — o defeito das duas versoes anteriores.
+        #
+        # Por AST, e nao por regex: a primeira versao desta guarda usava
+        # `^(?:def |)(_\w+)\s*(?:=|\()`, que nao casa `import inspect as _insp2` — que foi
+        # EXATAMENTE o defeito original. Reintroduzi-lo deixava esta guarda verde e o harness
+        # abortando sem contagem. AST enxerga import, atribuicao, desempacotamento e `def`/`class`
+        # sem eu ter de enumerar as formas.
+        import ast
+
+        def _nomes_ligados(alvo):
+            """Nomes que o alvo LIGA. `qg.X = 1` liga nada — `qg` e leitura, nao binding; e `_` e
+            descarte por convencao. Sem essa distincao a guarda acusa o modulo `qg` e o `_` de
+            `for _ in ()` como se fossem vazamento."""
+            if isinstance(alvo, ast.Name):
+                return set() if alvo.id == "_" else {alvo.id}
+            if isinstance(alvo, (ast.Tuple, ast.List)):
+                return set().union(*(_nomes_ligados(e) for e in alvo.elts)) if alvo.elts else set()
+            if isinstance(alvo, ast.Starred):
+                return _nomes_ligados(alvo.value)
+            return set()        # Attribute, Subscript: escrevem em outro objeto, nao ligam nome
+
+        arvore = ast.parse(dentro.replace("# >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>", ""))
+        ligados = set()
+        for no in arvore.body:                      # so nivel de modulo
+            if isinstance(no, (ast.Import, ast.ImportFrom)):
+                ligados |= {(a.asname or a.name.split(".")[0]) for a in no.names}
+            elif isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                ligados.add(no.name)
+            elif isinstance(no, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+                for alvo in alvos:
+                    ligados |= _nomes_ligados(alvo)
+        usados_depois = {n.id for n in ast.walk(ast.parse(depois.replace(
+            "# <<< END HYBRID-ONLY HARNESS CHECKS <<<", ""))) if isinstance(n, ast.Name)}
+        vazando = sorted(ligados & usados_depois)
+        self.assertEqual(vazando, [],
+                         f"ligados no bloco removivel e usados depois: {vazando}")
+
+    def test_a_delegacao_e_verificada_por_comportamento(self):
+        """Um check de texto sobre o fonte de `_tg_api` ficava vermelho quando o passo 8 trocava o
+        literal — uma mudanca correta produzindo falha. E texto nunca provou delegacao."""
+        h = (RAIZ / "gatekeeper" / "test_gatekeeper.py").read_text(encoding="utf-8")
+        self.assertIn("_tg_api_chega_ao_compartilhado", h)
+        self.assertNotIn('"from suite_core.remote import telegram_api" in', h)
+
     def test_o_passo_dos_testes_nomeia_o_criterio_certo(self):
         """O critério 'as classes que importam `hybrid_config`' deixava 46 falhas: metade das
         classes que quebram referencia `RemoteMode.HYBRID` sem importar aquele módulo.

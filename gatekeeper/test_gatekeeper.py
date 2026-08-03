@@ -1540,6 +1540,333 @@ chk("prazo esgotado -> nao reenviou mensagem",
     "ok" if not [1 for (m, _p) in _calls if m == "sendMessage"] else "fail", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Despacho da permissao remota por modo
+# ═══════════════════════════════════════════════════════════════════════════
+# O despacho e uma tabela indexada pelo modo. O que estes casos prendem e o que a remocao de um
+# modo depende: que ninguem volte a decidir com `if modo == ...`, que a tabela cubra exatamente os
+# membros do enum, e que o handler hibrido nunca aprove nem fale com o Telegram por conta propria.
+import urllib.request as _ur2  # noqa: E402
+
+# O harness carrega `gatekeeper.py` por caminho, sem a raiz no `sys.path` — entao o `qg` deste
+# arquivo roda com `suite_core` AUSENTE, e as constantes dele vem do fallback inline. E o cenario
+# que mais importa prender: e o da instalacao onde o pacote nao chegou. Para comparar fallback
+# contra compartilhado, o teste precisa da raiz; o `qg` ja foi importado sem ela e continua assim.
+_RAIZ2 = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+if _RAIZ2 not in sys.path:
+    sys.path.insert(0, _RAIZ2)
+from suite_core.remote import mode as _rm_mode  # noqa: E402
+# >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>
+# Tudo entre este marcador e o END depende de simbolos que a remocao do hibrido apaga:
+# `_remote_ask_hybrid`, a entrada `"hybrid"` da tabela, `_RemoteTransportUnavailable` e os tres
+# ramos `except` dos lacos. Apagar o bloco INTEIRO e uma acao unica e completa — e o procedimento de
+# remocao em `suite_core/remote/__init__.py` manda fazer exatamente isso.
+#
+# A regra que fez este bloco existir: nada aqui pode ser referenciado de fora. Foi o defeito das
+# duas versoes anteriores — `import inspect as _insp2` morava aqui e era usado 900 linhas abaixo,
+# entao apagar o bloco dava `NameError` e abortava o harness sem contagem, pior que a falha que se
+# queria evitar.
+print("\n── despacho da permissao remota por modo ──")
+
+chk("a tabela tem exatamente os modos do enum",
+    ",".join(sorted(qg._REMOTE_PERMISSION_HANDLERS)),
+    ",".join(sorted(m.value for m in _rm_mode.RemoteMode)))
+chk("o legado e o handler do modo legado",
+    qg._REMOTE_PERMISSION_HANDLERS["legacy"].__name__, "_remote_ask_legacy")
+chk("o hibrido tem handler proprio",
+    qg._REMOTE_PERMISSION_HANDLERS["hybrid"].__name__, "_remote_ask_hybrid")
+# O nome antigo nao pode sobreviver: um alias deixaria o endurecimento e os testes ancorados nele
+# funcionando por acidente, e a regiao legada perderia a fronteira.
+chk("o nome antigo foi de fato renomeado",
+    "ok" if not hasattr(qg, "_remote_ask_inner") else "fail", "ok")
+
+# Modo desconhecido cai no legado. Levantar aqui derrubaria a decisao do guardiao por causa de
+# uma tabela.
+# O default da tabela e a funcao `_remote_ask_legacy` do modulo, nao a entrada `legacy` do dict —
+# entao e ela que o duble tem de substituir. Trocar so a entrada do dict deixaria o teste verde
+# por acidente: com modo desconhecido a entrada nunca e consultada.
+_saved_mode = qg.REMOTE_MODE
+_saved_leg = qg._remote_ask_legacy
+_chamou = []
+qg.REMOTE_MODE = "modo-que-nao-existe"
+qg._remote_ask_legacy = lambda *a, **k: (_chamou.append("legacy"), ("ask", "x"))[1]
+try:
+    _d, _ = qg.remote_ask({"session_id": ""}, "Bash", {}, "high", "motivo", "ck")
+finally:
+    qg.REMOTE_MODE = _saved_mode
+    qg._remote_ask_legacy = _saved_leg
+chk("modo desconhecido cai no legado", ",".join(_chamou), "legacy")
+chk("modo desconhecido nao levanta", _d, "ask")
+
+# ── handler hibrido: degradacao que nao aprova nada ──
+def _hibrido(politica):
+    """Roda `_remote_ask_hybrid` com a politica dada e um transporte que grita se for chamado."""
+    tocou = []
+    salvos = (qg._tg_api, _os.environ.get("GATEKEEPER_HYBRID_DEGRADED_POLICY"))
+    qg._tg_api = lambda *a, **k: tocou.append(a[:1]) or {"ok": True}
+    _os.environ["GATEKEEPER_HYBRID_DEGRADED_POLICY"] = politica
+    try:
+        return qg._remote_ask_hybrid({"session_id": "s"}, "Bash", {"command": "ls"},
+                                     "high", "motivo original", "ck"), tocou
+    finally:
+        qg._tg_api = salvos[0]
+        if salvos[1] is None:
+            _os.environ.pop("GATEKEEPER_HYBRID_DEGRADED_POLICY", None)
+        else:
+            _os.environ["GATEKEEPER_HYBRID_DEGRADED_POLICY"] = salvos[1]
+
+for _pol in ("local", "abort"):
+    (_dec, _mot), _tocou = _hibrido(_pol)
+    chk(f"hibrido com politica `{_pol}` devolve ask", _dec, "ask")
+    chk(f"hibrido com politica `{_pol}` nao fala com o Telegram",
+        "ok" if not _tocou else f"fail ({_tocou})", "ok")
+# `abort` tem de NOMEAR a causa: sem isso o dono le "confirmacao local necessaria" e nunca
+# descobre que o hibrido esta fora do ar.
+(_dec_a, _mot_a), _ = _hibrido("abort")
+chk("politica `abort` nomeia a causa no motivo",
+    "ok" if "hibrido" in _mot_a and "broker" in _mot_a else f"fail ({_mot_a})", "ok")
+(_dec_l, _mot_l), _ = _hibrido("local")
+chk("politica `local` preserva o motivo do guardiao", _mot_l, "motivo original")
+# A garantia que nao pode cair nunca.
+for _pol in ("local", "abort", "valor-invalido"):
+    (_d2, _), _ = _hibrido(_pol)
+    chk(f"hibrido com `{_pol}` nunca aprova", "ok" if _d2 != "allow" else "fail", "ok")
+
+import tempfile as _tmpf2  # noqa: E402  (so usado aqui dentro; sai com o bloco)
+
+# ── os tres ramos `except _RemoteTransportUnavailable` ──
+# Nenhum teste os tocava. Sem isso, a garantia central desta fase — transporte indisponivel nao
+# vira laco de 1 Hz ate o prazo — era so um comentario. O tipo tem de ser o LOCAL: `_tg_api` traduz
+# a excecao do pacote, porque o tipo do `except` e resolvido no import e o transporte a cada
+# chamada, e duas identidades fariam o `except` nao casar.
+def _com_transporte_morto(fn, *args, **kwargs):
+    """Roda `fn` com o transporte morrendo SO no `getUpdates` do laco, e mede o tempo.
+
+    A primeira versao deste dublê levantava em TODA chamada — e ai cada laco morria antes de
+    alcancar o ramo novo, num `except Exception` anterior (`:6557`, `:6738`, `:7136`). Os tres
+    testes passavam sem tocar o que nomeavam: apagar os tres ramos deixava o harness verde. Pior no
+    caso legado, que saia por `ASK_UNSENT` em vez do `break` que o teste dizia cobrir.
+
+    Entao: envio e primeiro `getUpdates` PASSAM; a partir do segundo `getUpdates` — que e o do laco
+    — o transporte morre. E o unico arranjo em que o ramo e alcancado.
+    """
+    salvo = qg._tg_api
+    contagem = {"n": 0}
+
+    def _morto(method, params, timeout, wall_clock=None):
+        if method == "getUpdates":
+            contagem["n"] += 1
+            if contagem["n"] == 1:
+                return {"ok": True, "result": []}
+            raise qg._RemoteTransportUnavailable("broker ausente")
+        return {"ok": True, "result": {"message_id": 7}}
+
+    # Token e chat PRECISAM estar presentes: sem eles os tres fluxos retornam de imediato por falta
+    # de configuracao, e a medicao de tempo passaria a provar isso em vez do ramo. Medido: com o
+    # ramo apagado e o token ausente, `_question_ask_remote` volta em 0,0s; com o token presente,
+    # em 30,1s (31 chamadas de getUpdates a 1 Hz) — que e o defeito que o ramo evita.
+    salvo_cfg = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID)
+    qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID = "0000000000:FIXTURE", "42"
+    qg._tg_api = _morto
+    _t0 = _t.time()
+    try:
+        return fn(*args, **kwargs), _t.time() - _t0
+    finally:
+        qg._tg_api = salvo
+        (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID) = salvo_cfg
+
+# `_question_ask_remote`: devolve None (decisao fica no terminal) sem gastar o prazo.
+_res, _dur = _com_transporte_morto(qg._question_ask_remote, [{"question": "q?", "header": "h",
+                                                             "options": [{"label": "a"}]}],
+                                   _t.time() + 30)
+chk("QUESTION: transporte morto devolve None", "ok" if _res is None else f"fail ({_res})", "ok")
+chk("QUESTION: nao queima o prazo em laco de 1 Hz",
+    "ok" if _dur < 3.0 else f"fail ({_dur:.1f}s)", "ok")
+
+# `_remote_choice` (elicitacao): idem.
+_res, _dur = _com_transporte_morto(qg._remote_choice, "<b>x</b>", ["Sim", "Nao"], _t.time() + 30)
+chk("ELICIT: transporte morto devolve None", "ok" if _res is None else f"fail ({_res})", "ok")
+chk("ELICIT: nao queima o prazo em laco de 1 Hz",
+    "ok" if _dur < 3.0 else f"fail ({_dur:.1f}s)", "ok")
+
+# O laco legado sai por `break`, nao `return`: o `finally` e quem retira o teclado da mensagem.
+_saved_rt = qg.REMOTE_ASK_FILE
+qg.REMOTE_ASK_FILE = _os.path.join(_tmpf2.mkdtemp(prefix="qg_rtu_"), "asks.json")
+try:
+    (_dec, _), _dur = _com_transporte_morto(qg._remote_ask_legacy, {"session_id": "s"}, "Bash",
+                                            {"command": "ls"}, "high", "motivo", "ck-rtu")
+finally:
+    qg.REMOTE_ASK_FILE = _saved_rt
+chk("REMOTE: transporte morto devolve ask", _dec, "ask")
+chk("REMOTE: nao queima o prazo em laco de 1 Hz",
+    "ok" if _dur < 5.0 else f"fail ({_dur:.1f}s)", "ok")
+
+# A traducao no ponto da delegacao: `_tg_api` tem de converter a excecao do PACOTE para a classe
+# LOCAL. Sem isso o tipo do `except` (resolvido no import) e o tipo levantado (resolvido por
+# chamada) podem divergir, e os tres ramos acima ficam mortos sem ninguem notar.
+def _tg_api_com_pacote_que_levanta():
+    """Injeta um `suite_core.remote` cujo `telegram_api` levanta a excecao DO PACOTE."""
+    import types
+    from suite_core.remote import RemoteTransportUnavailable as _RTU_pacote
+    falso = types.ModuleType("suite_core.remote")
+    falso.RemoteTransportUnavailable = _RTU_pacote
+    def _levanta(*_a, **_k):
+        raise _RTU_pacote("broker ausente")
+    falso.telegram_api = _levanta
+    salvo = sys.modules.get("suite_core.remote")
+    sys.modules["suite_core.remote"] = falso
+    try:
+        qg._tg_api("sendMessage", {}, 5)
+        return "sem excecao"
+    except qg._RemoteTransportUnavailable:
+        return "traduzida"
+    except _RTU_pacote:
+        return "NAO traduzida"
+    finally:
+        if salvo is None:
+            sys.modules.pop("suite_core.remote", None)
+        else:
+            sys.modules["suite_core.remote"] = salvo
+
+chk("_tg_api traduz a excecao do pacote para a classe local",
+    _tg_api_com_pacote_que_levanta(), "traduzida")
+
+# <<< END HYBRID-ONLY HARNESS CHECKS <<<
+
+# Daqui para baixo vale nos DOIS modos: o fallback inline de `_tg_api` e a paridade dele com o
+# transporte sao do legado tambem, e o check de delegacao e comportamental — sobrevive a
+# remocao porque `direct_telegram_api` continua sendo o destino final.
+
+import inspect as _insp2  # noqa: E402
+
+# ── `_tg_api` delega, e o fallback inline concorda com o transporte ──
+# O import de `suite_core` aqui e best-effort: so `gatekeeper.py` vai garantidamente para
+# `<config>/hooks/`. Sem fallback, um pacote ausente mataria o remoto inteiro em vez de degradar —
+# e um fallback que discordasse do caminho normal seria pior que nenhum.
+def _tg_api_chega_ao_compartilhado():
+    """Prova por COMPORTAMENTO que `_tg_api` nao esta preso ao fallback inline.
+
+    Antes isto procurava o literal `from suite_core.remote import telegram_api` no fonte. Texto nao
+    prova delegacao, e o procedimento de remocao do hibrido troca exatamente esse literal — o check
+    ficava vermelho por uma mudanca correta. O dublê vai em `direct_telegram_api`, que e o destino
+    final nos DOIS modos: no legado o transporte encaminha para ele, e sem o hibrido `_tg_api` o
+    chama direto. Vale antes e depois da remocao.
+    """
+    import importlib
+    from suite_core.remote import telegram_direct as _td
+    tocou = []
+
+    def _espiao(*_a, **k):
+        tocou.append(k.get("token"))
+        return {"ok": True}
+
+    # Substitui o nome nos DOIS modulos. `telegram_transport` faz
+    # `from .telegram_direct import direct_telegram_api` no import, entao o nome dele ja esta ligado
+    # e trocar so o atributo de `telegram_direct` nao alcanca o caminho vivo. Depois da remocao do
+    # hibrido `telegram_transport` deixa de existir e o de `telegram_direct` e o que vale — por isso
+    # os dois, e por isso este teste sobrevive a remocao.
+    alvos = [_td]
+    try:
+        alvos.append(importlib.import_module("suite_core.remote.telegram_transport"))
+    except Exception:
+        pass
+    salvos = [(m, getattr(m, "direct_telegram_api", None)) for m in alvos]
+    salvo_token, salvo_urlopen = qg.REMOTE_TOKEN, _ur2.urlopen
+    # Sentinela de rede, como em `_fallback_recusa`: se o import de `suite_core.remote` falhasse
+    # aqui, `_tg_api` cairia no inline e faria um POST real para api.telegram.org com o token
+    # fixture. Inalcancavel hoje, mas um teste que pode tocar a rede nao e um teste.
+    _ur2.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("delegacao caiu no inline e tentou a rede"))
+    for m, _ in salvos:
+        if hasattr(m, "direct_telegram_api"):
+            m.direct_telegram_api = _espiao
+    qg.REMOTE_TOKEN = "0000000000:FIXTURE"
+    try:
+        qg._tg_api("getMe", {}, 5)
+    finally:
+        for m, orig in salvos:
+            if orig is not None:
+                m.direct_telegram_api = orig
+        (qg.REMOTE_TOKEN, _ur2.urlopen) = (salvo_token, salvo_urlopen)
+    return tocou
+
+_tocou_compart = _tg_api_chega_ao_compartilhado()
+chk("_tg_api chega ao transporte compartilhado",
+    "ok" if len(_tocou_compart) == 1 else f"fail ({_tocou_compart})", "ok")
+chk("_tg_api repassa o token do modulo, nao le o ambiente",
+    str(_tocou_compart[0] if _tocou_compart else None), "0000000000:FIXTURE")
+chk("_tg_api mantem o fallback inline",
+    "ok" if "api.telegram.org" in _insp2.getsource(qg._tg_api) else "fail", "ok")
+
+from suite_core.remote import telegram_direct as _td_par
+chk("o fallback inline concorda com o transporte compartilhado (classes)",
+    ",".join([qg.TG_OK, qg.TG_BENIGN, qg.TG_TERMINAL, qg.TG_RETRY, qg.TG_CONFLICT, qg.TG_UNKNOWN]),
+    ",".join([_td_par.TG_OK, _td_par.TG_BENIGN, _td_par.TG_TERMINAL, _td_par.TG_RETRY,
+              _td_par.TG_CONFLICT, _td_par.TG_UNKNOWN]))
+chk("o fallback inline concorda com o transporte compartilhado (marcas)",
+    "ok" if (qg._TG_BENIGN_MARKS == _td_par.BENIGN_MARKS
+             and qg._TG_TERMINAL_MARKS == _td_par.TERMINAL_MARKS) else "fail", "ok")
+
+# A classificacao tem de dar o MESMO resultado nos dois caminhos. Se divergisse, uma instalacao
+# sem `suite_core` decidiria diferente de uma com — e a diferenca apareceria como "as vezes o
+# teclado nao sai", que ninguem liga a um import.
+_CASOS_PAR = [
+    {"ok": True, "result": {}},
+    {"ok": False, "error_code": 400, "description": "Bad Request: message is not modified"},
+    {"ok": False, "error_code": 400, "description": "Bad Request: message to edit not found"},
+    {"ok": False, "error_code": 429, "description": "Too Many Requests",
+     "parameters": {"retry_after": 7}},
+    {"ok": False, "error_code": 409, "description": "Conflict"},
+    {"ok": False, "error_code": 500, "description": "Internal Server Error"},
+    None,
+]
+_diverge = [c for c in _CASOS_PAR
+            if qg._tg_classify(c) != _td_par.classify_telegram_response(c)]
+chk("fallback e compartilhado classificam igual",
+    "ok" if not _diverge else f"fail ({_diverge})", "ok")
+
+# ── paridade REAL entre os dois caminhos de `_tg_api` ──
+# O docstring afirma que o fallback inline e o transporte recusam igual. O que faltava era medir a
+# recusa local: um token com espaco NO MEIO parte o segredo abaixo dos 30 caracteres contiguos que a
+# ancora de `redact()` exige, a regra nao casa, e o token ia em claro para o log.
+def _fallback_recusa(token, metodo="sendMessage"):
+    """Forca o caminho INLINE (sem `suite_core`) e devolve o dict."""
+    import builtins
+    real_import = builtins.__import__
+    def _sem_remote(nome, *a, **k):
+        if nome.startswith("suite_core.remote"):
+            raise ImportError("bloqueado pelo teste")
+        return real_import(nome, *a, **k)
+    salvos = (builtins.__import__, qg.REMOTE_TOKEN, _ur2.urlopen)
+    builtins.__import__ = _sem_remote
+    qg.REMOTE_TOKEN = token
+    _ur2.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("nao deveria ter chegado a rede"))
+    try:
+        return qg._tg_api(metodo, {"chat_id": 1}, 5)
+    finally:
+        (builtins.__import__, qg.REMOTE_TOKEN, _ur2.urlopen) = salvos
+
+_SEGREDO = "8123456789:AAHdEfGh IjKlMnOpQrStUvWxYz0123456789"      # espaco NO MEIO
+_r_inline = _fallback_recusa(_SEGREDO)
+_r_compart = _td_par.direct_telegram_api("sendMessage", {"chat_id": 1}, 5, token=_SEGREDO)
+chk("fallback recusa token malformado como o compartilhado",
+    str(_r_inline.get("description")), str(_r_compart.get("description")))
+chk("recusa do fallback nao repete o segredo",
+    "ok" if "AAHdEfGh" not in str(_r_inline) else "fail", "ok")
+chk("fallback recusa metodo malformado",
+    str(_fallback_recusa("0000000000:FIXTURE", "getMe?chat_id=9").get("description")),
+    "local: nome de metodo invalido")
+# Recusa local classifica igual nos dois — `unknown`, nao `terminal`: `terminal` viraria
+# `ASK_UNRECOVERABLE` na varredura e queimaria o store por um erro de configuracao reversivel.
+chk("recusa local classifica igual nos dois caminhos",
+    qg._tg_classify(_r_inline)[0], _td_par.classify_telegram_response(_r_compart)[0])
+
+chk("REMOTE_MODE e um dos modos conhecidos",
+    "ok" if qg.REMOTE_MODE in [m.value for m in _rm_mode.RemoteMode] else "fail", "ok")
+chk("REMOTE_HYBRID deriva de REMOTE_MODE",
+    "ok" if qg.REMOTE_HYBRID == (qg.REMOTE_MODE == "hybrid") else "fail", "ok")
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Decisoes interativas (AskUserQuestion)
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── decisoes interativas: AskUserQuestion ──")
@@ -2399,7 +2726,7 @@ chk("429 devolve o retry_after do Telegram",
                          "parameters": {"retry_after": 7}})[1]), "7.0")
 chk("resposta nao-dict nao explode", qg._tg_classify(None)[0], "unknown")
 
-import inspect as _insp2, io as _io2, urllib.error as _uerr, urllib.request as _ureq2
+import io as _io2, urllib.error as _uerr, urllib.request as _ureq2
 
 
 class _FakeHeaders(dict):

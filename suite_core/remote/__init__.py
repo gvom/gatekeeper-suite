@@ -17,6 +17,9 @@ que nada vazou antes da hora.
 O procedimento abaixo é verificado por `tests/test_telegram_transport_modes.py`, que falha se um
 dos alvos deixar de existir — texto de remoção que envelhece é pior que nenhum.
 
+Ele cobre `gatekeeper/gatekeeper.py` a partir do passo 8. A primeira versão não cobria, e executá-la
+deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum teste via.
+
   1. apagar `hybrid_config.py`;
   2. apagar `telegram_transport.py` **inteiro**: sem o ramo do broker ele vira um repasse de uma
      linha para `direct_telegram_api`, e os chamadores passam a importar o direto;
@@ -37,10 +40,44 @@ dos alvos deixar de existir — texto de remoção que envelhece é pior que nen
      `npm run verify:package` reprova a instalação por falta de arquivo que se apagou de propósito;
   7. apagar `tests/test_telegram_transport_modes.py` **inteiro** e, de
      `tests/test_remote_mode.py`, tudo que mencione `hybrid_config`, `RemoteMode.HYBRID`,
-     `GATEKEEPER_HYBRID_` ou uma das quatro capacidades — na prática todas as classes menos
-     `TestDefault`. O critério "as classes que importam `hybrid_config`" **não** basta: metade das
-     que quebram referencia `rm.RemoteMode.HYBRID` sem importar aquele módulo;
-  8. remover as cinco chaves `GATEKEEPER_HYBRID_*` de `config_registry.py`, `config_groups.py`
+     `GATEKEEPER_HYBRID_`, `session_frozen`, a string `"hybrid"` ou uma das quatro capacidades —
+     na prática todas as classes menos `TestDefault`, mais o import de módulo `hybrid_config as hc`
+     no topo. Dois critérios mais estreitos já falharam: "as classes que importam `hybrid_config`"
+     deixa passar as que usam `rm.RemoteMode.HYBRID` sem importar o módulo, e sem `session_frozen`
+     na lista `TestCongelamentoPorSessao` sobrevive para quebrar no passo 9, que apaga o campo;
+  8. em `gatekeeper/gatekeeper.py`: apagar `_remote_ask_hybrid` e a entrada `"hybrid"` de
+     `_REMOTE_PERMISSION_HANDLERS`; apagar os três ramos `except _RemoteTransportUnavailable` dos
+     laços de polling e a classe local; e trocar a delegação de `_tg_api` por
+
+         from suite_core.remote.telegram_direct import direct_telegram_api
+
+     **com esse caminho**, não `from suite_core.remote import direct_telegram_api`: a fachada não
+     reexporta esse nome de propósito (ver o primeiro parágrafo deste arquivo), então a forma curta
+     dá `ImportError`, é engolida pelo `except Exception: pass` de `_tg_api` e o guardião fica
+     **permanentemente** no fallback inline — com o harness verde, porque o check de delegação só
+     procura texto no fonte;
+  8b. em `gatekeeper/test_gatekeeper.py`, apagar tudo entre
+     `# >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>` e `# <<< END HYBRID-ONLY HARNESS CHECKS <<<`,
+     inclusive os marcadores. O bloco é autocontido de propósito — nada dentro dele é referenciado
+     de fora, e nada fora depende dele. Duas versões anteriores erraram aqui: `import inspect as
+     _insp2` morava dentro e era usado 900 linhas abaixo, e o check de delegação procurava no fonte
+     o literal que o passo 8 troca. O primeiro abortava o harness sem contagem, o segundo dava um
+     FAIL por uma mudança correta. Hoje `_insp2` mora fora e a delegação é verificada por
+     comportamento (dublê em `direct_telegram_api`, que é o destino final nos dois modos), então
+     apagar o bloco é uma ação só e completa;
+  9. tirar `session_frozen=True` de `GATEKEEPER_REMOTE_MODE` em `config_registry.py`: ele existe
+     porque trocar o modo a quente cruzaria um poller legado com o broker, e sem o híbrido não há
+     broker. Se nenhuma outra chave usar o campo, apagar também o campo em `Setting`, o `continue`
+     em `env_snapshot.reconcile()` e o comentário que os justifica — que cita este modo pelo nome;
+ 10. em `config_registry.py`, tirar `"hybrid"` de `_MODES` (ou reduzir a chave a um só valor) e
+     ajustar a descrição de `GATEKEEPER_REMOTE_MODE`, que diz "legado estavel ou hibrido
+     experimental". Sem isso o `/config` continua oferecendo `hybrid` como escolha válida —
+     `validate()` aceita — enquanto `remote_mode()` degrada para legado e o `diagnostics()` reclama
+     de "valor nao reconhecido": um botão que a própria suite depois critica. E nada morde, porque
+     o invariante que amarrava `choices` aos membros do enum sai no passo 7;
+ 11. em `docs/CONFIGURATION.md`, remover a seção `### Permission flow: legacy and hybrid` inteira —
+     tabela comparativa e os parágrafos —, não só as linhas das chaves;
+ 12. remover as cinco chaves `GATEKEEPER_HYBRID_*` de `config_registry.py`, `config_groups.py`
      (regra e rótulo `hibrido`, mais o comentário que conta dez chaves) e `config_help.py`; em
      `.env.example` e `docs/CONFIGURATION.md`, remover a **seção** inteira, não só as linhas das
      chaves — tirar as chaves de uma tabela deixa cabeçalho e separador sem nenhuma linha. Sem

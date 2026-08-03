@@ -155,6 +155,17 @@ except Exception:
     remote_wrapper = r'''_gatekeeper_remote_ask_impl = remote_ask
 
 def remote_ask(*args, **kwargs):
+    # O lease serializa quem PESCA o Telegram. So o modo legado pesca: no hibrido o unico poller e
+    # o broker, e tomar `telegram-poll` aqui bloquearia o proximo pedido por nada — pior, faria a
+    # permissao esperar um lease que ninguem vai soltar por um motivo que nao existe naquele modo.
+    # A pergunta e feita a capacidade, nao ao enum: e o que permite remover um modo sem cacar `if`.
+    try:
+        from suite_core.remote import polls_directly as _polls
+        _quer_lease = _polls()
+    except Exception:
+        _quer_lease = True      # sem o pacote o modo e legado, que pesca
+    if not _quer_lease:
+        return _gatekeeper_remote_ask_impl(*args, **kwargs)
     try:
         from suite_core.locks import FileLease
         _timeout = max(1, int(globals().get("REMOTE_TIMEOUT", 60)))

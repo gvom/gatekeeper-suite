@@ -146,6 +146,11 @@ def reconcile(env: Optional[Dict[str, str]] = None) -> List[str]:
 
     alteradas: List[str] = []
     for chave in SETTINGS:
+        if getattr(SETTINGS[chave], "session_frozen", False):
+            # Trocar esta chave a quente muda o comportamento de um processo em andamento. O
+            # registry diz quais sao e por que; aqui basta respeitar. Uma sessao nova le o valor
+            # novo pelo bloco `env` do settings.json, como sempre.
+            continue
         novo = do_arquivo.get(chave)
         if novo is None:
             continue

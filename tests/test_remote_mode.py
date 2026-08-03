@@ -29,6 +29,7 @@ As demais existem porque cada uma corresponde a uma forma de errar que o painel 
 from __future__ import annotations
 
 import os
+import pathlib
 import sys
 import unittest
 from pathlib import Path
@@ -439,6 +440,56 @@ class TestAmarracaoComORegistro(unittest.TestCase):
                 self.assertEqual(self.reg[chave].maximum, maximo)
 
 
+class TestCongelamentoPorSessao(unittest.TestCase):
+    """`GATEKEEPER_REMOTE_MODE` nao pode mudar no meio de uma sessao.
+
+    `env_snapshot.reconcile()` traz o valor do `settings.json` para o ambiente a cada invocacao de
+    hook. Sem excecao, uma troca gravada no meio da sessao valeria na chamada seguinte — com um
+    long-poll legado ainda vivo segurando `FileLease("telegram-poll")` e um broker subindo para
+    pescar o mesmo token. Dois `getUpdates` num token so devolvem 409 aos dois.
+
+    `needs_restart` nao resolve: e um aviso na interface, e o caminho de escrita nao o consulta.
+    Quem impede e `session_frozen`, declarado no registry e respeitado por `reconcile()`.
+    """
+
+    def test_o_modo_e_declarado_congelado_no_registro(self):
+        from suite_core import config_registry
+        self.assertTrue(config_registry.SETTINGS["GATEKEEPER_REMOTE_MODE"].session_frozen)
+
+    def test_reconcile_pula_exatamente_as_chaves_congeladas(self):
+        """Prova o mecanismo, nao o plumbing: roda o laco de `reconcile()` com e sem a flag e
+        mostra que ela e o que decide. Assim o teste morde se alguem tirar o `continue` de
+        `env_snapshot`, sem depender de como `_settings_env()` descobre o arquivo."""
+        import dataclasses
+        from suite_core import config_registry, env_snapshot
+
+        arquivo = {"GATEKEEPER_REMOTE_MODE": "hybrid", "GATEKEEPER_REMOTE_TIMEOUT": "120"}
+        retrato = {"GATEKEEPER_REMOTE_MODE": ("legacy",), "GATEKEEPER_REMOTE_TIMEOUT": ("60",)}
+
+        def rodar(congelado: bool):
+            ambiente = {"GATEKEEPER_REMOTE_MODE": "legacy", "GATEKEEPER_REMOTE_TIMEOUT": "60"}
+            base = config_registry.SETTINGS["GATEKEEPER_REMOTE_MODE"]
+            settings = dict(config_registry.SETTINGS)
+            settings["GATEKEEPER_REMOTE_MODE"] = dataclasses.replace(
+                base, session_frozen=congelado)
+            with mock.patch.object(config_registry, "SETTINGS", settings),                  mock.patch.object(config_registry, "_settings_env", lambda: arquivo),                  mock.patch.object(env_snapshot, "read", lambda: retrato):
+                alteradas = env_snapshot.reconcile(ambiente)
+            return ambiente, alteradas
+
+        # Com a flag: o modo NAO muda; a chave vizinha muda, provando que o laco rodou.
+        ambiente, alteradas = rodar(True)
+        self.assertEqual(ambiente["GATEKEEPER_REMOTE_MODE"], "legacy",
+                         "o modo foi trocado a quente: e o caminho do 409")
+        self.assertNotIn("GATEKEEPER_REMOTE_MODE", alteradas)
+        self.assertEqual(ambiente["GATEKEEPER_REMOTE_TIMEOUT"], "120")
+        self.assertIn("GATEKEEPER_REMOTE_TIMEOUT", alteradas)
+
+        # Sem a flag: o modo mudaria. E a prova de que a flag e o que impede, e nao um acidente.
+        ambiente, alteradas = rodar(False)
+        self.assertEqual(ambiente["GATEKEEPER_REMOTE_MODE"], "hybrid")
+        self.assertIn("GATEKEEPER_REMOTE_MODE", alteradas)
+
+
 class TestFachada(unittest.TestCase):
     def test_exporta_o_que_o_doctor_precisa(self):
         for nome in ("diagnostics", "remote_mode", "active_mode", "hybrid_enabled",
@@ -488,6 +539,11 @@ class TestCentralizacao(unittest.TestCase):
             for caminho in base.rglob("*.py"):
                 if "__pycache__" in caminho.parts or caminho.parts[-2:-1] == ("tests",):
                     continue
+                # Arquivo de teste FIXA a variavel para exercitar o codigo — isso e o oposto de
+                # interpreta-la por conta propria. `gatekeeper/test_gatekeeper.py` nao mora num
+                # diretorio `tests/`, entao o filtro acima nao o alcanca.
+                if caminho.name.startswith("test_"):
+                    continue
                 yield caminho
         # Glob em vez de lista fixa: `governor_barrier.py`, `governor_monitor_start.py` e
         # `manifest_bootstrap.py` moram na raiz e são exatamente o tipo de hook que uma fase
@@ -495,32 +551,61 @@ class TestCentralizacao(unittest.TestCase):
         for caminho in sorted(RAIZ.glob("*.py")):
             yield caminho
 
+    # O invariante e sobre LER a variavel do ambiente, nao sobre citar o nome dela. `gatekeeper.py`
+    # nomeia `GATEKEEPER_HYBRID_DEGRADED_POLICY` na mensagem que explica ao dono por que o hibrido
+    # nao respondeu, e nomeia `GATEKEEPER_REMOTE_MODE` no comentario que diz de onde o modo vem —
+    # nenhum dos dois interpreta coisa alguma. Proibir a mencao obrigaria a escrever diagnostico
+    # que nao diz qual variavel conferir, que e pior que o problema.
+    @staticmethod
+    def _leituras(fonte: str, nome: str) -> bool:
+        """Se o arquivo LE a variavel do ambiente, em qualquer dos idiomas usados no projeto."""
+        return any(idioma in fonte for idioma in (
+            f'getenv("{nome}', f"getenv('{nome}",
+            f'environ.get("{nome}', f"environ.get('{nome}",
+            f'environ["{nome}', f"environ['{nome}",
+        ))
+
     def test_so_o_modulo_de_modo_le_a_variavel(self):
-        """Varre o repositorio inteiro, nao so `suite_core/`: o dispatcher nasce em
+        """Varre o repositorio inteiro, nao so `suite_core/`: o dispatcher vive em
         `gatekeeper/gatekeeper.py` e governor e plan review tambem consomem o modo. Varrer um
         diretorio so daria conforto sem alcance."""
-        alvo = "GATEKEEPER_REMOTE_MODE"
         infratores = []
         for caminho in self._fontes():
             rel = caminho.relative_to(RAIZ).as_posix()
             if rel == "suite_core/remote/mode.py" or rel in self.CATALOGOS:
                 continue
-            if alvo in caminho.read_text(encoding="utf-8", errors="replace"):
+            if self._leituras(caminho.read_text(encoding="utf-8", errors="replace"),
+                              "GATEKEEPER_REMOTE_MODE"):
                 infratores.append(rel)
         self.assertEqual(sorted(infratores), [],
                          f"leem o modo por conta propria: {sorted(infratores)}")
 
     def test_so_o_hybrid_config_le_os_ajustes_do_hibrido(self):
-        alvo = "GATEKEEPER_HYBRID_"
         infratores = []
         for caminho in self._fontes():
             rel = caminho.relative_to(RAIZ).as_posix()
             if rel == "suite_core/remote/hybrid_config.py" or rel in self.CATALOGOS_HIBRIDO:
                 continue
-            if alvo in caminho.read_text(encoding="utf-8", errors="replace"):
+            fonte = caminho.read_text(encoding="utf-8", errors="replace")
+            if any(self._leituras(fonte, f"GATEKEEPER_HYBRID_{s}")
+                   for s in ("DEGRADED_POLICY", "MIN_CLAUDE_VERSION", "BROKER_START_TIMEOUT",
+                             "CONTEXT_TTL", "UPDATE_RETENTION")):
                 infratores.append(rel)
         self.assertEqual(sorted(infratores), [],
                          f"leem ajuste do hibrido por conta propria: {sorted(infratores)}")
+
+    def test_o_guardiao_nao_compara_o_enum_espalhado(self):
+        """A outra metade do invariante: `gatekeeper.py` pode DERIVAR o modo, mas nao pode voltar a
+        decidir com `if modo == ...`. O despacho e uma tabela, e as capacidades sao o resto."""
+        fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        for proibido in ('REMOTE_MODE == "hybrid"', "REMOTE_MODE == 'hybrid'",
+                         'REMOTE_MODE == "legacy"', "RemoteMode.HYBRID", "RemoteMode.LEGACY"):
+            with self.subTest(proibido=proibido):
+                # `REMOTE_HYBRID = REMOTE_MODE == "hybrid"` e a UNICA derivacao permitida, e vive
+                # junto das outras constantes remotas congeladas no import.
+                ocorrencias = fonte.count(proibido)
+                esperado = 1 if proibido == 'REMOTE_MODE == "hybrid"' else 0
+                self.assertEqual(ocorrencias, esperado, proibido)
 
     def test_o_hibrido_esta_confinado_a_um_arquivo_removivel(self):
         """Requisito central: remover o hibrido tem de ser apagar arquivos. `mode.py` so pode

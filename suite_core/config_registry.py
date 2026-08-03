@@ -45,6 +45,16 @@ class Setting:
     sensitivity: str = "normal"           # normal | sensitive | critical
     remote_editable: bool = False
     needs_restart: bool = False
+    # Chave cujo valor NAO pode mudar no meio de uma sessao, nem pela reconciliacao do ambiente.
+    #
+    # Existe por causa de um caso concreto: `GATEKEEPER_REMOTE_MODE` escolhe se a suite pesca o
+    # Telegram direto (sob `FileLease("telegram-poll")`) ou fala com o broker. `reconcile()` traz o
+    # valor do arquivo para o ambiente a cada invocacao de hook, entao uma troca gravada no meio da
+    # sessao valeria na chamada seguinte — com um long-poll legado ainda vivo segurando o lease e um
+    # broker subindo para pescar o mesmo token. Dois `getUpdates` num token so devolvem 409 aos
+    # dois. `needs_restart` nao serve aqui: ele e um AVISO na interface, e o caminho de escrita nao
+    # o consulta.
+    session_frozen: bool = False
     # Onde a gravacao tem de acontecer para ter efeito. As chaves de notificacao NAO sao
     # `settings-env`: `NotificationPreferenceStore.load()` devolve `from_dict(payload)` sempre
     # que `notifications.json` existe e nao esta vazio, e so cai em `from_env()` na ausencia
@@ -110,7 +120,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # quebraria as instalacoes que ja gravaram `telegram`.
     _s("GATEKEEPER_REMOTE_MODE", "remoto", "enum", "legacy",
        "Fluxo da permissao remota: legado estavel ou hibrido experimental.",
-       choices=_MODES, sensitivity="critical", needs_restart=True),
+       choices=_MODES, sensitivity="critical", needs_restart=True, session_frozen=True),
 
     # ─── híbrido (experimental) ─────────────────────────────────────────────────
     _s("GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION", "remoto", "text", "2.1.216",
