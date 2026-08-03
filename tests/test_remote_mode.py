@@ -455,7 +455,8 @@ class TestFachada(unittest.TestCase):
     def test_nao_vaza_detalhe_interno(self):
         """A superficie publica e pequena de proposito: e o que permite trocar a implementacao por
         baixo. `_bounded`, `_resolve` e `echo` sao internos."""
-        for nome in ("_bounded", "_resolve", "_source", "_text", "reset_active_mode"):
+        for nome in ("_bounded", "_resolve", "_source", "_text", "reset_active_mode",
+                     "direct_telegram_api", "default_consumer", "is_valid_consumer"):
             with self.subTest(nome=nome):
                 self.assertNotIn(nome, fachada.__all__)
 
@@ -472,6 +473,11 @@ class TestCentralizacao(unittest.TestCase):
         "suite_core/config_help.py",
         "suite_core/config_groups.py",
     }
+    # A fachada cita `GATEKEEPER_HYBRID_*` no procedimento de remoção, ao dizer de quais arquivos
+    # as chaves têm de sair. Documentar a remoção não é interpretar a variável. A isenção vale
+    # SÓ para os ajustes do híbrido: pô-la em `CATALOGOS` isentaria a fachada também do teste do
+    # modo, e um `if os.environ[...] == "hybrid"` dentro dela passaria batido.
+    CATALOGOS_HIBRIDO = CATALOGOS | {"suite_core/remote/__init__.py"}
     RAIZES = ("suite_core", "gatekeeper", "governor", "plan_review", "scripts")
 
     def _fontes(self):
@@ -509,7 +515,7 @@ class TestCentralizacao(unittest.TestCase):
         infratores = []
         for caminho in self._fontes():
             rel = caminho.relative_to(RAIZ).as_posix()
-            if rel == "suite_core/remote/hybrid_config.py" or rel in self.CATALOGOS:
+            if rel == "suite_core/remote/hybrid_config.py" or rel in self.CATALOGOS_HIBRIDO:
                 continue
             if alvo in caminho.read_text(encoding="utf-8", errors="replace"):
                 infratores.append(rel)

@@ -38,9 +38,12 @@ nunca é opção.
 
 ## A separação é assimétrica, e isso é consciente
 
-Tirar o híbrido é apagar `hybrid_config.py` e este pacote inteiro deixa de ter razão de ser — sem
-o segundo modo, `normalize_mode`, as capacidades e o diagnóstico viram tautologias, e `remote/`
-sai junto. Tirar o **legado** não é deleção de arquivo: a implementação legada vive dentro de
+Tirar o híbrido é apagar `hybrid_config.py` e, deste arquivo, o membro `RemoteMode.HYBRID` com as
+quatro capacidades que perguntam por ele. O pacote **não** sai junto: `telegram_direct.py` é quem
+fala com o Telegram nos dois modos e `consumer.py` é inerte no legado. O procedimento completo, com
+os passos na ordem e com os testes que morrem junto, está no docstring de `__init__.py`, e há teste
+que falha quando ele envelhece. Tirar o **legado** não é deleção de arquivo: a implementação vive
+dentro de
 `gatekeeper.py`, e removê-la é apagar `_remote_ask_legacy`, a store de asks, os estados `ASK_*` e
 os leases diretos, lá. O que este módulo garante nos dois sentidos é que nenhum *outro* arquivo
 precisa ser caçado — e é isso que os testes de centralização prendem.
