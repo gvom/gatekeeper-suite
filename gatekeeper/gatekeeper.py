@@ -60,6 +60,7 @@ Arquivos de estado (~/.claude/, auto-protegidos contra escrita pelo agente):
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -6517,8 +6518,31 @@ def _question_finish(message_id: object, text_html: str, outcome: str = "") -> N
     _remote_clear_keyboard(message_id)
 
 
+class _LeaseInerte:
+    """Fica no lugar do lease quando o modo nao pesca.
+
+    Devolver `None` significaria "fila ocupada" para os chamadores, que desistem e mandam a decisao
+    para o terminal — no hibrido isso mataria pergunta e elicitacao por um recurso que ninguem
+    disputa. Um objeto com `release()` vazio mantem os dois call sites como estao.
+    """
+
+    def release(self) -> None:
+        return None
+
+
 def _question_lease():
-    """Serializa o polling: getUpdates e uma fila compartilhada com o ask de permissao."""
+    """Serializa o polling: getUpdates e uma fila compartilhada com o ask de permissao.
+
+    So o modo que PESCA precisa disso. No hibrido o unico poller e o broker, e tomar
+    `telegram-poll` aqui bloquearia o proximo pedido de permissao por um motivo que nao existe
+    naquele modo. A pergunta vai a capacidade, nao ao enum.
+    """
+    try:
+        from suite_core.remote import polls_directly
+        if not polls_directly():
+            return _LeaseInerte()
+    except Exception:
+        pass        # sem o pacote o modo e legado, que pesca
     try:
         from suite_core.locks import FileLease
         lease = FileLease("telegram-poll", stale_after=max(120.0, REMOTE_TIMEOUT + 60.0))
@@ -6526,6 +6550,21 @@ def _question_lease():
     except Exception as e:
         log(f"[QUESTION] lease indisponivel: {type(e).__name__}: {e}")
         return None
+
+
+def _escopo_consumidor(nome: str):
+    """Escopo de consumidor ja entrado, ou um objeto inerte se o pacote nao importar.
+
+    Devolvido pronto para o `finally` fecha-lo. Um `with` obrigaria a reindentar o corpo dos dois
+    fluxos; o par fica na mesma funcao, a poucas linhas de distancia.
+    """
+    try:
+        from suite_core.remote import telegram_consumer
+    except Exception:
+        return contextlib.nullcontext()
+    escopo = telegram_consumer(nome)
+    escopo.__enter__()
+    return escopo
 
 
 def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dict]:
@@ -6541,6 +6580,7 @@ def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dic
         log("[QUESTION] fila do Telegram ocupada; decisao fica no terminal")
         return None
     token = secrets.token_hex(3)
+    escopo = _escopo_consumidor(f"question:{token}")
     chosen: dict = {}
     # Uma unica mensagem conduz o formulario inteiro, reescrita a cada pergunta: o chat
     # nao acumula mensagens e o teclado antigo nunca fica ativo em paralelo.
@@ -6685,6 +6725,7 @@ def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dic
                 # Formulario incompleto: retira os botoes, a decisao volta ao terminal.
                 _question_finish(message_id, last_text, _t("answered_terminal"))
         try:
+            escopo.__exit__(None, None, None)
             lease.release()
         except Exception:
             pass
@@ -6718,6 +6759,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
         log("[ELICIT] fila do Telegram ocupada; decisão fica no terminal")
         return None
     token = secrets.token_hex(3)
+    escopo = _escopo_consumidor(f"elicitation:{token}")
     message_id: object = None
     picked: Optional[int] = None
     try:
@@ -6793,6 +6835,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
             outcome = f"✓ {labels[picked]}" if picked is not None else _t("answered_terminal")
             _question_finish(message_id, prompt_html, outcome)
         try:
+            escopo.__exit__(None, None, None)
             lease.release()
         except Exception:
             pass
@@ -7402,8 +7445,12 @@ def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
         log("[REMOTE] hibrido indisponivel e a politica e `abort`; ask local com diagnostico")
         return "ask", ("[REMOTE] modo hibrido ativo mas o broker ainda nao esta disponivel "
                        "(GATEKEEPER_HYBRID_DEGRADED_POLICY=abort)")
+    # Nomear a causa nos DOIS ramos. Antes so o `abort` dizia; o `local` devolvia o motivo do
+    # guardiao, indistinguivel de uma instalacao sem remoto — o dono via "confirmacao local
+    # necessaria" e nunca descobria que o canal estava fora do ar. A politica escolhe o
+    # COMPORTAMENTO (delegar ou falhar alto), nao se o dono e avisado.
     log("[REMOTE] hibrido ainda sem broker; decisao fica no terminal")
-    return "ask", reason
+    return "ask", f"{reason} [remoto: modo hibrido sem broker; responda no terminal]"
 
 
 # O despacho e uma TABELA, nao uma cadeia de `if`. A diferenca aparece na remocao: tirar um modo e

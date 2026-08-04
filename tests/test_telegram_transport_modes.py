@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pathlib
 import sys
 import time
@@ -42,7 +43,9 @@ from suite_core.remote import telegram_transport as tt  # noqa: E402
 LIGADO = {"GATEKEEPER_REMOTE": "telegram"}
 # Uma origem só para o fixture. O commit 56c87b9 existe porque copias de token derivaram; a
 # terceira copia literal seria a proxima a derivar.
-from test_remote_mode import TOKEN_FALSO as TOKEN  # noqa: E402
+from test_remote_mode import TOKEN_FALSO  # noqa: E402
+
+TOKEN = TOKEN_FALSO
 
 
 class _Cabecalhos(dict):
@@ -654,12 +657,18 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
         import importlib
         import shutil
         import tempfile
-        origem = RAIZ / "suite_core"
         with tempfile.TemporaryDirectory() as tmp:
             raiz = pathlib.Path(tmp)
+            # A ARVORE INTEIRA, nao so `suite_core/`. A versao anterior copiava apenas aquele
+            # pacote e por isso era estruturalmente incapaz de ver consumidor em `governor/`,
+            # `plan_review/` ou `gatekeeper/`: o procedimento podia deixa-los quebrados no import e
+            # este teste ficava verde. Foi o que aconteceu — `governor/remote.py` importava
+            # `telegram_api` no topo, e seguir o texto matava cinco modulos de teste.
+            for pacote in ("suite_core", "governor", "plan_review"):
+                shutil.copytree(RAIZ / pacote, raiz / pacote,
+                                ignore=shutil.ignore_patterns("__pycache__", "tests",
+                                                              "test_*.py"))
             destino = raiz / "suite_core"
-            shutil.copytree(origem, destino,
-                            ignore=shutil.ignore_patterns("__pycache__", "tests"))
             remoto = destino / "remote"
 
             # passo 1 e 2
@@ -691,9 +700,32 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                 texto = texto.replace(f'    "{nome}",\n', "")
             (remoto / "__init__.py").write_text(texto, encoding="utf-8")
 
+            # passo 8c: os dois consumidores que apontam para nomes apagados
+            gr = raiz / "governor" / "remote.py"
+            fonte = gr.read_text(encoding="utf-8")
+            fonte = fonte.replace(
+                "from suite_core.remote import polls_directly, telegram_api, telegram_consumer",
+                "from suite_core.remote import polls_directly, telegram_consumer"
+                + chr(10)
+                + "from suite_core.remote.telegram_direct import direct_telegram_api")
+            fonte = fonte.replace("return telegram_api(method, params, timeout, token=token)",
+                                  "return direct_telegram_api(method, params, timeout,"
+                                  " token=token)")
+            gr.write_text(fonte, encoding="utf-8")
+
+            ct = raiz / "governor" / "config_trigger.py"
+            fonte = ct.read_text(encoding="utf-8")
+            i = fonte.index("def _offset_path():")
+            j = fonte.index(chr(10) * 2, i)
+            fonte = (fonte[:i] + "def _offset_path():" + chr(10)
+                     + "    return suite_dir() / OFFSET_NAME" + fonte[j:])
+            ct.write_text(fonte, encoding="utf-8")
+
             salvo = list(sys.path)
+            prefixos = ("suite_core", "governor", "plan_review")
             guardados = {m: sys.modules.pop(m)
-                         for m in [m for m in sys.modules if m.startswith("suite_core")]}
+                         for m in [m for m in sys.modules
+                                   if m.split(".")[0] in prefixos]}
             sys.path.insert(0, str(raiz))
             try:
                 fachada = importlib.import_module("suite_core.remote")
@@ -703,6 +735,53 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                 # funcao morta referenciando um membro de enum que nao existe mais — nao quebra o
                 # import, e por isso so um teste explicito a encontra. Por AST, e nao por texto:
                 # o docstring cita `RemoteMode.HYBRID` de proposito, ao descrever a remocao.
+                # Os CONSUMIDORES tem de continuar importaveis. Cinco bloqueantes desta fase
+                # eram exatamente isto: seguir o texto deixava `governor.remote`,
+                # `governor.monitor`, `RemoteInteractionBridge` e `config_trigger` mortos no
+                # import, e cinco modulos de teste nem coletavam.
+                for nome in ("governor.remote", "governor.config_trigger",
+                             "plan_review.telegram"):
+                    with self.subTest(consumidor=nome):
+                        importlib.import_module(nome)
+                # CHAMAR, nao so verificar que existe. `callable(...)` era decorativo: se o
+                # executor nao trocasse o import, `governor.remote` ja teria morrido no subTest
+                # acima; se trocou, o nome existe sempre. Nao distinguia nada — a mesma forma que
+                # deixou a metade `config_trigger` sem guarda.
+                #
+                # O que falta guardar e a SEGUNDA metade do marcador de `governor/remote.py`:
+                # ajustar o corpo de `_builtin_transport` para chamar `direct_telegram_api`. Sem
+                # ela o modulo importa limpo e a funcao levanta `NameError` na primeira chamada —
+                # e no monitor do governor ela e o UNICO transporte, com `notify()` engolindo
+                # `Exception`: as notificacoes morrem em silencio absoluto.
+                with self.subTest(consumidor="governor.remote._builtin_transport"):
+                    gr_mod = importlib.import_module("governor.remote")
+                    # O duble vai no NOME LIGADO em `governor.remote`, nao no modulo de origem: o
+                    # passo 8c manda `from suite_core.remote.telegram_direct import
+                    # direct_telegram_api`, que liga o nome no import, e trocar o atributo da
+                    # origem depois nao alcanca o caminho vivo. E a terceira vez que este projeto
+                    # tropeca nisso.
+                    original = gr_mod.direct_telegram_api
+                    tocou = []
+                    gr_mod.direct_telegram_api = (
+                        lambda *a, **k: tocou.append(k.get("token")) or {"ok": True})
+                    ambiente = dict(os.environ)
+                    os.environ["GATEKEEPER_REMOTE_TOKEN"] = TOKEN_FALSO
+                    try:
+                        self.assertTrue(
+                            gr_mod._builtin_transport("getMe", {}, 5).get("ok"))
+                        self.assertEqual(tocou, [TOKEN_FALSO])
+                    finally:
+                        gr_mod.direct_telegram_api = original
+                        os.environ.clear()
+                        os.environ.update(ambiente)
+                # Importar NAO basta para `config_trigger`: o `from suite_core.remote import
+                # needs_broker` mora dentro de `_offset_path()`, entao o import passa e so a
+                # chamada estoura. Apagar essa metade do passo 8c deixava a suite verde — o
+                # bloqueante da segunda rodada. Chamar e o que ve a falha.
+                with self.subTest(consumidor="governor.config_trigger._offset_path"):
+                    ct_mod = importlib.import_module("governor.config_trigger")
+                    self.assertTrue(str(ct_mod._offset_path()).endswith("config-trigger.json"))
+
                 import ast
                 arvore = ast.parse((remoto / "mode.py").read_text(encoding="utf-8"))
                 definidas = {n.name for n in ast.walk(arvore)
@@ -714,7 +793,7 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                     if nome in self.SEM_ARGUMENTO:
                         obj()      # nao pode levantar
             finally:
-                for m in [m for m in sys.modules if m.startswith("suite_core")]:
+                for m in [m for m in sys.modules if m.split(".")[0] in prefixos]:
                     del sys.modules[m]
                 sys.modules.update(guardados)
                 sys.path[:] = salvo
@@ -836,8 +915,28 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
         inteira daria o critério por escrito mesmo com o passo 7 esvaziado."""
         passo7 = self.doc.split("  7. ", 1)[1].split("  8. ", 1)[0]
         self.assertIn("test_telegram_transport_modes.py", passo7)
+        self.assertIn("test_remote_consumers.py", passo7)
         self.assertIn("RemoteMode.HYBRID", passo7)
         self.assertIn("GATEKEEPER_HYBRID_", passo7)
+
+    def test_o_passo_dos_consumidores_nomeia_os_dois_e_a_diferenca(self):
+        """O passo 8c foi o unico sem pin de texto por uma rodada, e as tres mutacoes que o
+        apagavam passavam verdes. Os dois consumidores tem de estar nomeados, com o caminho
+        completo do import e com a distincao import-versus-chamada, que e o que decide o que o
+        executor precisa fazer para ver a falha."""
+        passo = self.doc.split("  8c.", 1)[1].split("  9. ", 1)[0]
+        for alvo in ("governor/remote.py", "governor/config_trigger.py",
+                     "suite_core.remote.telegram_direct", "_offset_path",
+                     "OFFSET_NAME_HYBRID", "CHAMADA",
+                     # Em negrito: o pin `"import"` solto era satisfeito pelo proprio snippet
+                     # `from suite_core.remote import ...` dentro do passo, entao so a metade
+                     # `CHAMADA` da distincao estava presa.
+                     "**import**",
+                     # A segunda metade do marcador de `governor/remote.py`: sem ela o modulo
+                     # importa limpo e a funcao levanta `NameError` na primeira chamada.
+                     "_builtin_transport"):
+            with self.subTest(alvo=alvo):
+                self.assertIn(alvo, passo, f"{alvo} nao esta no passo 8c")
 
 
 if __name__ == "__main__":

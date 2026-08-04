@@ -26,6 +26,14 @@ from suite_core.paths import atomic_write_json, load_json, suite_dir
 from .config import GovernorConfig, load_config
 
 OFFSET_NAME = "config-trigger.json"
+# Offset SEPARADO por modo. No legado o cursor e o `offset` que este arquivo guarda e manda para a
+# Bot API; no hibrido o cursor vive no broker, por consumidor, e o numero daqui nao significa a
+# mesma coisa. Compartilhar o arquivo entre os dois faria uma troca de modo pular ou reprocessar
+# updates, e o sintoma seria "o /config parou de responder" sem nada no log.
+OFFSET_NAME_HYBRID = "config-trigger-hybrid.json"
+
+# Rotulo estavel: este fluxo e um so por instalacao, entao nao ha id a distinguir.
+CONSUMER = "config-trigger"
 COMMAND = "/config"
 STATUS_COMMAND = "/status"
 
@@ -80,7 +88,8 @@ def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -
 
 
 def _offset_path():
-    return suite_dir() / OFFSET_NAME
+    from suite_core.remote import needs_broker
+    return suite_dir() / (OFFSET_NAME_HYBRID if needs_broker() else OFFSET_NAME)
 
 
 def _read_offset() -> int:
@@ -236,10 +245,20 @@ def poll_once(*, config: Optional[GovernorConfig] = None,
     if not _enabled():
         return False
     config = config or load_config()
-    lease = FileLease("telegram-poll", directory=suite_dir(), stale_after=60.0)
-    if not lease.acquire(timeout=0.0):
-        # Um pedido de permissao esta usando a fila. Ele tem prioridade: o dono esta esperando.
-        return False
+    from suite_core.remote import polls_directly, telegram_consumer
+    # O lease so serializa quem PESCA. No hibrido o unico poller e o broker, e tomar
+    # `telegram-poll` aqui bloquearia um pedido de permissao por um motivo que nao existe.
+    lease = None
+    if polls_directly():
+        lease = FileLease("telegram-poll", directory=suite_dir(), stale_after=60.0)
+        if not lease.acquire(timeout=0.0):
+            # Um pedido de permissao esta usando a fila. Ele tem prioridade: o dono espera.
+            return False
+    # Escopo criado ANTES do `try` para o `finally` sempre o ter. Um `with` aqui obrigaria a
+    # reindentar o corpo inteiro; o par `__enter__`/`__exit__` e explicito e esta na mesma funcao,
+    # a duas linhas de distancia.
+    escopo = telegram_consumer(CONSUMER)
+    escopo.__enter__()
     try:
         if transport is None:
             from .remote import RemoteInteractionBridge
@@ -258,7 +277,9 @@ def poll_once(*, config: Optional[GovernorConfig] = None,
             return False
         updates = resposta.get("result") or []
     finally:
-        lease.release()
+        escopo.__exit__(None, None, None)
+        if lease is not None:
+            lease.release()
 
     processou = False
     maior = offset

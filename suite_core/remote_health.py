@@ -174,8 +174,32 @@ def _run(transport: Transport, method: str, params: dict, timeout: float,
             max(0.0, (clock() - started) * 1000.0))
 
 
+class _LeaseInerte:
+    """Fica no lugar do lease quando o modo nao pesca. `release()` vazio; `acquire()` sempre cede."""
+
+    def acquire(self, timeout: float = 0.0) -> bool:
+        return True
+
+    def release(self) -> None:
+        return None
+
+
 def _poll_lease():
-    """Serializa com os hooks, que fazem long-poll no mesmo bot e receberiam 409."""
+    """Serializa com os hooks, que fazem long-poll no mesmo bot e receberiam 409.
+
+    So o modo que PESCA precisa disso. No hibrido o unico poller e o broker; tomar `telegram-poll`
+    aqui faria o doctor bloquear um pedido de permissao por um recurso que ninguem disputa naquele
+    modo. A pergunta vai a capacidade, nao ao enum.
+
+    O que o doctor FAZ no hibrido — nao chamar `getUpdates` direto, checar broker, channel e poller
+    unico — e da fase seguinte. Aqui muda so quem toma o lease.
+    """
+    try:
+        from suite_core.remote import polls_directly
+        if not polls_directly():
+            return _LeaseInerte()
+    except Exception:
+        pass        # sem o pacote o modo e legado, que pesca
     return FileLease("telegram-poll", directory=suite_dir(),
                      stale_after=max(120.0, CONFIRM_TIMEOUT + 60.0))
 

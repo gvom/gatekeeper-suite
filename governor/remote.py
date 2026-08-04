@@ -1,44 +1,44 @@
 """Optional Telegram bridge shared with Gatekeeper."""
 from __future__ import annotations
 
-import json
+import contextlib
 import os
 import secrets
 import sys
 import time
-import urllib.request
 from typing import Callable, Mapping, Optional, Sequence, Tuple
 
 from suite_core.notifications import NotificationPreferenceStore, NotificationPreferences
 from suite_core.locks import FileLease
+from suite_core.remote import polls_directly, telegram_api, telegram_consumer
 from .config import GovernorConfig, load_config
 
 Transport = Callable[[str, dict, int], dict]
 
-TELEGRAM_API_BASE = "https://api.telegram.org"
-
-# Indirection so tests can substitute the HTTP layer without patching urllib globally.
-_urlopen = urllib.request.urlopen
-
 
 def _builtin_transport(method: str, params: dict, timeout: int) -> dict:
-    """Self-contained Telegram call, used when the Gatekeeper module is absent.
+    """Chamada ao Telegram usada quando o modulo do Gatekeeper nao esta carregado.
 
-    Governor is installable without Gatekeeper, so it cannot rely on
-    ``gatekeeper._tg_api`` being importable.
+    O Governor e instalavel sem o Gatekeeper, entao nao pode depender de `gatekeeper._tg_api`
+    existir — e no monitor, que roda em processo proprio, ele nunca esta em `sys.modules`.
+
+    Ate agora esta funcao montava a propria URL com `urllib`. Era um SEGUNDO caminho direto a Bot
+    API, cego ao modo: no hibrido, enquanto o broker pescasse o token, este aqui pescaria junto e
+    os dois receberiam 409. Delegar ao transporte compartilhado e o que fecha isso — la o modo
+    escolhe entre a chamada direta e o broker, e a validacao de forma do token vale nos dois
+    caminhos.
+
+    Some com ela a indirecao `_urlopen`, que existia "para o teste substituir a camada HTTP sem
+    mexer no urllib global". Era um duble num alias que o codigo de producao nao usa mais; o teste
+    agora substitui `urllib.request.urlopen`, que e a fronteira de verdade.
+
+    Mantem a forma de TRES argumentos porque `Transport` e contrato: `RemoteInteractionBridge`
+    aceita transporte injetado e ha dubles de teste com exatamente essa assinatura.
     """
     token = os.getenv("GATEKEEPER_REMOTE_TOKEN", "").strip()
     if not token:
         return {}
-    request = urllib.request.Request(
-        f"{TELEGRAM_API_BASE}/bot{token}/{method}",
-        data=json.dumps(params).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": "gatekeeper-suite-governor/2"},
-        method="POST",
-    )
-    with _urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    return payload if isinstance(payload, dict) else {}
+    return telegram_api(method, params, timeout, token=token)
 
 
 def _record_missing_transport() -> None:
@@ -111,13 +111,24 @@ class RemoteInteractionBridge:
         transport = self._get_transport()
         if not transport:
             return None
-        # Telegram getUpdates is a shared queue. Serialize full ask cycles so two
-        # Claude sessions cannot consume each other's callback updates.
-        lease = FileLease("telegram-poll", stale_after=max(120.0, self._timeout + 60.0))
-        if not lease.acquire(timeout=min(5.0, max(1.0, self._timeout / 4.0))):
-            return None
-        try:
-            nonce = secrets.token_hex(4)
+        nonce = secrets.token_hex(4)
+        # `getUpdates` e fila compartilhada: dois ciclos de ask concorrentes consomem o callback um
+        # do outro. O lease serializa — mas so faz sentido para quem PESCA de fato. No hibrido quem
+        # pesca e o broker, e tomar `telegram-poll` aqui bloquearia o proximo pedido por um motivo
+        # que nao existe naquele modo. A pergunta vai a capacidade, nao ao enum.
+        #
+        # `ExitStack` porque sao duas coisas a desfazer com condicoes diferentes — o escopo sempre,
+        # o lease so se foi tomado — e um `finally` com dois `if` erra na primeira edicao distraida.
+        with contextlib.ExitStack() as pilha:
+            # No legado o escopo e inerte. No hibrido identifica o cursor deste fluxo no broker:
+            # sem ele, o primeiro consumidor a ler consumiria o update dos demais.
+            pilha.enter_context(telegram_consumer(f"governor:{nonce}"))
+            if polls_directly():
+                lease = FileLease("telegram-poll",
+                                  stale_after=max(120.0, self._timeout + 60.0))
+                if not lease.acquire(timeout=min(5.0, max(1.0, self._timeout / 4.0))):
+                    return None
+                pilha.callback(lease.release)
             keyboard = {"inline_keyboard": [[{"text": label, "callback_data": f"{value}:{nonce}"}] for label, value in options]}
             offset = 0
             try:
@@ -155,8 +166,6 @@ class RemoteInteractionBridge:
                         pass
                     return data.split(":", 1)[0]
             return None
-        finally:
-            lease.release()
 
 
 

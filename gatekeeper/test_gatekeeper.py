@@ -1624,8 +1624,13 @@ for _pol in ("local", "abort"):
 (_dec_a, _mot_a), _ = _hibrido("abort")
 chk("politica `abort` nomeia a causa no motivo",
     "ok" if "hibrido" in _mot_a and "broker" in _mot_a else f"fail ({_mot_a})", "ok")
+# Os DOIS ramos tem de nomear a causa. Ate a fase 4 o `local` devolvia o motivo do guardiao intacto
+# — indistinguivel de uma instalacao sem remoto, e o dono nunca descobria que o canal estava fora do
+# ar. A politica escolhe o comportamento, nao se o dono e avisado.
 (_dec_l, _mot_l), _ = _hibrido("local")
-chk("politica `local` preserva o motivo do guardiao", _mot_l, "motivo original")
+chk("politica `local` preserva o motivo do guardiao", "ok" if "motivo original" in _mot_l else "fail", "ok")
+chk("politica `local` tambem nomeia a causa",
+    "ok" if "hibrido" in _mot_l and "broker" in _mot_l else f"fail ({_mot_l})", "ok")
 # A garantia que nao pode cair nunca.
 for _pol in ("local", "abort", "valor-invalido"):
     (_d2, _), _ = _hibrido(_pol)

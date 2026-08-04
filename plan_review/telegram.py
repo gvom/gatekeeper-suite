@@ -123,9 +123,25 @@ class PlanDecisionChannel:
             return ""
 
         from suite_core.locks import FileLease
-        lease = FileLease("telegram-poll", stale_after=max(120.0, prazo + 60.0))
-        if not lease.acquire(timeout=min(5.0, max(1.0, prazo / 4.0))):
-            return ""
+        from suite_core.remote import polls_directly, telegram_consumer
+
+        # O lease serializa quem PESCA. No hibrido o unico poller e o broker, e tomar
+        # `telegram-poll` aqui bloquearia um pedido de permissao por um motivo que nao existe
+        # naquele modo. A pergunta vai a capacidade, nao ao enum.
+        lease = None
+        if polls_directly():
+            lease = FileLease("telegram-poll", stale_after=max(120.0, prazo + 60.0))
+            if not lease.acquire(timeout=min(5.0, max(1.0, prazo / 4.0))):
+                return ""
+        # Um rotulo por FLUXO: `ask_text` captura texto e `ask` (em `RemoteInteractionBridge`) le
+        # callback. Sao dois cursores no broker, e junta-los faria um consumir o update do outro.
+        #
+        # Sem id por revisao: a classe nao guarda o hash — `build_prompt` o recebe por parametro e
+        # nao o retem —, e inventar um atributo so para o rotulo seria estado novo por causa de um
+        # log. Uma revisao por vez e o que o fluxo faz, entao a familia basta. Se um dia houver
+        # concorrencia entre revisoes, o id entra aqui, recortado em 16 caracteres, que e o teto.
+        escopo = telegram_consumer("plan-review-text")
+        escopo.__enter__()
         try:
             offset = 0
             try:
@@ -159,7 +175,9 @@ class PlanDecisionChannel:
                         return texto
             return ""
         finally:
-            lease.release()
+            escopo.__exit__(None, None, None)
+            if lease is not None:
+                lease.release()
 
     def notify(self, text: str) -> bool:
         try:

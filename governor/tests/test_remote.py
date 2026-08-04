@@ -180,13 +180,25 @@ class TransportResolutionTestCase(GovernorTestCase):
         return module
 
     def _patch_urlopen(self, payload=None, recorder=None):
+        """Substitui `urllib.request.urlopen`, e nao um alias do modulo.
+
+        Ate a fase 4 `governor/remote.py` mantinha `_urlopen = urllib.request.urlopen` "para o
+        teste substituir a camada HTTP sem mexer no urllib global", e este metodo trocava aquele
+        alias. Com `_builtin_transport` delegando ao transporte compartilhado, o alias deixou de
+        existir — e mesmo antes ele era um duble num nome que so o teste usava. A fronteira de
+        verdade e `urlopen`, que e onde `suite_core.remote.telegram_direct` chega.
+        """
+        import urllib.request as _ureq
+
         def fake(request, timeout=None):
             if recorder is not None:
-                recorder.append((request.full_url, json.loads(request.data.decode("utf-8")), timeout))
+                recorder.append((request.full_url,
+                                 json.loads(request.data.decode("utf-8")), timeout))
             return _FakeResponse(payload if payload is not None else {"ok": True})
-        saved = remote_module._urlopen
-        remote_module._urlopen = fake
-        self.addCleanup(setattr, remote_module, "_urlopen", saved)
+
+        saved = _ureq.urlopen
+        _ureq.urlopen = fake
+        self.addCleanup(setattr, _ureq, "urlopen", saved)
 
     def test_reuses_already_imported_gatekeeper_transport(self):
         self._install_fake_gatekeeper()

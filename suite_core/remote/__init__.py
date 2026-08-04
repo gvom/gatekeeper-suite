@@ -26,7 +26,12 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
   3. em `mode.py`, apagar o membro `RemoteMode.HYBRID` **e as quatro capacidades que perguntam por
      ele** — `hybrid_enabled`, `needs_broker`, `loads_channel`, `defers_to_terminal`. Elas não
      colapsam sozinhas: sem o membro, cada uma levanta `AttributeError` na primeira chamada.
-     `polls_directly` e `permission_timeout_applies` viram `return True` e podem ficar ou sair;
+     `polls_directly` e `permission_timeout_applies` viram `return True` e **ficam**:
+     `polls_directly` tem cinco chamadores de producao — `governor/remote.py`,
+     `governor/config_trigger.py`, `plan_review/telegram.py`, `gatekeeper._question_lease` e
+     `suite_core/remote_health._poll_lease` — mais o wrapper que `scripts/harden_gatekeeper.py`
+     injeta. Apagar mata `governor/remote.py` no import. `telegram_consumer` e `current_consumer`
+     tambem ficam, pelo mesmo motivo: sao inertes no legado, nao exclusivos do hibrido;
   4. neste arquivo, apagar **três blocos de import** — os dois de `hybrid_config` e o de
      `telegram_transport` — e, **dentro do bloco `from .mode import (...)`, as quatro capacidades
      do passo 3**. Esquecer estas quatro é o erro fácil: o pacote deixa de importar inteiro, com
@@ -38,7 +43,9 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
   6. em `scripts/verify-npm-package.js`, tirar de `required` as entradas
      `suite_core/remote/hybrid_config.py` e `suite_core/remote/telegram_transport.py` — senão
      `npm run verify:package` reprova a instalação por falta de arquivo que se apagou de propósito;
-  7. apagar `tests/test_telegram_transport_modes.py` **inteiro** e, de
+  7. apagar `tests/test_telegram_transport_modes.py` e `tests/test_remote_consumers.py`
+     **inteiros** — o segundo existe so para os dois modos: ele compara lease, escopo, transporte e
+     offset entre `legacy` e `hybrid`, e sem o segundo modo nao ha o que comparar. E, de
      `tests/test_remote_mode.py`, tudo que mencione `hybrid_config`, `RemoteMode.HYBRID`,
      `GATEKEEPER_HYBRID_`, `session_frozen`, a string `"hybrid"` ou uma das quatro capacidades —
      na prática todas as classes menos `TestDefault`, mais o import de módulo `hybrid_config as hc`
@@ -65,6 +72,35 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
      FAIL por uma mudança correta. Hoje `_insp2` mora fora e a delegação é verificada por
      comportamento (dublê em `direct_telegram_api`, que é o destino final nos dois modos), então
      apagar o bloco é uma ação só e completa;
+  8c. nos CONSUMIDORES, trocar o que aponta para nomes que os passos 2 a 5 apagam. Sao dois, e
+     falham em MOMENTOS diferentes — a distincao importa, porque decide o que um teste tem de
+     fazer para ver a falha:
+
+       * `governor/remote.py`, no topo: `from suite_core.remote import polls_directly,
+         telegram_api, telegram_consumer` perde `telegram_api`. Trocar por
+
+             from suite_core.remote import polls_directly, telegram_consumer
+             from suite_core.remote.telegram_direct import direct_telegram_api
+
+         **com o caminho completo**, pela mesma razao do passo 8, e ajustar
+         `_builtin_transport` para chamar `direct_telegram_api`. Este quebra no **import**: sem a
+         troca morrem `governor.remote`, `governor.monitor`, `RemoteInteractionBridge` (API publica
+         v1) e `config_trigger`, e cinco modulos de teste nao coletam;
+       * `governor/config_trigger.py`: `_offset_path()` chama `needs_broker()`, apagada no passo 3.
+         Reduzir a funcao a `return suite_dir() / OFFSET_NAME` e apagar `OFFSET_NAME_HYBRID` com o
+         comentario que o justifica — sem o hibrido nao existe segundo cursor.
+
+         Este quebra na **CHAMADA**, nao no import: o `from suite_core.remote import needs_broker`
+         mora dentro da funcao, entao `import governor.config_trigger` passa e so
+         `_offset_path()` estoura. Um teste que apenas importe o modulo nao ve nada — e foi assim
+         que esta metade do passo ficou sem guarda por uma rodada. O sintoma em producao e
+         `poll_once` -> `_read_offset` -> `_offset_path` levantando `ImportError` para o monitor:
+         "o /config parou de responder", sem nada no log.
+
+     Ficam como estao, porque perguntam por capacidade que sobrevive: os cinco pontos que chamam
+     `polls_directly()`, os escopos `telegram_consumer(...)` e as duas classes `_LeaseInerte`
+     (`gatekeeper.py` e `suite_core/remote_health.py`) — estas ultimas viram codigo morto, e
+     apaga-las e opcional;
   9. tirar `session_frozen=True` de `GATEKEEPER_REMOTE_MODE` em `config_registry.py`: ele existe
      porque trocar o modo a quente cruzaria um poller legado com o broker, e sem o híbrido não há
      broker. Se nenhuma outra chave usar o campo, apagar também o campo em `Setting`, o `continue`
