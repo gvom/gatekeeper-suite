@@ -39,6 +39,20 @@ class GovernorHardeningTest(unittest.TestCase):
             "GOVERNOR_INFLIGHT_DIR_PATH": str(self.temp / "governor" / "inflight"),
             "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": "50",
             "GOVERNOR_METRICS_FAILOPEN_AFTER_MS": "600000",
+            # Sem isto, tres testes desta classe faziam `getUpdates` REAL contra o bot do dono.
+            # `governor/config.py` chama `load_secrets_into_environ()` no import, o que poe o token
+            # do cofre em `os.environ`; `monitor.run_once` chega a `config_trigger.serve`, que faz
+            # long-poll pelo transporte compartilhado. O teste e sobre pausa e retomada por
+            # pressao de uso — a perna remota e incidental, e a chamada de rede tornava o resultado
+            # dependente de conectividade: com a rede bloqueada, os tres reprovavam.
+            #
+            # `GATEKEEPER_REMOTE=""` e o contrato publico para desligar todas as funcoes Telegram.
+            # O token vai junto por defesa em profundidade: se algum caminho deixar de consultar a
+            # primeira chave, sem credencial ainda nao ha requisicao. E o mesmo par que
+            # `governor/tests/base.py` neutraliza — esta classe nao herda daquela base.
+            "GATEKEEPER_REMOTE": "",
+            "GATEKEEPER_REMOTE_TOKEN": "",
+            "GATEKEEPER_REMOTE_CHAT_ID": "",
         })
         self.cfg = load_config()
 
