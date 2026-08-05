@@ -19,6 +19,8 @@ for one works for the other.
 from __future__ import annotations
 
 import json
+import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -29,6 +31,13 @@ from .locks import FileLease
 from .paths import suite_dir
 
 API_ROOT = "https://api.telegram.org"
+
+# As mesmas guardas de `suite_core.remote.telegram_direct`, para o fallback inline recusar
+# igual. Sem elas, um token com espaco NO MEIO faz `http.client` levantar `InvalidURL` com a
+# URL inteira — token incluido — na mensagem, e a ancora de `redact()` exige 30 caracteres
+# contiguos, entao o espaco parte o segredo e a regra nao casa.
+_TOKEN_OK = re.compile(r"^[A-Za-z0-9_:.-]+\Z")
+_METHOD_OK = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,31}\Z")
 # Telegram answers an authentication failure in under a second. A request that survives
 # authentication and then hangs is the backend for that bot being wedged, which is a
 # different diagnosis and needs a ceiling of its own rather than the caller's patience.
@@ -109,10 +118,42 @@ def credentials(env: Mapping[str, str]) -> Tuple[str, str]:
 
 
 def make_transport(token: str) -> Transport:
+    """Transporte do doctor. Passa pelo compartilhado, que respeita o modo.
+
+    Ate agora esta funcao montava a propria URL com `urllib`. Era o TERCEIRO caminho direto a Bot
+    API, cego ao modo — depois de `gatekeeper._tg_api` e `governor._builtin_transport`, ja migrados.
+    Com o broker em long-poll, um `getUpdates` daqui receberia 409 DELE, e o diagnostico culparia
+    "outras sessoes abertas" quando a causa seria a propria verificacao.
+
+    O fallback inline continua abaixo para o caso de `suite_core.remote` nao importar, e recusa token
+    e metodo malformados como o compartilhado — nao por simetria estetica: e o que evita o
+    `InvalidURL` levando a URL, com o token, para o log.
+    """
+    try:
+        from suite_core.remote import telegram_api as _compartilhado
+    except Exception:
+        pass
+    else:
+        def call_compartilhado(method: str, params: dict,
+                               timeout: float = STEP_TIMEOUT) -> dict:
+            # `max(1, ...)`: `int(0.5)` seria 0, e `urlopen(timeout=0)` deixa o socket
+            # non-blocking — falha espuria em vez de espera curta.
+            return _compartilhado(method, params, max(1, int(timeout)), token=token)
+        return call_compartilhado
+
+    limpo = str(token or "").strip()
+
     def call(method: str, params: dict, timeout: float = STEP_TIMEOUT) -> dict:
+        if not limpo or not _TOKEN_OK.match(limpo):
+            return {"ok": False, "error_code": None,
+                    "description": "local: bot token ausente ou com formato invalido"}
+        if not _METHOD_OK.match(str(method or "")):
+            # Um metodo com CR/LF reproduz o mesmo `InvalidURL` que a guarda de token fecha.
+            return {"ok": False, "error_code": None,
+                    "description": "local: nome de metodo invalido"}
         body = json.dumps(params).encode("utf-8")
         request = urllib.request.Request(
-            f"{API_ROOT}/bot{token}/{method}",
+            f"{API_ROOT}/bot{limpo}/{method}",
             data=body,
             headers={"Content-Type": "application/json",
                      "User-Agent": "gatekeeper-suite/2 remote-doctor"},
@@ -184,7 +225,7 @@ class _LeaseInerte:
         return None
 
 
-def _poll_lease():
+def _poll_lease(env: Optional[Mapping[str, str]] = None):
     """Serializa com os hooks, que fazem long-poll no mesmo bot e receberiam 409.
 
     So o modo que PESCA precisa disso. No hibrido o unico poller e o broker; tomar `telegram-poll`
@@ -194,14 +235,51 @@ def _poll_lease():
     O que o doctor FAZ no hibrido — nao chamar `getUpdates` direto, checar broker, channel e poller
     unico — e da fase seguinte. Aqui muda so quem toma o lease.
     """
-    try:
-        from suite_core.remote import polls_directly
-        if not polls_directly():
-            return _LeaseInerte()
-    except Exception:
-        pass        # sem o pacote o modo e legado, que pesca
+    if not _pesca_direto(env):
+        return _LeaseInerte()
     return FileLease("telegram-poll", directory=suite_dir(),
                      stale_after=max(120.0, CONFIRM_TIMEOUT + 60.0))
+
+
+def _pesca_direto(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Se o modo pesca o Telegram por conta propria, segundo o `env` que o doctor recebe.
+
+    O `env` importa, e a primeira versao disto o ignorava — lia `os.environ`. Era defeito, nao
+    detalhe: `suite_cli.command_remote` monta o `env` a partir do `settings.json` e do cofre, e num
+    terminal comum o bloco `env` do settings.json NAO esta exportado. Numa instalacao hibrida o
+    doctor lia `os.environ` sem a chave, concluia "legado", tomava o `telegram-poll` real e entrava
+    no laco de `getUpdates`.
+
+    O dano nao era so diagnostico errado: `confirm_receipt` chama `getUpdates` com `offset=`, o que
+    CONFIRMA e descarta no servidor os updates pendentes ate ali. Num hibrido de pe, isso drena os
+    `callback_query` de aprovacao que o broker ainda nao entregou — cliques do dono desaparecendo em
+    silencio, alem do 409 nos dois lados.
+
+    O docstring de `suite_core.remote.mode` ja dizia a regra: `remote_mode(env)` e o que o
+    instalador, o doctor e os testes usam, sempre com o mapa explicito.
+
+    O `env` do doctor GANHA, mas `os.environ` entra por baixo: as duas metades do defeito sao
+    espelhadas. Ler so o ambiente perdia o modo que mora no settings.json; ler so o `env` perde o
+    modo EXPORTADO e ausente do arquivo — e ai o doctor pesca ao lado do broker, com o mesmo
+    `offset=` drenando os cliques. `observability` compoe assim pelo mesmo motivo, e `_remote_config`
+    ja compunha para decidir se o remoto esta ligado.
+
+    A precedencia — arquivo por cima do shell — nao e arbitraria: e a que bate com o que os HOOKS
+    enxergam, porque o Claude Code aplica o bloco `env` do settings.json sobre o ambiente nos
+    processos de hook. Nao "consertar" olhando `env_snapshot.effective()`, que documenta a regra
+    inversa para a camada de configuracao: e outra pergunta, e inverter aqui faria o doctor discordar
+    de quem realmente decide permissao.
+
+    Sem `suite_core.remote` o modo e legado, que pesca — o mesmo default de todos os outros pontos
+    que perguntam essa capacidade.
+    """
+    try:
+        from suite_core.remote import polls_directly
+    except Exception:
+        return True
+    if env is None:
+        return polls_directly()
+    return polls_directly(env={**os.environ, **env})
 
 
 def probe_remote(
@@ -221,6 +299,22 @@ def probe_remote(
             False, False, False, None, (),
             f"canal remoto nao configurado: falta {missing}",
             "Rode `gatekeeper-suite configure` e escolha o Telegram.",
+        )
+    if not _pesca_direto(env):
+        # Sem broker nao ha como verificar a entrega, e esta guarda e a UNICA que segura: o
+        # transporte compartilhado decide por `needs_broker()`, que le `os.environ` e nao o `env`
+        # daqui — numa instalacao hibrida cujo modo mora so no settings.json, ele deixaria passar.
+        # Nao trocar por "o transporte recusa de qualquer forma": ele nao recusa. Deixar o
+        # probe rodar produziria "token nao autenticou" e mandaria o dono gerar outro token por um
+        # problema que nao e do token: diagnostico apontando para a causa errada, que e exatamente o
+        # que esta fase existe para evitar. Quando o broker existir, esta guarda vira o caminho por
+        # ele, e as etapas voltam: `getMe` e `sendMessage` encaminhados, e a perna do poll verificada
+        # pedindo o cursor ao broker em vez de pescando.
+        return RemoteProbe(
+            True, False, False, None, (),
+            "modo hibrido: a verificacao de entrega depende do broker, que ainda nao existe",
+            "Para verificar o canal hoje, grave `GATEKEEPER_REMOTE_MODE=legacy` no settings.json e "
+            "abra uma sessao nova.",
         )
     call = transport if transport is not None else make_transport(token)
     steps: List[RemoteStep] = []
@@ -309,6 +403,18 @@ def confirm_receipt(
     token, chat = credentials(env)
     if not token or not chat:
         raise RemoteUnconfigured("canal remoto nao configurado")
+    # A unica verificacao que faz o laco COMPLETO: manda o botao e pesca o clique de volta. No
+    # hibrido quem pesca e o broker, entao pescar aqui disputaria o token com ele — e o `offset=`
+    # do descarte inicial confirmaria no servidor os `callback_query` que o broker ainda nao
+    # entregou, apagando cliques do dono.
+    if not _pesca_direto(env):
+        return ReceiptResult(
+            False, 0.0, None,
+            "modo hibrido: a confirmacao interativa depende do broker, que ainda nao existe. "
+            "Para verificar o laco completo hoje, grave `GATEKEEPER_REMOTE_MODE=legacy` no "
+            "settings.json e abra uma sessao nova — exportar a variavel no shell trocaria o modo "
+            "entre processos, e um poller legado ao lado de um broker de pe da 409 nos dois.",
+            ())
     call = transport if transport is not None else make_transport(token)
     if not nonce:
         import secrets as _secrets
@@ -316,7 +422,7 @@ def confirm_receipt(
     steps: List[RemoteStep] = []
     started = clock()
 
-    lease = (lease_factory or _poll_lease)()
+    lease = lease_factory() if lease_factory else _poll_lease(env)
     acquired = True
     if hasattr(lease, "acquire"):
         acquired = bool(lease.acquire(timeout=5.0))

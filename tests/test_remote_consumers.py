@@ -139,15 +139,127 @@ class TestLeasePorCapacidade(unittest.TestCase):
                     and x.args[0].value == "telegram-poll"
                     for x in ast.walk(no))
 
-            def _pergunta(no):
-                return any(
-                    (isinstance(x, ast.Name) and x.id == "polls_directly")
-                    or (isinstance(x, ast.Attribute) and x.attr == "polls_directly")
-                    for x in ast.walk(no))
+            def _mencoes(no, nomes):
+                return [x for x in ast.walk(no)
+                        if (isinstance(x, ast.Name) and x.id in nomes)
+                        or (isinstance(x, ast.Attribute) and x.attr in nomes)]
 
-            for escopo in [n for n in ast.walk(arvore)
-                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-                if _constroi(escopo) and not _pergunta(escopo):
+            def _decisorios(no):
+                """Ids dos nos que ficam em posicao de DECIDIR algo.
+
+                A regra anterior era negativa — "nao ser statement solto" — e por isso deixava
+                escapar a atribuicao nao usada: `modo = _pesca_direto(None)` seguido de um
+                `FileLease` incondicional pergunta e joga a resposta fora, exatamente como o
+                statement solto que ela fechava. Enumerar as posicoes que decidem fecha as duas.
+
+                `Assign.value` entra de forma condicional, logo abaixo: `pesca = _pesca_direto(env)`
+                seguido de `if not pesca:` e forma natural e tem de continuar aceita.
+                """
+                ids = set()
+
+                def marca(alvo):
+                    ids.update(id(x) for x in ast.walk(alvo))
+
+                for n in ast.walk(no):
+                    if isinstance(n, (ast.If, ast.IfExp, ast.While, ast.Assert)):
+                        marca(n.test)
+                    elif isinstance(n, ast.BoolOp):
+                        marca(n)
+                    elif isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+                        marca(n.operand)
+                    elif isinstance(n, ast.Return) and n.value is not None:
+                        marca(n.value)
+                return ids
+
+            def _via_variavel(no, nomes, decisorios):
+                """`x = <capacidade>` conta se `x` chega a uma posicao que decide."""
+                for n in ast.walk(no):
+                    if not isinstance(n, ast.Assign) or not _mencoes(n.value, nomes):
+                        continue
+                    for alvo in n.targets:
+                        if isinstance(alvo, ast.Name) and any(
+                                isinstance(u, ast.Name) and u.id == alvo.id
+                                and id(u) in decisorios for u in ast.walk(no)):
+                            return True
+                return False
+
+            def _cita(no, nomes):
+                decisorios = _decisorios(no)
+                return (any(id(m) in decisorios for m in _mencoes(no, nomes))
+                        or _via_variavel(no, nomes, decisorios))
+
+            escopos = [n for n in ast.walk(arvore)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            # Segue UM nivel de indirecao: uma funcao que pergunta a capacidade por meio de um helper
+            # local do mesmo arquivo tambem esta guardada. `remote_health._poll_lease` faz isso — ele
+            # chama `_pesca_direto(env)`, que existe justamente para receber o `env` do doctor em vez
+            # de ler `os.environ`. Exigir a mencao literal forcaria a duplicar a leitura no lugar
+            # errado, que foi o defeito que aquele helper corrigiu.
+            #
+            # A indirecao aceita e ESTREITA por duas vezes:
+            #
+            #   * o helper tem de DEVOLVER a capacidade, nao so menciona-la. "Menciona
+            #     `polls_directly` em algum lugar" alarga a varredura ate ela parar de morder — um
+            #     helper de telemetria que consulta e descarta passaria a gate-ar qualquer chamador
+            #     seu, e um `FileLease("telegram-poll")` sem guarda nenhuma ficaria verde atras dele;
+            #   * e o valor devolvido tem de SER a capacidade, nao algo derivado dela. Exigir apenas
+            #     que a expressao do `return` cite o nome deixava passar
+            #     `return "legado" if polls_directly() else "hibrido"`, que devolve um rotulo: quem
+            #     recebe uma string nao tem como gate-ar nada com ela, e o `FileLease` atras
+            #     continuava sem guarda.
+            def _e_a_capacidade(no):
+                """O valor devolvido e a propria capacidade, em toda folha."""
+                # `bool(...)` e `not ...` sao involucros, nao derivacoes: desembrulhar antes de
+                # julgar. Sem isto, `return bool(polls_directly(env))` — idioma que type checker
+                # pede — tirava o helper da lista de aceitos e acusava um `_poll_lease` cuja guarda
+                # estava correta. Falso positivo custa como falso negativo: manda consertar o lugar
+                # errado, e a saida obvia e duplicar a leitura fora do helper, que foi o defeito que
+                # o helper existe para corrigir.
+                if (isinstance(no, ast.Call)
+                        and getattr(no.func, "id", "") == "bool"
+                        and len(no.args) == 1):
+                    return _e_a_capacidade(no.args[0])
+                if isinstance(no, ast.UnaryOp) and isinstance(no.op, ast.Not):
+                    return _e_a_capacidade(no.operand)
+                if isinstance(no, ast.Call):
+                    return (getattr(no.func, "id", getattr(no.func, "attr", ""))
+                            == "polls_directly")
+                # Nao ha ramo para `ast.Name`: `return polls_directly` devolve a FUNCAO, que e
+                # sempre truthy, e `if not helper(...)` nunca dispararia — o lease sairia tomado nos
+                # dois modos com a varredura verde. `return polls_directly and True` explora o mesmo
+                # buraco por dentro de um `BoolOp`. Chamar e o que produz a resposta, e nenhum
+                # consumidor legitimo do projeto devolve o objeto da funcao.
+                if isinstance(no, ast.Constant):
+                    # `return True` — o default de quem nao consegue importar o pacote, que e o modo
+                    # legado, que pesca. E resposta a pergunta, nao rotulo. Vale APENAS como ramo
+                    # complementar: ver a exigencia de mencao em `_devolve`, sem a qual toda funcao
+                    # com um `return True` em qualquer folha entrava na lista de helpers aceitos —
+                    # 27 nomes em `gatekeeper.py`, entre eles `_governor_paused` e `acquire`, e citar
+                    # qualquer um deles passava por guarda de modo.
+                    return isinstance(no.value, bool)
+                if isinstance(no, ast.IfExp):
+                    return _e_a_capacidade(no.body) and _e_a_capacidade(no.orelse)
+                if isinstance(no, ast.BoolOp):
+                    return all(_e_a_capacidade(v) for v in no.values)
+                return False
+
+            def _menciona_cru(no, nomes):
+                # Sem a regra do statement solto: aqui ja estamos DENTRO do valor de um `return`.
+                return bool(_mencoes(no, nomes))
+
+            def _devolve(no):
+                # Duas condicoes, nao uma: alguma folha tem de SER a capacidade (`_e_a_capacidade`)
+                # **e** o mesmo `return` tem de mencionar `polls_directly`. Sem a segunda, um
+                # `return True` isolado qualificava a funcao inteira como helper de capacidade.
+                return any(_e_a_capacidade(r.value)
+                           and _menciona_cru(r.value, {"polls_directly"})
+                           for r in ast.walk(no) if isinstance(r, ast.Return) and r.value)
+
+            delegam = {e.name for e in escopos if _devolve(e)}
+            aceitos = {"polls_directly"} | delegam
+
+            for escopo in escopos:
+                if _constroi(escopo) and not _cita(escopo, aceitos):
                     alvos.append(f"{rel}::{escopo.name}")
             # Construcao fora de funcao: nada pode gate-ar, logo e sempre infracao.
             for no in arvore.body:

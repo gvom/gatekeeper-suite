@@ -4,7 +4,9 @@
 lease, nonce, `answerCallbackQuery` e limpeza do teclado, e está testado. Duplicar isso seria
 copiar um caminho de rede difícil para ganhar isolamento nenhum.
 
-**O que é compartilhado de propósito:** o lease `telegram-poll`. §2.4 pede para não reusar o
+**O que é compartilhado de propósito:** o lease `telegram-poll` — **no modo legado**. No híbrido
+quem pesca é o broker e este fluxo não toma o lease; a decisão vem da capacidade
+`polls_directly()`. §2.4 pede para não reusar o
 `FileLease` atual, e eu não o uso como estado da revisão — isso vive no SQLite. Mas o `getUpdates`
 é **uma fila** para três consumidores (pedido de permissão do guardião, `/config` do governor, e
 agora a decisão de plano), e o lease é a exclusão mútua dessa fila. Ignorá-lo faria a decisão de

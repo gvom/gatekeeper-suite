@@ -43,8 +43,8 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
   6. em `scripts/verify-npm-package.js`, tirar de `required` as entradas
      `suite_core/remote/hybrid_config.py` e `suite_core/remote/telegram_transport.py` — senão
      `npm run verify:package` reprova a instalação por falta de arquivo que se apagou de propósito;
-  7. apagar `tests/test_telegram_transport_modes.py` e `tests/test_remote_consumers.py`
-     **inteiros** — o segundo existe so para os dois modos: ele compara lease, escopo, transporte e
+  7. apagar `tests/test_telegram_transport_modes.py`, `tests/test_remote_consumers.py` e
+     `tests/test_remote_health_modes.py` **inteiros** — o segundo existe so para os dois modos: ele compara lease, escopo, transporte e
      offset entre `legacy` e `hybrid`, e sem o segundo modo nao ha o que comparar. E, de
      `tests/test_remote_mode.py`, tudo que mencione `hybrid_config`, `RemoteMode.HYBRID`,
      `GATEKEEPER_HYBRID_`, `session_frozen`, a string `"hybrid"` ou uma das quatro capacidades —
@@ -57,6 +57,19 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
      laços de polling e a classe local; e trocar a delegação de `_tg_api` por
 
          from suite_core.remote.telegram_direct import direct_telegram_api
+
+     trocando o BLOCO inteiro: os dois imports (`RemoteTransportUnavailable as _RTU` e
+     `telegram_api`), o `except _RTU` e o `raise _RemoteTransportUnavailable`. Trocar só a linha do
+     import deixa `_RTU` e `_RemoteTransportUnavailable` sem definição, porque a classe local sai
+     neste mesmo passo. O corpo que fica é
+
+         try:
+             from suite_core.remote.telegram_direct import direct_telegram_api
+         except Exception:
+             pass
+         else:
+             return direct_telegram_api(method, params, timeout,
+                                        wall_clock=wall_clock, token=REMOTE_TOKEN)
 
      **com esse caminho**, não `from suite_core.remote import direct_telegram_api`: a fachada não
      reexporta esse nome de propósito (ver o primeiro parágrafo deste arquivo), então a forma curta
@@ -101,6 +114,34 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
      `polls_directly()`, os escopos `telegram_consumer(...)` e as duas classes `_LeaseInerte`
      (`gatekeeper.py` e `suite_core/remote_health.py`) — estas ultimas viram codigo morto, e
      apaga-las e opcional;
+  8d. nos consumidores de DIAGNOSTICO, tirar o que aponta para nomes apagados. Nenhum quebra no
+     import — os tres importam de `suite_core.remote` dentro da funcao —, entao so uma CHAMADA os
+     revela, e a pior consequencia nao e a suite vermelha:
+
+       * `suite_core/remote_health.py`: `make_transport` importa `telegram_api` da fachada, apagada
+         no passo 5. O `except Exception: pass` engole o `ImportError` e o doctor volta
+         **permanentemente** ao fallback inline — o terceiro caminho direto a Bot API, que esta fase
+         existe para eliminar, de volta em silencio. Trocar por
+
+             from suite_core.remote.telegram_direct import direct_telegram_api
+
+         com o caminho completo, pela razao do passo 8. `_pesca_direto`, `probe_remote` e
+         `confirm_receipt` ficam: perguntam `polls_directly()`, que sobrevive;
+       * `suite_core/health.py`, `_remote_mode_items`: nada a mudar. Ele ja pergunta
+         `polls_directly(env=env)` em vez de comparar `RemoteMode.HYBRID` — uma comparacao com o
+         membro apagado derrubaria o relatorio INTEIRO por `AttributeError`, nao um item. As quatro
+         linhas `hybrid_*` desaparecem sozinhas quando `polls_directly` passa a devolver sempre True;
+       * `suite_core/observability.py`: idem, ja pergunta a capacidade.
+
+     Opcional: apagar as linhas `hybrid_*` de `_remote_mode_items` e o ramo que as emite, que viram
+     codigo inalcancavel.
+
+  8e. em `scripts/harden_gatekeeper.py`, nada a mudar — e vale dizer por que, porque a primeira
+     versao desta invariante tornou a suite NAO-INSTALAVEL. `_check_remote_mode_invariants` exige que
+     todo modo conhecido tenha handler, e le os modos de `RemoteMode`; com o hibrido fora, ela passa a
+     exigir so `legacy`. Uma versao anterior exigia os dois literais e fazia `install.py` abortar com
+     `despacho sem o modo "hybrid"` — seguir o procedimento de remocao quebrava a instalacao.
+
   9. tirar `session_frozen=True` de `GATEKEEPER_REMOTE_MODE` em `config_registry.py`: ele existe
      porque trocar o modo a quente cruzaria um poller legado com o broker, e sem o híbrido não há
      broker. Se nenhuma outra chave usar o campo, apagar também o campo em `Setting`, o `continue`

@@ -288,7 +288,133 @@ def remote_ask(*args, **kwargs):
         record_decision(event, decision)
 """
     updated = _replace_once(updated, telemetry_anchor, telemetry_code, "decision telemetry anchor")
+    _check_remote_mode_invariants(source, updated)
     return updated
+
+
+def _check_remote_mode_invariants(original: str, source: str) -> None:
+    """Recusa endurecer um `gatekeeper.py` que perdeu a separacao dos modos remotos.
+
+    O endurecimento roda na INSTALACAO (`install.py`), depois de copiar o arquivo. E o ultimo ponto
+    em que uma regressao estrutural pode ser barrada antes de a copia instalada passar a decidir
+    permissoes. Cada invariante abaixo custou um defeito real:
+
+      * o despacho tem de ser uma TABELA com os dois modos. Uma cadeia de `if` espalhada e o que a
+        fase 1 existe para impedir, e um modo sem entrada seria `KeyError` em tempo de decisao;
+      * `_tg_api` tem de manter os tres parametros obrigatorios: `governor/remote.py` a resolve por
+        `getattr` e a chama com tres posicionais, e ha dubles de teste com essa forma exata;
+      * o legado tem de continuar existindo e ser o default. Um default trocado por descuido muda o
+        comportamento de toda instalacao ja gravada, que e a garantia numero um deste trabalho;
+      * o hibrido nao pode acessar a URL da Bot API por conta propria. `_remote_ask_hybrid` falando
+        direto seria o par de `getUpdates` que o modo existe para evitar.
+
+    Fail-loud como todo o resto deste arquivo: `install.py` aborta e a copia instalada nao e
+    substituida por uma que perdeu a garantia.
+
+    Nao se aplica a fonte SEM fluxo remoto. `harden_text` tambem e chamada sobre fragmentos
+    sinteticos por teste, e um fragmento que nunca teve `remote_ask` nao tem o que proteger — exigir
+    a tabela dele seria exigir estrutura de uma coisa que nao existe. O gate e a presenca de
+    `def remote_ask(` no fonte ORIGINAL — nao no endurecido, porque o wrapper que este arquivo
+    injeta define `def remote_ask(*args, **kwargs)` e faria qualquer fragmento parecer ter o fluxo.
+    Com o fluxo presente, os quatro invariantes valem sem excecao.
+    """
+    # Duas ancoras, nao uma: so `def remote_ask(` era evadivel por rename, e a copia endurecida
+    # saia com a tabela sem `"hybrid"` e sem invariante nenhuma verificada.
+    if "def remote_ask(" not in original and "_REMOTE_PERMISSION_HANDLERS" not in original:
+        return
+
+    faltando = []
+
+    # A tupla e delimitada pela linha `}` no inicio da coluna, nao pelo primeiro `}`: um valor com
+    # dict aninhado truncaria o corpo e abortaria a instalacao por refactor legitimo.
+    inicio_tab = source.find("_REMOTE_PERMISSION_HANDLERS = {")
+    if inicio_tab == -1:
+        faltando.append("tabela _REMOTE_PERMISSION_HANDLERS ausente")
+    else:
+        fim_tab = source.find("\n}", inicio_tab)
+        corpo = source[inicio_tab:fim_tab if fim_tab != -1 else inicio_tab + 2000]
+        # TODO modo que o pacote conhece tem de ter handler — nao "os dois", que faria a remocao do
+        # hibrido tornar a suite nao-instalavel. Os modos vem do enum, quando ele e legivel.
+        for modo in _modos_conhecidos():
+            if f'"{modo}"' not in corpo:
+                faltando.append("despacho sem o modo " + modo)
+
+    inicio_sig = source.find("def _tg_api(")
+    if inicio_sig == -1:
+        faltando.append("_tg_api ausente")
+        obrigatorios = []
+    else:
+        # Ate o `)` que fecha a assinatura, contando parenteses — `[^)]*` pararia num default como
+        # `timeout: int = int(5)`.
+        i = source.index("(", inicio_sig)
+        nivel, j = 0, i
+        while j < len(source):
+            if source[j] == "(":
+                nivel += 1
+            elif source[j] == ")":
+                nivel -= 1
+                if nivel == 0:
+                    break
+            j += 1
+        # Split no nivel ZERO de colchetes: `params: Dict[str, Any]` tem virgula DENTRO da
+        # anotacao, e um `split(",")` cru a quebraria em dois parametros — `install.py` abortando
+        # por um refactor de tipagem legitimo, o mesmo defeito de classe que a busca do `}` curou.
+        bruto, nivel, atual = [], 0, ""
+        for ch in source[i + 1:j]:
+            if ch in "[({":
+                nivel += 1
+            elif ch in "])}":
+                nivel -= 1
+            if ch == "," and nivel == 0:
+                bruto.append(atual)
+                atual = ""
+            else:
+                atual += ch
+        bruto.append(atual)
+        obrigatorios = [p.split(":")[0].strip()
+                        for p in bruto
+                        if "=" not in p and p.strip() not in ("", "*")]
+    if inicio_sig != -1:
+        if obrigatorios[:3] != ["method", "params", "timeout"]:
+            faltando.append("_tg_api perdeu os tres parametros obrigatorios: %r"
+                            % (obrigatorios[:3],))
+
+    if "def _remote_ask_legacy(" not in source:
+        faltando.append("_remote_ask_legacy ausente: o legado deixou de existir")
+    if 'REMOTE_MODE = "legacy"' not in source:
+        faltando.append("o default do modo deixou de ser legacy")
+
+    inicio = source.find("def _remote_ask_hybrid(")
+    if inicio != -1:
+        fim = source.find("\n_REMOTE_PERMISSION_HANDLERS", inicio)
+        corpo_hibrido = source[inicio:fim if fim != -1 else inicio + 4000]
+        if "api.telegram.org" in corpo_hibrido:
+            faltando.append("_remote_ask_hybrid acessa a URL da Bot API diretamente")
+
+    if faltando:
+        raise RuntimeError("Gatekeeper remote-mode invariants broken: " + "; ".join(faltando))
+
+
+def _modos_conhecidos() -> tuple:
+    """Modos que o pacote declara, ou `("legacy",)` quando ele nao esta importavel.
+
+    Ler do enum e o que faz a invariante sobreviver a remocao de um modo. A primeira versao exigia
+    `"legacy"` e `"hybrid"` literais, e por isso remover o hibrido fazia `install.py` abortar com
+    `despacho sem o modo "hybrid"` — a suite ficava nao-instalavel por seguir o proprio procedimento
+    de remocao.
+
+    O fallback e `("legacy",)` e nao vazio de proposito: sem o pacote o unico modo possivel e o
+    legado, e uma tupla vazia desligaria a invariante em silencio.
+    """
+    try:
+        from suite_core.remote import RemoteMode
+        return tuple(m.value for m in RemoteMode)
+    except Exception as erro:
+        # Em voz alta: se um empacotamento futuro deixar `suite_core` nao-importavel na hora do
+        # endurecimento, a invariante do hibrido some sem ninguem saber — a classe exata de defeito
+        # que este arquivo existe para barrar.
+        print(f"[harden] aviso: RemoteMode ilegivel ({erro}); invariante limitada a `legacy`")
+        return ("legacy",)
 
 
 def harden_file(path: Path) -> bool:

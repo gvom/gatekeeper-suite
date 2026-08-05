@@ -12,7 +12,7 @@ diferentes: Telegram desativado por escolha é `DISABLED` e não pede ação; Te
 do ar é `DEGRADED`, com a consequência dita (as decisões vão para o terminal). Chamar os dois de
 `warning` faria a pessoa procurar defeito onde há configuração.
 
-Ficam em módulo separado de `health.py` de propósito: são doze itens, e enfiá-los lá dentro
+Ficam em módulo separado de `health.py` de propósito: são quatorze itens, e enfiá-los lá dentro
 transformaria um arquivo que já é longo no lugar onde ninguém acha nada.
 """
 from __future__ import annotations
@@ -130,7 +130,12 @@ def _manifests() -> list:
 
 
 def checks() -> list:
-    """Doze verificações de §16, cada uma como `(key, level, summary, remediation)`."""
+    """Quatorze verificações de §16, cada uma como `(key, level, summary, remediation)`.
+
+    Quatorze, e não treze: `remote_mode_flow` entrou nesta fase. O número no docstring anterior já
+    estava defasado em um antes dela — medido, não deduzido —, então conferir a contagem contra
+    `len(list(checks()))` vale mais do que confiar no texto. Duas das quatorze só aparecem com o
+    remoto ligado."""
     dados = _settings()
     ligado, credenciais = _remote_config(dados)
     itens: list = []
@@ -157,6 +162,37 @@ def checks() -> list:
             "Run `gatekeeper-suite configure` and set the bot token and chat id.")
     else:
         add("permission_request_remote_enabled", OK, "remote approval configured")
+
+    # O MODO, como atributo de baixa cardinalidade: dois valores possiveis, nada derivado de sessao,
+    # de comando ou de identificador. E o que permite agregar "quantas instalacoes estao em hibrido"
+    # sem que a serie exploda — e o que impede alguem de acrescentar aqui o request id ou o comando,
+    # que e o erro classico deste tipo de campo.
+    if ligado:
+        try:
+            from suite_core.remote import polls_directly, remote_mode
+        except Exception:
+            pass
+        else:
+            # A fonte e o `settings.json`, a MESMA que `ligado` acima e que `health.py` usa — nao
+            # `os.environ`. Num terminal comum o bloco `env` do settings.json nao esta exportado, e
+            # ler o ambiente faria esta linha dizer `legacy` numa instalacao hibrida: mentir
+            # exatamente onde ela foi acrescentada para nao mentir.
+            #
+            # E `polls_directly`, nao uma comparacao com `RemoteMode.LEGACY`: o membro do enum sai
+            # quando o hibrido sair, e a comparacao derrubaria esta verificacao.
+            # O settings.json TEM precedencia, mas o ambiente entra por baixo: sem bloco `env`
+            # no arquivo, um `{}` puro faria a linha dizer `legacy` numa instalacao que exportou o
+            # modo — a mentira na outra direcao. E a mesma composicao que `_remote_config` faz para
+            # decidir `ligado`, logo as duas metades do relatorio passam a ler a mesma coisa.
+            do_arquivo = dados.get("env") if isinstance(dados.get("env"), dict) else {}
+            ambiente = {**os.environ, **do_arquivo}
+            # `remote_mode_flow`, nao `remote_mode`: `health._remote_mode_items` ja emite um
+            # item com aquela chave, e `report.item()` devolve o primeiro — o aviso desta linha
+            # ficaria invisivel, assim como num `{i.key: i for i in ...}`.
+            add("remote_mode_flow", OK if polls_directly(env=ambiente) else DEGRADED,
+                f"permission flow: {remote_mode(ambiente).value}",
+                "" if polls_directly(env=ambiente) else
+                "O hibrido ainda esta incompleto; `legacy` e o fluxo estavel.")
 
     ultimo = _last_permission_request()
     if ultimo is None:

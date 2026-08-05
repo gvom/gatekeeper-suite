@@ -8,7 +8,10 @@ nonce. Ler `message` é superfície nova, e as defesas são três:
   * apenas `/config` e `/config <busca>` são reconhecidos;
   * qualquer outro texto é ignorado em silêncio, para o bot não virar um alvo conversável.
 
-O lease `telegram-poll` é único e compartilhado com o pedido de permissão. Um long-poll aqui
+O lease `telegram-poll` é único e compartilhado com o pedido de permissão — **no modo legado**. No
+híbrido quem pesca é o broker, e este ciclo não toma o lease: disputá-lo seria bloquear um pedido de
+permissão por um recurso que ninguém contesta naquele modo. Quem decide é a capacidade
+`polls_directly()`, não uma comparação de modo espalhada. Um long-poll aqui
 roubaria a vez de uma aprovação que o dono está esperando na tela, então este caminho usa
 `timeout=0` e solta o lease imediatamente. Se o lease estiver ocupado, o ciclo é descartado sem
 nem falar com a API.

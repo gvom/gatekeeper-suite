@@ -277,6 +277,12 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         else:
             items.append(HealthItem("telegram", "ok", "configured"))
 
+    # O modo aparece SEMPRE que o canal esta ligado, mesmo quando tudo esta bem: sem ele, uma
+    # instalacao em hibrido e uma em legado ficam indistinguiveis no relatorio, e a primeira
+    # pergunta de qualquer diagnostico remoto passa a ser "em que modo isto esta?".
+    if remote:
+        items.extend(_remote_mode_items(env))
+
     items.extend(_manifest_items())
     items.extend(_observability_items())
     items.extend(_plan_review_items())
@@ -288,7 +294,7 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
 
 
 def _observability_items() -> list:
-    """Os doze itens de §16. Falha ao carregar nao pode custar o resto do relatorio."""
+    """Os quatorze itens de §16. Falha ao carregar nao pode custar o resto do relatorio."""
     try:
         from .observability import STATUS_BY_LEVEL, checks
     except Exception:
@@ -301,6 +307,56 @@ def _observability_items() -> list:
     except Exception as erro:
         itens.append(HealthItem("observability", "warning",
                                 f"observability checks unavailable ({type(erro).__name__})"))
+    return itens
+
+
+def _compoe_ambiente(env) -> dict:
+    """`env` do relatorio sobre `os.environ`, com o `env` ganhando.
+
+    As duas metades do relatorio precisam ler a MESMA coisa, e precisam ler as duas fontes: o modo
+    pode morar no bloco `env` do settings.json (que um terminal comum nao exporta) ou estar
+    exportado no shell e ausente do arquivo. Uma versao anterior lia so uma delas e o relatorio
+    imprimia `remote_mode: legacy` ao lado de `remote_mode_flow: permission flow: hybrid`.
+    """
+    return {**os.environ, **(env or {})}
+
+
+def _remote_mode_items(env) -> list:
+    """Modo remoto e, no hibrido, o estado das pecas que so ele usa.
+
+    Fica em funcao propria porque a lista cresce com o hibrido: broker, channel, OTel e launcher
+    entram aqui quando existirem. Enquanto nao existem, o item diz `pending` com o motivo — que e
+    diferente de `error` (nada esta quebrado) e de omitir (o dono nao saberia que falta peca).
+
+    Sem `suite_core.remote` nao emite nada: o modo e legado por definicao, e um item afirmando isso
+    sem poder ler a configuracao seria adivinhacao.
+    """
+    # `polls_directly`, e nao `RemoteMode.HYBRID`. Os dois responderiam a mesma pergunta hoje, mas
+    # o membro do enum e apagado quando o hibrido sai e uma comparacao com ele derrubaria este
+    # relatorio INTEIRO por `AttributeError` — nao um item degradado, o doctor todo. `polls_directly`
+    # sobrevive a remocao (tem cinco chamadores de producao) e passa a devolver sempre True, o que
+    # faz as linhas do hibrido desaparecerem sozinhas.
+    try:
+        from suite_core.remote import diagnostics, polls_directly, remote_mode
+    except Exception:
+        return []
+
+    ambiente = _compoe_ambiente(env)
+    itens = [HealthItem("remote_mode", "ok", remote_mode(ambiente).value)]
+    for aviso in diagnostics(ambiente):
+        # `remote_mode_warning`, nao `remote_mode`: `report.item()` devolve o PRIMEIRO com a chave, e
+        # um aviso que repetisse a chave do item ficaria invisivel por aquele acessor — assim como
+        # num `{i.key: i for i in ...}`, que e como os testes leem o relatorio.
+        itens.append(HealthItem("remote_mode_warning", "warning", aviso,
+                                "Revise a configuracao remota em `/config`."))
+    if not polls_directly(env=ambiente):
+        # Uma linha por peca, e nao uma linha dizendo "hibrido incompleto": quando o broker
+        # existir e o channel nao, o dono precisa ver QUAL falta.
+        for nome in ("hybrid_broker", "hybrid_channel", "hybrid_otel", "hybrid_launcher"):
+            itens.append(HealthItem(
+                nome, "warning", "not implemented yet",
+                "O modo hibrido ainda esta incompleto; use `legacy` para o fluxo estavel.",
+            ))
     return itens
 
 

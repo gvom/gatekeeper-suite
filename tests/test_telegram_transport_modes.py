@@ -664,7 +664,10 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
             # `plan_review/` ou `gatekeeper/`: o procedimento podia deixa-los quebrados no import e
             # este teste ficava verde. Foi o que aconteceu — `governor/remote.py` importava
             # `telegram_api` no topo, e seguir o texto matava cinco modulos de teste.
-            for pacote in ("suite_core", "governor", "plan_review"):
+            # `scripts` entra porque a invariante do endurecimento decide se `install.py`
+            # instala: uma versao dela exigia os dois modos literais e fazia a remocao tornar a
+            # suite NAO-INSTALAVEL. Sem copiar, o procedimento nao consegue provar o contrario.
+            for pacote in ("suite_core", "governor", "plan_review", "scripts", "gatekeeper"):
                 shutil.copytree(RAIZ / pacote, raiz / pacote,
                                 ignore=shutil.ignore_patterns("__pycache__", "tests",
                                                               "test_*.py"))
@@ -721,8 +724,80 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                      + "    return suite_dir() / OFFSET_NAME" + fonte[j:])
             ct.write_text(fonte, encoding="utf-8")
 
+            # passo 8d: o consumidor de diagnostico que aponta para a fachada
+            rhp = destino / "remote_health.py"
+            fonte = rhp.read_text(encoding="utf-8")
+            fonte = fonte.replace(
+                "from suite_core.remote import telegram_api as _compartilhado",
+                "from suite_core.remote.telegram_direct import "
+                "direct_telegram_api as _compartilhado")
+            rhp.write_text(fonte, encoding="utf-8")
+
+            # ── passo 8, em `gatekeeper/gatekeeper.py` ──
+            import ast as _ast
+            _NL = chr(10)
+            gkp = raiz / "gatekeeper" / "gatekeeper.py"
+            gk = gkp.read_text(encoding="utf-8")
+
+            def _corta(fonte, nos):
+                """Apaga cada no pelas suas proprias linhas, de baixo para cima."""
+                linhas = fonte.splitlines(keepends=True)
+                for no in sorted(nos, key=lambda n: n.lineno, reverse=True):
+                    del linhas[no.lineno - 1:no.end_lineno]
+                return "".join(linhas)
+
+            arv = _ast.parse(gk)
+            fora = [n for n in _ast.walk(arv)
+                    if isinstance(n, (_ast.FunctionDef, _ast.ClassDef))
+                    and n.name in ("_remote_ask_hybrid", "_RemoteTransportUnavailable")]
+            self.assertEqual(len(fora), 2, "as duas definicoes do passo 8 tem de existir")
+            # Os tres ramos `except _RemoteTransportUnavailable`. Cada `try` tem um segundo handler
+            # (`Exception`), entao apagar so este nao deixa `try` sem clausula.
+            ramos = [h for n in _ast.walk(arv) if isinstance(n, _ast.Try)
+                     for h in n.handlers
+                     if h.type is not None
+                     and _ast.unparse(h.type) == "_RemoteTransportUnavailable"]
+            self.assertEqual(len(ramos), 3, "os tres ramos do passo 8 tem de existir")
+            gk = _corta(gk, fora + ramos)
+            alvo_tab = '    "hybrid": _remote_ask_hybrid,' + _NL
+            self.assertIn(alvo_tab, gk)
+            gk = gk.replace(alvo_tab, "", 1)
+            # A delegacao de `_tg_api`, com o caminho COMPLETO: a forma curta da `ImportError`, o
+            # `except Exception: pass` a engole, e o guardiao fica permanentemente no inline.
+            ini = gk.index("        from suite_core.remote import "
+                           "RemoteTransportUnavailable as _RTU")
+            fim = gk.index("            raise _RemoteTransportUnavailable(str(erro)) from erro")
+            fim = gk.index(_NL, fim) + 1
+            gk = (gk[:ini]
+                  + "        from suite_core.remote.telegram_direct import direct_telegram_api"
+                  + _NL
+                  + "    except Exception:" + _NL
+                  + "        pass" + _NL
+                  + "    else:" + _NL
+                  + "        return direct_telegram_api(method, params, timeout," + _NL
+                  + "                                   wall_clock=wall_clock," + _NL
+                  + "                                   token=REMOTE_TOKEN)" + _NL
+                  + gk[fim:])
+            compile(gk, "gatekeeper.py", "exec")
+            self.assertNotIn("_remote_ask_hybrid", gk)
+            self.assertNotIn("_RemoteTransportUnavailable", gk)
+            gkp.write_text(gk, encoding="utf-8")
+            # O import que a delegacao passou a usar tem de RESOLVER na arvore desidratada. Escrever
+            # a forma curta (`from suite_core.remote import direct_telegram_api`) compila igual,
+            # passa no `assertNotIn` igual, e e engolida pelo `except Exception: pass` de `_tg_api`
+            # — o guardiao fica permanentemente no fallback inline, que e exatamente o que o passo 8
+            # proibe em negrito. So executar o import revela.
+            _imports_tg = [n for f in _ast.walk(_ast.parse(gk))
+                           if isinstance(f, _ast.FunctionDef) and f.name == "_tg_api"
+                           for n in _ast.walk(f) if isinstance(n, _ast.ImportFrom)]
+            self.assertEqual(len(_imports_tg), 1, "o passo 8 deixa UM import em `_tg_api`")
+            self.imports_da_delegacao = _imports_tg[0]
+
             salvo = list(sys.path)
-            prefixos = ("suite_core", "governor", "plan_review")
+            # `gatekeeper` entra aqui porque entrou no `copytree`: hoje o executor so le o arquivo
+            # como texto, mas se algum passo passar a importa-lo a copia desidratada vazaria para o
+            # resto da suite sem limpeza.
+            prefixos = ("suite_core", "governor", "plan_review", "gatekeeper")
             guardados = {m: sys.modules.pop(m)
                          for m in [m for m in sys.modules
                                    if m.split(".")[0] in prefixos]}
@@ -781,6 +856,86 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
                 with self.subTest(consumidor="governor.config_trigger._offset_path"):
                     ct_mod = importlib.import_module("governor.config_trigger")
                     self.assertTrue(str(ct_mod._offset_path()).endswith("config-trigger.json"))
+
+                # Os consumidores de DIAGNOSTICO tem de responder, nao so importar: os tres
+                # importam de `suite_core.remote` dentro da funcao, entao o import passa e so a
+                # chamada revela a falha. Foi o padrao dos bloqueantes das fases 4 e 5.
+                with self.subTest(consumidor="remote_health.probe_remote"):
+                    rh = importlib.import_module("suite_core.remote_health")
+                    probe = rh.probe_remote({}, transport=lambda *a, **k: {"ok": True})
+                    self.assertFalse(probe.configured)   # sem token: nao chega a rede
+                with self.subTest(consumidor="_tg_api: o import da delegacao resolve"):
+                    imp = self.imports_da_delegacao
+                    # Pinado: o nome vem do AST de codigo que o executor gerou, entao e fixo hoje,
+                    # mas sem isto uma edicao futura do executor viraria import arbitrario.
+                    self.assertEqual(imp.level, 0)
+                    self.assertEqual(imp.module, "suite_core.remote.telegram_direct")
+                    self.assertEqual([a.name for a in imp.names], ["direct_telegram_api"])
+                    mod = importlib.import_module(imp.module)
+                    for alias in imp.names:
+                        # `getattr`, nao `hasattr`: a falha tem de nomear o que faltou.
+                        getattr(mod, alias.name)
+
+                with self.subTest(consumidor="remote_health.make_transport"):
+                    tocou = []
+                    td = importlib.import_module("suite_core.remote.telegram_direct")
+                    orig = td.direct_telegram_api
+                    td.direct_telegram_api = (
+                        lambda *a, **k: tocou.append(k.get("token")) or {"ok": True})
+                    try:
+                        # Delegacao REAL: sem isto o doctor volta ao fallback inline em silencio,
+                        # que e o terceiro caminho direto a Bot API. E `urlopen` bloqueado, porque e
+                        # justamente esse fallback que sairia para a rede se a delegacao quebrasse —
+                        # o teste emitiria a requisicao antes de o assert falhar.
+                        import urllib.request as _ur
+
+                        def _sem_rede(*_a, **_k):
+                            raise AssertionError("a delegacao caiu no fallback inline")
+
+                        with mock.patch.object(_ur, "urlopen", _sem_rede):
+                            self.assertTrue(
+                                rh.make_transport("0000000000:X")("getMe", {}, 5).get("ok"))
+                        self.assertEqual(tocou, ["0000000000:X"])
+                    finally:
+                        td.direct_telegram_api = orig
+                with self.subTest(consumidor="health._remote_mode_items"):
+                    hl = importlib.import_module("suite_core.health")
+                    chaves = [i.key for i in hl._remote_mode_items({})]
+                    self.assertIn("remote_mode", chaves)
+                    # Sem o hibrido, as linhas dele desaparecem sozinhas.
+                    self.assertEqual([c for c in chaves if c.startswith("hybrid_")], [])
+                with self.subTest(consumidor="observability.checks"):
+                    ob = importlib.import_module("suite_core.observability")
+                    # `checks()` sonda o `<config>` com `mkdir` + `write_text` + `unlink`. Sem
+                    # redirecionar, este teste escreve na instalacao VIVA do dono — o padrao de
+                    # `CLAUDE_CONFIG_DIR` em tmpdir que ~10 modulos da suite ja usam.
+                    with tempfile.TemporaryDirectory() as cfg:
+                        with mock.patch.dict("os.environ",
+                                             {"CLAUDE_CONFIG_DIR": cfg}, clear=False):
+                            self.assertTrue(ob.checks())
+                with self.subTest(consumidor="harden_gatekeeper"):
+                    sys.path.insert(0, str(raiz / "scripts"))
+                    # `pop` ANTES do import, nao so depois: `TestEndurecimentoRecusaRegressao`
+                    # (arquivo anterior na ordem alfabetica) deixa o modulo REAL em `sys.modules`, e
+                    # `import_module` devolveria o cacheado — a copia desidratada nunca seria
+                    # exercitada numa execucao de suite inteira, so isolada.
+                    sys.modules.pop("harden_gatekeeper", None)
+                    try:
+                        hg = importlib.import_module("harden_gatekeeper")
+                        # A invariante le os modos do enum, entao com o hibrido fora ela exige so
+                        # `legacy` — e `install.py` continua instalando.
+                        self.assertEqual(hg._modos_conhecidos(), ("legacy",))
+                        # E a invariante DE VERDADE, sobre o `gatekeeper.py` que o passo 8 produz.
+                        # Afirmar so `_modos_conhecidos()` era proxy: uma versao que voltasse a
+                        # exigir os dois literais deixava este teste VERDE e fazia `install.py` sair
+                        # 1 com `despacho sem o modo hybrid` — a suite nao-instalavel, o defeito
+                        # exato que o passo 8e documenta. `harden_text` e o que `install.py` chama.
+                        endurecido = hg.harden_text(
+                            (raiz / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8"))
+                        compile(endurecido, "gatekeeper.py", "exec")
+                    finally:
+                        sys.path.remove(str(raiz / "scripts"))
+                        sys.modules.pop("harden_gatekeeper", None)
 
                 import ast
                 arvore = ast.parse((remoto / "mode.py").read_text(encoding="utf-8"))
@@ -918,6 +1073,16 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
         self.assertIn("test_remote_consumers.py", passo7)
         self.assertIn("RemoteMode.HYBRID", passo7)
         self.assertIn("GATEKEEPER_HYBRID_", passo7)
+
+    def test_o_passo_dos_consumidores_de_diagnostico_existe(self):
+        """A fase 5 acrescentou tres consumidores em `suite_core/` e uma invariante no endurecimento.
+        Sem passo proprio, seguir o procedimento fazia `install.py` ABORTAR e o `doctor` morrer
+        inteiro — nao um item degradado, o relatorio todo."""
+        for alvo in ("remote_health.py", "make_transport", "direct_telegram_api",
+                     "_remote_mode_items", "observability.py", "harden_gatekeeper.py",
+                     "NAO-INSTALAVEL"):
+            with self.subTest(alvo=alvo):
+                self.assertIn(alvo, self.doc, f"{alvo} nao esta no procedimento")
 
     def test_o_passo_dos_consumidores_nomeia_os_dois_e_a_diferenca(self):
         """O passo 8c foi o unico sem pin de texto por uma rodada, e as tres mutacoes que o
