@@ -533,5 +533,35 @@ class ConfigureTelegramTests(unittest.TestCase):
         self.assertEqual(env["GATEKEEPER_REMOTE_CHAT_ID"], "")
 
 
+class TestDesmarcarOGatekeeperLevaOSegredoJunto(unittest.TestCase):
+    """Desmarcar o componente tem de tirar a configuração dele — nas DUAS grafias do prefixo.
+
+    O hook foi renomeado de `qwen_guardian` para `gatekeeper`, e os dois prefixos são espelhados no
+    import para não quebrar instalações anteriores. O filtro do instalador conhecia só o canônico:
+    num `settings.json` antigo, `QWEN_GUARDIAN_REMOTE_TOKEN` sobrevivia à desmarcação e era
+    regravado no arquivo. Quem desmarca está pedindo para tirar o segredo dali.
+    """
+
+    def test_o_prefixo_legado_sai_junto_com_o_canonico(self):
+        limpo = install._sem_chaves_do_gatekeeper({
+            "GATEKEEPER_REMOTE_TOKEN": "111:CANONICO",
+            "QWEN_GUARDIAN_REMOTE_TOKEN": "222:LEGADO",
+            "QWEN_GUARDIAN_REMOTE_CHAT_ID": "42",
+            "OPENAI_API_KEY": "sk-333",
+            "GOVERNOR_MAX_USAGE": "90",
+            "PATH": "/usr/bin",
+        })
+        self.assertEqual(limpo, {"GOVERNOR_MAX_USAGE": "90", "PATH": "/usr/bin"})
+        # Nenhum pedaço de segredo sobrou, sob nenhuma chave.
+        self.assertNotIn("CANONICO", repr(limpo))
+        self.assertNotIn("LEGADO", repr(limpo))
+
+    def test_o_que_nao_e_do_gatekeeper_fica(self):
+        """Falso positivo aqui apaga configuração de outro componente sem avisar."""
+        mantidos = {"GOVERNOR_STATE_FILE_PATH": "/x", "CLAUDE_CONFIG_DIR": "/y",
+                    "GATEKEEPERISH_NAO_E_NOSSO": "z"}
+        self.assertEqual(install._sem_chaves_do_gatekeeper(dict(mantidos)), mantidos)
+
+
 if __name__ == "__main__":
     unittest.main()

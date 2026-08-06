@@ -70,6 +70,28 @@ except Exception:
     pass
 
 
+# As duas grafias da mesma chave. O hook foi renomeado de `qwen_guardian` para `gatekeeper`, e
+# `gatekeeper._mirror_env_prefixes` espelha os dois prefixos no import para nao quebrar instalacoes
+# anteriores ao rename. Todo filtro que trate `GATEKEEPER_*` tem de tratar o gemeo tambem.
+_PREFIXOS_DO_GATEKEEPER = ("GATEKEEPER_", "QWEN_GUARDIAN_")
+_CHAVES_DE_BACKEND = ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY")
+
+
+def _sem_chaves_do_gatekeeper(env: dict) -> dict:
+    """`env` sem nada que pertenca ao Gatekeeper, nas DUAS grafias do prefixo.
+
+    Desmarcar o componente tem de levar a configuracao dele junto — inclusive o token do Telegram.
+    A versao anterior filtrava so `GATEKEEPER_*`, e numa instalacao anterior ao rename o
+    `settings.json` guarda `QWEN_GUARDIAN_REMOTE_TOKEN`: o token sobrevivia a desmarcacao e era
+    regravado no arquivo. Quem desmarca o componente esta pedindo para tirar o segredo dali.
+    """
+    return {
+        chave: valor for chave, valor in env.items()
+        if not chave.startswith(_PREFIXOS_DO_GATEKEEPER)
+        and chave not in _CHAVES_DE_BACKEND
+    }
+
+
 def config_dir() -> str:
     override = os.getenv("CLAUDE_CONFIG_DIR")
     base = os.path.expanduser(override) if override else os.path.expanduser(os.path.join("~", ".claude"))
@@ -881,7 +903,7 @@ def review_and_edit_plan(prompt: Prompt, plan: InstallPlan, existing_env: Dict[s
         if action == 2:
             components = component_selection(prompt)
             if COMPONENT_GATEKEEPER not in components:
-                env = {k: v for k, v in env.items() if not k.startswith("GATEKEEPER_") and k not in {"OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"}}
+                env = _sem_chaves_do_gatekeeper(env)
             if COMPONENT_GOVERNOR not in components:
                 env = {k: v for k, v in env.items() if not k.startswith("GOVERNOR_")}
         elif action == 3:
