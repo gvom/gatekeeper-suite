@@ -716,6 +716,102 @@ def _tg_bad(m, p, t, **_kw):
 _d, _ = _remote(_tg_bad, nonce_cap=_st2)
 chk("remoto chat nao autorizado → ask", _d, "ask")
 
+# ── o timeout do legado, e as TRES janelas que derivam dele ──
+# A semantica do legado tem de sobreviver a introducao dos modos, e nada media isto: trocar
+# `REMOTE_TIMEOUT` por uma constante fixa passava a suite inteira.
+#
+# As tres janelas do comentario em `gatekeeper.py` existem separadas de proposito, e o defeito
+# registrado la e sobre a TERCEIRA: "a poda por 2*REMOTE_TIMEOUT levava o `message_id` embora e o
+# teclado ficava orfao para sempre". Uma versao anterior deste bloco media so as duas primeiras e
+# afirmava, no proprio comentario, que media as tres — e o defeito historico reconstruido por
+# inteiro (guarda de estado fora e TTL colapsado para `2*T`) passava com a suite verde.
+_saved_to = qg.REMOTE_TIMEOUT
+try:
+    qg.REMOTE_TIMEOUT = 90
+    chk("legado: 1a janela, prazo de espera = ts + REMOTE_TIMEOUT",
+        str(qg._remote_ask_deadline({"ts": 1000.0})), "1090.0")
+    chk("legado: 2a janela, anti-reenvio = ts + 2*REMOTE_TIMEOUT",
+        str(qg._remote_ask_resend_block({"ts": 1000.0})), "1180.0")
+    qg.REMOTE_TIMEOUT = 10
+    # O piso de 60s nao e arredondamento: com timeout curto, `2*T` deixaria a mesma cache_key ser
+    # reenviada em segundos. (A consequencia — a mesma pergunta chegando duas vezes ao dono — ja e
+    # medida por `_remote_reuse(-30, reply=False)` mais abaixo; aqui e o numero.)
+    chk("legado: 2a janela tem piso de 60s",
+        str(qg._remote_ask_resend_block({"ts": 1000.0})), "1060.0")
+    chk("legado: entrada malformada ja nasce expirada",
+        str(qg._remote_ask_deadline({"ts": "nao-e-numero"})), "0.0")
+
+    # 3a janela: o TUMULO. Independente das outras duas — e a separacao que impede o
+    # `message_id` de sumir antes de o teclado ser removido.
+    _pend = {"asks": {"n1": {"ts": 0.0, "state": qg.ASK_PENDING, "message_id": 7}},
+             "active": {}}
+    qg._remote_ask_prune(_pend, 3 * qg.REMOTE_TIMEOUT)
+    chk("legado: 3a janela, pendente sobrevive a 2*REMOTE_TIMEOUT",
+        "sim" if "n1" in _pend["asks"] else "APAGADO", "sim")
+    chk("legado: 3a janela preserva o message_id do pendente",
+        str((_pend["asks"].get("n1") or {}).get("message_id")), "7")
+    _velho = {"asks": {"n2": {"ts": 0.0, "state": qg.ASK_PENDING, "message_id": 7}},
+              "active": {}}
+    qg._remote_ask_prune(_velho, qg.ASK_TOMB_TTL * 2)
+    chk("legado: 3a janela nao poda pendente nem depois do TTL do tumulo",
+        "sim" if "n2" in _velho["asks"] else "APAGADO", "sim")
+    # Idades ABSOLUTAS, nao `ASK_TOMB_TTL +- 1`: derivar os limites do proprio valor faz o teste
+    # seguir a mutacao. Medido — com o TTL colapsado para `max(60, 2*T)`, a versao relativa ficava
+    # verde, porque 119s e 121s continuam de um lado e do outro de 120s.
+    chk("legado: o tumulo dura 25h, e nao um multiplo do prazo de espera",
+        str(qg.ASK_TOMB_TTL), str(25 * 3600.0))
+    _quieto = {"asks": {"n3": {"ts": 0.0, "state": qg.ASK_ANSWERED, "message_id": 7}},
+               "active": {}}
+    qg._remote_ask_prune(_quieto, 6 * 3600.0)          # seis horas: muito alem de 2*T
+    chk("legado: resolvido de seis horas ainda tem o message_id guardado",
+        "sim" if "n3" in _quieto["asks"] else "APAGADO", "sim")
+    _idoso = {"asks": {"n4": {"ts": 0.0, "state": qg.ASK_ANSWERED, "message_id": 7}},
+              "active": {}}
+    qg._remote_ask_prune(_idoso, 26 * 3600.0)
+    chk("legado: resolvido de 26h some",
+        "sim" if "n4" not in _idoso["asks"] else "FICOU", "sim")
+
+    # 4a derivacao: a migracao do formato ANTIGO rotula por idade, e o faz DUPLICANDO a 1a janela
+    # (`age < REMOTE_TIMEOUT`) em vez de chamar `_remote_ask_deadline`. Divergir tem consequencia
+    # nos dois sentidos: rotular `pending` um pedido ja morto faz o proximo `remote_ask`
+    # reaproveita-lo; rotular `expired` cedo joga na fila de limpeza um que ainda podia responder.
+    # Nao troco a linha por `_remote_ask_deadline` porque as duas discordam em entrada malformada,
+    # e mudar isso alteraria a semantica do legado — o que esta fase nao pode fazer.
+    import shutil as _sh
+    _saved_file = qg.REMOTE_ASK_FILE
+    _tmp_asks_mig = os.path.join(tempfile.mkdtemp(prefix="gk-asks-"), "asks.json")
+    try:
+        qg.REMOTE_TIMEOUT = 60
+        _agora = _t.time()
+        with open(_tmp_asks_mig, "w", encoding="utf-8") as _f:
+            _json.dump({
+                # 50s e 70s, um de cada lado de T=60. A primeira versao usava 5s e 600s, e
+                # com essa folga `age < 2*T` e `age < 5*T` produziam os MESMOS rotulos — a familia
+                # do multiplicador passava intacta, que e a classe de defeito que este bloco
+                # existe para fechar. As idades sao COLADAS em T dos dois lados: com 30/90 ou
+                # 30/100 os dois valores caem do mesmo lado de `1.5*T` e de `T+20`, e essas duas
+                # mutacoes sobreviviam. So o par que cerca T separa todos os multiplicadores e
+                # deslocamentos de uma vez. Sobrevive `<=` no lugar de `<`, que so se separa com
+                # idade EXATAMENTE igual a T — inalcancavel de forma estavel, porque `age` e
+                # calculado depois de escrever o arquivo. Diferenca de um instante na fronteira,
+                # sem consequencia; perseguir isso daria um teste instavel por construcao.
+                "chave-nova":  {"nonce": "n-nova",  "ts": _agora - 50, "message_id": 1},
+                "chave-velha": {"nonce": "n-velha", "ts": _agora - 70, "message_id": 2},
+            }, _f)
+        qg.REMOTE_ASK_FILE = _tmp_asks_mig
+        _st_mig = qg._remote_ask_load()
+        chk("legado: migracao rotula pendente o que ainda esta no prazo",
+            str((_st_mig["asks"].get("n-nova") or {}).get("state")), qg.ASK_PENDING)
+        chk("legado: migracao rotula expirado o que passou de REMOTE_TIMEOUT",
+            str((_st_mig["asks"].get("n-velha") or {}).get("state")), qg.ASK_EXPIRED)
+        chk("legado: so o pendente fica reaproveitavel",
+            str(sorted(_st_mig["active"].values())), "['n-nova']")
+    finally:
+        qg.REMOTE_ASK_FILE = _saved_file
+        _sh.rmtree(os.path.dirname(_tmp_asks_mig), ignore_errors=True)
+finally:
+    qg.REMOTE_TIMEOUT = _saved_to
+
 # ═══════════════════════════════════════════════════════════════════════════
 # v8.2 Fase 2: backends Cerebras/Gemini + redacao minimal (privacidade)
 # ═══════════════════════════════════════════════════════════════════════════
