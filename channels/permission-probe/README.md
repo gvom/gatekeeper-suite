@@ -28,16 +28,28 @@ Esta sonda elimina o plugin da equação: ela responde direto, no mesmo instante
 
 ## Roteiro
 
-Rode numa pasta descartável, **não** num projeto de trabalho:
+Rode numa pasta descartável, **não** num projeto de trabalho.
+
+`--channels` não aceita caminho: cada entrada precisa de tag, `plugin:<nome>@<marketplace>` ou
+`server:<nome>`. A sonda não é plugin de marketplace, então vai pela segunda forma — registre o
+servidor MCP com escopo `local` (vale só nesta pasta) e chame-o pelo nome:
 
 ```powershell
 cd $env:TEMP
 mkdir sonda-relay; cd sonda-relay
-claude --channels "<repo>\channels\permission-probe"
+
+claude mcp add permission-probe -s local -e GATEKEEPER_PERMISSION_PROBE=1 `
+  -- node "C:\Users\gvome\Documents\GitHub\gatekeeper-suite\channels\permission-probe\server.js"
+
+claude --channels server:permission-probe
 ```
 
-Se `--channels` não aceitar um caminho de diretório, aponte o `.mcp.json` diretamente ou instale a
-pasta como plugin local — o servidor é o mesmo.
+O `-e` é obrigatório: o servidor recusa subir sem ele. O `.mcp.json` desta pasta serve para quem
+preferir instalar como plugin local; pela via `claude mcp add` ele não é lido, e é por isso que a
+variável vai na linha de comando.
+
+Ao terminar: `claude mcp remove permission-probe -s local`, ou simplesmente apague a pasta
+descartável — o escopo `local` morre com ela.
 
 Dentro da sessão, provoque uma permissão que escale para `ask`. A forma confiável, medida no gate,
 é uma regra `ask` nativa de `settings.json` — `rm -rf` num arquivo descartável. Um `rm` comum
