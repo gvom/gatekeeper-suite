@@ -150,3 +150,119 @@ cada uma receber só o seu, o lease basta e o broker perde a sua terceira justif
 Qualquer que seja, registre aqui e no `INDEX.md`. E note que **D6 não desaparece**: enquanto a
 política da organização bloquear channels manuais, o desenho original da fase 10 continua
 inviável nesta máquina, independentemente do que estas três perguntas responderem.
+
+---
+
+# Execução — 2026-08-07 00:13 a 00:20
+
+Três pedidos, duas pastas. O log completo está no fim desta seção.
+
+## P1 — responder no terminal **não** retira o teclado. Previsão confirmada.
+
+Pedido às `00:14:39`, respondido no terminal. A mensagem no celular **permaneceu com os botões** e
+só foi desativada por expiração. É exatamente o que o docstring de `_remote_ask_sweep` previa: a
+resposta local mata o processo do hook, o `finally` não roda, e a limpeza fica para o sweep depois
+de o registro vencer.
+
+Não é defeito novo — é o buraco declarado, agora medido no caminho legado. Mas a janela é real: com
+`REMOTE_TIMEOUT=220s`, são até quase quatro minutos de botões vivos para um pedido já decidido.
+
+## P2 — a espera não prende a sessão, e revelou algo pior
+
+Segundo pedido às `00:16:54`, na mesma sessão, sem resposta em lugar nenhum. **Não chegou ao
+celular.** O log diz por quê, em duas linhas:
+
+```
+00:16:54  [REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar
+00:16:55  [REMOTE] getUpdates em conflito (409): outro poller no mesmo token
+```
+
+A primeira é a janela anti-reenvio funcionando como projetada (`gatekeeper.py:7108`): o pedido de
+`00:14:39` ainda estava dentro do prazo, então não mandou uma segunda mensagem. Correto — mas o
+efeito colateral é que **o segundo pedido ficou sem notificação nenhuma**, e nada no terminal disse
+isso.
+
+A segunda é o achado. Ver D8.
+
+Sobre a pergunta como formulada: a sessão **não** ficou presa. O diálogo local continuou aceitando
+resposta o tempo todo, e o hook devolveu `ask` sem travar nada. O custo é um processo ocupado, não
+uma sessão inerte.
+
+## P3 — a sessão nova funcionou; a antiga ficou para trás
+
+Terceiro pedido às `00:19:45`, em `medicao-legado-2`, com o diálogo da primeira sessão ainda aberto.
+Chegou ao celular, o toque destravou e fechou:
+
+```
+00:20:13  [REMOTE] ef912a5f: pending -> answered_remote
+00:20:15  [REMOTE] decisao remota autenticada: allow
+00:20:15  ← allow | [REMOTE] aprovado remotamente pelo dono
+```
+
+Não houve troca de permissões entre sessões — cada uma tratou o seu. Mas também não houve
+coexistência: a sessão 1 ficou sem relay (P2) enquanto a 2 funcionava. O padrão é o mesmo do D4 do
+gate anterior, por outra causa: **quem chega depois é atendido, quem estava antes fica em silêncio.**
+
+---
+
+## D8 — o laço do `remote_ask` legado pesca sem lease
+
+`FileLease("telegram-poll")` aparece em três lugares de `gatekeeper.py`, e todos no contexto de
+`_question_lease` (`:6537`, `:6548`). O laço de `getUpdates` do `_remote_ask_legacy` (`:7100` em
+diante) **não o toma**.
+
+Por isso o `409` das `00:16:55`: dois processos de hook da mesma máquina pescando o mesmo token ao
+mesmo tempo. Não é o plugin oficial, não é outra máquina — é a suíte competindo consigo mesma.
+
+Isto é a terceira justificativa do broker, e agora está medida em vez de suposta. Serializar por
+lease resolveria a disputa; multiplexar resolveria também o D4/P3 — que uma sessão não fique sem
+notificação porque outra chegou depois.
+
+## D9 — escrita do store falha sob concorrência no Windows
+
+```
+00:19:47  AVISO remote-ask write: [WinError 5] Acesso negado:
+          tmprxx_qh6k.tmp -> gatekeeper_remote_asks.json
+```
+
+O rename atômico falhou com dois processos disputando o arquivo. O erro é engolido — o fluxo
+seguiu e o pedido funcionou —, mas um estado de permissão que não persiste é um estado que se
+perde no próximo reinício. Aparece só sob concorrência, que é justamente o cenário do D8.
+
+---
+
+## Decisão
+
+| Pergunta | Resultado |
+|---|---|
+| P1 — resposta local retira o teclado? | **não** — só por expiração, até ~220s |
+| P2 — a espera prende a sessão? | **não** — mas o segundo pedido fica sem notificação |
+| P3 — duas sessões coexistem? | **não** — a segunda é atendida, a primeira silencia |
+
+**O D7 continua verdadeiro, com escopo estreito.** Para *um* pedido por vez, sem concorrência, o
+caminho legado entrega o que o híbrido prometia: diálogo local imediato, pedido no celular, e o
+toque destravando o terminal. Foi observado duas vezes, em sessões diferentes.
+
+**Mas ele não sobrevive à concorrência**, e a causa está localizada: falta de lease no laço do
+`remote_ask` (D8) e ausência de multiplexação (P3). São exatamente as duas coisas que o broker
+existe para resolver — o que **revalida a Etapa B**, por multiplexação e exclusão mútua, e não pelo
+relay, que o legado já faz.
+
+Isso muda o que a Etapa B precisa ser. O plano original a justificava pelo relay e a construía sobre
+channels; o relay já existe pelo hook, e channels estão bloqueados pela política da organização
+(D6). Um broker que possua o token, serialize o `getUpdates` e entregue a decisão a quem pediu
+resolve D8, P3 e D4 **sem depender de channels** — e é bem menor que as fases 7 a 13 como escritas.
+
+### Recomendação
+
+1. **Agora, e barato:** tomar o lease no laço do `remote_ask` (D8) e tratar o `WinError 5` (D9).
+   Os dois são defeitos do legado, independentes de qualquer decisão sobre o híbrido;
+2. **Replanejar a Etapa B** em torno de multiplexação, não de relay — sem `channels`, sem OTel,
+   sem launcher. O que sobra é broker e cliente;
+3. **Reavaliar** se `AskUserQuestion` e a elicitação MCP, que o relay nunca cobriu, justificam
+   sozinhos o restante.
+
+## Log
+
+Trechos relevantes das `00:13:45` às `00:20:15` — pedido 1 (`00:14:39`, respondido no terminal),
+pedido 2 (`00:16:54`, sem resposta, 409), pedido 3 (`00:19:45`, respondido no celular).
