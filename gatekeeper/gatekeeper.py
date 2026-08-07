@@ -7113,13 +7113,22 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     #
     # Nao obter NAO e erro: significa que outro fluxo pesca agora, e insistir produz o 409 que
     # isto evita. O tratamento e o mesmo do 409 — nao pescar, decisao no terminal.
+    # O lease e OTIMIZACAO, nao portao. Quando esta livre, evita o 409; quando nao esta, o fluxo
+    # segue assim mesmo — pescando junto, como fazia antes de o lease existir aqui.
+    #
+    # A primeira versao desta correcao devolvia `ask` sem enviar quando o lease estava ocupado. Em
+    # bancada parecia certo ("botoes que ninguem le sao piores que mensagem nenhuma"), e em uso real
+    # foi pior: quem trabalha com mais de uma sessao aberta tem uma delas segurando o lease quase
+    # sempre, e as demais paravam de mandar QUALQUER coisa ao celular. Medido em 2026-08-07, entre
+    # 15:57 e 16:05, com quatro pedidos consecutivos indo direto ao terminal e o dono sem ser
+    # avisado de nenhum.
+    #
+    # A troca certa e a inversa: 409 e recuperavel — o laco quebra e a decisao volta ao terminal,
+    # com a mensagem no celular ate a expiracao. Silencio nao e recuperavel: o dono nao sabe que
+    # existiu um pedido. Serializar de verdade exige um poller unico, que e o broker.
     _poll_lease = _question_lease()
     if _poll_lease is None:
-        # Sai ANTES de enviar. Sem quem pesque, a mensagem chegaria ao celular com botoes que
-        # ninguem le: o dono toca, nada acontece, e o teclado so some por expiracao. Uma pergunta
-        # que nao pode ser respondida e pior que pergunta nenhuma — o terminal ja tem o dialogo.
-        log("[REMOTE] outro fluxo esta pescando; sem envio remoto, decisao fica no terminal")
-        return "ask", reason
+        log("[REMOTE] lease ocupado por outro fluxo; seguindo sem serializar (409 possivel)")
 
     def _soltar_poll():
         """Solta o lease nos `return` que saem antes do `try`/`finally` la embaixo."""
@@ -7264,8 +7273,6 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     }
     try:
         while True:
-            if _poll_lease is None:
-                break
             # O prazo e conferido ANTES de abrir o poll. Um callback que chegue no lote de um
             # poll iniciado dentro do prazo e honrado mesmo que o prazo venca durante o
             # processamento — a regra e "poll iniciado a tempo", e o CAS decide o vencedor.

@@ -1743,24 +1743,40 @@ if _lease_real is not None:
     finally:
         _locks_mod.FileLease = _locks_orig
 
-    # Lease OCUPADO por outro fluxo: nao pescar e o comportamento certo — insistir produz o 409.
+    # Lease OCUPADO por outro fluxo: o pedido AINDA vai ao celular.
+    #
+    # A primeira versao afirmava o contrario — "nao pescar e o comportamento certo, insistir produz
+    # 409". Em uso real isso silenciou o remoto: quem tem duas sessoes abertas tem uma segurando o
+    # lease quase sempre, e as outras deixavam de mandar qualquer coisa. Medido em 2026-08-07 entre
+    # 15:57 e 16:05, quatro pedidos seguidos sem o dono ser avisado.
+    #
+    # 409 e recuperavel: o laco quebra, a decisao volta ao terminal, a mensagem fica no celular ate
+    # expirar. Silencio nao e: o dono nao sabe que houve pedido. Serializar de verdade pede um
+    # poller unico — o broker.
     _ocupado = _lease_real("telegram-poll", stale_after=300.0)
     if _ocupado.acquire(timeout=2.0):
         try:
             _chamadas = []
+            _st_o = {"n": None}
 
             def _tg_conta(m, p, t, **_kw):
                 _chamadas.append(m)
+                if m == "getUpdates":
+                    if _st_o["n"] is None:
+                        return {"ok": True, "result": []}
+                    return {"ok": True, "result": [{"update_id": 4, "callback_query": {
+                        "id": "cq", "from": {"id": 123}, "data": f"a:{_st_o['n']}"}}]}
                 return {"ok": True}
 
-            _d, _ = _remote(_tg_conta)
-            chk("legado: lease ocupado -> ask local", _d, "ask")
-            chk("legado: lease ocupado -> nao pesca",
-                "sim" if "getUpdates" not in _chamadas else "PESCOU", "sim")
+            _d, _ = _remote(_tg_conta, nonce_cap=_st_o)
+            chk("legado: lease ocupado -> ainda avisa o dono",
+                "sim" if "sendMessage" in _chamadas else "NAO AVISOU", "sim")
+            chk("legado: lease ocupado -> ainda pesca a resposta", _d, "allow")
         finally:
             _ocupado.release()
     else:
-        chk("legado: lease ocupado -> ask local", "LEASE NAO ADQUIRIDO NO TESTE", "sim")
+        chk("legado: lease ocupado -> ainda avisa o dono",
+            "LEASE NAO ADQUIRIDO NO TESTE", "sim")
 
 # Sem `suite_core` o lease nao existe, e o legado tem de PESCAR assim mesmo — foi o defeito da
 # primeira versao desta correcao: `_question_lease` devolvia `None` tanto para "ocupado" quanto
