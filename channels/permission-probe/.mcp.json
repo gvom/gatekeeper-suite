@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "permission-probe": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"],
+      "env": {
+        "GATEKEEPER_PERMISSION_PROBE": "1"
+      }
+    }
+  }
+}
