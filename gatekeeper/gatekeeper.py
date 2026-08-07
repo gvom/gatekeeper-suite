@@ -5755,6 +5755,10 @@ _ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK
 #   tumulo      = 25h                  (invalidar callback tardio; updates duram 24h)
 ASK_TOMB_TTL = 25 * 3600.0
 ASK_STORE_CAP = 200
+# Retentativas do `os.replace` da store. Ver a explicacao no ponto de uso: no Windows o replace
+# falha se um leitor tiver o destino aberto, e leitores nao tomam o lease.
+_ASK_REPLACE_TRIES = 4
+_ASK_REPLACE_BACKOFF = 0.05
 
 
 def _remote_ask_deadline(entry: dict) -> float:
@@ -5905,7 +5909,31 @@ def _remote_ask_write(mutate) -> bool:
                 json.dump(store, tmp, ensure_ascii=False, indent=2)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, REMOTE_ASK_FILE)
+            # `os.replace` e atomico, mas no Windows ele FALHA com `[WinError 5] Acesso negado`
+            # se outro processo tiver o destino aberto — e `_remote_ask_load()` le sem tomar o
+            # lease, de varios pontos. O lease acima serializa escritores entre si; leitores
+            # nao entram nele, entao a janela existe.
+            #
+            # Medido em 2026-08-07 00:19:47, com duas sessoes ativas: a transacao foi perdida e o
+            # erro so apareceu como AVISO. Um estado de permissao que nao persiste e um estado
+            # que some no proximo reinicio — e este arquivo e quem invalida clique tardio.
+            #
+            # A janela e de milissegundos (abrir, ler, fechar), entao retentar resolve. Poucas
+            # tentativas e curtas: isto roda no caminho de uma chamada de ferramenta.
+            for _tentativa in range(_ASK_REPLACE_TRIES):
+                try:
+                    os.replace(tmp.name, REMOTE_ASK_FILE)
+                    break
+                except OSError:
+                    if _tentativa == _ASK_REPLACE_TRIES - 1:
+                        # O `.tmp` nao pode ficar para tras: sem isto, cada falha deixa um arquivo
+                        # orfao ao lado da store, e eles nunca sao recolhidos.
+                        try:
+                            os.unlink(tmp.name)
+                        except OSError:
+                            pass
+                        raise
+                    time.sleep(_ASK_REPLACE_BACKOFF)
             # A store passa a guardar o texto da mensagem (comando/caminho redigidos), entao
             # deixa de ser apenas metadado.
             try:
@@ -6548,8 +6576,15 @@ def _question_lease():
         lease = FileLease("telegram-poll", stale_after=max(120.0, REMOTE_TIMEOUT + 60.0))
         return lease if lease.acquire(timeout=min(5.0, max(1.0, REMOTE_TIMEOUT / 4.0))) else None
     except Exception as e:
-        log(f"[QUESTION] lease indisponivel: {type(e).__name__}: {e}")
-        return None
+        # `_LeaseInerte`, e nao `None`: os dois casos que caem aqui sao diferentes do "fila
+        # ocupada" que o `None` significa. Sem `suite_core` nao existe lease para disputar, e o
+        # unico comportamento possivel — o de antes de qualquer lease existir — e seguir.
+        #
+        # Devolver `None` aqui fazia os tres fluxos remotos DESISTIREM do Telegram quando o
+        # pacote nao importa, que e justamente a degradacao que o hook trata como best-effort em
+        # todo lugar. No harness isso aparece como 23 pedidos indo direto para o terminal.
+        log(f"[QUESTION] lease indisponivel ({type(e).__name__}); seguindo sem serializar")
+        return _LeaseInerte()
 
 
 def _escopo_consumidor(nome: str):
@@ -7067,6 +7102,33 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     # sem o texto inteiro nao ha como decidir: aprovar um heredoc cujo corpo voce nao viu e aprovar
     # no escuro. O corte, quando ainda for necessario, acontece na formatacao — que declara quanto
     # ficou de fora em vez de cortar em silencio.
+    # O MESMO lease que a pergunta e a elicitacao tomam. Sem ele, dois hooks desta maquina pescam
+    # o mesmo token e o Telegram devolve 409 — medido em 2026-08-07 00:16:55, com um
+    # `PermissionRequest` novo entrando enquanto o anterior ainda esperava. Para o dono o sintoma e
+    # pior que o erro: o segundo pedido nao chega ao celular e nada no terminal diz por que.
+    #
+    # Tomado AQUI, antes de qualquer trafego: a primeira versao o pegava so antes do laco, e o
+    # `getUpdates` de descarte — que roda antes do envio — continuava pescando livre. O teste
+    # "lease ocupado -> nao pesca" flagrou exatamente isso.
+    #
+    # Nao obter NAO e erro: significa que outro fluxo pesca agora, e insistir produz o 409 que
+    # isto evita. O tratamento e o mesmo do 409 — nao pescar, decisao no terminal.
+    _poll_lease = _question_lease()
+    if _poll_lease is None:
+        # Sai ANTES de enviar. Sem quem pesque, a mensagem chegaria ao celular com botoes que
+        # ninguem le: o dono toca, nada acontece, e o teclado so some por expiracao. Uma pergunta
+        # que nao pode ser respondida e pior que pergunta nenhuma — o terminal ja tem o dialogo.
+        log("[REMOTE] outro fluxo esta pescando; sem envio remoto, decisao fica no terminal")
+        return "ask", reason
+
+    def _soltar_poll():
+        """Solta o lease nos `return` que saem antes do `try`/`finally` la embaixo."""
+        if _poll_lease is not None:
+            try:
+                _poll_lease.release()
+            except Exception as _e:
+                log(f"[REMOTE] liberacao do lease falhou: {type(_e).__name__}: {_e}")
+
     if tool_name == "Bash" and isinstance(tool_input, dict):
         detail = redact(str(tool_input.get("command", "")))
     elif isinstance(tool_input, dict):
@@ -7104,6 +7166,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # teclado. Antes este ramo devolvia "ask" SEM tocar na mensagem, e era um dos dois
             # pontos em que o teclado ficava vivo para sempre.
             log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
+            _soltar_poll()
             return "ask", reason
         log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")
     else:
@@ -7116,6 +7179,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         if (_active and str(_active.get("state")) != ASK_UNSENT
                 and time.time() < _remote_ask_resend_block(_active)):
             log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
+            _soltar_poll()
             return "ask", reason
         # Varredura ancorada AQUI e so aqui: este ramo ja fala com o Telegram (getUpdates +
         # sendMessage), entao o custo marginal e de um request. Nao pode ir para o ramo de
@@ -7176,6 +7240,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             if not sent.get("ok"):
                 log(f"[REMOTE] sendMessage falhou: {str(sent)[:150]}; ask local")
                 _remote_ask_cas(nonce, (ASK_PENDING,), ASK_CANCELLED)
+                _soltar_poll()
                 return "ask", reason
         except Exception as e:
             log(f"[REMOTE] envio falhou: {type(e).__name__}: {e}; ask local")
@@ -7186,6 +7251,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # aconteceu em producao quando a API do Telegram parou de responder: um envio
             # estourado calou todos os pedidos posteriores por 2*REMOTE_TIMEOUT.
             _remote_ask_cas(nonce, (ASK_PENDING,), ASK_UNSENT)
+            _soltar_poll()
             return "ask", reason
         _sent_result = sent.get("result")
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
@@ -7198,6 +7264,8 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     }
     try:
         while True:
+            if _poll_lease is None:
+                break
             # O prazo e conferido ANTES de abrir o poll. Um callback que chegue no lote de um
             # poll iniciado dentro do prazo e honrado mesmo que o prazo venca durante o
             # processamento — a regra e "poll iniciado a tempo", e o CAS decide o vencedor.
@@ -7349,6 +7417,14 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 _remote_ask_expire(nonce, message_id)
             except Exception as e:
                 log(f"[REMOTE] finalizacao da expiracao falhou: {type(e).__name__}: {e}")
+        # Soltar o lease DEPOIS da limpeza do teclado: ela chama `editMessageReplyMarkup`, que e
+        # trafego no mesmo token. Soltar antes deixaria o proximo fluxo comecar a pescar enquanto
+        # este ainda fala com a Bot API.
+        #
+        # `stale_after` cobre o processo morto por SIGKILL — a resposta no terminal mata o hook e
+        # este `finally` nao roda —, mas cobrir nao e o mesmo que liberar: ate expirar, o lease
+        # fica preso. Por isso soltar aqui em todo caminho que chega ate o fim.
+        _soltar_poll()
 
 
 # ╔══════════════════════════════════════════════════════════════════════════╗

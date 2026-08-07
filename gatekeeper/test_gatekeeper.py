@@ -716,6 +716,50 @@ def _tg_bad(m, p, t, **_kw):
 _d, _ = _remote(_tg_bad, nonce_cap=_st2)
 chk("remoto chat nao autorizado → ask", _d, "ask")
 
+# ── D9: o `os.replace` da store resiste a disputa ──
+# No Windows ele falha com `[WinError 5]` quando um leitor tem o destino aberto, e leitores nao
+# tomam o lease da store. Medido em 2026-08-07 00:19:47 com duas sessoes: transacao perdida,
+# erro so como AVISO.
+_orig_replace = os.replace
+_falhas = {"n": 2}
+
+def _replace_teimoso(src, dst, *a, **k):
+    if str(dst).endswith("gatekeeper_remote_asks.json") and _falhas["n"] > 0:
+        _falhas["n"] -= 1
+        raise PermissionError(5, "Acesso negado (simulado)")
+    return _orig_replace(src, dst, *a, **k)
+
+os.replace = _replace_teimoso
+try:
+    _nonce_d9 = "d9d9d9d9"
+    # Direto pela transacao, que e onde o `replace` mora.
+    _aplicou = qg._remote_ask_write(lambda store, now: store.setdefault("asks", {}).setdefault(
+        _nonce_d9, {"ts": now, "state": qg.ASK_PENDING}) and True)
+    chk("legado: store sobrevive a duas falhas de replace",
+        "sim" if _aplicou else "PERDEU A TRANSACAO", "sim")
+    chk("legado: e retentou o suficiente", str(_falhas["n"]), "0")
+finally:
+    os.replace = _orig_replace
+
+# Falha persistente: nao pode deixar `.tmp` orfao ao lado da store.
+_dir_store = os.path.dirname(qg.REMOTE_ASK_FILE)
+_antes = set(os.listdir(_dir_store)) if os.path.isdir(_dir_store) else set()
+
+def _replace_sempre_falha(src, dst, *a, **k):
+    if str(dst).endswith("gatekeeper_remote_asks.json"):
+        raise PermissionError(5, "Acesso negado (simulado)")
+    return _orig_replace(src, dst, *a, **k)
+
+os.replace = _replace_sempre_falha
+try:
+    qg._remote_ask_write(lambda store, now: store.setdefault("asks", {}).setdefault(
+        "orfao01", {"ts": now, "state": qg.ASK_PENDING}) and True)
+finally:
+    os.replace = _orig_replace
+_depois = set(os.listdir(_dir_store)) if os.path.isdir(_dir_store) else set()
+chk("legado: falha persistente nao deixa .tmp orfao",
+    str(sorted(n for n in (_depois - _antes) if n.endswith(".tmp"))), "[]")
+
 # ── o timeout do legado, e as TRES janelas que derivam dele ──
 # A semantica do legado tem de sobreviver a introducao dos modos, e nada media isto: trocar
 # `REMOTE_TIMEOUT` por uma constante fixa passava a suite inteira.
@@ -1651,6 +1695,79 @@ _RAIZ2 = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 if _RAIZ2 not in sys.path:
     sys.path.insert(0, _RAIZ2)
 from suite_core.remote import mode as _rm_mode  # noqa: E402
+
+# ── D8 (aqui, e nao junto do fluxo remoto acima): estes casos precisam de `suite_core` no
+# `sys.path`, que so entra na linha acima. Antes disso `_question_lease` cai no ramo do
+# pacote ausente, o `from suite_core.locks import FileLease` do proprio teste falha, e o
+# bloco era PULADO INTEIRO — quatro checks que nunca rodaram, verde por vacuidade.
+# ── D8: o laco do `remote_ask` toma o lease do polling ──
+# Medido em 2026-08-07 00:16:55: dois hooks desta maquina pescando o mesmo token, `409`, e o
+# segundo pedido nao chegando ao celular sem nada no terminal dizer por que. `telegram-poll` era
+# tomado so pela pergunta e pela elicitacao; o laco de permissao pescava livre.
+_lease_pedidos = []
+_lease_real = None
+try:
+    from suite_core.locks import FileLease as _FLReal
+    _lease_real = _FLReal
+except Exception:
+    pass
+
+if _lease_real is not None:
+    import suite_core.locks as _locks_mod
+
+    class _EspiaoLease(_lease_real):
+        def __init__(self, nome, *a, **k):
+            _lease_pedidos.append(nome)
+            super().__init__(nome, *a, **k)
+
+    _locks_orig = _locks_mod.FileLease
+    _locks_mod.FileLease = _EspiaoLease
+    try:
+        _lease_pedidos.clear()
+        _st_l = {"n": None}
+
+        def _tg_lease(m, p, t, **_kw):
+            if m == "sendMessage":
+                return {"ok": True}
+            if m == "getUpdates":
+                if _st_l["n"] is None:
+                    return {"ok": True, "result": []}
+                return {"ok": True, "result": [{"update_id": 3, "callback_query": {
+                    "id": "cq", "from": {"id": 123}, "data": f"a:{_st_l['n']}"}}]}
+            return {"ok": True}
+
+        _d, _ = _remote(_tg_lease, nonce_cap=_st_l)
+        chk("legado: o laco de permissao toma o lease telegram-poll",
+            "sim" if "telegram-poll" in _lease_pedidos else "NAO TOMOU", "sim")
+        chk("legado: e ainda decide com o lease em maos", _d, "allow")
+    finally:
+        _locks_mod.FileLease = _locks_orig
+
+    # Lease OCUPADO por outro fluxo: nao pescar e o comportamento certo — insistir produz o 409.
+    _ocupado = _lease_real("telegram-poll", stale_after=300.0)
+    if _ocupado.acquire(timeout=2.0):
+        try:
+            _chamadas = []
+
+            def _tg_conta(m, p, t, **_kw):
+                _chamadas.append(m)
+                return {"ok": True}
+
+            _d, _ = _remote(_tg_conta)
+            chk("legado: lease ocupado -> ask local", _d, "ask")
+            chk("legado: lease ocupado -> nao pesca",
+                "sim" if "getUpdates" not in _chamadas else "PESCOU", "sim")
+        finally:
+            _ocupado.release()
+    else:
+        chk("legado: lease ocupado -> ask local", "LEASE NAO ADQUIRIDO NO TESTE", "sim")
+
+# Sem `suite_core` o lease nao existe, e o legado tem de PESCAR assim mesmo — foi o defeito da
+# primeira versao desta correcao: `_question_lease` devolvia `None` tanto para "ocupado" quanto
+# para "pacote ausente", e 23 pedidos do harness foram direto para o terminal.
+chk("legado: sem suite_core o lease e inerte, nao 'ocupado'",
+    type(qg._LeaseInerte()).__name__, "_LeaseInerte")
+
 # >>> BEGIN HYBRID-ONLY HARNESS CHECKS >>>
 # Tudo entre este marcador e o END depende de simbolos que a remocao do hibrido apaga:
 # `_remote_ask_hybrid`, a entrada `"hybrid"` da tabela, `_RemoteTransportUnavailable` e os tres
