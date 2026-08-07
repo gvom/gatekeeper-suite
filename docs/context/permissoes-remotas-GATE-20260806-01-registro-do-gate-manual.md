@@ -311,6 +311,82 @@ que hoje é o próximo passo do plano e assume viabilidade que este gate não es
 
 ---
 
+## Execução da sonda, 2026-08-06 23:33 — dois achados que reformulam o plano
+
+A sonda não chegou a medir o que foi construída para medir, e o que apareceu no lugar vale mais.
+
+### D6 — A política da organização proíbe channels manuais
+
+Com `--channels server:permission-probe` e depois com
+`--dangerously-load-development-channels server:permission-probe`, a mesma recusa:
+
+```
+blocked by org policy (server:permission-probe)
+Inbound messages will be silently dropped
+Have an administrator set channelsEnabled: true in managed settings
+```
+
+A flag não contorna. O aviso nomeia a entrada `server:` e o `plugin:` do marketplace oficial
+continuou operando, o que é consistente com o `strictKnownMarketplaces` da versão 2.1.223: channels
+de marketplace conhecido passam, servidores manuais não.
+
+Consequência para o roadmap, independente de tudo o mais: **o channel próprio da fase 10 é um
+servidor manual.** Nesta organização ele não sobe sem um administrador ligar `channelsEnabled`.
+A viabilidade do híbrido por channels deixa de ser questão técnica e passa a ser questão de
+política corporativa.
+
+Efeito colateral registrado: o servidor `bun` do plugin oficial (PID 230100) continuou **vivo e
+servindo** depois de `claude plugin disable`. Foi ele que entregou mensagens durante uma tentativa
+em que o plugin estava desabilitado. D4 é mais amplo do que a medição original sugeria — o servidor
+sobrevive não só à troca de sessão, mas ao desligamento do próprio plugin, sem sinal na interface.
+
+### D7 — O caminho de volta existe, e não é o relay: é o hook `PermissionRequest`
+
+Durante a tentativa acima, com a sonda bloqueada e o plugin desabilitado, uma permissão foi
+provocada. O que chegou ao celular não foi `🔐 Permission: Bash` — foi `guardian pede confirmacao`,
+o formato do **modo legado da própria suíte**. E tocar `Allow` **destravou o terminal**.
+
+`gatekeeper.log`:
+
+```
+23:33:55  → PermissionRequest | Bash | ...\sonda-relay
+23:33:55  [NATIVA] PermissionRequest apos allow: regra nativa pediu decisao → fluxo de resolucao
+23:35:53  [REMOTE] c9cdd1a3: pending -> answered_remote
+23:35:54  [REMOTE] decisao remota autenticada: allow
+23:35:54  ← allow | [REMOTE] aprovado remotamente pelo dono
+```
+
+Dois minutos entre o pedido e o toque, com o diálogo nativo aberto no terminal o tempo todo.
+
+**Este é o item 3 do gate — o que reprovou com o plugin — funcionando.** Por outra via: o hook
+`PermissionRequest`, que a suíte já registra (`install.py`) e já trata (`gatekeeper.py:3044`), e que
+devolve a decisão pelo protocolo de hooks em vez de pelo relay de channels.
+
+O que o plano atribuía ao modo híbrido — diálogo local imediato, pedido no Telegram em paralelo,
+primeira resposta válida vence — **foi observado hoje, em `legacy`, sem broker, sem channel e sem
+OTel**. O diálogo apareceu em 23:33:55 e não esperou os 220s do `REMOTE_TIMEOUT` desta instalação.
+
+### O que isto não estabelece
+
+Uma execução. Três perguntas ficam abertas, e são as mesmas do gate original aplicadas ao caminho
+que funciona em vez do que falhou:
+
+1. respondendo **no terminal** primeiro, a mensagem do Telegram é encerrada? (itens 4 e 6);
+2. sem resposta nenhuma, o hook segura o processo por `REMOTE_TIMEOUT` inteiro — e isso prende a
+   sessão ou só uma thread?
+3. duas sessões simultâneas: o `FileLease("telegram-poll")` basta, ou reaparece disputa?
+
+Se as três responderem bem, a Etapa B como desenhada — broker, channel, OTel, launcher, fases 7 a
+13 — deixa de ser necessária para o benefício principal, e o esforço passa a ser justificado apenas
+pelo que sobra: não bloquear o processo do hook, e cobrir `AskUserQuestion` e a elicitação MCP, que
+o relay não cobria de qualquer maneira.
+
+**Próximo passo recomendado:** medir as três perguntas acima em `legacy`, que não precisa de
+channels, não esbarra na política da organização e usa código já instalado. É mais barato que a
+sonda e mede o caminho que demonstrou funcionar.
+
+---
+
 ## Ao terminar, em qualquer caso
 
 ```powershell
