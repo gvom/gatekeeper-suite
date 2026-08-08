@@ -35,9 +35,20 @@ Legenda: **RD** responde no celular · **RL** responde no terminal · **2S** dua
 
 | Cenário | Chegou? | Destravou? | Msg encerrada? | Hora |
 |---|---|---|---|---|
-| RD | | | — | |
+| RD | **sim** | **sim** | — | 2026-08-07 18:44:33 → 18:45:19 |
 | RL | | — | | |
 | 2S | A: __ B: __ | | | |
+
+**RD confirmado, com evidência.** `gatekeeper.log`:
+
+```
+[18:44:33] [QUESTION] 1 pergunta(s) | Alvo=4op
+[18:45:19] [QUESTION] respondido remotamente:
+           {'Onde provocar o ask na proxima tentativa?': 'Dentro do cwd do projeto (Recomendado)'}
+```
+
+E o hook devolveu a escolha para a sessão via `updatedInput` — 46s entre a pergunta e a resposta.
+Este é o primeiro fluxo do legado medido ponta a ponta pelo Telegram.
 
 ### 3. Elicitação MCP
 
@@ -115,6 +126,37 @@ Registre a linha inteira, literal:
 ```
 (cole aqui)
 ```
+
+### Execução de 2026-08-07 — inválida, e por quê
+
+Duas causas independentes, ambas identificadas:
+
+1. **o plugin não recebeu os pedidos.** O log de debug traz
+   `plugin:telegram:telegram: Channel notifications skipped: channels not enabled by org policy`.
+   As mensagens `🔐 Permission: Bash` que chegaram ao celular são **resíduo** do servidor `bun`
+   ainda pescando (`polling as @gatekeeper_cc_bot`) — tocá-las não podia destravar nada, porque
+   nenhuma sessão estava esperando por elas. Isso explica "cliquei Allow e não destravou" sem
+   envolver D1;
+2. **os pedidos da suíte não saíram**, pelos `[REMOTE] outro fluxo esta pescando` de 18:42, 18:47 e
+   18:49 — a regressão que `283f11d` corrigiu, **mas o hook instalado ainda era o antigo**. Commitar
+   não basta: o hook em uso vive em `<config>/hooks/`, e só `install.py` o atualiza. Reinstalado
+   depois desta execução, verificado na linha 7145 do arquivo instalado.
+
+Antes de repetir: matar o servidor `bun` (mensagens fantasma), fechar a sessão concorrente (competiu
+o log inteiro), e conferir que o governor não vai pausar no meio — ele pausou por `usage_threshold`
+durante esta.
+
+### D10 — o `WinError 5` também atinge o cache
+
+```
+[18:43:34] AVISO cache write: [WinError 5] Acesso negado:
+           tmpnugfa_c8.tmp -> gatekeeper_cache.json
+[18:44:29] AVISO cache write: [WinError 5] ... tmpd_51dz63.tmp -> gatekeeper_cache.json
+```
+
+D9 foi corrigido só no store de pedidos. `gatekeeper_cache.json` tem o mesmo `os.replace` sem
+retry e falha na mesma disputa entre sessões — duas ocorrências neste log. Não corrigido: sai do que
+estava commitado e precisa de decisão.
 
 ---
 
