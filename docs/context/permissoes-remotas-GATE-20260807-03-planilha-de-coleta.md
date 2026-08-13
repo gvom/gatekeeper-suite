@@ -161,13 +161,20 @@ plugin oficial desabilitado, e nenhum servidor `bun` vivo.
   saída: {"hookSpecificOutput": {"hookEventName": "PermissionRequest"}, "systemMessage": "..."}
 ```
 
-O schema desta versão só aceita `hookSpecificOutput` para PreToolUse, UserPromptSubmit,
-PostToolUse, PostToolBatch e Stop — a variante `PermissionRequest` sumiu. As TRÊS saídas do hook
-(`allow` com `decision.behavior`, `deny`, abstenção) usam essa variante. O abstain ainda "funciona"
-por acidente (erro de hook → sem decisão → terminal decide), mas o `systemMessage` se perde — e um
-`allow`/`deny` vindo do Telegram provavelmente é descartado do mesmo jeito, o que **quebraria o
-relay do legado (D7) a partir de 2.1.229**. Medido em 2.1.223/224 funcionando; a plataforma mudou
-no meio. Não corrigido: precisa de decisão.
+Lido direto do bundle 2.1.229 (offsets 281524700 e 297100062): a variante `PermissionRequest`
+**existe**, mas `decision` virou obrigatório (`Ss([allow…, deny…])`, sem `.optional()`) e
+`additionalContext` sumiu dela. Consequências, mais estreitas do que a primeira leitura sugeria:
+
+- `allow`/`deny` com `decision.behavior` continuam válidos — **o relay D7 não quebrou**;
+- a **abstenção** (a saída mais comum: todo `ask` que cai para o terminal) reprovava o schema
+  inteiro, virava erro de hook e perdia o `systemMessage`;
+- a razão do `deny` viajava em `additionalContext`, que o schema novo descarta em silêncio.
+
+A doc pública ainda mostra o formato antigo (abstain = omitir `decision` dentro da variante); o
+binário instalado manda. **Corrigido**: abstenção agora emite só `{"systemMessage": ...}` (o
+`hookSpecificOutput` é opcional no topo), e o deny carrega a razão em `decision.message`. Duas
+guardas novas no harness, ambas provadas por mutação (703 OK; cada defeito reintroduzido → 1 FAIL).
+Reinstalado e conferido na cópia em uso.
 
 ### Execução de 2026-08-07 — inválida, e por quê
 

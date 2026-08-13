@@ -5497,29 +5497,29 @@ def build_output(hook_event: str, decision: str, reason: str, updated_input: Opt
     annotated = f"[Gatekeeper v{HOOK_VERSION}] {redact(str(reason))}"
 
     if hook_event == "PermissionRequest":
+        # D11: a partir do Claude Code 2.1.229 o schema da variante PermissionRequest exige
+        # `decision` (uniao allow/deny, sem optional) e nao tem mais `additionalContext`. A
+        # abstencao antiga — `hookSpecificOutput` so com o `hookEventName` — reprova a validacao
+        # inteira ("(root): Invalid input", medido 2026-08-13) e o `systemMessage` se perde.
+        # Abster-se agora e NAO emitir `hookSpecificOutput` (ele e opcional no topo); a razao do
+        # deny viaja em `decision.message`, que e onde o schema novo a aceita.
         if decision == "allow":
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
                     "decision": {"behavior": "allow"},
-                    "additionalContext": annotated,
-                }
+                },
+                "systemMessage": annotated,
             }
         if decision == "deny":
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
-                    "decision": {"behavior": "deny"},
-                    "additionalContext": annotated,
+                    "decision": {"behavior": "deny", "message": annotated},
                 },
                 "systemMessage": annotated,
             }
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PermissionRequest",
-            },
-            "systemMessage": annotated,
-        }
+        return {"systemMessage": annotated}
 
     out = {
         "hookSpecificOutput": {

@@ -515,6 +515,11 @@ _o = qg.build_output("PreToolUse", "deny", "negado remoto")
 chk("deny PreToolUse", _o["hookSpecificOutput"]["permissionDecision"], "deny")
 _o2 = qg.build_output("PermissionRequest", "deny", "negado remoto")
 chk("deny PermissionRequest", _o2["hookSpecificOutput"]["decision"]["behavior"], "deny")
+# D11: o schema 2.1.229 nao tem mais additionalContext nesta variante; a razao do deny so
+# chega se viajar em decision.message.
+chk("deny PermissionRequest carrega a razao em decision.message",
+    "sim" if "negado remoto" in str(_o2["hookSpecificOutput"]["decision"].get("message", "")) else "PERDEU",
+    "sim")
 
 print("\n── v8.1: cadeia de backends + config ──")
 chk("has_valid_decision ok", "ok" if qg._has_valid_decision('{"decision":"allow"}') else "fail", "ok")
@@ -3522,6 +3527,13 @@ try:
     _dec_off = _out_off.get("hookSpecificOutput", {}).get("decision")
     chk("sem remoto o PermissionRequest abstem (terminal decide)",
         "ausente" if _dec_off is None else f"presente:{_dec_off}", "ausente")
+    # D11: abster-se e nao emitir hookSpecificOutput NENHUM. A forma antiga ({"hookEventName":
+    # "PermissionRequest"} sem decision) reprova o schema do 2.1.229 — o hook vira erro e o
+    # systemMessage se perde. Medido 2026-08-13: "(root): Invalid input".
+    chk("abstencao nao emite hookSpecificOutput (schema 2.1.229)",
+        "ausente" if "hookSpecificOutput" not in _out_off else "PRESENTE", "ausente")
+    chk("abstencao preserva o systemMessage",
+        "sim" if _out_off.get("systemMessage") else "PERDEU", "sim")
 finally:
     (qg.REMOTE_ENABLED, qg.remote_ask) = _salvo
 
