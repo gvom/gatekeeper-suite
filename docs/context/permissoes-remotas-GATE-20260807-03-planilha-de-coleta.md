@@ -124,8 +124,50 @@ notifications/claude/channel/permission: <request_id> → <behavior> (...)
 Registre a linha inteira, literal:
 
 ```
-(cole aqui)
+2026-08-13T19:15:49.700Z [DEBUG] MCP server "plugin:telegram:telegram": Channel notifications
+skipped: channels not enabled by org policy (set channelsEnabled: true in managed settings)
 ```
+
+### Execução de 2026-08-13 — a Fase 3 está respondida, e a resposta é a política
+
+A linha esperada (`notifications/claude/channel/permission: ...`) **nunca vai aparecer nesta
+máquina**: a plataforma pula o envio de notificações de channel para QUALQUER servidor enquanto a
+política da organização não ligar `channelsEnabled`. Não é capability, não é filtro, não é
+registro — o log diz a causa com todas as letras. Consequências:
+
+1. **D1 é indecidível nesta máquina** — e deixa de importar: com channels desligados por política,
+   o híbrido-via-channels está inviável aqui independentemente de onde estivesse o defeito;
+2. **a Fase 4 morre no mesmo portão.** A sonda instala (`plugin install
+   permission-probe@gatekeeper-local` aceito em 2026-08-13), conecta, declara a capability — e a
+   plataforma pula as notificações do mesmo jeito. Não há o que medir;
+3. a Fase 5 (bundle) perde valor de decisão: saber se D1 era do plugin não muda a Etapa B.
+
+**A rodada também NÃO vale como medição RD da Fase 2**, por dois vícios independentes:
+
+- a sessão estava em permission mode **auto**: a plataforma decidiu `allow` sozinha em 7s
+  (`Slow permission decision: 7109ms (mode=auto, behavior=allow)`) — o diálogo nunca ficou
+  esperando ninguém;
+- o plugin oficial estava carregado e **pescando o mesmo token**: `gatekeeper.log` 16:32:37
+  `lease ocupado por outro fluxo`, 16:32:43 `getUpdates em conflito (409)` → o pedido caiu para o
+  terminal em ~11s. É o D4 em ação, agora com o poller do plugin no papel de segundo consumidor.
+
+Para as próximas medições da Fase 2: permission mode **default** (não auto), **sem** `--channels`,
+plugin oficial desabilitado, e nenhum servidor `bun` vivo.
+
+### D11 — 2.1.229 rejeita a saída do hook `PermissionRequest`
+
+```
+2026-08-13T19:32:44 Hook JSON output validation failed — (root): Invalid input
+  saída: {"hookSpecificOutput": {"hookEventName": "PermissionRequest"}, "systemMessage": "..."}
+```
+
+O schema desta versão só aceita `hookSpecificOutput` para PreToolUse, UserPromptSubmit,
+PostToolUse, PostToolBatch e Stop — a variante `PermissionRequest` sumiu. As TRÊS saídas do hook
+(`allow` com `decision.behavior`, `deny`, abstenção) usam essa variante. O abstain ainda "funciona"
+por acidente (erro de hook → sem decisão → terminal decide), mas o `systemMessage` se perde — e um
+`allow`/`deny` vindo do Telegram provavelmente é descartado do mesmo jeito, o que **quebraria o
+relay do legado (D7) a partir de 2.1.229**. Medido em 2.1.223/224 funcionando; a plataforma mudou
+no meio. Não corrigido: precisa de decisão.
 
 ### Execução de 2026-08-07 — inválida, e por quê
 
@@ -167,8 +209,8 @@ verificado na cópia em uso.
 
 | Pergunta | Resposta |
 |---|---|
-| legacy replica o híbrido em todos os sete fluxos? | |
-| onde falha, se falhar? | |
-| D1 é do plugin ou da plataforma? | |
+| legacy replica o híbrido em todos os sete fluxos? | parcial: 1 de 7 medido (AskUserQuestion RD, 46s) — os outros pendem de rodada limpa |
+| onde falha, se falhar? | (pende da Fase 2) — e D11 ameaça o próprio relay a partir de 2.1.229 |
+| D1 é do plugin ou da plataforma? | **indecidível nesta máquina, e irrelevante**: a política da org desliga channels globalmente (linha literal acima, 2026-08-13) — híbrido-via-channels inviável aqui seja qual for a resposta |
 
 Com isso preenchido, a Fase 6 reescreve a Etapa B.
