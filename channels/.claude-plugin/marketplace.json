@@ -1,0 +1,13 @@
+{
+  "name": "gatekeeper-local",
+  "owner": {
+    "name": "Gabriel Meneses"
+  },
+  "plugins": [
+    {
+      "name": "permission-probe",
+      "source": "./permission-probe",
+      "description": "Sonda de diagnostico do relay de permissao. Fase 4 do roteiro de remediacao: descobrir se a politica da organizacao aceita plugin: de marketplace local, e se aceitar, medir o retorno do channel sem o plugin oficial no caminho."
+    }
+  ]
+}

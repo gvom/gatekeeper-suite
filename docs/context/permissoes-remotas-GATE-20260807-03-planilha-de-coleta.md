@@ -155,8 +155,11 @@ durante esta.
 ```
 
 D9 foi corrigido só no store de pedidos. `gatekeeper_cache.json` tem o mesmo `os.replace` sem
-retry e falha na mesma disputa entre sessões — duas ocorrências neste log. Não corrigido: sai do que
-estava commitado e precisa de decisão.
+retry e falha na mesma disputa entre sessões — duas ocorrências neste log.
+
+**Corrigido em `e17ebfd`.** Retry extraído do store para `_troca_atomica`, compartilhado pelos dois
+arquivos. Guarda mutation-tested no harness (698→700 OK), `pytest` 1707 passed, reinstalado e
+verificado na cópia em uso.
 
 ---
 

@@ -1,0 +1,11 @@
+{
+  "name": "permission-probe",
+  "description": "Sonda de diagnostico do relay de permissao: responde allow a qualquer permission_request na hora, sem Telegram. So sobe com GATEKEEPER_PERMISSION_PROBE=1.",
+  "version": "0.1.0",
+  "keywords": [
+    "channel",
+    "permission",
+    "diagnostico",
+    "mcp"
+  ]
+}

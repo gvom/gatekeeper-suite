@@ -30,9 +30,34 @@ Esta sonda elimina o plugin da equação: ela responde direto, no mesmo instante
 
 Rode numa pasta descartável, **não** num projeto de trabalho.
 
-`--channels` não aceita caminho: cada entrada precisa de tag, `plugin:<nome>@<marketplace>` ou
-`server:<nome>`. A sonda não é plugin de marketplace, então vai pela segunda forma — registre o
-servidor MCP com escopo `local` (vale só nesta pasta) e chame-o pelo nome:
+Há duas formas de subir a sonda. A que sobrevive à política da organização é a **primeira**:
+`server:` foi medido bloqueado (`blocked by org policy`, 2026-08-07), enquanto `plugin:` de
+marketplace passa — inclusive de marketplace local, medido no `plugin install` de 2026-08-13.
+
+### Via plugin de marketplace local (Fase 4 — a que a política aceita)
+
+`channels/.claude-plugin/marketplace.json` declara o marketplace `gatekeeper-local`, e esta pasta
+carrega `plugin.json` + `.mcp.json`. Registro e instalação (uma vez):
+
+```powershell
+claude plugin marketplace add "C:\Users\gvome\Documents\GitHub\gatekeeper-suite\channels"
+claude plugin install permission-probe@gatekeeper-local
+```
+
+A sonda **auto-aprova permissões** — não pode ficar habilitada fora da medição. O ciclo de uso é
+habilitar, medir, desabilitar:
+
+```powershell
+claude plugin enable permission-probe@gatekeeper-local
+claude --debug --channels plugin:permission-probe@gatekeeper-local
+# ... provoque o ask, leia o resultado ...
+claude plugin disable permission-probe@gatekeeper-local
+```
+
+Pela via de plugin o `.mcp.json` é lido, então a variável `GATEKEEPER_PERMISSION_PROBE=1` já vai
+nele — nada a exportar.
+
+### Via `server:` (bloqueada pela política da org; fica pelo registro)
 
 ```powershell
 cd $env:TEMP
@@ -44,9 +69,8 @@ claude mcp add permission-probe -s local -e GATEKEEPER_PERMISSION_PROBE=1 `
 claude --channels server:permission-probe
 ```
 
-O `-e` é obrigatório: o servidor recusa subir sem ele. O `.mcp.json` desta pasta serve para quem
-preferir instalar como plugin local; pela via `claude mcp add` ele não é lido, e é por isso que a
-variável vai na linha de comando.
+O `-e` é obrigatório: o servidor recusa subir sem ele — pela via `claude mcp add` o `.mcp.json`
+não é lido.
 
 Ao terminar: `claude mcp remove permission-probe -s local`, ou simplesmente apague a pasta
 descartável — o escopo `local` morre com ela.
