@@ -1117,6 +1117,40 @@ SECRET_REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
      r'\1'),
 ]
 
+# Retentativas da troca atomica. No Windows `os.replace` falha com `[WinError 5]` quando outro
+# processo tem o DESTINO aberto para leitura, e nenhuma das leituras destes dois arquivos toma
+# lease. A janela e de milissegundos — abrir, ler, fechar —, entao retentar resolve.
+_TROCA_TENTATIVAS = 4
+_TROCA_BACKOFF = 0.05
+
+
+def _troca_atomica(origem: str, destino: str) -> None:
+    """`os.replace` com retry curto, e sem deixar `.tmp` orfao quando desiste.
+
+    Existe porque o mesmo defeito apareceu em dois arquivos: `gatekeeper_remote_asks.json`
+    (2026-08-07 00:19:47, transacao de permissao perdida) e `gatekeeper_cache.json` (duas perdas
+    em oito minutos no mesmo dia). Os dois erros so viravam AVISO, e o custo era silencioso: no
+    primeiro, um estado de permissao que nao persiste e nao invalida clique tardio; no segundo,
+    uma decisao de LLM ja paga que se perde e e refeita na proxima chamada.
+
+    Poucas tentativas e curtas de proposito: isto roda no caminho de uma chamada de ferramenta,
+    e insistir mais atrasaria a decisao em vez de salva-la.
+    """
+    for tentativa in range(_TROCA_TENTATIVAS):
+        try:
+            os.replace(origem, destino)
+            return
+        except OSError:
+            if tentativa == _TROCA_TENTATIVAS - 1:
+                # Sem isto cada falha deixa um `.tmp` ao lado do alvo, e ninguem os recolhe.
+                try:
+                    os.unlink(origem)
+                except OSError:
+                    pass
+                raise
+            time.sleep(_TROCA_BACKOFF)
+
+
 def redact(text: str) -> str:
     if not text:
         return text
@@ -1421,7 +1455,12 @@ def cache_set(key: str, decision: str, reason: str) -> None:
                 json.dump(store, tmp, ensure_ascii=False, indent=2)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, CACHE_FILE)
+            # Mesmo defeito do store de pedidos, no segundo arquivo: no Windows `os.replace` falha
+            # com `[WinError 5]` se outro processo tiver o destino aberto, e as leituras do cache
+            # nao tomam lease nenhum. Medido em 2026-08-07, duas perdas em oito minutos com duas
+            # sessoes ativas — cada uma joga fora uma decisao ja paga, e a proxima chamada refaz o
+            # LLM inteiro. `_troca_atomica` centraliza o retry e a limpeza do `.tmp`.
+            _troca_atomica(tmp.name, CACHE_FILE)
     except Exception as e:
         log(f"AVISO cache write: {e}")
 
@@ -5755,10 +5794,6 @@ _ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK
 #   tumulo      = 25h                  (invalidar callback tardio; updates duram 24h)
 ASK_TOMB_TTL = 25 * 3600.0
 ASK_STORE_CAP = 200
-# Retentativas do `os.replace` da store. Ver a explicacao no ponto de uso: no Windows o replace
-# falha se um leitor tiver o destino aberto, e leitores nao tomam o lease.
-_ASK_REPLACE_TRIES = 4
-_ASK_REPLACE_BACKOFF = 0.05
 
 
 def _remote_ask_deadline(entry: dict) -> float:
@@ -5909,31 +5944,7 @@ def _remote_ask_write(mutate) -> bool:
                 json.dump(store, tmp, ensure_ascii=False, indent=2)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            # `os.replace` e atomico, mas no Windows ele FALHA com `[WinError 5] Acesso negado`
-            # se outro processo tiver o destino aberto — e `_remote_ask_load()` le sem tomar o
-            # lease, de varios pontos. O lease acima serializa escritores entre si; leitores
-            # nao entram nele, entao a janela existe.
-            #
-            # Medido em 2026-08-07 00:19:47, com duas sessoes ativas: a transacao foi perdida e o
-            # erro so apareceu como AVISO. Um estado de permissao que nao persiste e um estado
-            # que some no proximo reinicio — e este arquivo e quem invalida clique tardio.
-            #
-            # A janela e de milissegundos (abrir, ler, fechar), entao retentar resolve. Poucas
-            # tentativas e curtas: isto roda no caminho de uma chamada de ferramenta.
-            for _tentativa in range(_ASK_REPLACE_TRIES):
-                try:
-                    os.replace(tmp.name, REMOTE_ASK_FILE)
-                    break
-                except OSError:
-                    if _tentativa == _ASK_REPLACE_TRIES - 1:
-                        # O `.tmp` nao pode ficar para tras: sem isto, cada falha deixa um arquivo
-                        # orfao ao lado da store, e eles nunca sao recolhidos.
-                        try:
-                            os.unlink(tmp.name)
-                        except OSError:
-                            pass
-                        raise
-                    time.sleep(_ASK_REPLACE_BACKOFF)
+            _troca_atomica(tmp.name, REMOTE_ASK_FILE)
             # A store passa a guardar o texto da mensagem (comando/caminho redigidos), entao
             # deixa de ser apenas metadado.
             try:

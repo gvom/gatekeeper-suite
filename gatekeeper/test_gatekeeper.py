@@ -741,6 +741,27 @@ try:
 finally:
     os.replace = _orig_replace
 
+# D10: o MESMO defeito no cache de decisoes. Corrigir so o store deixava o outro arquivo
+# perdendo transacao pela mesma disputa — duas vezes em oito minutos, medido em 2026-08-07.
+# Aqui a perda custa uma decisao de LLM ja paga, refeita na proxima chamada.
+_falhas_c = {"n": 2}
+
+def _replace_cache_teimoso(src, dst, *a, **k):
+    if str(dst).endswith("gatekeeper_cache.json") and _falhas_c["n"] > 0:
+        _falhas_c["n"] -= 1
+        raise PermissionError(5, "Acesso negado (simulado)")
+    return _orig_replace(src, dst, *a, **k)
+
+os.replace = _replace_cache_teimoso
+try:
+    qg.cache_set("chave-d10", "allow", "motivo")
+    _lido = qg.cache_get("chave-d10")
+    chk("legado: cache sobrevive a duas falhas de replace",
+        _lido[0] if _lido else _lido, "allow")
+    chk("legado: e o cache retentou o suficiente", str(_falhas_c["n"]), "0")
+finally:
+    os.replace = _orig_replace
+
 # Falha persistente: nao pode deixar `.tmp` orfao ao lado da store.
 _dir_store = os.path.dirname(qg.REMOTE_ASK_FILE)
 _antes = set(os.listdir(_dir_store)) if os.path.isdir(_dir_store) else set()
