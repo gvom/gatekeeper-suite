@@ -610,16 +610,19 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
         self.doc = doc.split("## Remover o híbrido", 1)[1].split("O import de", 1)[0]
 
     def test_os_alvos_citados_existem(self):
-        for alvo in ("hybrid_config.py", "telegram_transport.py"):
+        for alvo in ("hybrid_config.py", "telegram_transport.py",
+                     "broker_protocol.py", "broker_state.py"):
             with self.subTest(alvo=alvo):
                 self.assertIn(alvo, self.doc)
                 self.assertTrue((RAIZ / "suite_core" / "remote" / alvo).is_file(), alvo)
 
     def test_os_arquivos_de_fases_futuras_ainda_nao_existem(self):
         """O texto diz que eles ainda não existem. Quando um passar a existir, a lista tem de
-        deixar de ser 'fases seguintes' e virar passo — este teste é o lembrete."""
-        for nome in ("broker_client.py", "broker_server.py", "otlp_json.py", "launcher.py",
-                     "shell_integration.py"):
+        deixar de ser 'fases seguintes' e virar passo — este teste é o lembrete. Os três últimos
+        nomes não são 'fase futura': são o desenho channel+OTel APOSENTADO pela
+        ETAPA-B-20260814-01, e aparecer um deles é regressão de escopo, não fase nova."""
+        for nome in ("broker_client.py", "broker_server.py", "broker_process.py",
+                     "otlp_json.py", "launcher.py", "shell_integration.py"):
             with self.subTest(nome=nome):
                 self.assertFalse((RAIZ / "suite_core" / "remote" / nome).exists(), nome)
 

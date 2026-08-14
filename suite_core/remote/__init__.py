@@ -17,6 +17,11 @@ que nada vazou antes da hora.
 O procedimento abaixo é verificado por `tests/test_telegram_transport_modes.py`, que falha se um
 dos alvos deixar de existir — texto de remoção que envelhece é pior que nenhum.
 
+  0. apagar `broker_protocol.py`, `broker_state.py` e `tests/test_broker_state.py` **inteiros**
+     (Fase 2 da ETAPA-B-20260814-01). Nenhum código do legado os importa — o import deles na
+     fachada e nos consumidores só entra nas fases seguintes, e cada fase acrescenta o próprio
+     passo aqui. Tirar as duas entradas de `required` em `scripts/verify-npm-package.js`;
+
 Ele cobre `gatekeeper/gatekeeper.py` a partir do passo 8. A primeira versão não cobria, e executá-la
 deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum teste via.
 
@@ -164,9 +169,11 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
 `consumer.py` fica: é inerte no legado e não custa nada. `telegram_direct.py` fica: é ele que fala
 com o Telegram nos dois modos. O pacote `remote/` **não** sai junto.
 
-Nas fases seguintes a lista ganha `broker_*.py`, `otlp_json.py`, `launcher.py` e
-`shell_integration.py`, que ainda não existem — e há teste que falha quando um deles passar a
-existir sem entrar aqui.
+Nas fases seguintes a lista ganha `broker_server.py`, `broker_client.py` e `broker_process.py`,
+que ainda não existem — e há teste que falha quando um deles passar a existir sem entrar aqui.
+`otlp_json.py`, `launcher.py` e `shell_integration.py` **não virão nunca**: o desenho que os
+justificava (channel + OTel) foi aposentado pela ETAPA-B-20260814-01 depois de a política da
+organização desligar channels para qualquer servidor — o mesmo teste falha se um deles aparecer.
 
 O import de `hybrid_config` é incondicional de propósito: sem os dois blocos, nem
 `from suite_core.remote import mode` carrega, porque importar um submódulo executa este arquivo. É

@@ -22,6 +22,8 @@ const required = [
   'suite_core/remote/consumer.py',
   'suite_core/remote/telegram_direct.py',
   'suite_core/remote/telegram_transport.py',
+  'suite_core/remote/broker_protocol.py',
+  'suite_core/remote/broker_state.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',
