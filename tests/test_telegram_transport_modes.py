@@ -590,10 +590,12 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
     SEM_ARGUMENTO = frozenset({
         "polls_directly", "permission_timeout_applies", "remote_enabled", "legacy_enabled",
         "active_mode", "diagnostics", "remote_mode", "current_consumer",
+        "closes_remote_message_on_local",
     })
     FICAM = frozenset({
         "RemoteMode", "active_mode", "remote_mode", "remote_enabled", "legacy_enabled",
-        "polls_directly", "permission_timeout_applies", "diagnostics",
+        "polls_directly", "permission_timeout_applies", "closes_remote_message_on_local",
+        "diagnostics",
         "classify_telegram_response", "current_consumer", "telegram_consumer",
         "sanitize_consumer", "TG_OK", "TG_BENIGN", "TG_TERMINAL", "TG_RETRY", "TG_CONFLICT",
         "TG_UNKNOWN",
@@ -682,6 +684,10 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
             # passo 3: o membro e as quatro capacidades, em `mode.py`
             modo = (remoto / "mode.py").read_text(encoding="utf-8")
             modo = modo.replace('    HYBRID = "hybrid"\n', "")
+            # `closes_remote_message_on_local` FICA (opt-in do legado); so o ramo do HYBRID sai,
+            # como o docstring de `__init__.py` prescreve — o corpo vira a leitura do env.
+            modo = modo.replace(
+                "    if _resolve(mode, env) is RemoteMode.HYBRID:\n        return True\n", "")
             for nome in self.CAPACIDADES_HIBRIDAS:
                 i = modo.index(f"def {nome}(")
                 modo = modo[:i] + modo[modo.index("\ndef ", i) + 1:]

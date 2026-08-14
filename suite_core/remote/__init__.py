@@ -50,6 +50,8 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
   3. em `mode.py`, apagar o membro `RemoteMode.HYBRID` **e as quatro capacidades que perguntam por
      ele** — `hybrid_enabled`, `needs_broker`, `loads_channel`, `defers_to_terminal`. Elas não
      colapsam sozinhas: sem o membro, cada uma levanta `AttributeError` na primeira chamada.
+     `closes_remote_message_on_local` também **fica** (serve o legado opt-in via
+     `GATEKEEPER_CLOSE_ON_LOCAL`): o corpo perde só o ramo do HYBRID e vira a leitura do env.
      `polls_directly` e `permission_timeout_applies` viram `return True` e **ficam**:
      `polls_directly` tem cinco chamadores de producao — `governor/remote.py`,
      `governor/config_trigger.py`, `plan_review/telegram.py`, `gatekeeper._question_lease` e
@@ -214,6 +216,7 @@ from .hybrid_config import diagnostics as _hybrid_diagnostics
 from .mode import (
     RemoteMode,
     active_mode,
+    closes_remote_message_on_local,
     defers_to_terminal,
     hybrid_enabled,
     legacy_enabled,
@@ -259,6 +262,7 @@ __all__ = [
     "TG_UNKNOWN",
     "active_mode",
     "classify_telegram_response",
+    "closes_remote_message_on_local",
     "current_consumer",
     "defers_to_terminal",
     "degraded_policy",

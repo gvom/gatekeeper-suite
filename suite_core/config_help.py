@@ -367,8 +367,13 @@ _OUTROS = {
         "Token do bot. Guardado no cofre, nunca transmitido e nunca editavel pelo Telegram.",
     "GATEKEEPER_REMOTE_TIMEOUT":
         "Quanto esperar a sua resposta antes de devolver a decisao ao terminal. Maior da mais tempo "
-        "para voce responder e prende a ferramenta esperando. No modo hibrido a permissao nao usa "
-        "este prazo — pergunta e elicitacao continuam usando.",
+        "para voce responder e prende a ferramenta esperando. Vale para permissao, pergunta e "
+        "elicitacao, nos dois modos.",
+    "GATEKEEPER_CLOSE_ON_LOCAL":
+        "So no modo legado (o hibrido ja faz isso por padrao): quando voce decide no terminal e a "
+        "ferramenta roda, a mensagem que ficou no Telegram e encerrada na hora, em vez de esperar "
+        "o prazo expirar com botoes que ja nao destravam nada. Desligado por padrao para o legado "
+        "continuar exatamente como sempre foi.",
     "GATEKEEPER_REMOTE_MODE":
         "Fluxo da permissao remota. `legacy` e o comportamento de sempre: a suite envia os botoes e "
         "fica esperando a sua resposta antes de liberar o terminal. `hybrid` abre o dialogo do "

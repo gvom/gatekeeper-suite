@@ -2098,6 +2098,129 @@ chk("_tg_api traduz a excecao do pacote para a classe local",
 
 # <<< END HYBRID-ONLY HARNESS CHECKS <<<
 
+# ── Fase 5: decisao local encerra a mensagem remota (capacidade, nunca incondicional) ──
+print("\n── fechamento na decisao local (ETAPA-B Fase 5) ──")
+
+_salvo_f5 = (qg.REMOTE_ENABLED, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ASK_FILE,
+             _os.environ.get("GATEKEEPER_CLOSE_ON_LOCAL"))
+import tempfile as _tmpf5
+qg.REMOTE_ENABLED = True
+qg.REMOTE_CHAT_ID = "123"
+qg.REMOTE_ASK_FILE = _os.path.join(_tmpf5.mkdtemp(prefix="gk-close-"), "asks.json")
+_edicoes_f5 = []
+
+
+def _tg_close(m, p, t, **_kw):
+    _edicoes_f5.append((m, dict(p)))
+    return {"ok": True}
+
+
+qg._tg_api = _tg_close
+
+
+def _abre_pendente(sessao, comando, nonce):
+    ev = {"session_id": sessao, "tool_name": "Bash", "tool_input": {"command": comando},
+          "cwd": "", "hook_event_name": "PostToolUse"}
+    ck = qg.make_cache_key(ev)
+    escopo = qg._ask_scope(sessao, ck)
+    qg._remote_ask_write(lambda store, now: (
+        store.setdefault("asks", {}).__setitem__(
+            nonce, {"ts": now, "state": qg.ASK_PENDING, "message_id": 77,
+                    "cache_key": escopo}),
+        store.setdefault("active", {}).__setitem__(escopo, nonce), True)[-1])
+    return ev
+
+
+# Capacidade DESLIGADA (legado default): no-op — o contrato "legado intocado" e este.
+_os.environ.pop("GATEKEEPER_CLOSE_ON_LOCAL", None)
+_ev_a = _abre_pendente("sess-A", "rm -rf f5.txt", "f5aaaaaa")
+qg._close_remote_ask_on_local(_ev_a)
+chk("legado default: decisao local NAO fecha a mensagem",
+    str(qg._remote_ask_by_nonce("f5aaaaaa").get("state")), qg.ASK_PENDING)
+chk("legado default: nenhuma edicao enviada", str(len(_edicoes_f5)), "0")
+
+# Capacidade LIGADA (opt-in): fecha por identidade, CAS, e edicao sem lease.
+_os.environ["GATEKEEPER_CLOSE_ON_LOCAL"] = "1"
+_ev_b = _abre_pendente("sess-B", "rm -rf f5.txt", "f5bbbbbb")   # mesma cache_key, outra sessao
+qg._close_remote_ask_on_local(_ev_a)
+chk("opt-in: decisao local fecha a mensagem (cleaned, sem esperar expiracao)",
+    str(qg._remote_ask_by_nonce("f5aaaaaa").get("state")), qg.ASK_CLEANED)
+chk("opt-in: editMessageReplyMarkup foi a edicao usada",
+    ",".join(sorted({m for m, _p in _edicoes_f5})), "editMessageReplyMarkup")
+chk("2S: o pedido da OUTRA sessao com a mesma cache_key continua vivo",
+    str(qg._remote_ask_by_nonce("f5bbbbbb").get("state")), qg.ASK_PENDING)
+
+# Callback tardio nao reabre nem reusa: resolved_local/cleaned e settled e o D12 so reusa
+# answered_remote.
+chk("resolved_local esta em settled",
+    "ok" if qg.ASK_RESOLVED_LOCAL in qg._ASK_SETTLED else "fail", "ok")
+
+# Classificacao pelo classificador CENTRAL (nao substring local): "not modified" e benigno e
+# fecha; "not found" e terminal — a mensagem nao existe, nada a retirar — e vira unrecoverable.
+_ev_c = _abre_pendente("sess-C", "rm -rf f5c.txt", "f5cccccc")
+qg._tg_api = lambda m, p, t, **_kw: {"ok": False, "description": "message is not modified"}
+qg._close_remote_ask_on_local(_ev_c)
+chk("erro benigno na edicao ainda fecha", str(qg._remote_ask_by_nonce("f5cccccc").get("state")),
+    qg.ASK_CLEANED)
+_ev_c2 = _abre_pendente("sess-C2", "rm -rf f5c2.txt", "f5cccc22")
+qg._tg_api = lambda m, p, t, **_kw: {"ok": False, "description": "message to edit not found"}
+qg._close_remote_ask_on_local(_ev_c2)
+chk("mensagem inexistente vira unrecoverable (veredito do classificador central)",
+    str(qg._remote_ask_by_nonce("f5cccc22").get("state")), qg.ASK_UNRECOVERABLE)
+
+# Falha de transporte: best-effort — settled sem cleaned, e NUNCA levanta.
+_ev_d = _abre_pendente("sess-D", "rm -rf f5d.txt", "f5dddddd")
+
+
+def _tg_morto(*_a, **_k):
+    raise OSError("transporte fora")
+
+
+qg._tg_api = _tg_morto
+qg._close_remote_ask_on_local(_ev_d)
+chk("transporte fora: fica resolved_local para a varredura retirar",
+    str(qg._remote_ask_by_nonce("f5dddddd").get("state")), qg.ASK_RESOLVED_LOCAL)
+
+# E a varredura CONHECE resolved_local (bloqueante do painel F5): sem isto o teclado de um
+# fechamento falhado ficava vivo por 25h — botoes que o dono toca e nada acontece.
+qg._remote_ask_write(lambda store, now: (
+    store["asks"]["f5dddddd"].__setitem__("fail_ts", now - 120), True)[-1])
+qg._tg_api = _tg_close      # transporte de volta ao ar
+qg._remote_ask_sweep(limit=5)
+chk("varredura retira o teclado do resolved_local falhado",
+    str(qg._remote_ask_by_nonce("f5dddddd").get("state")), qg.ASK_CLEANED)
+
+# Médio 4 do painel: o poller irmao sai quando OUTRO caminho resolve — nao no prazo inteiro.
+_saved_to = qg.REMOTE_TIMEOUT
+qg.REMOTE_TIMEOUT = 30
+_ev_e = _abre_pendente("sess-E", "rm -rf f5e.txt", "f5eeeeee")
+_ck_e = qg.make_cache_key(_ev_e)
+
+
+def _tg_resolve_por_fora(m, p, t, **_kw):
+    if m == "getUpdates":
+        qg._remote_ask_cas("f5eeeeee", (qg.ASK_PENDING,), qg.ASK_RESOLVED_LOCAL)
+        return {"ok": True, "result": []}
+    return {"ok": True, "result": {"message_id": 78}}
+
+
+qg._tg_api = _tg_resolve_por_fora
+import time as _t5
+_ini5 = _t5.time()
+_dec5, _ = qg.remote_ask(_ev_e, "Bash", _ev_e["tool_input"], "high", "motivo", _ck_e)
+chk("poller sai quando outro caminho resolve", _dec5, "ask")
+chk("e sai em um ciclo, nao no prazo de 30s",
+    "ok" if (_t5.time() - _ini5) < 10 else f"fail ({_t5.time() - _ini5:.0f}s)", "ok")
+qg.REMOTE_TIMEOUT = _saved_to
+
+(qg.REMOTE_ENABLED, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ASK_FILE) = _salvo_f5[:4]
+if _salvo_f5[4] is None:
+    _os.environ.pop("GATEKEEPER_CLOSE_ON_LOCAL", None)
+else:
+    _os.environ["GATEKEEPER_CLOSE_ON_LOCAL"] = _salvo_f5[4]
+
+
+
 # Daqui para baixo vale nos DOIS modos: o fallback inline de `_tg_api` e a paridade dele com o
 # transporte sao do legado tambem, e o check de delegacao e comportamental — sobrevive a
 # remocao porque `direct_telegram_api` continua sendo o destino final.

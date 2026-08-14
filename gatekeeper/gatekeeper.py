@@ -5784,8 +5784,14 @@ ASK_CANCELLED = "cancelled"
 # sobreviver para invalidar um clique tardio. O que ele nao pode e contar como pedido vivo —
 # sem `message_id` nao ha teclado a retirar nem resposta a esperar, so o bloqueio.
 ASK_UNSENT = "unsent"            # aberto, envio morreu no transporte, sem message_id
+# ETAPA-B Fase 5: a decisao veio do TERMINAL (a ferramenta rodou) e a mensagem remota nao espera
+# mais ninguem. Distinto de `cleaned` porque a retirada do teclado e best-effort: se a edicao
+# falhar, o registro fica aqui — settled (callback tardio e recusado e o reuso do D12 nao o ve,
+# que so vale para `answered_remote`) — e a varredura ainda tem um `message_id` para retirar.
+ASK_RESOLVED_LOCAL = "resolved_local"
 # Estados em que nada mais precisa ser feito com a mensagem.
-_ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK_UNSENT)
+_ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK_UNSENT,
+                ASK_RESOLVED_LOCAL)
 
 # TRES janelas, nao uma. Colapsa-las foi a origem do defeito: a poda por `2*REMOTE_TIMEOUT`
 # levava o `message_id` embora e o teclado ficava orfao para sempre.
@@ -5988,8 +5994,14 @@ def _ask_scope(session_id: str, cache_key: str) -> str:
     return f"{str(session_id or 'sem-sessao')[:40]}:{cache_key}"
 
 
-def _remote_ask_active(cache_key: str) -> Tuple[Optional[str], Optional[dict]]:
-    """Devolve (nonce, registro) do pedido corrente desta cache_key, em qualquer estado."""
+def _remote_ask_active(cache_key: str,
+                       allow_legacy: bool = True) -> Tuple[Optional[str], Optional[dict]]:
+    """Devolve (nonce, registro) do pedido corrente desta cache_key, em qualquer estado.
+
+    `allow_legacy=False` desliga o ramo de migracao (que casa registros PRE-escopo pela
+    cache_key crua, potencialmente de OUTRA sessao): quem REAPROVEITA mensagem precisa dele;
+    quem FECHA nao pode usa-lo — fecharia o pedido alheio.
+    """
     if not cache_key:
         return None, None
     store = _remote_ask_load()
@@ -6007,7 +6019,8 @@ def _remote_ask_active(cache_key: str) -> Tuple[Optional[str], Optional[dict]]:
             # mensagem e o teclado da primeira continuaria vivo, esperando um toque que nao
             # resolveria nada. So casa registro legado (sem `:`), entao ele desaparece sozinho
             # conforme as tumbas de 25h expiram; escopo novo nunca cai aqui.
-            crua = cache_key.split(":", 1)[1] if ":" in cache_key else ""
+            crua = (cache_key.split(":", 1)[1]
+                    if allow_legacy and ":" in cache_key else "")
             if crua:
                 cands = [
                     (n, e) for n, e in (store.get("asks") or {}).items()
@@ -6241,25 +6254,42 @@ def _remote_ask_sweep(limit: int = 1, skip_nonce: Optional[str] = None) -> int:
     for nonce, entry in (_remote_ask_load().get("asks") or {}).items():
         if not isinstance(entry, dict) or nonce == skip_nonce:
             continue
-        if str(entry.get("state")) != ASK_EXPIRED:
+        # `resolved_local` (ETAPA-B Fase 5) entra na fila junto com `expired`: um fechamento
+        # cujo edit falhou deixaria o teclado vivo por 25h — botoes que o dono toca e nada
+        # acontece, a familia de defeito que as tres janelas existem para matar.
+        estado = str(entry.get("state"))
+        if estado not in (ASK_EXPIRED, ASK_RESOLVED_LOCAL):
             continue
         if not entry.get("message_id"):
             continue
         if int(entry.get("attempts") or 0) >= ASK_SWEEP_MAX_ATTEMPTS:
+            # Desistencia EXPLICITA, uma vez so: sem a linha, "botao vivo numa ferramenta que ja
+            # rodou" teria duas origens indistinguiveis no log (teto estourado ou fila cega).
+            if not entry.get("gave_up_logged"):
+                log(f"[REMOTE] {nonce}: limpeza desistida apos "
+                    f"{ASK_SWEEP_MAX_ATTEMPTS} tentativas; teclado fica ate a tumba")
+                _remote_ask_write(lambda store, now, _n=nonce: (
+                    (store.get("asks") or {}).get(_n, {}).__setitem__("gave_up_logged", True),
+                    True)[-1])
             continue
         try:
             if now - float(entry.get("fail_ts") or 0) < ASK_SWEEP_BACKOFF:
                 continue
         except (TypeError, ValueError):
             pass
-        fila.append((float(entry.get("ts") or 0), nonce))
+        fila.append((float(entry.get("ts") or 0), nonce, estado))
     if not fila:
         return 0
     fila.sort()
     feitos = 0
-    for _ts, nonce in fila[:max(1, limit)]:
+    for _ts, nonce, estado in fila[:max(1, limit)]:
         try:
-            _remote_ask_expire(nonce)
+            if estado == ASK_RESOLVED_LOCAL:
+                # Nao passa por `_remote_ask_expire`: alem do rotulo mentiroso ("expirada" para
+                # uma decisao que veio do terminal), o early-return de settled o tornaria no-op.
+                _remote_ask_close_retry(nonce)
+            else:
+                _remote_ask_expire(nonce)
             feitos += 1
         except Exception as e:
             log(f"[REMOTE] varredura falhou em {nonce}: {type(e).__name__}: {e}")
@@ -7439,6 +7469,17 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
                 log(f"[REMOTE] decisao remota autenticada: {dec}")
                 return dec, rs
+            # Resolvido por OUTRO caminho enquanto pescavamos (o PostToolUse da Fase 5 fechou ao
+            # rodar a ferramenta; um callback venceu em outro poller): sair agora, nao no prazo —
+            # a espera de 200s que a Fase 5 elimina de um lado nao pode sobrar do outro, e um
+            # toque tardio aqui seria descartado sem answerCallbackQuery (spinner pendurado).
+            # Uma releitura por ciclo de getUpdates (~25s), nao por iteracao.
+            if nonce:
+                _entrada_agora = _remote_ask_by_nonce(nonce)
+                if (_entrada_agora is not None
+                        and str(_entrada_agora.get("state")) != ASK_PENDING):
+                    log("[REMOTE] pedido resolvido em outro caminho; encerrando a espera")
+                    return "ask", reason
 
         log("[REMOTE] timeout sem resposta; ask local")
         return "ask", reason
@@ -7583,6 +7624,81 @@ def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
     # COMPORTAMENTO (delegar ou falhar alto), nao se o dono e avisado.
     log("[REMOTE] hibrido com broker indisponivel; decisao fica no terminal")
     return "ask", f"{reason} [remoto: modo hibrido sem broker; responda no terminal]"
+
+
+def _close_remote_ask_on_local(event: dict) -> None:
+    """ETAPA-B Fase 5: a ferramenta RODOU — a decisao veio do terminal (ou de um allow que ja se
+    resolveu) e a mensagem remota pendente deste MESMO tool call nao espera mais ninguem.
+
+    Medido em 2026-08-13 (P1): sem isto a mensagem so some por expiracao, 200s depois de o dono
+    ja ter decidido. As corridas resolvidas por desenho, do plano aprovado:
+
+      * fecha por IDENTIDADE do pedido — o nonce do indice `active` do escopo
+        `(session_id, cache_key)` — nunca pela cache_key crua: no 2S medido (20:52), duas
+        sessoes com o mesmo comando compartilham a cache_key, e fechar por ela retiraria o
+        teclado do pedido DA OUTRA SESSAO, que ainda espera o dono;
+      * a transicao e um CAS `pending -> resolved_local` sob o lease do store (ler-comparar-
+        escrever no mesmo closure de `_remote_ask_write`): um callback remoto que chegue com a
+        entrada fora de `pending` e descartado e nunca reusado (o reuso do D12 so vale para
+        `answered_remote`);
+      * o fechamento e `editMessageReplyMarkup` — NAO toma o lease de polling; "message is not
+        modified" e "message to edit not found" contam como sucesso (a varredura pode ter
+        chegado antes; a corrida com ela e benigna);
+      * best-effort SEMPRE: broker indisponivel no hibrido (RemoteTransportUnavailable via
+        `_tg_api`) ou qualquer erro vira no-op logado — nunca bloqueia a ferramenta e nunca cai
+        para o transporte direto.
+    """
+    if not REMOTE_ENABLED:
+        return
+    try:
+        from suite_core.remote import closes_remote_message_on_local
+        if not closes_remote_message_on_local():
+            return
+    except Exception:
+        return
+    cache_key = make_cache_key(event)
+    escopo = _ask_scope(event.get("session_id", ""), cache_key)
+    if not escopo:
+        return
+    # `allow_legacy=False`: o ramo de migracao de `_remote_ask_active` casa registros PRE-escopo
+    # pela cache_key crua — que pode pertencer a OUTRA sessao. Para reaproveitar mensagem ele faz
+    # sentido; para FECHAR retiraria o teclado do pedido alheio, exatamente o que o 2S proibe.
+    nonce, entrada = _remote_ask_active(escopo, allow_legacy=False)
+    if not nonce or not isinstance(entrada, dict) or str(entrada.get("state")) != ASK_PENDING:
+        return
+    if not _remote_ask_cas(nonce, (ASK_PENDING,), ASK_RESOLVED_LOCAL):
+        return
+    log(f"[REMOTE] {nonce}: decidido no terminal; encerrando a mensagem remota")
+    if not entrada.get("message_id"):
+        return
+    _remote_ask_close_retry(nonce)
+
+
+def _remote_ask_close_retry(nonce: str) -> str:
+    """Retira o teclado de um `resolved_local`, agora ou pela varredura. Devolve a classe TG_*.
+
+    Nao passa por `_remote_ask_expire`: o rotulo "expirada" seria mentira (a decisao veio do
+    terminal, nao do prazo) e o early-return de settled o tornaria no-op de qualquer forma. O
+    limpador central (`_remote_clear_keyboard`) e quem fala com o Telegram e CLASSIFICA — nada
+    de substring de description aqui: duas classificacoes do mesmo evento divergem no dia em que
+    o Telegram reescrever a frase.
+    """
+    entrada = _remote_ask_by_nonce(nonce) or {}
+    mid = entrada.get("message_id")
+    if not mid:
+        _remote_ask_cas(nonce, (ASK_RESOLVED_LOCAL,), ASK_UNRECOVERABLE)
+        return TG_TERMINAL
+    kind = _remote_clear_keyboard(mid)
+    if kind in (TG_OK, TG_BENIGN):
+        _remote_ask_cas(nonce, (ASK_RESOLVED_LOCAL,), ASK_CLEANED)
+    elif kind == TG_TERMINAL:
+        _remote_ask_cas(nonce, (ASK_RESOLVED_LOCAL,), ASK_UNRECOVERABLE)
+    else:
+        # Fica em `resolved_local` com attempts/fail_ts atualizados: e o que o mantem NA FILA da
+        # varredura (que agora o conhece) sem tumba de 25h com teclado vivo.
+        _remote_ask_write(lambda store, now: _remote_ask_bump(store, nonce, now))
+        log(f"[REMOTE] {nonce}: fechamento adiado ({kind}); a varredura retira")
+    return kind
 
 
 # O despacho e uma TABELA, nao uma cadeia de `if`. A diferenca aparece na remocao: tirar um modo e
@@ -8005,6 +8121,16 @@ def main() -> None:
             print(f"[Gatekeeper] {_msg}", file=sys.stderr)
             sys.exit(2)   # bloqueia o prompt (não vai ao modelo)
         sys.exit(0)       # não é comando: deixa o prompt seguir normalmente
+
+    # PostToolUse: a ferramenta ja rodou — nada a decidir. So o fechamento da mensagem remota
+    # (ETAPA-B Fase 5), best-effort, e fim. Sem _validate_config_once: este caminho roda a cada
+    # tool call e nao pode pagar validacao nem emitir decisao nenhuma.
+    if event.get("hook_event_name") == "PostToolUse":
+        try:
+            _close_remote_ask_on_local(event)
+        except Exception as e:
+            log(f"AVISO close-on-local: {e}")
+        sys.exit(0)
 
     _validate_config_once()
 

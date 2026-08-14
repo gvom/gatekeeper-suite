@@ -115,6 +115,12 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "60",
        "Quanto tempo esperar sua resposta antes de cair no terminal.",
        ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60)),
+    # ETAPA-B Fase 5. Opt-in do LEGADO: no hibrido o fechamento e padrao do modo e esta chave nao
+    # e consultada. Default off porque o contrato "legado intocado por default" vale — a excecao
+    # foi registrada na aprovacao do plano.
+    _s("GATEKEEPER_CLOSE_ON_LOCAL", "remoto", "bool", "false",
+       "No legado: decidir no terminal encerra a mensagem remota pendente (em vez de expirar).",
+       remote_editable=True),
     # O modo NAO entra em `GATEKEEPER_REMOTE`. Canal e modo sao eixos independentes: juntar os
     # dois num valor so (`telegram-hybrid`) obrigaria toda leitura do canal a virar um parser, e
     # quebraria as instalacoes que ja gravaram `telegram`.

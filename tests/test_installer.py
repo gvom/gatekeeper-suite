@@ -104,13 +104,14 @@ class InstallerTestCase(unittest.TestCase):
     def test_component_hook_counts(self):
         hooks = os.path.join(self.tmpdir, "hooks")
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
-        # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit.
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 9)
+        # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit, e o PostToolUse do
+        # fechamento na decisao local (ETAPA-B Fase 5).
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 10)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse
         # inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
         # nao no gatekeeper, porque quem consome o manifesto e o verificador de encerramento.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 5)
-        self.assertEqual(len(install._hook_specs(hooks)), 14)
+        self.assertEqual(len(install._hook_specs(hooks)), 15)
 
     def test_plan_review_owns_exit_plan_mode(self):
         # A revisao de plano tem hook proprio: o classificador geral de ferramentas nao decide

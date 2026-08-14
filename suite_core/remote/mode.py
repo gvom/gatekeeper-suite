@@ -63,6 +63,8 @@ from typing import List, Mapping, Optional
 
 ENV_REMOTE = "GATEKEEPER_REMOTE"
 ENV_MODE = "GATEKEEPER_REMOTE_MODE"
+ENV_CLOSE_ON_LOCAL = "GATEKEEPER_CLOSE_ON_LOCAL"
+_VERDADEIROS = ("1", "true", "yes", "on")
 
 # O canal remoto continua sendo `telegram` e só. Não existe `telegram-hybrid`: o canal e o modo
 # são eixos independentes, e juntá-los num valor só obrigaria toda leitura de `GATEKEEPER_REMOTE`
@@ -229,6 +231,24 @@ def defers_to_terminal(mode: Optional[RemoteMode] = None,
     está para não mentir sobre o modo enquanto existir.
     """
     return _resolve(mode, env) is RemoteMode.HYBRID
+
+
+def closes_remote_message_on_local(mode: Optional[RemoteMode] = None,
+                                   env: Optional[Mapping[str, str]] = None) -> bool:
+    """Se a decisão local (a ferramenta rodou) encerra a mensagem remota pendente (ETAPA-B, F5).
+
+    Híbrido: sim, por padrão — é parte do que o modo promete. Legado: OPT-IN por
+    `GATEKEEPER_CLOSE_ON_LOCAL`, default desligado, porque o contrato "legado intocado por
+    default" vale e a exceção foi registrada na aprovação do plano (Fase 1). Medido em
+    2026-08-13 (P1): sem isto a mensagem só some por expiração, 200s depois de o dono já ter
+    decidido no terminal.
+
+    Esta capacidade SOBREVIVE à remoção do híbrido (serve o legado opt-in), como
+    `polls_directly`: lá o corpo vira `return True`; aqui vira só a leitura do env.
+    """
+    if _resolve(mode, env) is RemoteMode.HYBRID:
+        return True
+    return _text(env, ENV_CLOSE_ON_LOCAL).strip().lower() in _VERDADEIROS
 
 
 def diagnostics(env: Optional[Mapping[str, str]] = None) -> List[str]:

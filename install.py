@@ -565,6 +565,20 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 False,
             ),
             (
+                # ETAPA-B Fase 5: the tool RAN, so the decision came from the terminal — close
+                # the pending remote message for this same tool call instead of letting it sit
+                # until expiry. Best-effort and gated by closes_remote_message_on_local()
+                # (hybrid by default; legacy opt-in via GATEKEEPER_CLOSE_ON_LOCAL), so with the
+                # capability off this hook is a no-op read.
+                "PostToolUse",
+                "gatekeeper.py::CloseOnLocal",
+                {
+                    "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 30}],
+                },
+                False,
+            ),
+            (
                 "UserPromptSubmit",
                 "gatekeeper.py",
                 {

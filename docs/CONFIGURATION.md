@@ -62,19 +62,24 @@ Presets configure policy defaults; they do not automatically enable autonomous m
 | `GATEKEEPER_REMOTE` | — | Set to `telegram` to enable remote approval/notification. |
 | `GATEKEEPER_REMOTE_TOKEN` | — | Bot token. Entered with hidden terminal input by the wizard. |
 | `GATEKEEPER_REMOTE_CHAT_ID` | — | The only chat ID authorized to answer. Numeric, e.g. `1234567890`; negative for groups. |
-| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. In `hybrid` mode this no longer bounds a permission — questions and elicitations still use it. |
+| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. Bounds permissions, questions and elicitations in both modes. |
 | `GATEKEEPER_REMOTE_MODE` | `legacy` | Permission flow. See below. Missing or unrecognised value means `legacy`. |
+| `GATEKEEPER_CLOSE_ON_LOCAL` | `false` | Legacy opt-in: answering in the terminal closes the pending remote message instead of letting it expire. Hybrid does this by default; the flag is not consulted there. |
 
 ### Permission flow: `legacy` and `hybrid`
 
+Revised by ETAPA-B-20260814-01: the old hybrid design (own channel + OpenTelemetry, "ask returns
+immediately") was retired after the organisation policy disabled channel notifications for every
+MCP server. The hybrid that exists is a **multiplexer**: same UX as legacy, one broker process
+owning `getUpdates`, one cursor per flow.
+
 | | `legacy` | `hybrid` |
 |---|---|---|
-| Local prompt appears immediately | no | yes |
 | Answer from Telegram | yes | yes |
-| First answer wins | no | yes |
+| Waits `GATEKEEPER_REMOTE_TIMEOUT` | yes | yes |
 | Poller | the hook itself, under a lease | a singleton broker |
-| Own channel | no | yes |
-| Local OpenTelemetry | no | yes |
+| Two sessions at once | second defers to the terminal | each gets its own message |
+| Local answer closes the remote message | opt-in (`GATEKEEPER_CLOSE_ON_LOCAL`) | yes |
 | Research preview | no | yes |
 
 `legacy` is the default and stays the default while `hybrid` is experimental. An existing

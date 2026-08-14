@@ -88,6 +88,8 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     ("remoto", r"^GATEKEEPER_HYBRID_", "hibrido"),
     ("remoto", r"^GATEKEEPER_REMOTE_(TOKEN|CHAT_ID)$", "credenciais"),
     ("remoto", r"^GATEKEEPER_REMOTE(_MODE|_TIMEOUT)?$", "canal"),
+    # ETAPA-B Fase 5: comportamento do canal, nao do hibrido — a chave e o opt-in do LEGADO.
+    ("remoto", r"^GATEKEEPER_CLOSE_ON_LOCAL$", "canal"),
 )
 
 # Rótulos dos grupos. Faltando, o próprio identificador é mostrado — grupo sem rótulo é feio, grupo
