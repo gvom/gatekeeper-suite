@@ -24,7 +24,16 @@ dos alvos deixar de existir — texto de remoção que envelhece é pior que nen
      passo aqui. Tirar as duas entradas de `required` em `scripts/verify-npm-package.js`;
   0b. apagar `broker_server.py`, `broker_client.py`, `broker_process.py` e
      `tests/test_broker_server.py` **inteiros** (Fase 3), e tirar as três entradas de `required`
-     em `scripts/verify-npm-package.js`. Em `suite_core/locks.py`, `FileLease.renew()` **fica**:
+     em `scripts/verify-npm-package.js`;
+  0c. desfazer as ligações da Fase 4: em `governor/monitor.py`, apagar
+     `_ensure_broker_if_hybrid` (e a chamada no topo de `run_once`) e o bloco que grava
+     `governor-mode.json` no `run()` — apagar também o arquivo, se existir. Em
+     `installer_wizard.py`, o bloco de recusa em `discover_telegram_chat_id` que importa
+     `_poll_lease_de_outro` já degrada sozinho (try/except → segue), mas apagá-lo é o correto.
+     Em `suite_core/health.py` e `suite_core/remote_health.py`, os ramos do híbrido são
+     guardados por `polls_directly`/`_pesca_direto` e viram código inalcançável quando a
+     capacidade passa a devolver sempre True — apagá-los é opcional. O corpo de
+     `permission_timeout_applies` JÁ é o da remoção (`return True`). Em `suite_core/locks.py`, `FileLease.renew()` **fica**:
      é capacidade genérica de portador de vida longa, não referencia o broker, e apagá-la
      quebraria qualquer futuro portador — o teste dela (`FileLeaseRenewTests`) sai junto com
      `tests/test_broker_server.py`, então quem a mantiver sem broker deve mover os três testes

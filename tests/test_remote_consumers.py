@@ -109,6 +109,13 @@ class TestLeasePorCapacidade(unittest.TestCase):
         with mock.patch.object(config_trigger, "_enabled", lambda: True):
             self.assertNotIn("telegram-poll", self._leases_tomados("hybrid", chamar))
 
+    # Exceções nomeadas, uma a uma, com o porquê — nunca um padrão glob:
+    # `discover_telegram_chat_id` toma o lease INCONDICIONALMENTE de propósito (ETAPA-B, Fase 4):
+    # a descoberta é um long-poll cru no token e compete com o poller legado E com o broker; e no
+    # meio da instalação o modo pode nem estar configurado ainda, então perguntar a capacidade
+    # responderia sobre um estado que não existe. O lease é a serialização, não um gate de modo.
+    EXCECOES_DE_LEASE = {"installer_wizard.py::discover_telegram_chat_id"}
+
     def test_nenhum_ponto_do_projeto_toma_o_lease_sem_perguntar(self):
         """Varredura estrutural: todo `FileLease("telegram-poll"` tem de estar sob uma checagem de
         `polls_directly()`. É o invariante que impede o próximo ponto novo de esquecer."""
@@ -267,6 +274,7 @@ class TestLeasePorCapacidade(unittest.TestCase):
                     continue
                 if _constroi(no):
                     alvos.append(f"{rel}::<modulo>")
+        alvos = [a for a in alvos if a not in self.EXCECOES_DE_LEASE]
         self.assertEqual(sorted(alvos), [],
                          f"tomam telegram-poll sem perguntar a capacidade: {sorted(alvos)}")
 

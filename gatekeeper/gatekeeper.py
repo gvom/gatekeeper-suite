@@ -7533,25 +7533,42 @@ def _manifest_close_interaction(session_id: str, interaction_id: str, *,
 
 def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
                        tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
-    """Modo hibrido: devolve `ask` na hora e deixa o dialogo do terminal conduzir.
+    """Modo hibrido (ETAPA-B revisada): a MESMA UX do legado, com o broker como unico poller.
 
-    Nesta fase o corpo e apenas a degradacao. O que falta — registrar o contexto redigido no
-    broker, mandar UMA mensagem sem botoes e correlacionar com o `permission_request` do channel —
-    depende do broker, que ainda nao existe. Ate la, o hibrido selecionado se comporta como um
-    hibrido degradado, que e exatamente o que ele e.
+    O fluxo e literalmente o do legado — mesma mensagem, mesmos botoes, mesma espera de
+    `GATEKEEPER_REMOTE_TIMEOUT` — executado dentro de um escopo de consumidor proprio: o `_tg_api`
+    delega ao transporte, que no hibrido roteia tudo pelo broker, e o `getUpdates` vira uma
+    leitura do cursor DESTE fluxo. E o que faz duas sessoes simultaneas receberem cada uma o
+    proprio pedido (o 2S que o legado recusa por lease), sem dois `getUpdates` no mesmo token.
 
-    O que ja e definitivo aqui e o que NAO pode acontecer:
+    O que continua definitivo:
 
       * nunca chamar o transporte direto. Comecar a pescar o Telegram enquanto o broker pode deter
         o token e como se produzem dois `getUpdates` num token so;
       * nunca migrar em silencio para o legado. Quem decide e a politica de degradacao;
-      * nunca devolver `allow`. Degradacao nao aprova nada — na duvida o terminal pergunta.
+      * nunca devolver `allow` na degradacao — na duvida o terminal pergunta.
     """
     try:
-        from suite_core.remote import DegradedPolicy, degraded_policy
+        from suite_core.remote import DegradedPolicy, degraded_policy, telegram_consumer
+        from suite_core.remote.broker_client import BrokerClient
     except Exception:
         log("[REMOTE] modo hibrido pedido mas suite_core.remote nao importa; ask local")
         return "ask", reason
+
+    if BrokerClient().health():
+        # O rotulo e o cursor deste fluxo no broker, e tem de ser ESTAVEL entre as duas passagens
+        # do MESMO tool call (PreToolUse e depois PermissionRequest): um rotulo novo por passagem
+        # nasceria um cursor novo NA CABECA, por cima do callback que ja esta no buffer — o ramo
+        # de reaproveitamento faz `offset=0` contando herdar o cursor, e o toque do dono entre as
+        # passagens sumiria em silencio (bloqueante do painel, mesma forma do "renascido jogado
+        # para a cabeca" da Fase 2). O hash e obrigatorio: `_ask_scope` carrega a cache_key crua,
+        # e rotulo vai para log e disco do broker. `_ask_scope` inclui o session_id, entao duas
+        # sessoes com o mesmo comando (2S) seguem com rotulos e cursores proprios.
+        _escopo_ask = _ask_scope(event.get("session_id", ""), cache_key)
+        _rotulo = (f"permission:{hashlib.sha256(_escopo_ask.encode('utf-8')).hexdigest()[:8]}"
+                   if _escopo_ask else f"permission:{secrets.token_hex(4)}")
+        with telegram_consumer(_rotulo):
+            return _remote_ask_legacy(event, tool_name, tool_input, tier, reason, cache_key)
 
     if degraded_policy() is DegradedPolicy.ABORT:
         # `abort` e para quem prefere parar a seguir sem o canal remoto. Continua sendo `ask`
@@ -7564,7 +7581,7 @@ def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
     # guardiao, indistinguivel de uma instalacao sem remoto — o dono via "confirmacao local
     # necessaria" e nunca descobria que o canal estava fora do ar. A politica escolhe o
     # COMPORTAMENTO (delegar ou falhar alto), nao se o dono e avisado.
-    log("[REMOTE] hibrido ainda sem broker; decisao fica no terminal")
+    log("[REMOTE] hibrido com broker indisponivel; decisao fica no terminal")
     return "ask", f"{reason} [remoto: modo hibrido sem broker; responda no terminal]"
 
 

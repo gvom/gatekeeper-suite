@@ -350,13 +350,52 @@ def _remote_mode_items(env) -> list:
         itens.append(HealthItem("remote_mode_warning", "warning", aviso,
                                 "Revise a configuracao remota em `/config`."))
     if not polls_directly(env=ambiente):
-        # Uma linha por peca, e nao uma linha dizendo "hibrido incompleto": quando o broker
-        # existir e o channel nao, o dono precisa ver QUAL falta.
-        for nome in ("hybrid_broker", "hybrid_channel", "hybrid_otel", "hybrid_launcher"):
+        # ETAPA-B revisada: as pecas do hibrido sao o broker e o registro de modo do daemon —
+        # channel/OTel/launcher foram aposentados pela politica da organizacao. Uma linha por
+        # peca: o dono precisa ver QUAL falta.
+        try:
+            from suite_core.remote.broker_process import broker_status
+            estado = broker_status()
+        except Exception as erro:
+            estado = {"healthy": False, "announced": False,
+                      "poll_lease_other_pid": None, "erro": type(erro).__name__}
+        if estado.get("healthy"):
+            itens.append(HealthItem("hybrid_broker", "ok",
+                                    f"broker saudavel (pid {estado.get('pid')})"))
+        elif estado.get("poll_lease_other_pid"):
             itens.append(HealthItem(
-                nome, "warning", "not implemented yet",
-                "O modo hibrido ainda esta incompleto; use `legacy` para o fluxo estavel.",
-            ))
+                "hybrid_broker", "warning",
+                f"poller direto vivo (pid {estado['poll_lease_other_pid']}) detem o lease",
+                "Feche as sessoes legadas antes de usar o hibrido; o daemon sobe o broker "
+                "sozinho no ciclo seguinte."))
+        else:
+            itens.append(HealthItem(
+                "hybrid_broker", "warning",
+                "broker fora do ar" + (" (anunciado)" if estado.get("announced") else ""),
+                "O daemon do governor inicia o broker a cada ciclo; confira o governor e o "
+                "broker.log."))
+        # Modo do daemon x configurado: o modo e congelado por processo, e um daemon antigo
+        # rodando legado depois da troca para hibrido e invisivel sem esta comparacao.
+        # So vale com o pid VIVO: um arquivo velho de daemon morto produziria a divergencia para
+        # sempre — descrevendo um processo que nao existe e escondendo o problema real.
+        dados_modo = load_json(suite_dir() / "governor-mode.json", None)
+        if isinstance(dados_modo, dict):
+            modo_daemon = str(dados_modo.get("mode") or "")
+            try:
+                pid_daemon = int(dados_modo.get("pid") or 0)
+            except (TypeError, ValueError):
+                pid_daemon = 0
+            modo_config = remote_mode(ambiente).value
+            if pid_daemon and not _pid_alive(pid_daemon):
+                itens.append(HealthItem(
+                    "hybrid_daemon_mode", "warning",
+                    "o daemon do governor nao esta rodando",
+                    "Abra uma sessao nova (o SessionStart o sobe) ou rode o monitor."))
+            elif modo_daemon and modo_daemon != modo_config:
+                itens.append(HealthItem(
+                    "hybrid_daemon_mode", "warning",
+                    f"daemon subiu em '{modo_daemon}', configuracao pede '{modo_config}'",
+                    "Reinicie o daemon do governor para o modo novo valer."))
     return itens
 
 

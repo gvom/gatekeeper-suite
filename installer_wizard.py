@@ -955,9 +955,45 @@ def discover_telegram_chat_id(
 
     The request deliberately carries no ``offset``: an offset confirms and deletes the
     updates, and Gatekeeper polls the very same shared queue for approval callbacks.
+
+    TAKES the ``telegram-poll`` lease for the whole window (ETAPA-B, Fase 4): this is a raw
+    second long-poll on the same token, and a snapshot check would be a 90-second TOCTOU — the
+    governor daemon calls ``ensure_broker`` every cycle and would grab a lease that merely
+    LOOKED free, producing the mutual 409 the broker exists to eliminate. Holding it makes the
+    broker refuse to start (its own guard) and ``ensure_broker`` return the diagnosed refusal.
     """
     if not token:
         return None
+    lease = None
+    try:
+        from suite_core.locks import FileLease
+        lease = FileLease("telegram-poll", stale_after=deadline_seconds + 30)
+        if not lease.acquire():
+            print("  ! Ha um poller ativo neste token (lease telegram-poll ocupado — broker ou "
+                  "sessao legada).")
+            print("    Encerre-o antes de descobrir o chat id, ou informe o chat id manualmente.")
+            return None
+    except ImportError:
+        lease = None
+    try:
+        return _discover_telegram_chat_id_polling(
+            token, opener=opener, deadline_seconds=deadline_seconds,
+            poll_timeout=poll_timeout, clock=clock, sleep=sleep)
+    finally:
+        if lease is not None:
+            lease.release()
+
+
+def _discover_telegram_chat_id_polling(
+    token: str,
+    *,
+    opener: Callable[..., object],
+    deadline_seconds: float,
+    poll_timeout: int,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> Optional[str]:
+    """The polling body, split out so the lease wrapper above stays readable."""
     deadline = clock() + deadline_seconds
     while True:
         try:

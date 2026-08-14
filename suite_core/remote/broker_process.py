@@ -108,7 +108,7 @@ def ensure_broker(base_dir=None, *,
     cli = client or BrokerClient(base)
     if cli.health():
         # Orfao (ou o nosso de ciclos anteriores) saudavel: adotado, nunca morto.
-        return {"ok": True, "reason": "broker saudavel adotado", "adopted": True}
+        return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado", "adopted": True}
     dono_poll = _poll_lease_de_outro(base)
     anunciado_agora = _porta_anunciada(base)
     pid_anunciado = int(anunciado_agora.get("pid") or 0) if anunciado_agora else 0
@@ -118,7 +118,7 @@ def ensure_broker(base_dir=None, *,
         # desligar esta recusa: sem a comparacao de pid, ensure_broker limparia o residuo,
         # subiria um broker condenado (start falha no lease) e devolveria "nao ficou saudavel",
         # um diagnostico errado, uma vez por ciclo do daemon. Modo misto: recusa diagnosticada.
-        return {"ok": False, "adopted": False,
+        return {"ok": False, "adopted": False, "code": "refused_legacy_poller",
                 "reason": f"poller direto vivo (pid {dono_poll}) detem o lease telegram-poll; "
                           "feche as sessoes legadas antes de usar o hibrido"}
     prazo_partida = hybrid_settings().broker_start_timeout
@@ -127,13 +127,13 @@ def ensure_broker(base_dir=None, *,
     # lease — o outro lado provavelmente esta subindo o broker que vamos adotar.
     if not partida.acquire(timeout=prazo_partida):
         if cli.health():
-            return {"ok": True, "reason": "broker subiu pelo concorrente", "adopted": True}
-        return {"ok": False, "adopted": False,
+            return {"ok": True, "code": "adopted", "reason": "broker subiu pelo concorrente", "adopted": True}
+        return {"ok": False, "adopted": False, "code": "start_lease_busy",
                 "reason": "lease de partida ocupado alem do orcamento e sem health"}
     try:
         # Double-check DENTRO do lease: o concorrente pode ter concluido antes de soltarmos.
         if cli.health():
-            return {"ok": True, "reason": "broker saudavel adotado (double-check)",
+            return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado (double-check)",
                     "adopted": True}
         anunciado = _porta_anunciada(base)
         if anunciado is not None:
@@ -144,10 +144,10 @@ def ensure_broker(base_dir=None, *,
                 prazo = clock() + prazo_partida
                 while clock() < prazo:
                     if cli.health():
-                        return {"ok": True, "reason": "broker primou dentro do orcamento",
+                        return {"ok": True, "code": "adopted", "reason": "broker primou dentro do orcamento",
                                 "adopted": True}
                     sleep(_HEALTH_STEP_S)
-                return {"ok": False, "adopted": False,
+                return {"ok": False, "adopted": False, "code": "announced_unhealthy",
                         "reason": f"broker anunciado (pid {pid}) vivo mas sem health OK"}
             # Anunciado e MORTO: residuo. Limpa e sobe um novo.
             try:
@@ -156,14 +156,14 @@ def ensure_broker(base_dir=None, *,
                 pass
         pid_novo = (starter or (lambda: start_broker(base)))()
         if pid_novo is None:
-            return {"ok": False, "adopted": False, "reason": "start do processo falhou"}
+            return {"ok": False, "adopted": False, "code": "spawn_failed", "reason": "start do processo falhou"}
         prazo = clock() + prazo_partida
         while clock() < prazo:
             if cli.health():
-                return {"ok": True, "reason": f"broker iniciado (pid {pid_novo})",
+                return {"ok": True, "code": "spawned", "reason": f"broker iniciado (pid {pid_novo})",
                         "adopted": False}
             sleep(_HEALTH_STEP_S)
-        return {"ok": False, "adopted": False,
+        return {"ok": False, "adopted": False, "code": "spawn_unhealthy",
                 "reason": f"broker iniciado (pid {pid_novo}) nao ficou saudavel no orcamento"}
     finally:
         partida.release()

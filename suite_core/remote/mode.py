@@ -206,20 +206,27 @@ def loads_channel(mode: Optional[RemoteMode] = None,
 
 def permission_timeout_applies(mode: Optional[RemoteMode] = None,
                                env: Optional[Mapping[str, str]] = None) -> bool:
-    """Se `GATEKEEPER_REMOTE_TIMEOUT` limita a espera de uma PERMISSÃO.
+    """Se `GATEKEEPER_REMOTE_TIMEOUT` limita a espera de uma PERMISSÃO. Vale nos DOIS modos.
 
-    No híbrido não limita. O prazo continua valendo para pergunta e elicitação nos dois modos —
-    daí o nome ser específico.
+    Já devolveu False no híbrido: o desenho antigo prometia "ask retorna imediatamente" via
+    channel, e o channel morreu com a política da organização (ETAPA-B-20260814-01). No híbrido
+    revisado a UX de permissão é a do legado — o hook espera o prazo, pescando pelo broker — e o
+    prazo vale igual. A assinatura fica pela compatibilidade dos chamadores e do procedimento de
+    remoção, que já previa este corpo.
     """
-    return _resolve(mode, env) is RemoteMode.LEGACY
+    del mode, env
+    return True
 
 
 def defers_to_terminal(mode: Optional[RemoteMode] = None,
                        env: Optional[Mapping[str, str]] = None) -> bool:
     """Se o hook devolve `ask` na hora e deixa o diálogo do terminal conduzir a permissão.
 
-    É a pergunta que o dispatcher de `gatekeeper.py` faz. Sem ela, aquele arquivo compararia o
-    enum diretamente — exatamente o que este módulo existe para evitar.
+    **Capacidade APOSENTADA em produto** (ETAPA-B-20260814-01): o híbrido revisado NÃO defere —
+    a UX de permissão é a do legado nos dois modos, e `permission_timeout_applies` devolve True
+    incondicional. Nenhum código de produção pergunta isto hoje (só testes de partição); ela sai
+    junto com o híbrido no procedimento de remoção, como já estava previsto. O corpo fica como
+    está para não mentir sobre o modo enquanto existir.
     """
     return _resolve(mode, env) is RemoteMode.HYBRID
 

@@ -301,20 +301,29 @@ def probe_remote(
             "Rode `gatekeeper-suite configure` e escolha o Telegram.",
         )
     if not _pesca_direto(env):
-        # Sem broker nao ha como verificar a entrega, e esta guarda e a UNICA que segura: o
+        # A guarda continua sendo a UNICA que segura o probe de pescar ao lado do broker: o
         # transporte compartilhado decide por `needs_broker()`, que le `os.environ` e nao o `env`
-        # daqui — numa instalacao hibrida cujo modo mora so no settings.json, ele deixaria passar.
-        # Nao trocar por "o transporte recusa de qualquer forma": ele nao recusa. Deixar o
-        # probe rodar produziria "token nao autenticou" e mandaria o dono gerar outro token por um
-        # problema que nao e do token: diagnostico apontando para a causa errada, que e exatamente o
-        # que esta fase existe para evitar. Quando o broker existir, esta guarda vira o caminho por
-        # ele, e as etapas voltam: `getMe` e `sendMessage` encaminhados, e a perna do poll verificada
-        # pedindo o cursor ao broker em vez de pescando.
+        # daqui — numa instalacao hibrida cujo modo mora so no settings.json, ele deixaria passar,
+        # e o `offset=` do confirm_receipt drenaria os cliques do dono. O que mudou (ETAPA-B,
+        # Fase 4): o broker EXISTE, entao o diagnostico do hibrido e o estado DELE — vivo, ele e
+        # quem entrega; morto, o daemon do governor o sobe no proximo ciclo.
+        try:
+            from suite_core.remote.broker_process import broker_status
+            estado = broker_status()
+        except Exception:
+            estado = {"healthy": False, "pid": None}
+        if estado.get("healthy"):
+            return RemoteProbe(
+                True, True, True, None, (),
+                f"modo hibrido: broker saudavel (pid {estado.get('pid')}) — a entrega passa por ele",
+                None,
+            )
         return RemoteProbe(
             True, False, False, None, (),
-            "modo hibrido: a verificacao de entrega depende do broker, que ainda nao existe",
-            "Para verificar o canal hoje, grave `GATEKEEPER_REMOTE_MODE=legacy` no settings.json e "
-            "abra uma sessao nova.",
+            "modo hibrido: broker fora do ar — sem ele nao ha entrega para verificar",
+            "O daemon do governor sobe o broker a cada ciclo; confira o governor e o broker.log. "
+            "Para o fluxo estavel imediato, grave `GATEKEEPER_REMOTE_MODE=legacy` no settings.json "
+            "e abra uma sessao nova.",
         )
     call = transport if transport is not None else make_transport(token)
     steps: List[RemoteStep] = []

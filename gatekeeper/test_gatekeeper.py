@@ -1947,6 +1947,56 @@ for _pol in ("local", "abort", "valor-invalido"):
     (_d2, _), _ = _hibrido(_pol)
     chk(f"hibrido com `{_pol}` nunca aprova", "ok" if _d2 != "allow" else "fail", "ok")
 
+# ── handler hibrido FUNCIONAL (ETAPA-B revisada, Fase 4): broker saudavel delega ao fluxo do
+# legado DENTRO de um escopo de consumidor proprio — mesma UX, poller unico, cursor por fluxo.
+import suite_core.remote.broker_client as _bc_mod  # noqa: E402  (sai com o bloco)
+
+_salvo_cli = _bc_mod.BrokerClient
+_salvo_leg2 = qg._remote_ask_legacy
+_visto_consumidor = []
+
+
+class _ClienteSaudavel:
+    def __init__(self, *a, **k):
+        pass
+
+    def health(self, **_kw):
+        return True
+
+
+def _legado_espiao(*_a, **_k):
+    from suite_core.remote import current_consumer
+    _visto_consumidor.append(current_consumer())
+    return "allow", "[REMOTE] aprovado remotamente pelo dono"
+
+
+_bc_mod.BrokerClient = _ClienteSaudavel
+qg._remote_ask_legacy = _legado_espiao
+try:
+    _dec_f, _mot_f = qg._remote_ask_hybrid({"session_id": "s"}, "Bash", {"command": "ls"},
+                                           "high", "motivo", "ck-func")
+    # As DUAS passagens do mesmo tool call (PreToolUse e PermissionRequest) tem de cair no MESMO
+    # rotulo: rotulo novo por passagem nasce cursor novo na cabeca, por cima do callback que ja
+    # esta no buffer — o toque do dono entre as passagens sumiria (bloqueante do painel F4).
+    qg._remote_ask_hybrid({"session_id": "s"}, "Bash", {"command": "ls"},
+                          "high", "motivo", "ck-func")
+    # E sessoes DIFERENTES com a mesma cache_key seguem com rotulos proprios (o 2S).
+    qg._remote_ask_hybrid({"session_id": "s2"}, "Bash", {"command": "ls"},
+                          "high", "motivo", "ck-func")
+finally:
+    _bc_mod.BrokerClient = _salvo_cli
+    qg._remote_ask_legacy = _salvo_leg2
+chk("hibrido com broker saudavel roda o fluxo do legado", _dec_f, "allow")
+chk("e o fluxo roda num consumidor permission:<id> proprio",
+    "ok" if _visto_consumidor and _visto_consumidor[0].startswith("permission:")
+    else f"fail ({_visto_consumidor})", "ok")
+chk("as duas passagens do MESMO tool call compartilham o rotulo",
+    "ok" if len(_visto_consumidor) >= 2 and _visto_consumidor[0] == _visto_consumidor[1]
+    else f"fail ({_visto_consumidor})", "ok")
+chk("sessao diferente com a mesma cache_key tem rotulo proprio (2S)",
+    "ok" if len(_visto_consumidor) >= 3 and _visto_consumidor[2] != _visto_consumidor[0]
+    else f"fail ({_visto_consumidor})", "ok")
+
 import tempfile as _tmpf2  # noqa: E402  (so usado aqui dentro; sai com o bloco)
 
 # ── os tres ramos `except _RemoteTransportUnavailable` ──

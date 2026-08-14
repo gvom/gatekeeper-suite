@@ -366,6 +366,16 @@ class EnsureBrokerTests(unittest.TestCase):
                 return self.plano.pop(0)
             return self.plano[0]
 
+    def test_ensure_broker_devolve_code_estavel(self):
+        """Baixo do painel F4: o freio de spawn do monitor ramifica no `code`, nunca na frase —
+        reescrever a mensagem não pode desligar o cooldown em silêncio."""
+        resultado = bp.ensure_broker(self.base, client=self._ClienteFake([True]),
+                                     starter=lambda: None)
+        self.assertEqual(resultado.get("code"), "adopted")
+        resultado2 = bp.ensure_broker(self.base, client=self._ClienteFake([False]),
+                                      starter=lambda: None, sleep=lambda _s: None)
+        self.assertEqual(resultado2.get("code"), "spawn_failed")
+
     def test_broker_saudavel_e_adotado_nunca_morto(self):
         resultado = bp.ensure_broker(self.base, client=self._ClienteFake([True]),
                                      starter=lambda: self.fail("matou/subiu por cima de orfao saudavel"))

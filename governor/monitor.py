@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import re
 import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
@@ -400,6 +401,47 @@ class Monitor:
                     "recovery", critical=True,
                 )
 
+    # Sem health depois de uma tentativa de partida, o daemon espera isto antes de tentar DE
+    # NOVO: sem o freio, um broker que morre antes de anunciar (credencial ausente no ambiente
+    # destacado, token malformado) viraria um processo condenado por ciclo, para sempre.
+    _BROKER_SPAWN_COOLDOWN_S = 120.0
+
+    def _ensure_broker_if_hybrid(self) -> None:
+        """O ÚNICO ponto do sistema que inicia o broker (ETAPA-B, Fase 4).
+
+        Hooks são efêmeros e não podem pagar partida de processo; o daemon roda de qualquer
+        forma a cada ciclo. `ensure_broker` adota órfão saudável e só sobe processo novo sob o
+        lease de partida, então chamar todo ciclo custa um GET de health no caso comum. O
+        resultado só vai ao log quando MUDA — comparado SEM os números (pid muda a cada
+        tentativa e faria toda linha parecer nova). Partida falhada entra em cooldown.
+        """
+        try:
+            from suite_core.remote import needs_broker
+            if not needs_broker():
+                return
+        except Exception:
+            return
+        agora = time.monotonic()
+        if agora < getattr(self, "_broker_spawn_cooldown_ate", 0.0):
+            return
+        try:
+            from suite_core.remote.broker_process import ensure_broker
+            resultado = ensure_broker()
+        except Exception as erro:
+            resultado = {"ok": False, "reason": f"ensure_broker falhou: {type(erro).__name__}"}
+        ok = bool(resultado.get("ok"))
+        motivo = str(resultado.get("reason") or "")
+        # Ramifica no CODE estavel, nunca na frase: reescrever a mensagem de ensure_broker nao
+        # pode desligar o freio em silencio (baixo do painel F4).
+        if not ok and str(resultado.get("code") or "") in ("spawn_failed", "spawn_unhealthy"):
+            self._broker_spawn_cooldown_ate = agora + self._BROKER_SPAWN_COOLDOWN_S
+        anterior = getattr(self, "_broker_last_reason", None)
+        atual = (ok, re.sub(r"\d+", "N", motivo))
+        if atual != anterior:
+            self._broker_last_reason = atual
+            _log(self._config,
+                 f"[REMOTE] broker: {'ok' if ok else 'INDISPONIVEL'} — {motivo}")
+
     def _serve_config_ui(self) -> None:
         """Atende `/config` e os cliques da tela de configuração.
 
@@ -474,6 +516,7 @@ class Monitor:
             _log(self._config, f"[UPDATE] verificacao falhou ({type(erro).__name__})")
 
     def run_once(self) -> None:
+        self._ensure_broker_if_hybrid()
         self._serve_config_ui()
         self._sweep_abandoned_runs()
         self._check_for_updates()
@@ -636,6 +679,16 @@ class Monitor:
                 pass
         _log(self._config, f"monitor started interval={self.next_interval_s()}s "
                            f"build={package_version()}")
+        # O modo com que ESTE processo subiu, gravado para o doctor comparar com o configurado:
+        # o modo e congelado por processo, e um daemon antigo rodando legado depois de o dono
+        # trocar para hibrido e invisivel sem este arquivo (ETAPA-B, Fase 4).
+        try:
+            from suite_core.paths import atomic_write_json, suite_dir
+            from suite_core.remote import remote_mode
+            atomic_write_json(suite_dir() / "governor-mode.json",
+                              {"mode": remote_mode().value, "pid": os.getpid()}, mode=0o600)
+        except Exception as erro:
+            _log(self._config, f"[REMOTE] registro de modo nao gravado ({type(erro).__name__})")
         # O menu do bot e publicado no start: o daemon reinicia a cada mudanca de versao, entao
         # o menu acompanha o codigo sem precisar de passo manual no deploy.
         try:

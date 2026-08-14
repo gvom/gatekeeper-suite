@@ -204,8 +204,11 @@ class TestCanalLigado(unittest.TestCase):
 
 
 class TestCapacidades(unittest.TestCase):
+    # `permission_timeout_applies` saiu daqui: com a ETAPA-B revisada ela devolve True nos DOIS
+    # modos por desenho (a promessa "ask retorna imediatamente" morreu com o channel), entao ela
+    # legitimamente NAO distingue — e o teste de particao abaixo nao deve cobra-la.
     CAPACIDADES = ("polls_directly", "needs_broker", "loads_channel",
-                   "permission_timeout_applies", "defers_to_terminal")
+                   "defers_to_terminal")
 
     def test_polling_direto_e_so_do_legado(self):
         self.assertTrue(rm.polls_directly(rm.RemoteMode.LEGACY))
@@ -217,9 +220,12 @@ class TestCapacidades(unittest.TestCase):
         self.assertFalse(rm.loads_channel(rm.RemoteMode.LEGACY))
         self.assertTrue(rm.loads_channel(rm.RemoteMode.HYBRID))
 
-    def test_prazo_de_permissao_so_vale_no_legado(self):
+    def test_prazo_de_permissao_vale_nos_dois_modos(self):
+        """ETAPA-B revisada: o hibrido espera o prazo como o legado, pescando pelo broker. O
+        False antigo do hibrido servia ao desenho channel+OTel, aposentado pela politica da
+        organizacao."""
         self.assertTrue(rm.permission_timeout_applies(rm.RemoteMode.LEGACY))
-        self.assertFalse(rm.permission_timeout_applies(rm.RemoteMode.HYBRID))
+        self.assertTrue(rm.permission_timeout_applies(rm.RemoteMode.HYBRID))
 
     def test_so_o_hibrido_delega_ao_terminal(self):
         """E a pergunta que o dispatcher de `gatekeeper.py` fara na fase 3. Sem capacidade, aquele

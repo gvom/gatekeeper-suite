@@ -298,11 +298,17 @@ class TestRelatorioDizOModo(unittest.TestCase):
                 self.assertEqual(itens["remote_mode"].summary, modo)
 
     def test_as_pecas_do_hibrido_aparecem_uma_por_uma(self):
-        """Uma linha dizendo "híbrido incompleto" não diz QUAL peça falta."""
+        """Uma linha dizendo "híbrido incompleto" não diz QUAL peça falta.
+
+        ETAPA-B revisada: a peça do híbrido é o BROKER. Channel, OTel e launcher foram
+        aposentados pela política da organização — anunciá-los como "pendentes" no doctor seria
+        prometer peça que nunca virá."""
         itens = self._itens("hybrid")
-        for nome in ("hybrid_broker", "hybrid_channel", "hybrid_otel", "hybrid_launcher"):
-            with self.subTest(nome=nome):
-                self.assertIn(nome, itens)
+        self.assertIn("hybrid_broker", itens)
+        for aposentada in ("hybrid_channel", "hybrid_otel", "hybrid_launcher"):
+            with self.subTest(nome=aposentada):
+                self.assertNotIn(aposentada, itens,
+                                 "o doctor anuncia peca aposentada como pendente")
 
     def test_o_relatorio_de_verdade_carrega_o_modo(self):
         """Pela porta que o `doctor` usa, nao pelo helper.
@@ -420,7 +426,7 @@ class TestEndurecimentoRecusaRegressao(unittest.TestCase):
         self.assertIn("default", str(ctx.exception))
 
     def test_recusa_hibrido_falando_direto_com_a_bot_api(self):
-        alvo = 'log("[REMOTE] hibrido ainda sem broker; decisao fica no terminal")'
+        alvo = 'log("[REMOTE] hibrido com broker indisponivel; decisao fica no terminal")'
         with self.assertRaises(RuntimeError) as ctx:
             self.hg._check_remote_mode_invariants(
                 self.fonte, self._quebrado(alvo, 'url = "https://api.telegram.org/bot"\n    ' + alvo))
