@@ -52,6 +52,55 @@ class TriggerTestCase(GovernorTestCase):
         return [m for m, _p, _t in self.chamadas]
 
 
+class StatusPayloadTests(TriggerTestCase):
+    """D13 (medido 2026-08-13): o `/status` reportou uma sessao FECHADA porque o manifesto dela,
+    com fases `waiting_user`, era o mais recente — enquanto a sessao viva rodava ao lado. O sinal
+    de vida que o daemon alcanca e o transcript: entre execucoes abertas, vence o mais fresco."""
+
+    def _abre_execucao(self, sessao, objetivo):
+        from suite_core.run_manifest import ManifestStore
+        ManifestStore().open_run(
+            session_id=sessao, goal=objetivo, plan_path="p",
+            phases=[{"id": "f1", "title": "t"}], planned_tests=(), acceptance=())
+
+    def _transcript(self, sessao, mtime=None):
+        from suite_core.paths import config_base_dir
+        pasta = config_base_dir() / "projects" / "proj"
+        pasta.mkdir(parents=True, exist_ok=True)
+        caminho = pasta / f"{sessao}.jsonl"
+        caminho.write_text("{}", encoding="utf-8")
+        if mtime is not None:
+            os.utime(caminho, (mtime, mtime))
+        return caminho
+
+    def test_prefers_the_open_run_whose_transcript_moved_last(self):
+        import time as _time
+        from suite_core.run_manifest import manifest_path
+        agora = _time.time()
+        self._abre_execucao("morta-1111", "antiga")
+        self._abre_execucao("viva-2222", "atual")
+        # O cenario do defeito: o manifesto da sessao MORTA e o mais recente (fases atualizadas
+        # antes de fechar), entao `open_runs()[0]` a devolve — e so o transcript desmente.
+        os.utime(manifest_path("morta-1111"), (agora + 30, agora + 30))
+        self._transcript("morta-1111", mtime=agora - 3600)
+        vivo = self._transcript("viva-2222")
+
+        payload = self.gatilho._status_payload()
+        self.assertEqual(payload.get("session_id"), "viva-2222",
+                         "sessao com transcript fresco deve vencer manifesto mais recente")
+        self.assertEqual(payload.get("transcript_path"), str(vivo),
+                         "sem o caminho o relatorio nao data a atividade e sai 'indeterminado'")
+
+    def test_without_any_transcript_the_old_order_still_answers(self):
+        import time as _time
+        from suite_core.run_manifest import manifest_path
+        self._abre_execucao("so-manifesto", "unica")
+        os.utime(manifest_path("so-manifesto"), None)
+        payload = self.gatilho._status_payload()
+        self.assertEqual(payload.get("session_id"), "so-manifesto")
+        self.assertNotIn("transcript_path", payload)
+
+
 class PollingTests(TriggerTestCase):
     def test_the_poll_never_blocks_so_it_cannot_starve_a_permission_request(self):
         self.gatilho.poll_once(config=self.cfg, transport=self.transporte)
