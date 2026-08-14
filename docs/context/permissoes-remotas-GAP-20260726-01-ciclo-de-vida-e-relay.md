@@ -5,6 +5,16 @@
 > Estado: **plano executado e implantado** (Fases 0-5). Migração para o híbrido: **pendente de
 > teste manual** (seção 10).
 
+> **APOSENTADORIA PARCIAL (2026-08-14).** O desenho de híbrido deste registro — channel + OTel
+> `tool_decision` + launcher + shell integration — está **aposentado**, morto pelas medições:
+> a política da organização pula channel notifications para QUALQUER servidor MCP (linha literal
+> no log de debug, 2026-08-13), o que torna D1 indecidível nesta máquina **e irrelevante** — sem
+> channels, OTel/launcher/shell-integration não compram comportamento nenhum. A capacidade
+> `loads_channel()` em `suite_core/remote/mode.py` está morta e será removida. O que o híbrido
+> prometia e as medições mostraram faltar — poller único multiplexando sessões — vira o novo
+> desenho: [permissoes-remotas-ETAPA-B-20260814-01-broker-multiplexador.md](permissoes-remotas-ETAPA-B-20260814-01-broker-multiplexador.md).
+> O relay de permissão em si já existe pelo hook `PermissionRequest` no legado (D7, medido).
+
 ## 0. Resultado da execução
 
 Fases 0 a 5 concluídas, implantadas e verificadas na cópia instalada. **460 OK / 0 FAIL** no
