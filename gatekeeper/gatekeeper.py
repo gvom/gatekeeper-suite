@@ -7174,6 +7174,14 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     nonce = ""
     _reused = False
 
+    # Definido antes dos ramos de reaproveitamento: o reuso de decisao (D12) traduz o
+    # `outcome` gravado pelo CAS com o MESMO mapa que o laco de pesca usa ao vivo.
+    _MAP = {
+        "a": ("allow", "[REMOTE] aprovado remotamente pelo dono"),
+        "d": ("deny",  "[REMOTE] negado remotamente pelo dono"),
+        "l": ("ask",   "[REMOTE] dono pediu decisao local"),
+    }
+
     if _active and str(_active.get("state")) == ASK_PENDING:
         nonce = str(_active_nonce or "")
         message_id = _active.get("message_id")
@@ -7198,6 +7206,24 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         # receba nenhuma.
         if (_active and str(_active.get("state")) != ASK_UNSENT
                 and time.time() < _remote_ask_resend_block(_active)):
+            # D12 (medido 2026-08-13 20:33): o dono respondeu `allow` no PreToolUse e a regra
+            # `ask` nativa re-perguntou 1s depois; este ramo devolvia `ask` local e jogava fora
+            # uma decisao autenticada com 3s de idade — o terminal ficava travado esperando quem
+            # ja tinha respondido. Dentro da janela anti-reenvio o dono NAO seria consultado de
+            # novo de qualquer forma, entao reusar a resposta dele e estritamente melhor que
+            # ignora-la. So decisao explicita (allow/deny, inclusive os codigos com efeito
+            # colateral, ja aplicado no toque) reusa; "decisao local" e registro sem `outcome`
+            # seguem para o terminal como antes.
+            if str(_active.get("state")) == ASK_ANSWERED:
+                _code = str(_active.get("outcome") or "")
+                if _code in ("U", "B", "A", "C"):
+                    _dec_reuso, _rs_reuso = "allow", "[REMOTE] aprovado remotamente pelo dono"
+                else:
+                    _dec_reuso, _rs_reuso = _MAP.get(_code, (None, ""))
+                if _dec_reuso in ("allow", "deny"):
+                    log(f"[REMOTE] reusando decisao remota recente desta chamada: {_dec_reuso}")
+                    _soltar_poll()
+                    return _dec_reuso, f"{_rs_reuso} (reusada no re-ask da regra nativa)"
             log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
             _soltar_poll()
             return "ask", reason
@@ -7277,11 +7303,6 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
         _remote_ask_sent(nonce, message_id)
 
-    _MAP = {
-        "a": ("allow", "[REMOTE] aprovado remotamente pelo dono"),
-        "d": ("deny",  "[REMOTE] negado remotamente pelo dono"),
-        "l": ("ask",   "[REMOTE] dono pediu decisao local"),
-    }
     try:
         while True:
             # O prazo e conferido ANTES de abrir o poll. Um callback que chegue no lote de um

@@ -1445,6 +1445,62 @@ try:
     qg.remote_ask(_ev_other, "Bash", _ev_other["tool_input"], "high", "motivo",
                   qg.make_cache_key(_ev_other))
     chk("comando diferente envia nova mensagem", str(_sent["n"]), "2")
+
+    # D12: o dono RESPONDE na 1a passagem e a regra `ask` nativa re-pergunta em seguida.
+    # Medido 2026-08-13 20:33: o allow autenticado era jogado fora pela janela anti-reenvio e o
+    # terminal ficava travado esperando quem ja tinha respondido. O re-ask deve reusar a decisao.
+    print("\n── D12: re-ask da regra nativa reusa a decisao do dono ──")
+    _ev_d12 = dict(_ev_pre); _ev_d12["tool_input"] = {"command": "rm -rf d12.txt"}
+    _ev_d12_perm = dict(_ev_d12); _ev_d12_perm["hook_event_name"] = "PermissionRequest"
+    _key_d12 = qg.make_cache_key(_ev_d12)
+
+    def _tg_responde(m, p, t, **_kw):
+        if m == "sendMessage":
+            _sent["n"] += 1
+            return {"ok": True, "result": {"message_id": 43}}
+        if m == "getUpdates":
+            # O dono toca Allow assim que a mensagem chega: o nonce sai do proprio store.
+            _n, _e = qg._remote_ask_active(
+                qg._ask_scope(_ev_d12.get("session_id", ""), _key_d12))
+            if _n and _e and _e.get("state") == qg.ASK_PENDING:
+                return {"ok": True, "result": [{"update_id": 11, "callback_query":
+                        {"id": "cqR", "from": {"id": 123}, "data": f"a:{_n}"}}]}
+            return {"ok": True, "result": []}
+        return {"ok": True}
+
+    qg._tg_api = _tg_responde
+    _d1, _ = qg.remote_ask(_ev_d12, "Bash", _ev_d12["tool_input"], "high", "motivo", _key_d12)
+    chk("D12: 1a passagem respondida pelo dono -> allow", _d1, "allow")
+    _antes = _sent["n"]
+    _d2, _r2 = qg.remote_ask(_ev_d12_perm, "Bash", _ev_d12["tool_input"], "high",
+                             "motivo", _key_d12)
+    chk("D12: re-ask reusa o allow do dono", _d2, "allow")
+    chk("D12: reuso nao reenvia mensagem", str(_sent["n"]), str(_antes))
+
+    # Deny reusa igual — a recusa do dono nao pode regredir para pergunta local.
+    _ev_d12n = dict(_ev_d12); _ev_d12n["tool_input"] = {"command": "rm -rf d12-deny.txt"}
+    _ev_d12n_perm = dict(_ev_d12n); _ev_d12n_perm["hook_event_name"] = "PermissionRequest"
+    _key_d12n = qg.make_cache_key(_ev_d12n)
+
+    def _tg_nega(m, p, t, **_kw):
+        if m == "sendMessage":
+            _sent["n"] += 1
+            return {"ok": True, "result": {"message_id": 44}}
+        if m == "getUpdates":
+            _n, _e = qg._remote_ask_active(
+                qg._ask_scope(_ev_d12n.get("session_id", ""), _key_d12n))
+            if _n and _e and _e.get("state") == qg.ASK_PENDING:
+                return {"ok": True, "result": [{"update_id": 12, "callback_query":
+                        {"id": "cqN", "from": {"id": 123}, "data": f"d:{_n}"}}]}
+            return {"ok": True, "result": []}
+        return {"ok": True}
+
+    qg._tg_api = _tg_nega
+    _d1n, _ = qg.remote_ask(_ev_d12n, "Bash", _ev_d12n["tool_input"], "high", "motivo", _key_d12n)
+    chk("D12: 1a passagem negada pelo dono -> deny", _d1n, "deny")
+    _d2n, _ = qg.remote_ask(_ev_d12n_perm, "Bash", _ev_d12n["tool_input"], "high",
+                            "motivo", _key_d12n)
+    chk("D12: re-ask reusa o deny do dono", _d2n, "deny")
 finally:
     (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
      qg._tg_api, qg.REMOTE_ASK_FILE) = _saved_d
