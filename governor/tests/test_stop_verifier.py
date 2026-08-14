@@ -204,13 +204,61 @@ class NotificationTests(StopVerifierTestCase):
 
 
 class MessageTests(StopVerifierTestCase):
-    def test_the_completion_message_names_the_task_and_the_test_result(self):
+    def test_the_completion_preference_silences_the_notice(self):
+        """Critério verificável da Fase 6: preferência desligada → zero mensagens. A preferência
+        é própria (`completion`), não carona no `recovery`."""
+        import os as _os
+        from unittest import mock
+        from suite_core.notifications import NotificationPreferences
+        with mock.patch.dict(_os.environ, {"GATEKEEPER_NOTIFY_COMPLETION": "false"},
+                             clear=False):
+            prefs = NotificationPreferences.from_env()
+        self.assertFalse(prefs.allows("completion"),
+                         "a preferencia de conclusao desligada nao calou o evento")
+
+    def test_the_completion_message_is_a_label_not_content(self):
+        """ETAPA-B Fase 6: a conclusão é RÓTULO — id curto da sessão + contagem de fases. O
+        objetivo e os resultados de teste NÃO viajam: o chat tem superfície de acesso maior que
+        o terminal, e um nome de cliente dentro do objetivo não tem por que chegar lá."""
         self._manifesto()
         self._executa()
         texto = self.notificador.mensagens[0]["texto"]
-        self.assertIn("entregar a coisa", texto)
-        self.assertIn("pytest tests/", texto)
-        self.assertIn("471 passed", texto)
+        self.assertNotIn("entregar a coisa", texto,
+                         "o objetivo do manifesto vazou na notificacao de conclusao")
+        self.assertNotIn("pytest tests/", texto)
+        self.assertIn("s1", texto)
+        self.assertIn("1/1", texto)
+
+    def test_all_three_completion_states_are_label_only(self):
+        """Parametrizada pelos TRÊS estados: uma guarda que só exercite COMPLETED deixaria a
+        mutação que tira COMPLETED_WITH_WARNINGS da tupla devolver o objetivo ao chat exatamente
+        na execução com ressalva."""
+        from types import SimpleNamespace
+        self._manifesto()
+        manifesto = self.store.load("s1")
+        for estado in ("COMPLETED", "COMPLETED_WITH_WARNINGS",
+                       "COMPLETED_PENDING_SUGGESTIONS"):
+            with self.subTest(estado=estado):
+                veredito = SimpleNamespace(state=estado, reasons=("motivo interno",),
+                                           pending_phases=(), warnings=("detalhe interno",),
+                                           pending_suggestions=1)
+                texto = sv.build_message(manifesto, veredito, lang="pt")
+                self.assertNotIn("entregar a coisa", texto,
+                                 f"{estado}: objetivo vazou")
+                self.assertNotIn("motivo interno", texto, f"{estado}: reason vazou")
+                self.assertNotIn("detalhe interno", texto, f"{estado}: warning vazou")
+
+    def test_a_suggestion_count_that_becomes_text_fails_loudly(self):
+        """O ramo label-only interpola `pending_suggestions` com `int(...)` de propósito: se o
+        campo um dia virar tupla de TEXTOS, falhar alto é o contrato — interpolar despejaria o
+        conteúdo no chat."""
+        from types import SimpleNamespace
+        self._manifesto()
+        manifesto = self.store.load("s1")
+        veredito = SimpleNamespace(state="COMPLETED", reasons=(), pending_phases=(),
+                                   warnings=(), pending_suggestions=("texto de sugestao",))
+        with self.assertRaises((TypeError, ValueError)):
+            sv.build_message(manifesto, veredito, lang="pt")
 
     def test_the_message_states_the_final_state_in_words(self):
         self._manifesto()
@@ -224,7 +272,9 @@ class MessageTests(StopVerifierTestCase):
         self._executa()
         texto = self.notificador.mensagens[0]["texto"]
         self.assertIn("ressalvas", texto)
-        self.assertIn("harness", texto)
+        # Fase 6: conclusao (mesmo com ressalvas) e rotulo — a CONTAGEM de ressalvas viaja, o
+        # conteudo delas nao.
+        self.assertNotIn("harness", texto)
         self.assertNotIn("Concluído com sucesso", texto)
 
     def test_a_blocked_message_says_what_is_missing(self):

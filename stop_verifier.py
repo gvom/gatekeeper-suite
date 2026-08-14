@@ -82,6 +82,7 @@ _LABELS = {
         "FAILED": "❌ Falhou",
         "PAUSED_BY_GOVERNOR": "⏸ Pausado pelo governor",
         "task": "Tarefa", "plan": "Plano", "changes": "Alterações", "tests": "Testes",
+        "session": "Sessão", "phases_done": "Fases concluídas",
         "warnings": "Ressalvas", "suggestions": "Sugestões fora do escopo aguardando decisão",
         "reason": "Motivo", "pending": "Pendente", "evidence_only": "sem manifesto: veredito por evidência apenas",
         "not_the_end": "Esta pausa não representa conclusão da tarefa.",
@@ -105,6 +106,7 @@ _LABELS = {
         "FAILED": "❌ Failed",
         "PAUSED_BY_GOVERNOR": "⏸ Paused by the governor",
         "task": "Task", "plan": "Plan", "changes": "Changes", "tests": "Tests",
+        "session": "Session", "phases_done": "Phases done",
         "warnings": "Caveats", "suggestions": "Out-of-scope suggestions awaiting your decision",
         "reason": "Reason", "pending": "Pending", "evidence_only": "no manifest: verdict from evidence only",
         "not_the_end": "This pause does not mean the task is finished.",
@@ -170,35 +172,62 @@ def _lista(itens, limite: int, lang: str) -> str:
     return texto + ("" if len(itens) == len(corte) else " " + _t("truncated", lang))
 
 
+_COMPLETION_LABEL_ONLY = ("COMPLETED", "COMPLETED_WITH_WARNINGS",
+                          "COMPLETED_PENDING_SUGGESTIONS")
+
+
 def build_message(manifest, verdict, *, lang: str = "", state: str = "") -> str:
-    """Mensagem da notificação. Nunca anuncia sucesso quando o veredito não é de sucesso."""
+    """Mensagem da notificação. Nunca anuncia sucesso quando o veredito não é de sucesso.
+
+    ETAPA-B Fase 6: a notificação de CONCLUSÃO é rótulo, não conteúdo — id curto da sessão,
+    estado e contagem de fases. Sem objetivo, sem corpo de tarefa, sem trecho de manifesto: o
+    chat tem superfície de acesso maior que o terminal, e o nome de um cliente ou um caminho de
+    arquivo dentro do objetivo não tem por que viajar até lá. Os estados que pedem intervenção
+    (bloqueado/falhou/pendente) continuam carregando o que a intervenção precisa.
+    """
     lang = lang or _language()
-    linhas = [_t(state or verdict.state, lang), ""]
+    estado = state or verdict.state
+    linhas = [_t(estado, lang), ""]
 
-    if manifest is not None:
-        if manifest.goal:
-            linhas.append(f"{_t('task', lang)}: {manifest.goal}")
-        if manifest.plan_path:
-            linhas.append(f"{_t('plan', lang)}: {os.path.basename(manifest.plan_path)}")
-        feitas = [f.title or f.id for f in manifest.phases if f.status == "done"]
-        linhas.append(f"{_t('changes', lang)}: {_lista(feitas, 8, lang)}")
-        resultados = [f"{t.command} — {t.status}"
-                      + (f" ({t.summary})" if t.summary else "") for t in manifest.tests]
-        linhas.append(f"{_t('tests', lang)}: {_lista(resultados, 6, lang)}")
+    if estado in _COMPLETION_LABEL_ONLY:
+        sessao = str(getattr(manifest, "session_id", "") or "")[:12] or "?"
+        fases = list(getattr(manifest, "phases", ()) or ())
+        feitas = sum(1 for f in fases if getattr(f, "status", "") == "done")
+        linhas.append(f"{_t('session', lang)}: {sessao}")
+        linhas.append(f"{_t('phases_done', lang)}: {feitas}/{len(fases)}")
+        if verdict.warnings:
+            linhas.append(f"{_t('warnings', lang)}: {len(verdict.warnings)}")
+        if verdict.pending_suggestions:
+            # `int(...)` de proposito: se um dia este campo virar tupla de TEXTOS de sugestao,
+            # a interpolacao despejaria o conteudo no chat — falhar alto aqui e o contrato.
+            linhas.append(f"{_t('suggestions', lang)}: {int(verdict.pending_suggestions)}")
+        # SEM early-return: cai na mesma cauda do clamp — o invariante "nada sai daqui acima de
+        # 4096" vale para os dois caminhos, nao so para o de conteudo.
     else:
-        linhas.append(_t("evidence_only", lang))
+        if manifest is not None:
+            if manifest.goal:
+                linhas.append(f"{_t('task', lang)}: {manifest.goal}")
+            if manifest.plan_path:
+                linhas.append(f"{_t('plan', lang)}: {os.path.basename(manifest.plan_path)}")
+            feitas = [f.title or f.id for f in manifest.phases if f.status == "done"]
+            linhas.append(f"{_t('changes', lang)}: {_lista(feitas, 8, lang)}")
+            resultados = [f"{t.command} — {t.status}"
+                          + (f" ({t.summary})" if t.summary else "") for t in manifest.tests]
+            linhas.append(f"{_t('tests', lang)}: {_lista(resultados, 6, lang)}")
+        else:
+            linhas.append(_t("evidence_only", lang))
 
-    if verdict.reasons:
-        linhas.append(f"{_t('reason', lang)}: {verdict.reasons[0]}")
-    if verdict.pending_phases:
-        linhas.append(f"{_t('pending', lang)}: "
-                      + _lista([f.id for f in verdict.pending_phases], 8, lang))
-    if verdict.warnings:
-        linhas.append(f"{_t('warnings', lang)}: " + _lista(verdict.warnings, 4, lang))
-    if verdict.pending_suggestions:
-        linhas.append(f"{_t('suggestions', lang)}: {verdict.pending_suggestions}")
-    if verdict.state == "PAUSED_BY_GOVERNOR":
-        linhas.append(_t("not_the_end", lang))
+        if verdict.reasons:
+            linhas.append(f"{_t('reason', lang)}: {verdict.reasons[0]}")
+        if verdict.pending_phases:
+            linhas.append(f"{_t('pending', lang)}: "
+                          + _lista([f.id for f in verdict.pending_phases], 8, lang))
+        if verdict.warnings:
+            linhas.append(f"{_t('warnings', lang)}: " + _lista(verdict.warnings, 4, lang))
+        if verdict.pending_suggestions:
+            linhas.append(f"{_t('suggestions', lang)}: {verdict.pending_suggestions}")
+        if verdict.state == "PAUSED_BY_GOVERNOR":
+            linhas.append(_t("not_the_end", lang))
 
     texto = "\n".join(linhas)
     if len(texto) <= TELEGRAM_LIMIT:
