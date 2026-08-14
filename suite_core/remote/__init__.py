@@ -9,8 +9,9 @@ pollers no mesmo processo. `direct_telegram_api` também: quem quer falar com o 
 sem querer.
 
 `__all__` cresce por fase. Hoje ele cobre a seleção de modo, os ajustes do híbrido, o transporte e
-o escopo de consumidor; o cliente do broker entra nas fases seguintes, e a lista é a checagem de
-que nada vazou antes da hora.
+o escopo de consumidor. O cliente do broker é interno DE PROPÓSITO e nunca entra em `__all__`:
+quem fala com o Telegram chama `telegram_api`, e é o `telegram_transport` que importa o client —
+tardiamente, para o legado funcionar numa instalação onde o arquivo nunca foi copiado.
 
 ## Remover o híbrido
 
@@ -21,6 +22,15 @@ dos alvos deixar de existir — texto de remoção que envelhece é pior que nen
      (Fase 2 da ETAPA-B-20260814-01). Nenhum código do legado os importa — o import deles na
      fachada e nos consumidores só entra nas fases seguintes, e cada fase acrescenta o próprio
      passo aqui. Tirar as duas entradas de `required` em `scripts/verify-npm-package.js`;
+  0b. apagar `broker_server.py`, `broker_client.py`, `broker_process.py` e
+     `tests/test_broker_server.py` **inteiros** (Fase 3), e tirar as três entradas de `required`
+     em `scripts/verify-npm-package.js`. Em `suite_core/locks.py`, `FileLease.renew()` **fica**:
+     é capacidade genérica de portador de vida longa, não referencia o broker, e apagá-la
+     quebraria qualquer futuro portador — o teste dela (`FileLeaseRenewTests`) sai junto com
+     `tests/test_broker_server.py`, então quem a mantiver sem broker deve mover os três testes
+     de renovação para um arquivo próprio antes deste passo. Apagar também os arquivos de
+     runtime, se existirem: `broker-state.json`, `broker-secret.txt`, `broker-port.json` e
+     `broker.log` no diretório da suite;
 
 Ele cobre `gatekeeper/gatekeeper.py` a partir do passo 8. A primeira versão não cobria, e executá-la
 deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum teste via.
@@ -169,11 +179,9 @@ deixava dois casos vermelhos no harness mais uma delegação quebrada que nenhum
 `consumer.py` fica: é inerte no legado e não custa nada. `telegram_direct.py` fica: é ele que fala
 com o Telegram nos dois modos. O pacote `remote/` **não** sai junto.
 
-Nas fases seguintes a lista ganha `broker_server.py`, `broker_client.py` e `broker_process.py`,
-que ainda não existem — e há teste que falha quando um deles passar a existir sem entrar aqui.
 `otlp_json.py`, `launcher.py` e `shell_integration.py` **não virão nunca**: o desenho que os
 justificava (channel + OTel) foi aposentado pela ETAPA-B-20260814-01 depois de a política da
-organização desligar channels para qualquer servidor — o mesmo teste falha se um deles aparecer.
+organização desligar channels para qualquer servidor — há teste que falha se um deles aparecer.
 
 O import de `hybrid_config` é incondicional de propósito: sem os dois blocos, nem
 `from suite_core.remote import mode` carrega, porque importar um submódulo executa este arquivo. É

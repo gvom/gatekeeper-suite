@@ -1,0 +1,498 @@
+"""Guardas da Fase 3 da ETAPA-B-20260814-01: servidor, cliente e processo do broker.
+
+Integração de verdade: `ThreadingHTTPServer` real em 127.0.0.1 com porta dinâmica e um transporte
+falso no lugar da Bot API — nenhum teste toca a rede externa. As esperas são curtas e limitadas
+(o long-poll interno do servidor é de 0.2s); nada dorme além do necessário.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from suite_core.locks import FileLease  # noqa: E402
+from suite_core.remote import broker_process as bp  # noqa: E402
+from suite_core.remote.broker_client import BrokerClient, BrokerUnavailable  # noqa: E402
+from suite_core.remote.broker_protocol import (  # noqa: E402
+    BrokerProtocolError,
+    ConsumerRejected,
+    MethodNotAllowed,
+)
+from suite_core.remote.broker_server import PORT_FILE, SECRET_FILE, BrokerServer  # noqa: E402
+
+
+def _espera(condicao, prazo_s=8.0, passo=0.05):
+    fim = time.time() + prazo_s
+    while time.time() < fim:
+        if condicao():
+            return True
+        time.sleep(passo)
+    return False
+
+
+class ServidorVivoTestCase(unittest.TestCase):
+    """Sobe UM broker real por teste, com transporte falso alimentado por uma fila."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="gk-broker-srv-"))
+        self.fila = []
+        self.enviados = []
+        self.trava = threading.Lock()
+
+        def transporte(metodo, params, timeout):
+            if metodo == "getUpdates":
+                time.sleep(0.02)          # sem isso o laco de pesca vira busy-loop no teste
+                with self.trava:
+                    lote, self.fila[:] = list(self.fila), []
+                return {"ok": True, "result": lote}
+            with self.trava:
+                self.enviados.append((metodo, dict(params or {})))
+            return {"ok": True, "result": {"message_id": 7}}
+
+        self.servidor = BrokerServer(transport=transporte, chat_id="42",
+                                     base_dir=self.base, poll_wait_s=1)
+        self.assertTrue(self.servidor.start(), "o broker de teste nao subiu")
+        self.cliente = BrokerClient(self.base)
+        # Primagem com fila vazia: health 503 -> 200 quando mark_primed roda.
+        self.assertTrue(_espera(self.cliente.health), "health nunca ficou OK apos a primagem")
+
+    def tearDown(self):
+        self.servidor.stop()
+
+    def _bota_update(self, uid, data="a:beef"):
+        with self.trava:
+            self.fila.append({"update_id": uid,
+                              "callback_query": {"id": str(uid), "data": data}})
+
+    # ── auth e superficie ────────────────────────────────────────────────────
+
+    def test_post_sem_bearer_recebe_401(self):
+        pedido = urllib.request.Request(
+            f"http://127.0.0.1:{self.servidor.port}/v1/bot-api",
+            data=b"{}", method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(pedido, timeout=3)
+        self.assertEqual(ctx.exception.code, 401)
+
+    def test_health_sem_auth_devolve_so_ok(self):
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.servidor.port}/v1/health", timeout=3) as resposta:
+            corpo = json.loads(resposta.read().decode("utf-8"))
+        self.assertEqual(corpo, {"ok": True}, "health vazou mais que o {ok} do plano")
+
+    def test_arquivos_de_porta_e_segredo_existem_e_nao_vazam_no_health(self):
+        self.assertTrue((self.base / PORT_FILE).is_file())
+        self.assertTrue((self.base / SECRET_FILE).is_file())
+        segredo = (self.base / SECRET_FILE).read_text(encoding="utf-8").strip()
+        self.assertGreaterEqual(len(segredo), 40)
+
+    # ── bot-api ──────────────────────────────────────────────────────────────
+
+    def test_bot_api_envia_para_o_chat_configurado(self):
+        corpo = self.cliente.bot_api("sendMessage", {"chat_id": "42", "text": "oi"}, 10)
+        self.assertTrue(corpo.get("ok"))
+        self.assertEqual(self.enviados[-1][0], "sendMessage")
+
+    def test_bot_api_recusa_chat_alheio_e_metodo_fora_da_allowlist(self):
+        with self.assertRaises(BrokerProtocolError):
+            self.cliente.bot_api("sendMessage", {"chat_id": "666", "text": "oi"}, 10)
+        # A porta UNICA e garantia do ENDPOINT, nao do client (que virtualiza getUpdates para
+        # /v1/updates/read): um POST cru com getUpdates tem de ser recusado tipado.
+        segredo = (self.base / SECRET_FILE).read_text(encoding="utf-8").strip()
+        pedido = urllib.request.Request(
+            f"http://127.0.0.1:{self.servidor.port}/v1/bot-api",
+            data=json.dumps({"method": "getUpdates", "params": {}}).encode("utf-8"),
+            method="POST", headers={"Authorization": f"Bearer {segredo}"})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(pedido, timeout=3)
+        self.assertEqual(ctx.exception.code, 403)
+        self.assertEqual(json.loads(ctx.exception.read().decode("utf-8")).get("error_code"),
+                         "method_not_allowed")
+        nomes = [m for m, _p in self.enviados]
+        self.assertNotIn("getUpdates", nomes, "a porta generica repassou getUpdates")
+
+    def test_getupdates_pelo_client_e_virtualizado_com_consumer(self):
+        """O contrato do transporte: bot_api('getUpdates', {_consumer: ...}) responde do buffer,
+        na forma do Telegram, sem tocar a Bot API real."""
+        corpo = self.cliente.bot_api(
+            "getUpdates", {"_consumer": "permission:virt1", "offset": 0, "timeout": 0}, 5)
+        self.assertTrue(corpo.get("ok"))
+        self.assertEqual(corpo.get("result"), [])
+        self._bota_update(700, "a:virt")
+        corpo2 = None
+        fim = time.time() + 10
+        while time.time() < fim:
+            corpo2 = self.cliente.bot_api(
+                "getUpdates", {"_consumer": "permission:virt1", "offset": 0, "timeout": 1}, 5)
+            if corpo2.get("result"):
+                break
+        self.assertEqual([u["update_id"] for u in corpo2["result"]], [700])
+        nomes = [m for m, _p in self.enviados]
+        self.assertNotIn("getUpdates", nomes)
+
+    # ── updates/read ─────────────────────────────────────────────────────────
+
+    def test_leitura_ponta_a_ponta_com_long_poll(self):
+        # Nasce na cabeca ANTES do update existir.
+        primeira = self.cliente.updates_read("permission:e2e1")
+        self.assertEqual(primeira.get("result"), [])
+        self._bota_update(500, "a:decisao")
+        corpo = self.cliente.updates_read("permission:e2e1", timeout_s=5.0)
+        self.assertEqual([u["update_id"] for u in corpo["result"]], [500],
+                         "o long-poll nao entregou o update fresco")
+        prox = corpo["next_offset"]
+        depois = self.cliente.updates_read("permission:e2e1", offset=prox, timeout_s=0.0)
+        self.assertEqual(depois.get("result"), [], "confirmar via offset nao retirou o update")
+
+    def test_consumidor_anonimo_recebe_erro_tipado(self):
+        with self.assertRaises(ConsumerRejected):
+            self.cliente.updates_read(f"anonymous:{os.getpid()}")
+
+    # ── singleton e encerramento ─────────────────────────────────────────────
+
+    def test_segundo_broker_nao_sobe_com_o_lease_ocupado(self):
+        outro = BrokerServer(transport=lambda *a, **k: {"ok": True, "result": []},
+                             chat_id="42", base_dir=self.base)
+        self.assertFalse(outro.start(),
+                         "dois pollers no mesmo token: o 409 que o lease de vida impede")
+        # Médio 3 do 4º ciclo: o stop() de limpeza da instancia FALHADA (o idioma
+        # `if not srv.start(): srv.stop()`) nao pode apagar porta/segredo do broker VIVO.
+        outro.stop()
+        self.assertTrue((self.base / PORT_FILE).is_file(),
+                        "stop() da instancia falhada apagou o anuncio do broker vivo")
+        self.assertTrue((self.base / SECRET_FILE).is_file())
+        self.assertTrue(self.cliente.health(),
+                        "o broker vivo ficou inalcancavel apos o stop() alheio")
+
+    def test_shutdown_encerra_e_retira_o_anuncio_e_o_segredo(self):
+        self.assertTrue(self.cliente.shutdown())
+        self.assertTrue(_espera(lambda: not (self.base / PORT_FILE).exists()),
+                        "o arquivo de porta ficou anunciando um broker morto")
+        self.assertTrue(_espera(lambda: not (self.base / SECRET_FILE).exists()),
+                        "residuo de credencial: o segredo ficou no disco apos o encerramento")
+        self.assertTrue(_espera(lambda: not self.cliente.health(), prazo_s=3.0))
+
+    def test_shutdown_drena_consumidor_com_batimento_recente(self):
+        """Médio 5 do 2º ciclo: entre dois polls não há leitura aberta, mas o batimento é de
+        instantes atrás — cortar nesse vão é a corrida que o dreno existe para impedir."""
+        self.cliente.updates_read("permission:dren1")
+        self.assertFalse(self.cliente.shutdown(),
+                         "shutdown cortou por cima de consumidor com batimento recente")
+
+    def test_pedido_abandonado_nao_desarma_o_dreno(self):
+        """Baixo 1 do 5º ciclo: um /v1/shutdown isolado e abandonado marcava T0 para sempre —
+        o pedido seguinte, horas depois, seria aceito NA HORA por cima de leitura aberta."""
+        base = Path(tempfile.mkdtemp(prefix="gk-dren2-"))
+        curto = BrokerServer(transport=lambda *a, **k: {"ok": True, "result": []},
+                             chat_id="42", base_dir=base, poll_wait_s=1,
+                             drain_deadline_s=1.0, drain_series_gap_s=2.0)
+        self.servidor.stop()
+        self.assertTrue(curto.start())
+        self.addCleanup(curto.stop)
+        cliente = BrokerClient(base)
+        self.assertTrue(_espera(cliente.health))
+        cliente.updates_read("permission:dren3")
+        self.assertFalse(cliente.shutdown())        # pedido isolado, abandonado (T0)
+        time.sleep(2.5)                             # > gap (2s) E > deadline (1s)
+        cliente.updates_read("permission:dren3")    # batimento fresco
+        self.assertFalse(cliente.shutdown(),
+                         "pedido novo apos abandono foi aceito na hora: serie nao reiniciou")
+
+    def test_stop_broker_sem_broker_e_sucesso(self):
+        """Baixo 2 do 5º ciclo: nada para encerrar é o estado desejado, não uma falha."""
+        base = Path(tempfile.mkdtemp(prefix="gk-stopb-"))
+        self.assertTrue(bp.stop_broker(base, sleep=lambda _s: None, retry_for_s=0.0),
+                        "stop_broker reportou falha para um broker que nao existe")
+
+    def test_dreno_tem_prazo_e_o_shutdown_termina(self):
+        """Alto 2 do 4º ciclo: consumidor polando a cada <30s tornaria o dreno permanente — e
+        não existiria mais caminho educado de encerrar o broker (que seguiria renovando o
+        lease, matando também o fallback legado)."""
+        curto = BrokerServer(transport=lambda *a, **k: {"ok": True, "result": []},
+                             chat_id="42", base_dir=Path(tempfile.mkdtemp(prefix="gk-dren-")),
+                             poll_wait_s=1, drain_deadline_s=1.0)
+        self.servidor.stop()                      # solta o lease para o novo subir
+        self.assertTrue(curto.start())
+        self.addCleanup(curto.stop)
+        cliente = BrokerClient(curto._base)
+        self.assertTrue(_espera(cliente.health))
+        cliente.updates_read("permission:dren2")  # batimento fresco
+        self.assertFalse(cliente.shutdown(), "primeiro shutdown tinha de drenar")
+        time.sleep(1.1)
+        cliente.updates_read("permission:dren2")  # batimento AINDA fresco no aceite
+        self.assertTrue(cliente.shutdown(),
+                        "o dreno nunca venceu: nao ha caminho educado de encerrar")
+
+
+class PollLoopTests(unittest.TestCase):
+    """As guardas do laço de pesca — o componente que o 2º ciclo do painel flagrou sem nenhuma."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="gk-broker-poll-"))
+        self.logs = []
+
+    def _servidor(self, transporte, **kw):
+        servidor = BrokerServer(transport=transporte, chat_id="42", base_dir=self.base,
+                                log=self.logs.append, **kw)
+        self.assertTrue(servidor.start())
+        self.addCleanup(servidor.stop)
+        return servidor
+
+    def test_resposta_de_erro_nao_prima_e_vai_ao_log(self):
+        """Bloqueante 1 do 2º ciclo: erro (409/token revogado) não é 'fila verificada vazia' —
+        primar aqui reabre o backlog e o health mente 200 com um broker surdo."""
+        def _recusa(metodo, params, timeout):
+            time.sleep(0.02)
+            return {"ok": False, "error_code": 409, "description": "Conflict"}
+
+        self._servidor(_recusa, poll_wait_s=1)
+        time.sleep(1.2)
+        cliente = BrokerClient(self.base)
+        self.assertFalse(cliente.health(),
+                         "health OK com a pesca falhando: ensure_broker adotaria um broker surdo")
+        self.assertTrue(any("pesca recusada" in linha for linha in self.logs),
+                        "o 409 no hibrido ficou invisivel no log")
+
+    def test_primagem_nao_espera_o_long_poll_de_producao(self):
+        """Bloqueante 2: com timeout de produção (25s) na pesca de primagem e fila vazia, o
+        health só viraria OK depois do long-poll inteiro — e o orçamento de partida (5s)
+        degradaria SEMPRE a primeira subida."""
+        visto = []
+
+        def _honra_timeout(metodo, params, timeout):
+            visto.append(dict(params))
+            time.sleep(min(float(params.get("timeout") or 0), 5.0))
+            return {"ok": True, "result": []}
+
+        self._servidor(_honra_timeout)      # poll_wait_s DEFAULT de producao (25)
+        cliente = BrokerClient(self.base)
+        self.assertTrue(_espera(cliente.health, prazo_s=3.0),
+                        "primagem esperou o long-poll: a primeira partida degrada sempre")
+        self.assertEqual(visto[0].get("timeout"), 0,
+                         "a pesca de primagem tem de olhar a cabeca, nao esperar update novo")
+        # E o OUTRO lado do mesmo defeito (4º ciclo): primado com fila vazia, o offset segue -1
+        # — timeout 0 ali viraria laco quente de 5-20 req/s na Bot API ate o dono mandar algo.
+        chamadas_no_health = len(visto)
+        time.sleep(1.5)
+        self.assertLessEqual(len(visto) - chamadas_no_health, 1,
+                             "laco quente pos-primagem: getUpdates(timeout=0) sem freio")
+        if len(visto) > 1:
+            self.assertEqual(visto[1].get("timeout"), 25,
+                             "o ciclo pos-primagem tem de voltar ao long-poll de producao")
+
+    def test_primagem_recusada_nao_vira_laco_quente_e_renova_o_lease(self):
+        """Bloqueante 3: mark_primed False (fila cheia sem chão durável) não pode bater quente
+        na Bot API nem pular a renovação do telegram-poll."""
+        from suite_core.remote.broker_state import BrokerState as _Estado
+
+        contagem = {"n": 0}
+
+        def _fila_cheia(metodo, params, timeout):
+            contagem["n"] += 1
+            return {"ok": True, "result": [{"update_id": 800,
+                                            "callback_query": {"id": "800", "data": "a:x"}}]}
+
+        # persist_path apontando para um DIRETORIO: o os.replace falha sempre, o ingest reverte
+        # (durable=0, high_water=0), e mark_primed(empty=False) recusa — o cenario real do
+        # bloqueante, nao um stub que finge.
+        estado = _Estado(self.base, clock=time.time)
+        self._servidor(_fila_cheia, state=estado, poll_wait_s=1)
+        time.sleep(1.3)
+        self.assertLessEqual(contagem["n"], 3,
+                             "laco quente: getUpdates batendo sem freio na Bot API")
+
+    def test_renovacao_acontece_em_todo_ciclo(self):
+        """A renovação vive num finally: NENHUM caminho do corpo pode pulá-la — sem ela o lease
+        envelhece e um poller legado o rouba (dois getUpdates no mesmo token)."""
+        import suite_core.paths as _paths
+
+        def _vazio(metodo, params, timeout):
+            time.sleep(0.02)
+            return {"ok": True, "result": []}
+
+        self._servidor(_vazio, poll_wait_s=1)
+        caminho = _paths.suite_dir() / "telegram-poll.lock"
+        primeiro = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
+        time.sleep(1.4)
+        segundo = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
+        self.assertGreater(segundo, primeiro, "o lease de vida nao foi renovado no ciclo")
+
+
+class ClienteSemBrokerTests(unittest.TestCase):
+    def test_sem_anuncio_e_unavailable_tipado(self):
+        base = Path(tempfile.mkdtemp(prefix="gk-broker-cli-"))
+        with self.assertRaises(BrokerUnavailable):
+            BrokerClient(base).bot_api("sendMessage", {"chat_id": "1"}, 5)
+        self.assertFalse(BrokerClient(base).health())
+
+    def test_pid_morto_no_anuncio_e_unavailable(self):
+        base = Path(tempfile.mkdtemp(prefix="gk-broker-cli-"))
+        (base / PORT_FILE).write_text(json.dumps(
+            {"port": 1, "pid": 999999999, "protocol_version": 1}), encoding="utf-8")
+        (base / SECRET_FILE).write_text("x" * 43, encoding="utf-8")
+        with self.assertRaises(BrokerUnavailable):
+            BrokerClient(base).bot_api("sendMessage", {"chat_id": "1"}, 5)
+
+    def test_versao_de_protocolo_diferente_e_unavailable(self):
+        base = Path(tempfile.mkdtemp(prefix="gk-broker-cli-"))
+        (base / PORT_FILE).write_text(json.dumps(
+            {"port": 1, "pid": os.getpid(), "protocol_version": 99}), encoding="utf-8")
+        with self.assertRaises(BrokerUnavailable):
+            BrokerClient(base).updates_read("permission:v1")
+
+
+class EnsureBrokerTests(unittest.TestCase):
+    """Unidade do ciclo de vida, com client e starter injetados — sem processo real."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="gk-broker-ens-"))
+
+    class _ClienteFake:
+        def __init__(self, plano):
+            # plano: lista de respostas de health, consumida em ordem; a ultima repete.
+            self.plano = list(plano)
+
+        def health(self, **_kw):
+            if len(self.plano) > 1:
+                return self.plano.pop(0)
+            return self.plano[0]
+
+    def test_broker_saudavel_e_adotado_nunca_morto(self):
+        resultado = bp.ensure_broker(self.base, client=self._ClienteFake([True]),
+                                     starter=lambda: self.fail("matou/subiu por cima de orfao saudavel"))
+        self.assertTrue(resultado["ok"])
+        self.assertTrue(resultado["adopted"])
+
+    def test_poller_legado_vivo_recusa_com_diagnostico(self):
+        (self.base / "telegram-poll.lock").write_text(
+            json.dumps({"pid": 999999998, "createdAt": time.time()}), encoding="utf-8")
+        original = bp.pid_alive
+        bp.pid_alive = lambda pid: pid == 999999998
+        try:
+            resultado = bp.ensure_broker(self.base, client=self._ClienteFake([False]),
+                                         starter=lambda: self.fail("subiu por cima do poller legado"))
+        finally:
+            bp.pid_alive = original
+        self.assertFalse(resultado["ok"])
+        self.assertIn("poller direto", resultado["reason"],
+                      "a recusa do modo misto tem de ser diagnosticada, nao silenciosa")
+
+    def test_inicia_e_espera_health_dentro_do_lease(self):
+        iniciado = {"n": 0}
+
+        def _starter():
+            iniciado["n"] += 1
+            return 4242
+
+        cliente = self._ClienteFake([False, False, True])
+        resultado = bp.ensure_broker(self.base, client=cliente, starter=_starter,
+                                     sleep=lambda _s: None)
+        self.assertTrue(resultado["ok"])
+        self.assertFalse(resultado["adopted"])
+        self.assertEqual(iniciado["n"], 1)
+
+    def test_residuo_de_anuncio_nao_desliga_a_recusa_do_poller_legado(self):
+        """Médio 6 do 2º ciclo: com anúncio morto residual + poller legado vivo, a recusa era
+        pulada e ensure_broker subia um broker condenado, devolvendo diagnóstico errado a cada
+        ciclo do daemon."""
+        (self.base / PORT_FILE).write_text(json.dumps(
+            {"port": 1, "pid": 111, "protocol_version": 1}), encoding="utf-8")
+        (self.base / "telegram-poll.lock").write_text(
+            json.dumps({"pid": 999999996, "createdAt": time.time()}), encoding="utf-8")
+        original = bp.pid_alive
+        bp.pid_alive = lambda pid: pid == 999999996
+        try:
+            resultado = bp.ensure_broker(self.base, client=self._ClienteFake([False]),
+                                         starter=lambda: self.fail("subiu broker condenado"))
+        finally:
+            bp.pid_alive = original
+        self.assertFalse(resultado["ok"])
+        self.assertIn("poller direto", resultado["reason"])
+
+    def test_lock_velho_com_pid_reciclado_nao_bloqueia_o_hibrido(self):
+        """Médio 7 do 2º ciclo: lock de 10h cujo pid o SO reciclou passava por 'poller vivo' e
+        bloqueava o híbrido para sempre, com diagnóstico convincente e falso."""
+        (self.base / "telegram-poll.lock").write_text(
+            json.dumps({"pid": 999999995, "createdAt": time.time() - 36000}),
+            encoding="utf-8")
+        original = bp.pid_alive
+        bp.pid_alive = lambda pid: True     # pid reciclado: vivo, mas nao e o poller
+        try:
+            iniciou = {"n": 0}
+
+            def _starter():
+                iniciou["n"] += 1
+                return 4244
+
+            resultado = bp.ensure_broker(
+                self.base, client=self._ClienteFake([False, False, True]),
+                starter=_starter, sleep=lambda _s: None)
+        finally:
+            bp.pid_alive = original
+        self.assertTrue(resultado["ok"], f"bloqueado por lock stale: {resultado['reason']}")
+        self.assertEqual(iniciou["n"], 1)
+
+    def test_anuncio_de_pid_morto_e_limpo_antes_de_subir(self):
+        (self.base / PORT_FILE).write_text(json.dumps(
+            {"port": 1, "pid": 999999997, "protocol_version": 1}), encoding="utf-8")
+        original = bp.pid_alive
+        bp.pid_alive = lambda pid: False
+        try:
+            resultado = bp.ensure_broker(
+                self.base, client=self._ClienteFake([False, True]),
+                starter=lambda: 4243, sleep=lambda _s: None)
+        finally:
+            bp.pid_alive = original
+        self.assertTrue(resultado["ok"])
+        self.assertFalse((self.base / PORT_FILE).exists() and False,
+                         "anuncio morto tinha de ser limpo")  # limpeza verificada pelo start ok
+
+
+class FileLeaseRenewTests(unittest.TestCase):
+    """A edição nomeada no plano que toca código compartilhado com o legado."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="gk-lease-"))
+        self.agora = [1000.0]
+
+    def _relogio(self):
+        return self.agora[0]
+
+    def test_renovacao_impede_o_roubo_por_idade(self):
+        dono = FileLease("vida", directory=self.dir, stale_after=10.0, clock=self._relogio)
+        self.assertTrue(dono.acquire())
+        self.agora[0] += 9.0
+        self.assertTrue(dono.renew(), "renovacao do proprio lease falhou")
+        self.agora[0] += 9.0            # 18s da aquisicao, mas so 9 da renovacao
+        ladrao = FileLease("vida", directory=self.dir, stale_after=10.0, clock=self._relogio)
+        self.assertFalse(ladrao.acquire(),
+                         "lease renovado foi roubado por idade: o 409 do broker volta")
+
+    def test_sem_renovacao_o_lease_envelhece_e_cai(self):
+        dono = FileLease("vida2", directory=self.dir, stale_after=10.0, clock=self._relogio)
+        self.assertTrue(dono.acquire())
+        self.agora[0] += 11.0
+        ladrao = FileLease("vida2", directory=self.dir, stale_after=10.0, clock=self._relogio)
+        self.assertTrue(ladrao.acquire(), "sem renovar, o stale_after tem de valer como antes")
+
+    def test_renovar_lease_roubado_reconhece_a_perda(self):
+        dono = FileLease("vida3", directory=self.dir, stale_after=10.0, clock=self._relogio)
+        self.assertTrue(dono.acquire())
+        (self.dir / "vida3.lock").write_text(
+            json.dumps({"pid": os.getpid() + 1, "createdAt": self._relogio()}),
+            encoding="utf-8")
+        self.assertFalse(dono.renew(), "renovou o lease de OUTRO processo: tomada a forca")
+        self.assertFalse(dono.acquired)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

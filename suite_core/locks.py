@@ -162,6 +162,49 @@ class FileLease(AbstractContextManager):
                 return False
             self.sleep(min(self.poll_interval, max(0.0, deadline - self.clock())))
 
+    def renew(self) -> bool:
+        """Reestampa ``createdAt`` do lease que ESTE processo detém. Devolve se renovou.
+
+        Existe para portadores de vida longa (ETAPA-B Fase 3: o broker segura ``telegram-poll``
+        pela vida inteira): ``_stale()`` considera idade >= ``stale_after`` mesmo com o dono
+        vivo, então sem renovação um portador saudável de dez minutos teria o lease roubado por
+        um poller legado — exatamente o 409 que o lease existe para impedir. A cadência de
+        renovação tem de ser menor que ``stale_after``.
+
+        Só renova o que é nosso: pid diferente no arquivo significa que o lease foi considerado
+        stale e tomado por outro processo — reestampar o arquivo alheio seria tomá-lo de volta à
+        força, e o estado local passa a refletir a perda. A troca é atômica (``os.replace``) com
+        retentativa curta: um leitor de ``_stale()`` com o arquivo aberto não pode fazer a
+        renovação falhar à toa no Windows, nem ler JSON pela metade.
+        """
+        if not self.acquired:
+            return False
+        try:
+            current = json.loads(self.path.read_text(encoding="utf-8"))
+            if int(current.get("pid", 0) or 0) != os.getpid():
+                self.acquired = False
+                return False
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return False
+        temp = self.path.with_suffix(".lock.tmp")
+        try:
+            temp.write_text(json.dumps(self._payload()), encoding="utf-8")
+            for tentativa in range(3):
+                try:
+                    os.replace(temp, self.path)
+                    return True
+                except OSError:
+                    if tentativa == 2:
+                        raise
+                    self.sleep(0.02)
+        except OSError:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+        return False
+
     def release(self) -> None:
         if not self.acquired:
             return

@@ -131,6 +131,15 @@ class TestPartidaAFrio(unittest.TestCase):
         estado.ingest([_clique(801)])
         self.assertEqual(estado.poll_offset(), 802)
 
+    def test_commit_nao_primado_nao_fabrica_cursor(self):
+        """Alto 4 do painel da Fase 3: o handler chama commit sempre, inclusive quando o read
+        devolveu ([], 0) sem registrar cursor — um commit com offset guardado durante a janela
+        de primagem fabricaria cursor clampado em 1 e o backlog cairia nele."""
+        estado = BrokerState(clock=RelogioFake())
+        estado.commit("config-trigger", 900)
+        self.assertNotIn("config-trigger", estado.snapshot()["cursors"],
+                         "commit nao-primado registrou cursor: invariante 6 pela porta vizinha")
+
     def test_mark_primed_recusa_fila_nao_vazia_sem_chao(self):
         """BAIXO 2 do 4º ciclo: primagem não-vazia cujo ingest falhou não pode primar — o último
         update da fila (backlog) cairia num consumidor nascido em 1."""

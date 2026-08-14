@@ -90,7 +90,7 @@ def telegram_api(method: str, params: dict, timeout: int, *,
                                    wall_clock=wall_clock, token=token)
 
     try:
-        from .broker_client import BrokerClient
+        from .broker_client import BrokerClient, BrokerUnavailable
     except ImportError as e:
         # So o modulo do broker AUSENTE vira "nao instalado". Um `ImportError` de dentro dele —
         # dependencia faltando, arquivo corrompido — e outra coisa, e a politica de degradacao
@@ -105,4 +105,10 @@ def telegram_api(method: str, params: dict, timeout: int, *,
         # Campo do protocolo local. Não existe na Bot API e nunca chega nela: para `getUpdates` o
         # broker responde do próprio buffer.
         payload["_consumer"] = current_consumer()
-    return BrokerClient().bot_api(method, payload, timeout, wall_clock=wall_clock)
+    try:
+        return BrokerClient().bot_api(method, payload, timeout, wall_clock=wall_clock)
+    except BrokerUnavailable as e:
+        # Broker instalado mas fora do ar e a MESMA situacao para o chamador que broker nao
+        # instalado: o modo pede broker e nao ha broker. A mensagem vem do client (metadado,
+        # nunca segredo) e a politica de degradacao decide — sem fallback direto, nunca.
+        raise RemoteTransportUnavailable(str(e)) from e

@@ -382,6 +382,12 @@ class BrokerState:
         senão a degradação é invisível."""
         rotulo = validate_consumer_label(consumer)
         with self._lock:
+            if not self._primed():
+                # Simetrico ao read: nao-primado nao registra cursor. Sem isto, um commit com
+                # offset guardado durante a janela de primagem fabricaria cursor clampado em 1
+                # (high_water 0) e o primeiro lote — backlog, na partida com fila cheia — cairia
+                # nele (invariante 6 pela porta vizinha).
+                return
             self._heartbeats[rotulo] = self._clock()
             atual = self._cursors.get(rotulo, 0)
             # O mesmo clamp do read: sem ele, um offset absurdo confirmado entraria pela porta
@@ -485,6 +491,8 @@ class BrokerState:
 
     def snapshot(self) -> dict:
         with self._lock:
+            agora = self._clock()
+            batimentos = list(self._heartbeats.values())
             return {
                 "updates": len(self._updates),
                 "high_water": self._high_water,
@@ -493,6 +501,10 @@ class BrokerState:
                 "cursors": dict(self._cursors),
                 "open_reads": dict(self._open_reads),
                 "heartbeats": len(self._heartbeats),
+                # Idade do batimento mais RECENTE: e o que o dreno do shutdown olha — um
+                # consumidor entre dois polls nao tem leitura aberta, mas acabou de bater.
+                "newest_heartbeat_age_s": (
+                    min(agora - b for b in batimentos) if batimentos else None),
                 "primed": self._primed(),
             }
 

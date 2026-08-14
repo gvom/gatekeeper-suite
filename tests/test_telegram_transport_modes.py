@@ -611,18 +611,16 @@ class TestProcedimentoDeRemocao(unittest.TestCase):
 
     def test_os_alvos_citados_existem(self):
         for alvo in ("hybrid_config.py", "telegram_transport.py",
-                     "broker_protocol.py", "broker_state.py"):
+                     "broker_protocol.py", "broker_state.py",
+                     "broker_server.py", "broker_client.py", "broker_process.py"):
             with self.subTest(alvo=alvo):
                 self.assertIn(alvo, self.doc)
                 self.assertTrue((RAIZ / "suite_core" / "remote" / alvo).is_file(), alvo)
 
-    def test_os_arquivos_de_fases_futuras_ainda_nao_existem(self):
-        """O texto diz que eles ainda não existem. Quando um passar a existir, a lista tem de
-        deixar de ser 'fases seguintes' e virar passo — este teste é o lembrete. Os três últimos
-        nomes não são 'fase futura': são o desenho channel+OTel APOSENTADO pela
-        ETAPA-B-20260814-01, e aparecer um deles é regressão de escopo, não fase nova."""
-        for nome in ("broker_client.py", "broker_server.py", "broker_process.py",
-                     "otlp_json.py", "launcher.py", "shell_integration.py"):
+    def test_os_arquivos_aposentados_nunca_aparecem(self):
+        """Os três nomes são o desenho channel+OTel APOSENTADO pela ETAPA-B-20260814-01 —
+        aparecer um deles é regressão de escopo, não fase nova."""
+        for nome in ("otlp_json.py", "launcher.py", "shell_integration.py"):
             with self.subTest(nome=nome):
                 self.assertFalse((RAIZ / "suite_core" / "remote" / nome).exists(), nome)
 
