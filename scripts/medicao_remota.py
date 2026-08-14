@@ -27,6 +27,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# No PowerShell o stdout e cp1252, e a moldura de box-drawing do relatorio derrubava o script
+# inteiro com UnicodeEncodeError — visto em 2026-08-13, no meio de uma coleta. O dado nunca pode
+# ser refem da moldura.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+
 MARCA = "medicao-remota.inicio"
 # So o que descreve o ciclo de um pedido. O `gatekeeper.log` mistura pre-filtro, LLM e cache, e
 # numa sessao de medicao isso e ruido que esconde as tres ou quatro linhas que importam.

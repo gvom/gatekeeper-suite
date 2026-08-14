@@ -27,17 +27,44 @@ Legenda: **RD** responde no celular · **RL** responde no terminal · **2S** dua
 
 | Cenário | Chegou ao celular? | Destravou? | Msg remota encerrada? | Hora no log |
 |---|---|---|---|---|
-| RD | | | — | |
-| RL | | — | | |
-| 2S | A: __ B: __ | | | |
+| RD | **sim** | **NÃO** (D12) | — | 2026-08-13 20:33:06 → 20:33:14 |
+| RL | **sim** | — | só por expiração (previsto) | 20:39:44 → 20:43:06 expired → 20:43:07 cleaned |
+| 2S | A: **sim** B: **não** (recusa limpa) | A: remoto B: local | — | A 20:52:01→20:53:41 · B 20:52:38→20:52:43 |
+
+**RD — o `Allow` do dono foi autenticado e mesmo assim o terminal ficou travado.** A sequência:
+
+```
+[20:33:06] [REMOTE] 42a540b9: pending -> answered_remote
+[20:33:08] [REMOTE] decisao remota autenticada: allow
+[20:33:08] ← allow | [REMOTE] aprovado remotamente pelo dono        (PreToolUse)
+[20:33:09] → PermissionRequest | Bash | ...med2                      (regra ask nativa re-pergunta)
+[20:33:14] [REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar
+```
+
+O bundle 2.1.229 inocenta a plataforma no passo final: um `decision.behavior=allow` devolvido **no
+PermissionRequest** fecha o diálogo (função `ifS`; a re-checagem de regra só roda com
+`updatedInput`). O desperdício é **nosso**: o `allow` remoto chegou no PreToolUse, a regra `ask`
+nativa forçou o pipeline completo (`fxb`: "Hook returned 'allow' ... but ask rule ... requires full
+permission pipeline"), e no PermissionRequest 1s depois o hook caiu na janela anti-reenvio
+(`_remote_ask_resend_block`) e devolveu `ask` local — jogando fora uma decisão do dono com 3s de
+idade. A entrada `answered_remote` guarda o `outcome`; dava para reusar. **É o D12.**
+
+**2S confirmou o desenho de `0d088c2`**: a primeira sessão (20:52:01) enviou e foi respondida
+remotamente; a segunda (20:52:38) recebeu recusa limpa — `outra solicitacao remota esta em
+andamento; confirmacao local necessaria` — e decidiu no terminal. Zero 409 na rodada inteira.
 
 ### 2. `AskUserQuestion`
 
 | Cenário | Chegou? | Destravou? | Msg encerrada? | Hora |
 |---|---|---|---|---|
-| RD | **sim** | **sim** | — | 2026-08-07 18:44:33 → 18:45:19 |
-| RL | | — | | |
-| 2S | A: __ B: __ | | | |
+| RD | **sim** | **sim** | — | 2026-08-07 18:44:33 → 18:45:19 · 2026-08-13 20:59:01 → 20:59:12 |
+| RL | **impossível** — o formulário nativo não aparece enquanto o remoto pesca | — | — | 21:08:41 → 21:11:59 |
+| 2S | A: **sim** B: **sim** | ambas aplicaram a escolha certa | — | A 21:08:41→21:11:59 · B 21:11:47→21:12:03 |
+
+RL não é medível por desenho do legado: o hook bloqueia no PreToolUse e o terminal não exibe nada
+até a resposta remota ou o timeout — "responder no terminal" só existe depois de 200s. É exatamente
+a lacuna que o híbrido prometia fechar (paralelo local+remoto). 2S sem silenciamento: as janelas
+se sobrepuseram (21:11:47–21:11:59) e cada sessão recebeu a própria resposta.
 
 **RD confirmado, com evidência.** `gatekeeper.log`:
 
@@ -52,39 +79,40 @@ Este é o primeiro fluxo do legado medido ponta a ponta pelo Telegram.
 
 ### 3. Elicitação MCP
 
-| Cenário | Chegou? | Destravou? | Msg encerrada? | Hora |
-|---|---|---|---|---|
-| RD | | | — | |
-| RL | | — | | |
-| 2S | A: __ B: __ | | | |
+**Não provocável em 2026-08-13** — nenhum MCP da instalação elicitou durante a rodada. Célula
+honesta: fluxo não medido.
 
 ### 4. Governor (pausa/retomada por pressão de uso)
 
-| Cenário | Chegou? | Ação surtiu efeito? | Hora |
-|---|---|---|---|
-| RD | | | |
-| 2S | A: __ B: __ | | |
+**Não provocável em 2026-08-13** — sem pressão de uso real durante a rodada. Fluxo não medido.
 
 ### 5. Plan review
 
 | Cenário | Chegou? | Decisão aplicada? | Hora |
 |---|---|---|---|
-| RD | | | |
-| RL | | | |
-| 2S | A: __ B: __ | | |
+| RD | **sim** (decisão + permissão) | **sim** | decisão 21:22:10→21:23:00 · permissão 21:28:17→21:28:55 |
+
+Durante a execução do plano, uma permissão foi aprovada remotamente **e destravou** (21:28:55 —
+era ask do LLM no PreToolUse, sem regra nativa re-perguntando: o caminho onde o relay funciona).
+A conclusão do plano foi anunciada **só no terminal**; no Telegram, o que chegou foi a pergunta do
+verificador ("Contagem entregue. Há próximos passos?" 21:36:35 → "Concluída" 21:36:56). Não há
+notificação explícita de "execução concluída" no celular — anotado para a Fase 6.
 
 ### 6. `/config` (config-trigger)
 
-| Cenário | Chegou? | Alteração gravada? | Hora |
-|---|---|---|---|
-| RD | | | |
-| 2S | A: __ B: __ | | |
+Não reportado nesta rodada — fluxo não medido.
 
 ### 7. `/status`
 
 | Cenário | Chegou? | Conteúdo correto? | Hora |
 |---|---|---|---|
-| RD | | | |
+| RD | **sim** | **NÃO** (D13) | rodada de 2026-08-13, ~21h40 |
+
+**D13 — `/status` reportou a sessão errada.** Com a sessão `df9ce950` (contagem de extensões)
+ativa, o `/status` devolveu "Estado indeterminado" da sessão `2d73e7ea` — **fechada** naquele
+momento, mas dona do manifesto mais recente com fases abertas (`fase-2`, `fase-6`). A seleção
+olha o manifesto, não a vida do processo: sessão encerrada com fase `waiting_user` vence a sessão
+viva. Não corrigido: precisa de decisão.
 
 ### O que já se espera, e por quê
 
@@ -216,8 +244,12 @@ verificado na cópia em uso.
 
 | Pergunta | Resposta |
 |---|---|
-| legacy replica o híbrido em todos os sete fluxos? | parcial: 1 de 7 medido (AskUserQuestion RD, 46s) — os outros pendem de rodada limpa |
-| onde falha, se falhar? | (pende da Fase 2) — e D11 ameaça o próprio relay a partir de 2.1.229 |
+| legacy replica o híbrido em todos os sete fluxos? | **não integralmente.** Perguntas: sim, inclusive 2S. Permissões: o relay funciona quando o ask nasce no PreToolUse (21:28:55), mas a resposta remota é desperdiçada quando a regra `ask` nativa re-pergunta (D12, corrigível) |
+| onde falha, se falhar? | (a) D12 — janela anti-reenvio descarta decisão remota fresca no PermissionRequest; (b) resposta local nunca encerra a mensagem remota (desenho, P1); (c) `AskUserQuestion` sem paralelo local (desenho do legado); (d) D13 — `/status` reporta sessão fechada; (e) sem notificação de conclusão no celular |
 | D1 é do plugin ou da plataforma? | **indecidível nesta máquina, e irrelevante**: a política da org desliga channels globalmente (linha literal acima, 2026-08-13) — híbrido-via-channels inviável aqui seja qual for a resposta |
+
+Medição de 2026-08-13 (20:25–21:40): 5 de 7 fluxos cobertos; elicitação, governor e `/config` não
+provocáveis/não reportados. Zero 409, zero recusas indevidas de lease — a serialização de `0d088c2`
+segurou a rodada inteira com duas sessões.
 
 Com isso preenchido, a Fase 6 reescreve a Etapa B.
