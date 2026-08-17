@@ -689,16 +689,16 @@ class Monitor:
                               {"mode": remote_mode().value, "pid": os.getpid()}, mode=0o600)
         except Exception as erro:
             _log(self._config, f"[REMOTE] registro de modo nao gravado ({type(erro).__name__})")
-        # O menu do bot e publicado no start: o daemon reinicia a cada mudanca de versao, entao
-        # o menu acompanha o codigo sem precisar de passo manual no deploy.
-        try:
-            from .config_trigger import register_commands
-            if register_commands():
-                _log(self._config, "[CONFIG] menu de comandos do bot publicado")
-        except Exception as erro:
-            _log(self._config, f"[CONFIG] menu nao publicado ({type(erro).__name__})")
+        # O menu do bot e publicado no start e RE-TENTADO por ciclo ate suceder
+        # (SUB-ETAPA-B-20260814-01-04): no hibrido o broker pode ainda nao ter subido no start —
+        # o transporte levanta RemoteTransportUnavailable e a publicacao falhava em silencio,
+        # para sempre (celula B8 do GATE-20260814-02). `setMyCommands` e idempotente; reenviar
+        # apos sucesso seria inofensivo, mas o flag evita a chamada.
+        menu_publicado = self._publicar_menu_do_bot(primeira=True)
         try:
             while not self._stop:
+                if not menu_publicado:
+                    menu_publicado = self._publicar_menu_do_bot()
                 try:
                     self.run_once()
                 except Exception as error:
@@ -713,6 +713,25 @@ class Monitor:
             lock.release()
             _log(self._config, "monitor stopped")
         return 0
+
+    def _publicar_menu_do_bot(self, primeira: bool = False) -> bool:
+        """Publica o menu de comandos; devolve True só com `ok` do transporte.
+
+        Loga o sucesso sempre (é o evento que fecha o retry) e a falha só na primeira
+        tentativa — o retry é por ciclo e uma linha por ciclo seria outra tempestade."""
+        try:
+            from .config_trigger import register_commands
+            if register_commands():
+                _log(self._config, "[CONFIG] menu de comandos do bot publicado")
+                return True
+            if primeira:
+                _log(self._config, "[CONFIG] menu nao publicado; re-tentando por ciclo")
+            return False
+        except Exception as erro:
+            if primeira:
+                _log(self._config, f"[CONFIG] menu nao publicado ({type(erro).__name__}); "
+                                   "re-tentando por ciclo")
+            return False
 
 
 def stop_running_monitor(timeout: float = 10.0) -> Optional[int]:
@@ -757,6 +776,25 @@ def needs_restart() -> bool:
     return bool(state.monitor_version and state.monitor_version != package_version())
 
 
+def _ambiente_do_filho() -> Dict[str, str]:
+    """`{**os.environ, **settings.json:env}` — a MESMA composição que `health.py` e
+    `observability.py` usam para ler o modo (SUB-ETAPA-B-20260814-01-05).
+
+    Sem isto, restart de PowerShell puro subia o daemon em `legacy` com
+    `GATEKEEPER_REMOTE_MODE=hybrid` gravado no arquivo — e a remediação do doctor ("Reinicie o
+    daemon") reproduzia o problema que apontava (medido na preparação do Bloco B do
+    GATE-20260814-02). Valores viram `str`: `Popen(env=...)` recusa não-string no Windows."""
+    ambiente = dict(os.environ)
+    try:
+        from suite_core.paths import load_json, settings_path
+        bloco = (load_json(settings_path(), {}) or {}).get("env")
+        if isinstance(bloco, dict):
+            ambiente.update({str(k): str(v) for k, v in bloco.items()})
+    except Exception:
+        pass
+    return ambiente
+
+
 def spawn_detached() -> bool:
     config = load_config()
     ensure_governor_dir()
@@ -769,7 +807,8 @@ def spawn_detached() -> bool:
         if stop_running_monitor() is None:
             return False
     hooks_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    kwargs = {"cwd": hooks_root, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kwargs = {"cwd": hooks_root, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+              "stderr": subprocess.DEVNULL, "env": _ambiente_do_filho()}
     if os.name == "nt":
         kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
     else:

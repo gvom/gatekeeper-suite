@@ -109,5 +109,59 @@ class TestMonitorCycle(GovernorTestCase):
         self.assertTrue(self.store.read().allows_execution())
 
 
+class TestPublicacaoDoMenu(GovernorTestCase):
+    """SUB-ETAPA-B-20260814-01-04: no híbrido, o broker pode não existir no start do daemon —
+    a publicação do menu falhava UMA vez, em silêncio, para sempre (célula B8 do gate)."""
+
+    def setUp(self):
+        super().setUp()
+        self.m = Monitor(config=self.cfg, provider=FakeProvider(),
+                         store=GlobalPauseStateStore(self.cfg))
+
+    def test_falha_devolve_false_para_o_retry_por_ciclo(self):
+        from unittest import mock
+        with mock.patch("governor.config_trigger.register_commands",
+                        side_effect=RuntimeError("broker ainda nao subiu")):
+            self.assertFalse(self.m._publicar_menu_do_bot(primeira=True))
+        with mock.patch("governor.config_trigger.register_commands", return_value=False):
+            self.assertFalse(self.m._publicar_menu_do_bot())
+
+    def test_sucesso_devolve_true_e_encerra_o_retry(self):
+        from unittest import mock
+        with mock.patch("governor.config_trigger.register_commands", return_value=True):
+            self.assertTrue(self.m._publicar_menu_do_bot())
+
+
+class TestAmbienteDoFilho(GovernorTestCase):
+    """SUB-ETAPA-B-20260814-01-05: `spawn_detached` tem de compor `{**os.environ,
+    **settings.json:env}` — a MESMA leitura de `health.py` — ou restart de shell puro sobe o
+    daemon em `legacy` com `hybrid` gravado no arquivo (medido no Bloco B do gate)."""
+
+    def _com_settings(self, env_block):
+        import json
+        # A raiz que `settings_path()` resolve: o CLAUDE_CONFIG_DIR isolado do GovernorTestCase.
+        raiz = os.environ["CLAUDE_CONFIG_DIR"]
+        os.makedirs(raiz, exist_ok=True)
+        with open(os.path.join(raiz, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"env": env_block}, f)
+
+    def test_bloco_env_do_settings_entra_no_ambiente_do_filho(self):
+        self._com_settings({"GATEKEEPER_REMOTE_MODE": "hybrid", "GATEKEEPER_TESTE_INT": 7})
+        ambiente = mon._ambiente_do_filho()
+        self.assertEqual(ambiente.get("GATEKEEPER_REMOTE_MODE"), "hybrid")
+        # Popen(env=...) recusa não-string no Windows: valores viram str.
+        self.assertEqual(ambiente.get("GATEKEEPER_TESTE_INT"), "7")
+
+    def test_sem_settings_o_ambiente_e_o_do_processo(self):
+        ambiente = mon._ambiente_do_filho()
+        self.assertEqual(ambiente.get("CLAUDE_CONFIG_DIR"), os.environ["CLAUDE_CONFIG_DIR"])
+
+    def test_settings_tem_precedencia_sobre_o_processo(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GATEKEEPER_REMOTE_MODE": "legacy"}):
+            self._com_settings({"GATEKEEPER_REMOTE_MODE": "hybrid"})
+            self.assertEqual(mon._ambiente_do_filho().get("GATEKEEPER_REMOTE_MODE"), "hybrid")
+
+
 if __name__ == "__main__":
     unittest.main()

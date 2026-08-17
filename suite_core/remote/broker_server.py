@@ -22,6 +22,7 @@ from __future__ import annotations
 import hmac
 import json
 import secrets as _secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,6 +63,21 @@ PORT_FILE = "broker-port.json"
 STATE_FILE = "broker-state.json"
 
 
+def _classifica_excecao(erro: BaseException) -> str:
+    """Classe da exceção + classe da causa (`URLError/TimeoutError`), nunca corpo bruto.
+
+    `URLError` carrega a causa em `.reason` (o gate mediu uma tempestade de `URLError` que o
+    nome sozinho não distinguia: DNS? timeout? recusa?); fora dela, `__cause__` cobre exceções
+    encadeadas. Só nomes de classe entram no log — a mensagem pode conter URL/host."""
+    nome = type(erro).__name__
+    causa = getattr(erro, "reason", None)
+    if not isinstance(causa, BaseException):
+        causa = erro.__cause__
+    if isinstance(causa, BaseException) and type(causa) is not type(erro):
+        return f"{nome}/{type(causa).__name__}"
+    return nome
+
+
 class _ServidorSilencioso(ThreadingHTTPServer):
     """`handle_error` default imprime traceback cru no stderr — que o `main()` redireciona para
     o broker.log. Caminho de arquivo e linha no log violam a política literal deste módulo
@@ -71,7 +87,13 @@ class _ServidorSilencioso(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):  # noqa: D102
         try:
-            self._broker_log("[BROKER] erro nao tratado no handler HTTP")
+            # `sys.exc_info()` porque `handle_error` roda DENTRO do except do socketserver — a
+            # exceção ativa é a que derrubou o handler. Só a classe (com a classe da causa,
+            # quando houver): desconexão benigna do cliente (ConnectionAbortedError no Windows)
+            # precisa ser distinguível de bug real sem violar "classificação, nunca corpo bruto".
+            erro = sys.exc_info()[1]
+            classe = _classifica_excecao(erro) if erro is not None else "desconhecida"
+            self._broker_log(f"[BROKER] erro nao tratado no handler HTTP: {classe}")
         except Exception:
             pass
 
@@ -121,6 +143,11 @@ class BrokerServer:
         self._drain_ultimo_pedido: Optional[float] = None
         self._drain_deadline = float(drain_deadline_s)
         self._drain_series_gap = float(drain_series_gap_s)
+        # Supressão da tempestade medida no gate (URLError ~1/min por 48min): a 1ª falha de cada
+        # classe loga, as repetições contam, e marcos (10ª, 100ª, a cada 1000) reafirmam que o
+        # problema segue — sem afogar o log e sem silenciar de vez.
+        self._falha_pesca_classe = ""
+        self._falhas_pesca_seguidas = 0
         self.port: Optional[int] = None
 
     # ── ciclo de vida ────────────────────────────────────────────────────────
@@ -227,6 +254,7 @@ class BrokerServer:
                     self._parar.wait(max(1.0, float(espera or 0)))
                 else:
                     ultimo_ok = self._clock()
+                    self._registra_pesca_ok()
                     lote = resposta.get("result")
                     lote = lote if isinstance(lote, list) else []
                     if offset == -1:
@@ -247,8 +275,9 @@ class BrokerServer:
                     elif lote:
                         self._state.ingest(lote)
             except Exception as erro:
-                # Sem corpo bruto no log — classificacao apenas (politica da Fase 3).
-                self._log(f"[BROKER] ciclo de pesca falhou: {type(erro).__name__}")
+                # Sem corpo bruto no log — classificacao apenas (politica da Fase 3), com
+                # supressao de repeticao (SUB-ETAPA-B-20260814-01-01).
+                self._registra_pesca_falha(erro)
                 self._parar.wait(1.0)
             finally:
                 # NENHUM caminho do corpo pode pular a renovacao (o `continue` de uma versao
@@ -262,6 +291,36 @@ class BrokerServer:
                         and not self._lease.renew():
                     self._log("[BROKER] lease telegram-poll perdido; encerrando para nao duelar")
                     self._parar.set()
+
+    def _registra_pesca_falha(self, erro: BaseException) -> None:
+        """Loga a 1ª falha de cada classe; repetições contam e só marcos reaparecem no log.
+
+        Sem isto o gate mediu ~1 linha/min por 48min da MESMA classe — ruído que esconde o
+        sinal. Com isto: mudança de classe fecha a série anterior com o total ("xN"), e a série
+        corrente reafirma presença na 10ª, na 100ª e a cada 1000 repetições."""
+        classe = _classifica_excecao(erro)
+        if classe != self._falha_pesca_classe:
+            if self._falhas_pesca_seguidas > 1:
+                self._log(f"[BROKER] ciclo de pesca falhou: {self._falha_pesca_classe} "
+                          f"(x{self._falhas_pesca_seguidas} seguidas)")
+            self._falha_pesca_classe = classe
+            self._falhas_pesca_seguidas = 1
+            self._log(f"[BROKER] ciclo de pesca falhou: {classe}")
+            return
+        self._falhas_pesca_seguidas += 1
+        n = self._falhas_pesca_seguidas
+        if n in (10, 100) or n % 1000 == 0:
+            self._log(f"[BROKER] ciclo de pesca falhou: {classe} "
+                      f"(x{n} seguidas; suprimindo repeticoes)")
+
+    def _registra_pesca_ok(self) -> None:
+        """Fecha a série de falhas com o total — a recuperação precisa ser tão visível quanto a
+        falha, senão o log termina numa linha de erro que já não é verdade."""
+        if self._falhas_pesca_seguidas > 1:
+            self._log(f"[BROKER] pesca normalizou apos {self._falhas_pesca_seguidas} "
+                      f"falha(s) {self._falha_pesca_classe}")
+        self._falha_pesca_classe = ""
+        self._falhas_pesca_seguidas = 0
 
     def _gc_loop(self) -> None:
         while not self._parar.wait(GC_EVERY_S):

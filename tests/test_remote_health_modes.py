@@ -277,6 +277,22 @@ class TestOModoExportadoNoShellTambemConta(unittest.TestCase):
                      if k == "remote_mode_flow"]
         self.assertEqual(fluxo, ["permission flow: hybrid"])
 
+    def test_o_hibrido_nao_e_mais_incompleto(self):
+        """SUB-ETAPA-B-20260814-01-06: apos o GATE-20260814-02 (APROVADO), `remote_mode_flow`
+        e OK nos dois modos — o DEGRAD permanente com "O hibrido ainda esta incompleto" era
+        texto anterior a Etapa B revisada e mentia no doctor de uma instalacao aprovada. A
+        saude da peca tem check proprio (`hybrid_broker`)."""
+        from suite_core import observability
+        for modo in ("legacy", "hybrid"):
+            with self.subTest(modo=modo), tempfile.TemporaryDirectory() as cfg, \
+                    mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": cfg}, clear=False), \
+                    mock.patch.object(observability, "_settings", lambda: {
+                        "env": {**AMBIENTE, "GATEKEEPER_REMOTE_MODE": modo}}):
+                linhas = [(nivel, rem) for k, nivel, _r, rem in observability.checks()
+                          if k == "remote_mode_flow"]
+            self.assertEqual(linhas, [(observability.OK, "")],
+                             f"remote_mode_flow tem de ser OK sem remediacao em `{modo}`")
+
 
 class TestRelatorioDizOModo(unittest.TestCase):
     def setUp(self):

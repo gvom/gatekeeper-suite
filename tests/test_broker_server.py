@@ -467,6 +467,76 @@ class EnsureBrokerTests(unittest.TestCase):
                          "anuncio morto tinha de ser limpo")  # limpeza verificada pelo start ok
 
 
+class LogClassificadoTests(unittest.TestCase):
+    """SUB-ETAPA-B-20260814-01-01/-02: classificação com causa e supressão de repetição.
+
+    Unitário de propósito — nenhum servidor vivo: o alvo é a política de log, não a rede.
+    O gate mediu ~1 linha/min da MESMA URLError por 48min e um handler HTTP que logava sem a
+    classe da exceção; estas guardas fixam o comportamento novo."""
+
+    def _servidor_parado(self, logs):
+        base = Path(tempfile.mkdtemp(prefix="gk-broker-log-"))
+        return BrokerServer(transport=lambda *a, **k: {}, chat_id="42",
+                            base_dir=base, log=logs.append)
+
+    def test_classificacao_carrega_a_causa_da_urlerror(self):
+        from suite_core.remote.broker_server import _classifica_excecao
+        erro = urllib.error.URLError(TimeoutError("t"))
+        self.assertEqual(_classifica_excecao(erro), "URLError/TimeoutError")
+        self.assertEqual(_classifica_excecao(ValueError("v")), "ValueError")
+
+    def test_primeira_falha_loga_e_repeticoes_sao_suprimidas_com_marcos(self):
+        logs = []
+        servidor = self._servidor_parado(logs)
+        erro = urllib.error.URLError(TimeoutError("t"))
+        for _ in range(100):
+            servidor._registra_pesca_falha(erro)
+        pesca = [linha for linha in logs if "ciclo de pesca falhou" in linha]
+        self.assertEqual(len(pesca), 3, f"esperava 1a + marcos 10/100, veio: {pesca}")
+        self.assertIn("URLError/TimeoutError", pesca[0])
+        self.assertIn("x10", pesca[1])
+        self.assertIn("x100", pesca[2])
+
+    def test_mudanca_de_classe_fecha_a_serie_e_loga_a_nova(self):
+        logs = []
+        servidor = self._servidor_parado(logs)
+        for _ in range(5):
+            servidor._registra_pesca_falha(urllib.error.URLError(TimeoutError("t")))
+        servidor._registra_pesca_falha(ValueError("v"))
+        self.assertIn("x5", "".join(logs), "a serie anterior tinha de fechar com o total")
+        self.assertIn("ciclo de pesca falhou: ValueError", logs[-1])
+
+    def test_pesca_ok_fecha_a_serie_com_o_total(self):
+        logs = []
+        servidor = self._servidor_parado(logs)
+        for _ in range(7):
+            servidor._registra_pesca_falha(urllib.error.URLError(TimeoutError("t")))
+        servidor._registra_pesca_ok()
+        self.assertIn("normalizou apos 7", logs[-1])
+        # Série zerada: a próxima falha volta a logar como 1ª.
+        servidor._registra_pesca_falha(urllib.error.URLError(TimeoutError("t")))
+        self.assertTrue(logs[-1].endswith("URLError/TimeoutError"),
+                        f"apos normalizar, a falha seguinte e 1a de novo: {logs[-1]}")
+
+    def test_sucesso_sem_falha_anterior_nao_loga_nada(self):
+        logs = []
+        servidor = self._servidor_parado(logs)
+        servidor._registra_pesca_ok()
+        self.assertEqual(logs, [], "normalizacao sem serie aberta viraria ruido por ciclo")
+
+    def test_handler_http_classifica_a_excecao_ativa(self):
+        from suite_core.remote.broker_server import _ServidorSilencioso
+        linhas = []
+        servidor = _ServidorSilencioso.__new__(_ServidorSilencioso)
+        servidor._broker_log = linhas.append
+        try:
+            raise ConnectionAbortedError("cliente desconectou")
+        except ConnectionAbortedError:
+            servidor.handle_error(None, ("127.0.0.1", 1))
+        self.assertEqual(
+            linhas, ["[BROKER] erro nao tratado no handler HTTP: ConnectionAbortedError"])
+
+
 class FileLeaseRenewTests(unittest.TestCase):
     """A edição nomeada no plano que toca código compartilhado com o legado."""
 

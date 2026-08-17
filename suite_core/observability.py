@@ -169,7 +169,7 @@ def checks() -> list:
     # que e o erro classico deste tipo de campo.
     if ligado:
         try:
-            from suite_core.remote import polls_directly, remote_mode
+            from suite_core.remote import remote_mode
         except Exception:
             pass
         else:
@@ -178,8 +178,6 @@ def checks() -> list:
             # ler o ambiente faria esta linha dizer `legacy` numa instalacao hibrida: mentir
             # exatamente onde ela foi acrescentada para nao mentir.
             #
-            # E `polls_directly`, nao uma comparacao com `RemoteMode.LEGACY`: o membro do enum sai
-            # quando o hibrido sair, e a comparacao derrubaria esta verificacao.
             # O settings.json TEM precedencia, mas o ambiente entra por baixo: sem bloco `env`
             # no arquivo, um `{}` puro faria a linha dizer `legacy` numa instalacao que exportou o
             # modo — a mentira na outra direcao. E a mesma composicao que `_remote_config` faz para
@@ -189,10 +187,13 @@ def checks() -> list:
             # `remote_mode_flow`, nao `remote_mode`: `health._remote_mode_items` ja emite um
             # item com aquela chave, e `report.item()` devolve o primeiro — o aviso desta linha
             # ficaria invisivel, assim como num `{i.key: i for i in ...}`.
-            add("remote_mode_flow", OK if polls_directly(env=ambiente) else DEGRADED,
-                f"permission flow: {remote_mode(ambiente).value}",
-                "" if polls_directly(env=ambiente) else
-                "O hibrido ainda esta incompleto; `legacy` e o fluxo estavel.")
+            #
+            # OK nos DOIS modos desde o GATE-20260814-02 (APROVADO 2026-08-17): o hibrido deixou
+            # de ser "incompleto" — o DEGRAD permanente com "legacy e o fluxo estavel" era texto
+            # anterior a Etapa B revisada e mentia apos o gate (SUB-ETAPA-B-20260814-01-06). A
+            # saude da peca do hibrido tem check proprio (`hybrid_broker`).
+            add("remote_mode_flow", OK,
+                f"permission flow: {remote_mode(ambiente).value}", "")
 
     ultimo = _last_permission_request()
     if ultimo is None:
