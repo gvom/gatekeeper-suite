@@ -181,6 +181,12 @@ uma mensagem, com hora no log; encerrar com preferência desligada não produz n
 
 ### Fase 7 — Gate manual da Etapa B revisada
 
+**EXECUTADA e APROVADA em 2026-08-17** — registro completo (tabelas, horas de log, achados de UX
+e triagem pós-gate) em
+[permissoes-remotas-GATE-20260814-02-gate-da-etapa-b.md](permissoes-remotas-GATE-20260814-02-gate-da-etapa-b.md).
+Bloco A 5/5 sem regressão vs 2026-08-13; Bloco B com 2S entregando nas DUAS sessões (critério
+central; entrega em série, não paralela — triagem); Bloco C 6/6 verdes.
+
 Planilha nova nos moldes da GATE-20260807-03: permissão RD/RL/2S **nos dois modos**, pergunta,
 plan review, `/config`, `/status`, com hora de log por célula. Elicitação MCP e governor seguem
 fora da planilha **pelo mesmo motivo de 2026-08-13** (não provocáveis), não por omissão. Células
