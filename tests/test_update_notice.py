@@ -127,6 +127,31 @@ class TestSaude(Base):
                    now=time.time() - up.CACHE_MAX_AGE_S - 10)
         self.assertIn("day(s) ago", self.item().summary)
 
+    def test_pacote_nao_publicado_e_disabled_nao_degradado(self):
+        """Instalação de repositório: o 404 do npm é eterno — DEGRAD que nunca fecha treina a
+        ignorar avisos. `not_published` vira DISABLED (que o relatório conta como ok)."""
+        up.refresh("2.0.0", checker=fake(None, erro="not_published: package not on npm (repository install)"))
+        item = self.item()
+        self.assertEqual(item.severity, "DISABLED")
+        self.assertIn("does not apply", item.summary)
+        self.assertIn("install.py", item.remediation or "")
+
+    def test_404_do_registro_vira_not_published(self):
+        """O contrato do prefixo: o classificador ramifica nele, não na frase."""
+        import io
+        import urllib.error
+
+        def opener_404(request, timeout=0):
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, io.BytesIO(b""))
+
+        info = up.check_npm_latest("2.0.0", opener=opener_404)
+        self.assertTrue(str(info.error or "").startswith("not_published"), info.error)
+        # Outros HTTP seguem como falha generica (transitoria).
+        def opener_500(request, timeout=0):
+            raise urllib.error.HTTPError(request.full_url, 500, "boom", {}, io.BytesIO(b""))
+        info500 = up.check_npm_latest("2.0.0", opener=opener_500)
+        self.assertFalse(str(info500.error or "").startswith("not_published"))
+
     def test_doctor_nao_toca_a_rede(self):
         """Diagnóstico que depende de rede fica lento e mente quando a máquina está offline."""
         import suite_core.update as modulo

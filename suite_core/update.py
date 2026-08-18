@@ -70,7 +70,16 @@ def check_npm_latest(
         if not latest:
             raise ValueError("registry response had no version")
         return UpdateInfo(current, latest, is_newer(latest, current), "npm")
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+    except urllib.error.HTTPError as exc:
+        # 404 do registro = pacote não publicado. Numa instalação de repositório este check
+        # NUNCA vai funcionar — tratá-lo como falha genérica deixava um DEGRAD eterno no doctor
+        # (medido: "HTTPError: update check unavailable" em toda rodada). O prefixo
+        # `not_published` é contrato: o classificador do doctor ramifica nele, não na frase.
+        if exc.code == 404:
+            return UpdateInfo(current, None, False, "npm",
+                              "not_published: package not on npm (repository install)")
+        return UpdateInfo(current, None, False, "npm", f"HTTPError: update check unavailable")
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
         return UpdateInfo(current, None, False, "npm", f"{type(exc).__name__}: update check unavailable")
 
 

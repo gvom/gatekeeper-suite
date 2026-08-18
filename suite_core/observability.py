@@ -314,6 +314,12 @@ def checks() -> list:
             add("update_available", DEGRADED,
                 f"last update check was {idade / 86400:.0f} day(s) ago",
                 "The daemon may not be running; `gatekeeper-suite update` checks on demand.")
+        elif str(cache.get("error") or "").startswith("not_published"):
+            # Instalação de repositório: o pacote não existe no npm e o check não se aplica —
+            # DISABLED, não DEGRADED (um aviso que nunca fecha treina a ignorar avisos).
+            add("update_available", DISABLED,
+                "npm package not published; repository install — check does not apply",
+                "Update by pulling the repository and running `python install.py`.")
         elif cache.get("error"):
             add("update_available", DEGRADED, f"last check failed: {str(cache['error'])[:80]}")
         elif cache.get("updateAvailable"):
