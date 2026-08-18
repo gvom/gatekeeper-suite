@@ -49,6 +49,16 @@ def _record_missing_transport() -> None:
         pass
 
 
+def _trace_notify_failure(event: str, cause: str) -> None:
+    """Telemetria de entrega falhada (SUB-09). Só classificação: nome do evento + classe da
+    causa — nunca o texto da mensagem, que pode carregar rótulo de sessão."""
+    try:
+        from suite_core.telemetry import record_event
+        record_event("remote_notify_failed", {"event": str(event), "cause": str(cause)[:80]})
+    except Exception:
+        pass
+
+
 def transport_available(env: Optional[Mapping[str, str]] = None) -> bool:
     """Whether a Telegram transport can be resolved for ``env`` (defaults to os.environ)."""
     module = sys.modules.get("gatekeeper")
@@ -94,15 +104,24 @@ class RemoteInteractionBridge:
         return self._transport
 
     def notify(self, text: str, event: str = "pause", critical: bool = False) -> bool:
+        # Falha de entrega COM TRAÇO (SUB-ETAPA-B-20260814-01-09): a investigação do SUB-03
+        # mediu 6 de 24 conclusões entregues e zero telemetria — o `except Exception: False`
+        # apagava a diferença entre "desligado por escolha" (as duas primeiras saídas, sem
+        # traço de propósito) e "quis enviar e não consegui" (as de baixo, agora rastreadas).
         if not self.enabled or not self._preferences.allows(event, critical=critical):
             return False
         transport = self._get_transport()
         if not transport:
+            _trace_notify_failure(event, "no_transport")
             return False
         try:
             response = transport("sendMessage", {"chat_id": self._chat_id, "text": text}, 15)
-            return bool(response.get("ok"))
-        except Exception:
+            ok = bool(response.get("ok"))
+            if not ok:
+                _trace_notify_failure(event, "api_not_ok")
+            return ok
+        except Exception as erro:
+            _trace_notify_failure(event, type(erro).__name__)
             return False
 
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]]) -> Optional[str]:

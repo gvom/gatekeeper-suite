@@ -23,13 +23,64 @@ import time
 from typing import Callable, Optional
 
 from ..locks import FileLease, pid_alive
-from ..paths import load_json, suite_dir
+from ..paths import atomic_write_json, load_json, suite_dir
 from .broker_client import BrokerClient
 from .broker_server import PORT_FILE, POLL_LEASE
 from .hybrid_config import hybrid_settings
 
 START_LEASE = "telegram-broker-start"
 _HEALTH_STEP_S = 0.2
+
+# Pausa persistente que o ressuscitador respeita (SUB-ETAPA-B-20260814-01-08): o gate mediu que
+# matar/encerrar o broker não adianta — o daemon do governor o ressuscita em ~11s. O hold tem
+# PRAZO obrigatório: uma flag eterna seria o daemon recusando em silêncio para sempre, a mesma
+# classe de bug que o critério de stale do `_poll_lease_de_outro` existe para impedir.
+HOLD_FILE = "broker-hold.json"
+HOLD_DEFAULT_S = 600.0
+HOLD_MAX_S = 3600.0
+
+
+def hold_broker(base_dir=None, *, for_s: float = HOLD_DEFAULT_S, reason: str = "",
+                clock: Callable[[], float] = time.time) -> dict:
+    """Grava a pausa. Devolve o registro gravado (com `until` já clampado ao teto)."""
+    base = base_dir or suite_dir()
+    try:
+        duracao = min(HOLD_MAX_S, max(1.0, float(for_s)))
+    except (TypeError, ValueError):
+        duracao = HOLD_DEFAULT_S
+    registro = {"until": clock() + duracao, "pid": os.getpid(), "reason": str(reason or "")[:200]}
+    atomic_write_json(base / HOLD_FILE, registro, mode=0o600)
+    return registro
+
+
+def resume_broker(base_dir=None) -> bool:
+    """Desfaz a pausa. True se não há mais hold no disco."""
+    base = base_dir or suite_dir()
+    try:
+        (base / HOLD_FILE).unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def broker_hold_active(base_dir=None, *, clock: Callable[[], float] = time.time) -> Optional[dict]:
+    """Registro do hold se ainda vigente; None se ausente, expirado ou ilegível.
+
+    O LEITOR não apaga (painel de concorrência, 2026-08-17): o unlink de um hold expirado
+    corre com um `hold_broker` novo entre o load e o unlink — e apagaria a pausa recém-gravada
+    de outro processo. Resíduo vencido é inofensivo (todo leitor o ignora por prazo) e morre
+    sobrescrito pelo próximo `hold_broker` ou apagado pelo `resume_broker`."""
+    base = base_dir or suite_dir()
+    dados = load_json(base / HOLD_FILE, None)
+    if not isinstance(dados, dict):
+        return None
+    try:
+        until = float(dados.get("until") or 0)
+    except (TypeError, ValueError):
+        until = 0.0
+    if clock() < until:
+        return dados
+    return None
 
 
 def _porta_anunciada(base) -> Optional[dict]:
@@ -106,6 +157,18 @@ def ensure_broker(base_dir=None, *,
     """
     base = base_dir or suite_dir()
     cli = client or BrokerClient(base)
+    # Hold ANTES de qualquer coisa, inclusive do health: durante a pausa o daemon não adota nem
+    # sobe — adotar um broker em dreno de shutdown seria contar como "ok" um processo que o
+    # próprio dono está encerrando. `code: held` fica FORA do cooldown do monitor (contrato de
+    # `monitor.py`: só spawn_failed/spawn_unhealthy armam o freio).
+    pausa = broker_hold_active(base, clock=clock)
+    if pausa is not None:
+        try:
+            ate = time.strftime("%H:%M", time.localtime(float(pausa.get("until") or 0)))
+        except (TypeError, ValueError, OSError, OverflowError):
+            ate = "?"
+        return {"ok": False, "adopted": False, "code": "held",
+                "reason": f"broker pausado pelo dono ate {ate}"}
     if cli.health():
         # Orfao (ou o nosso de ciclos anteriores) saudavel: adotado, nunca morto.
         return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado", "adopted": True}
@@ -131,6 +194,14 @@ def ensure_broker(base_dir=None, *,
         return {"ok": False, "adopted": False, "code": "start_lease_busy",
                 "reason": "lease de partida ocupado alem do orcamento e sem health"}
     try:
+        # Re-check do HOLD dentro do lease (painel de concorrência, 2026-08-17): um
+        # `stop_broker(hold_for_s=...)` que grava a pausa depois do check lá de cima, enquanto
+        # este processo espera o lease, subiria um broker com hold já no disco — exatamente a
+        # ressurreição que o hold existe para impedir.
+        pausa = broker_hold_active(base, clock=clock)
+        if pausa is not None:
+            return {"ok": False, "adopted": False, "code": "held",
+                    "reason": "broker pausado pelo dono (visto dentro do lease de partida)"}
         # Double-check DENTRO do lease: o concorrente pode ter concluido antes de soltarmos.
         if cli.health():
             return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado (double-check)",
@@ -172,25 +243,39 @@ def ensure_broker(base_dir=None, *,
 def stop_broker(base_dir=None, *, client: Optional[BrokerClient] = None,
                 clock: Callable[[], float] = time.time,
                 sleep: Callable[[float], None] = time.sleep,
-                retry_for_s: float = 75.0) -> bool:
+                retry_for_s: float = 75.0,
+                hold_for_s: Optional[float] = None) -> bool:
     """Encerramento educado via /v1/shutdown (que drena). Sem kill: leitura aberta e uma
     permissao esperando o dono, e cortar por cima dela e o que o dreno existe para impedir.
 
     Retenta ate `retry_for_s` (maior que o prazo do dreno do servidor, DRAIN_RECENT_S*2=60s):
     desistir no primeiro 409 tornaria o dreno permanente com qualquer consumidor polando a cada
     <30s — e nao existiria mais caminho educado de encerrar o broker.
+
+    `hold_for_s` e o "parar de verdade" (SUB-ETAPA-B-20260814-01-08): grava a pausa ANTES do
+    shutdown, senao o daemon do governor ressuscita o broker em segundos (medido no gate:
+    taskkill 12:00:36, renascido 12:00:47) e o encerramento nunca e observavel.
     """
     from .broker_client import BrokerUnavailable
-    cli = client or BrokerClient(base_dir or suite_dir())
+    base = base_dir or suite_dir()
+    cli = client or BrokerClient(base)
+    if hold_for_s is not None:
+        hold_broker(base, for_s=hold_for_s, reason="stop_broker", clock=clock)
     prazo = clock() + max(0.0, float(retry_for_s))
     while True:
         try:
             if cli.shutdown():
                 return True
         except BrokerUnavailable:
-            # Nada para encerrar E sucesso: o estado desejado — broker parado — esta satisfeito.
-            # Devolver False aqui faria o doctor reportar "nao consegui encerrar" de um broker
-            # que nao existe.
+            # `BrokerUnavailable` cobre DOIS casos que nao podem ter a mesma resposta
+            # (achado do diagnostico do SUB-08): (a) nao ha broker — metadado ausente ou pid
+            # anunciado morto — e o estado desejado ja esta satisfeito, True; (b) ha um broker
+            # anunciado VIVO que nao respondeu ao POST local (soluco de transporte) — reportar
+            # sucesso aqui mascara a falha, False.
+            anunciado = _porta_anunciada(base)
+            pid = int(anunciado.get("pid") or 0) if anunciado else 0
+            if pid and pid_alive(pid):
+                return False
             return True
         except Exception:
             return False
@@ -205,10 +290,14 @@ def broker_status(base_dir=None, *, client: Optional[BrokerClient] = None) -> di
     cli = client or BrokerClient(base)
     anunciado = _porta_anunciada(base)
     pid = int(anunciado.get("pid") or 0) if anunciado else 0
+    pausa = broker_hold_active(base)
     return {
         "announced": anunciado is not None,
         "pid": pid or None,
         "pid_alive": bool(pid and pid_alive(pid)),
         "healthy": cli.health(),
         "poll_lease_other_pid": _poll_lease_de_outro(base),
+        # Visibilidade da pausa no doctor: um daemon recusando ressuscitar SEM isto aqui seria
+        # indistinguivel de defeito (o pior modo de falha do hold).
+        "held_until": float(pausa.get("until")) if pausa else None,
     }

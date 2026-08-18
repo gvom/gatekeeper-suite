@@ -142,3 +142,45 @@ Rota (a) ampliar NOTIFIABLE: rejeitada (spam de WAITING_TOOL e não cobre sessã
 Estado atual: falha de envio invisível (sem telemetria, `notified: false` apenas) e chave presa
 no livro `notified` cala vereditos seguintes. Desejado: telemetria da falha em
 `notify()`/`stop_verifier.py:394-399` + release garantido da chave. ~25 linhas + testes.
+
+### Lote 2/3 — CONCLUÍDO 2026-08-17 (painel 3-0 após 1 ciclo de correção)
+
+- **SUB-07** ✅ hipótese refutada; observabilidade: `[REMOTE] pedido enviado`
+  (nonce/message_id/sessão/elapsed) + `sent_ts` na store; gate corrigido (nonce `3a340f6d`,
+  causa = latência do ollama); guarda `test_envio_nao_espera_long_poll_de_outro_consumidor`.
+- **SUB-08** ✅ `broker-hold.json` com prazo (default 10min, teto 1h);
+  `hold_broker`/`resume_broker`/`broker_hold_active`; `ensure_broker` → `code: held` (checado
+  na entrada E re-checado dentro do lease de partida); defesa em profundidade no
+  `BrokerServer.start()`; `stop_broker(hold_for_s=)`; `held_until` no `broker_status`;
+  `BrokerUnavailable→True` só sem broker anunciado vivo; `[BROKER] shutdown aceito; encerrando`
+  no log. 8 testes novos.
+- **SUB-09** ✅ `notify()` com telemetria classificada (`remote_notify_failed`);
+  `release_notification → bool`; `completion_notify_failed` com `key_stuck` no verificador.
+- **SUB-03 (rota b)** ✅ watchdog `_notice_idle_runs` no daemon: sessão ACTIVE parada >25min
+  com estado fora do NOTIFIABLE → UM aviso-rótulo, dedup pelo livro do manifesto, release em
+  falha (retry após novo prazo — anti-spam natural). 4 testes.
+- **Correções do painel de concorrência (1 ciclo):** lost update em
+  `run_manifest._mutate`/`claim_notification` (load+escrita sob o MESMO lease — o watchdog
+  tornou a corrida inter-processo real; o freio anti-loop `verify_cycles` estava exposto);
+  unlink cego do hold removido do leitor; TOCTOU do spawn fechado em duas camadas.
+- **Bonus:** `governor/tests/base.py` neutraliza `GATEKEEPER_REMOTE_MODE` + `reset_active_mode`
+  (4 testes reprovavam na máquina do dono com `hybrid` exportado).
+
+Suíte: 1816 passed + harness 724 OK. Notas do painel sem ação (registradas): nonce completo no
+log (sem vetor — callback exige chat autenticado); `event="completion"` compartilhado entre
+verificador e watchdog (decisão consciente, documentada no docstring); janela residual de µs
+entre hold-check do `start()` e o acquire do lease (defesa em profundidade, não fechamento
+total); CLI para `stop_broker --hold`/`resume` fica para fase futura.
+
+**Achado pré-existente para triagem futura (não deste lote):** `BrokerServer.start()` cria
+`FileLease(POLL_LEASE)` sem `directory=self._base` — o lease dos TESTES cai no
+`~/.claude/gatekeeper-suite` real e compete com o daemon vivo da máquina (flakes intermitentes
+do `ServidorVivoTestCase`, falha em massa "o broker de teste nao subiu").
+
+### Restante em aberto
+
+- Latência do classificador local (ollama 58–90s/inferência) — registrado no SUB-07, fora de
+  escopo desta triagem.
+- `BrokerState._persist` sob RLock com arquivo de 80KB por commit — só medir (SUB-07, achado
+  secundário).
+- Isolamento do POLL_LEASE nos testes (achado acima).

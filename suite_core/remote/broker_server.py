@@ -155,6 +155,17 @@ class BrokerServer:
     def start(self) -> bool:
         """Sobe HTTP + poller + GC. Devolve False (sem levantar) se o lease de polling está com
         outro processo — um poller legado vivo; subir junto seria recriar o 409."""
+        # Defesa em profundidade do hold (SUB-08, painel de concorrência): a janela residual do
+        # `ensure_broker` — hold gravado DEPOIS do re-check e ANTES do spawn — fecha aqui: o
+        # broker recém-spawnado vê a pausa no próprio start e não sobe. Import tardio para não
+        # criar ciclo (broker_process importa deste módulo).
+        try:
+            from .broker_process import broker_hold_active
+            if broker_hold_active(self._base, clock=self._clock) is not None:
+                self._log("[BROKER] pausado pelo dono (broker-hold); nao subo")
+                return False
+        except ImportError:
+            pass
         self._lease = FileLease(POLL_LEASE, clock=self._clock)
         if not self._lease.acquire():
             self._log("[BROKER] lease telegram-poll com outro processo; nao subo (poller legado vivo?)")
@@ -485,6 +496,11 @@ class BrokerServer:
                                      "description": "consumidores ativos (leitura aberta ou "
                                                     "batimento recente)"})
                     return
+                # A causa no log ANTES de morrer (SUB-ETAPA-B-20260814-01-08): sem esta linha,
+                # morte por /v1/shutdown, por kill e por crash eram indistinguiveis no
+                # broker.log — foi o que fez o gate ler "shutdown aceito que nao para" de um
+                # broker que morreu e renasceu pelo daemon.
+                servidor._log("[BROKER] shutdown aceito; encerrando")
                 self._json(200, {"ok": True})
                 threading.Thread(target=servidor.stop, daemon=True).start()
 

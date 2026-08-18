@@ -210,7 +210,9 @@ mutação → harness + pytest + npm verdes → `python install.py` quando tocar
   `telegram_transport`, `ensure_broker` e o arquivo de registro de modo do daemon —
   `governor-mode.json`, nomeado aqui para a lista não depender de memória —, oferta do instalador,
   `hybrid_config.py`, offset `config-trigger-hybrid.json`, capacidade `loads_channel`/variáveis
-  `GATEKEEPER_HYBRID_*` na doc e no instalador); legado não referencia nada disso. A capacidade da
+  `GATEKEEPER_HYBRID_*` na doc e no instalador, e o arquivo de pausa `broker-hold.json` com
+  `hold_broker`/`resume_broker`/`broker_hold_active` — artefato do SUB-08, nomeado aqui pelo
+  mesmo motivo do `governor-mode.json`); legado não referencia nada disso. A capacidade da
   Fase 5 (`GATEKEEPER_CLOSE_ON_LOCAL`) **fica** — serve o legado. O docstring de
   `suite_core/remote/__init__.py` e o `verify-npm-package.js` são mantidos em dia fase a fase;
 - **Remover o legado** (futuro): `_remote_ask_legacy` + store + leases de polling direto, atrás do

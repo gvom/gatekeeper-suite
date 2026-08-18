@@ -6094,15 +6094,20 @@ def _remote_ask_open(cache_key: str, nonce: str, text: str) -> bool:
 
 
 def _remote_ask_sent(nonce: str, message_id: object) -> bool:
-    """Completa o registro com o `message_id` devolvido pelo Telegram."""
+    """Completa o registro com o `message_id` devolvido pelo Telegram.
+
+    `sent_ts` junto (SUB-ETAPA-B-20260814-01-07): a investigação do "2S em série" só fechou
+    por evidência indireta porque nada registrava O INSTANTE do envio — o `ts` do
+    `_remote_ask_open` é o do registro, que antecede o sendMessage."""
     if not nonce:
         return False
 
-    def _mutate(store: dict, _now: float) -> bool:
+    def _mutate(store: dict, now: float) -> bool:
         entry = (store.get("asks") or {}).get(nonce)
         if not isinstance(entry, dict):
             return False
         entry["message_id"] = message_id
+        entry["sent_ts"] = now
         return True
 
     return _remote_ask_write(_mutate)
@@ -7296,6 +7301,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
 
         # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
         offset = 0
+        _t0_envio = time.time()
         try:
             upd = _tg_api("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)
             if upd.get("ok") and upd.get("result"):
@@ -7332,6 +7338,12 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         _sent_result = sent.get("result")
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
         _remote_ask_sent(nonce, message_id)
+        # O INSTANTE do envio no log (SUB-ETAPA-B-20260814-01-07): a investigacao do "2S em
+        # serie" so fechou por evidencia indireta porque nenhuma linha marcava quando o
+        # sendMessage aconteceu. So identificadores — nonce, message_id, sessao curta, elapsed.
+        log(f"[REMOTE] pedido enviado: nonce={nonce} message_id={message_id} "
+            f"sessao={str(event.get('session_id', ''))[:12]} "
+            f"elapsed_ms={int((time.time() - _t0_envio) * 1000)}")
 
     try:
         while True:

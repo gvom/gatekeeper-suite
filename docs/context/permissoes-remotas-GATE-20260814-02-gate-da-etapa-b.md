@@ -62,7 +62,7 @@ anterior à Etapa B revisada — também para triagem, não é medição.
 |---|---|---|---|
 | Permissão | RD | chega, destrava | ✅ 2026-08-14 23:39:21 `a0bc99b5: pending -> answered_remote`; 23:39:32 `decisão remota autenticada: allow` → destravou; 23:39:34 reuso D12 no re-ask da regra nativa. **Nota UX (não regressão)**: prompt do terminal só aparece após a resposta remota — desenho atual (o hook bloqueia esperando o Telegram); vide "Achados de UX" abaixo |
 | Permissão | RL | mensagem encerra ao rodar a ferramenta (padrão do modo) | ⚠️ 2026-08-14 23:48:10 `timeout sem resposta; ask local`; `8d65ace3: pending -> expired -> cleaned`; 23:48:12 re-ask deduplicado ("pedido recente desta chamada ja venceu"). Mecânica correta, mas o dono só conseguiu decidir no terminal **após a expiração remota** — mesma causa do achado de UX (espera bloqueante). O botão "responder localmente" não foi usado nesta célula |
-| Permissão | **2S** | **as DUAS sessões recebem no celular** — o critério central | ✅ com ressalva: as duas chegaram (23:53:50 `53fa1a9d` e 23:54:58 `3a34ef6d`, ambas `answered_remote → allow`), **mas em série** — a 2ª só apareceu no celular depois de a 1ª ser respondida (23:54:35). Critério central (entrega nas duas) atendido; paralelismo real não. Vide "Achados de UX", item 3 |
+| Permissão | **2S** | **as DUAS sessões recebem no celular** — o critério central | ✅ com ressalva: as duas chegaram (23:53:50 `53fa1a9d` e 23:54:58 `3a34ef6d`, ambas `answered_remote → allow`), **mas em série** — a 2ª só apareceu no celular depois de a 1ª ser respondida (23:54:35). Critério central (entrega nas duas) atendido; paralelismo real não. Vide "Achados de UX", item 3. **CORREÇÃO (2026-08-17, SUB-07)**: nonce correto é `3a340f6d`; 23:54:35 é o `PermissionRequest` da 2ª sessão, não a resposta da 1ª (respondida 23:53:50/23:53:52); e a série NÃO foi serialização do broker — a 2ª sessão passou 23:52–23:54 presa no classificador local (ollama, inferências de 58.7s/66.6s) e só entrou no caminho remoto às 23:54:35. Broker e lease verificados limpos (diagnóstico no SUBGAPS-20260817-01) |
 | AskUserQuestion | RD | chega e aplica | ✅ 2026-08-14 23:57:36 envio; 23:58:00 `decisão remota autenticada: allow`; 23:59:13 respondido remotamente e aplicado ("Opção A"). Mesma nota UX: pergunta não visível no terminal durante a espera |
 | Plan review | RD | decisão aplicada | ✅ 2026-08-15 00:19:22 pergunta; 00:19:47 respondido remotamente ("Criar README novo") e destravou. Mesma nota UX de simultaneidade |
 | Conclusão | — | aviso-rótulo no celular ao concluir (sessão curta + fases N/M) | ❌ tarefa curta terminou (ExitPlanMode 2026-08-15 00:25:41) e **nenhum aviso chegou** no celular. Hipótese: sessão encerrou em estado não notificável (`WAITING_USER`/`PENDING_WORK` no doctor: `last verdict WAITING_USER at 2026-08-15T01:50:31`), fases do plano ficaram `planned` — o verificador só notifica veredito de conclusão. Triagem pós-gate |
@@ -90,7 +90,11 @@ Triagem pós-gate.
    expiração remota.
 3. 2S em série no celular: a 2ª mensagem só saiu após a resposta da 1ª — investigar se o broker ou
    o lease `telegram-poll` serializa o `sendMessage` (o desenho promete envio independente por
-   consumidor). Triagem pós-gate.
+   consumidor). Triagem pós-gate. **RESOLVIDO (2026-08-17, SUB-07): hipótese refutada.** Nem o
+   broker nem o lease serializam; a 2ª sessão estava presa na latência do classificador local
+   (ollama, 58–90s por inferência) e só pediu o remoto depois de a 1ª ser respondida. Envio agora
+   logado com instante e elapsed (`[REMOTE] pedido enviado`); a latência do classificador fica
+   registrada como tema próprio, fora deste escopo.
 
 ## Bloco C — Células de corrida (uma por invariante do painel)
 

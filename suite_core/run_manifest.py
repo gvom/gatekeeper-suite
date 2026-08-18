@@ -433,19 +433,20 @@ class ManifestStore:
                 abertas.append(manifesto)
         return abertas
 
-    def _write(self, manifesto: RunManifest, *, lease_timeout: float = 5.0) -> RunManifest:
-        caminho = manifest_path(manifesto.session_id)
-        lease = FileLease("run-manifest", directory=caminho.parent, stale_after=30.0)
+    def _lease(self, caminho: Path, *, lease_timeout: float = 5.0) -> FileLease:
         caminho.parent.mkdir(parents=True, exist_ok=True)
+        lease = FileLease("run-manifest", directory=caminho.parent, stale_after=30.0)
         if not lease.acquire(timeout=max(0.0, lease_timeout)):
             raise ManifestWriteError("outra gravacao do manifesto em andamento")
+        return lease
+
+    def _persist(self, manifesto: RunManifest, caminho: Path) -> RunManifest:
+        """Grava e confirma. Chamar SEMPRE com o lease na mão."""
         selado = replace(manifesto, updated_at=_now())
         try:
             atomic_write_json(caminho, selado.to_dict(), mode=0o600)
         except Exception as erro:
             raise ManifestWriteError(f"falha ao gravar: {type(erro).__name__}: {erro}") from erro
-        finally:
-            lease.release()
         # A unica prova de persistencia e reler e comparar o CONTEUDO. Comparar so o carimbo de
         # tempo nao serve: `_now()` tem resolucao de segundo, e uma gravacao que nao fez nada
         # dentro do mesmo segundo passaria por confirmada. `_save_session_full` do guardiao
@@ -455,11 +456,32 @@ class ManifestStore:
             raise ManifestWriteError("o manifesto nao persistiu")
         return confirmado
 
+    def _write(self, manifesto: RunManifest, *, lease_timeout: float = 5.0) -> RunManifest:
+        caminho = manifest_path(manifesto.session_id)
+        lease = self._lease(caminho, lease_timeout=lease_timeout)
+        try:
+            return self._persist(manifesto, caminho)
+        finally:
+            lease.release()
+
     def _mutate(self, session_id: str, funcao, *, lease_timeout: float = 5.0) -> RunManifest:
-        manifesto = self.load(session_id)
-        if manifesto is None:
-            raise ManifestWriteError(f"nenhum manifesto para a sessao {session_id}")
-        return self._write(funcao(manifesto), lease_timeout=lease_timeout)
+        """Load, mutação e escrita sob o MESMO lease.
+
+        O load fora do lease era um lost update real (painel de concorrência, 2026-08-17):
+        com o watchdog do daemon e o Stop hook mutando o MESMO manifesto de processos
+        diferentes, quem lesse o snapshot antigo e escrevesse por último apagava a transição do
+        outro — inclusive o `verify_cycles` que é o freio anti-loop deste arquivo. É o mesmo
+        defeito que `gatekeeper.py:_remote_ask_write` documenta e já resolve deste jeito.
+        """
+        caminho = manifest_path(session_id)
+        lease = self._lease(caminho, lease_timeout=lease_timeout)
+        try:
+            manifesto = self.load(session_id)
+            if manifesto is None:
+                raise ManifestWriteError(f"nenhum manifesto para a sessao {session_id}")
+            return self._persist(funcao(manifesto), caminho)
+        finally:
+            lease.release()
 
     # ── abertura ─────────────────────────────────────────────────────────────
     def open_run(self, *, session_id: str, goal: str, plan_path: str,
@@ -578,21 +600,36 @@ class ManifestStore:
         enviar reenvia uma vez, e reiniciar depois não reenvia. Perder a notificação é pior que
         duplicá-la, e `release_notification` existe para o caso em que o envio falha de verdade.
         """
+        # Load e escrita sob o MESMO lease (mesmo lost update do `_mutate`, corrigido junto):
+        # dois processos reivindicando ao mesmo tempo liam ambos "não reivindicado" e os dois
+        # enviavam — ou, pior, um claim concorrente de OUTRA chave era apagado pela escrita
+        # baseada no snapshot velho.
         try:
-            manifesto = self.load(session_id)
-            if manifesto is None or key in manifesto.notified:
-                return False
-            self._write(replace(manifesto, notified=manifesto.notified + (key,)))
-            return True
+            caminho = manifest_path(session_id)
+            lease = self._lease(caminho)
+            try:
+                manifesto = self.load(session_id)
+                if manifesto is None or key in manifesto.notified:
+                    return False
+                self._persist(replace(manifesto, notified=manifesto.notified + (key,)), caminho)
+                return True
+            finally:
+                lease.release()
         except ManifestWriteError:
             return False
 
-    def release_notification(self, session_id: str, key: str) -> None:
+    def release_notification(self, session_id: str, key: str) -> bool:
+        """Devolve o direito de reenviar. False quando a chave FICOU PRESA (escrita falhou).
+
+        O False importa (SUB-ETAPA-B-20260814-01-09): uma chave presa cala todos os vereditos
+        seguintes daquela família em silêncio — medido: 9 `BLOCKED` mudos numa sessão. O
+        chamador decide o que fazer com a falha; engoli-la aqui foi o que a tornou invisível."""
         try:
             self._mutate(session_id, lambda m: replace(
                 m, notified=tuple(k for k in m.notified if k != key)))
+            return True
         except (ManifestWriteError, KeyError):
-            pass
+            return False
 
     def record_signatures(self, session_id: str, signatures: dict) -> RunManifest:
         """Guarda as assinaturas desta volta para a próxima poder compará-las."""

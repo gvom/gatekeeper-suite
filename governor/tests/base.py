@@ -14,7 +14,11 @@ _PATH_ENVS = (
     "GOVERNOR_INFLIGHT_DIR_PATH",
 )
 # Fora do prefixo `GOVERNOR_`, então não é pego pela varredura abaixo.
-_TUNING_ENVS = ("GATEKEEPER_REMOTE",)
+# `GATEKEEPER_REMOTE_MODE` entrou em 2026-08-17: numa máquina com `hybrid` exportado (o bloco
+# `env` do settings.json injetado no shell), os testes que resolvem transporte de verdade
+# herdavam o modo e exigiam um BROKER vivo — quatro testes de `test_remote.py` reprovavam na
+# máquina do dono e passavam no CI, o mesmo modo de falha documentado abaixo para GOVERNOR_*.
+_TUNING_ENVS = ("GATEKEEPER_REMOTE", "GATEKEEPER_REMOTE_MODE")
 
 
 def _envs_a_neutralizar():
@@ -51,7 +55,19 @@ class GovernorTestCase(unittest.TestCase):
             if k in _PATH_ENVS:
                 continue  # o setUp define esses logo abaixo, apontando para o tmpdir
             self._env_anterior[k] = os.environ.pop(k, None)
+        # O modo remoto é CONGELADO por processo (`active_mode`): sem o reset, o primeiro teste
+        # que resolveu transporte congela o modo da máquina para toda a suíte, e neutralizar o
+        # env acima não desfaz nada.
+        self._reset_remote_mode()
         self.cfg = load_config()
+
+    @staticmethod
+    def _reset_remote_mode():
+        # `mode`, não a fachada: `reset_active_mode` não é exportado de propósito (docstring
+        # dele) — e o try/except NÃO pode engolir ImportError daqui, senão o reset vira no-op
+        # silencioso e o isolamento morre sem aviso (foi exatamente o primeiro rascunho).
+        from suite_core.remote.mode import reset_active_mode
+        reset_active_mode()
 
     def reload_cfg(self):
         self.cfg = load_config()
@@ -63,6 +79,8 @@ class GovernorTestCase(unittest.TestCase):
         for k, valor in getattr(self, "_env_anterior", {}).items():
             if valor is not None:
                 os.environ[k] = valor
+        # Devolvido o ambiente real, o congelamento volta a refletir a máquina — não o teste.
+        self._reset_remote_mode()
         if self._previous_config_dir is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:

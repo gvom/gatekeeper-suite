@@ -219,9 +219,20 @@ class NotificationLedgerTests(ManifestTestCase):
     def test_a_claim_can_be_released_when_the_send_fails(self):
         self._abrir()
         self.store.claim_notification("sess-1", "COMPLETED")
-        self.store.release_notification("sess-1", "COMPLETED")
+        self.assertTrue(self.store.release_notification("sess-1", "COMPLETED"),
+                        "release que funcionou tem de dizer que funcionou (SUB-09)")
         self.assertTrue(self.store.claim_notification("sess-1", "COMPLETED"),
                         "um envio que falhou tem de poder ser tentado de novo")
+
+    def test_a_stuck_release_is_reported_not_swallowed(self):
+        """SUB-ETAPA-B-20260814-01-09: o release que falha deixava a chave PRESA em silêncio —
+        medido: 9 vereditos BLOCKED mudos numa sessão. O False é o que permite o traço."""
+        from unittest import mock
+        self._abrir()
+        self.store.claim_notification("sess-1", "COMPLETED")
+        with mock.patch.object(self.store, "_mutate",
+                               side_effect=rm.ManifestWriteError("disco travado")):
+            self.assertFalse(self.store.release_notification("sess-1", "COMPLETED"))
 
     def test_the_claim_survives_a_reload(self):
         self._abrir()

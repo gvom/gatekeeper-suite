@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 from datetime import timedelta
 
@@ -130,6 +131,94 @@ class TestPublicacaoDoMenu(GovernorTestCase):
         from unittest import mock
         with mock.patch("governor.config_trigger.register_commands", return_value=True):
             self.assertTrue(self.m._publicar_menu_do_bot())
+
+
+class TestWatchdogDeInatividade(GovernorTestCase):
+    """SUB-ETAPA-B-20260814-01-03 (rota b, decisão do dono 2026-08-17): sessão morta não produz
+    mais `Stop` — 2 de 8 sessões medidas morreram em WAITING_TOOL em silêncio. O daemon é o
+    único processo que sobrevive à sessão; UM aviso-rótulo, dedup pelo livro do manifesto."""
+
+    class _RemotoFake:
+        def __init__(self, ok=True):
+            self.ok = ok
+            self.enviados = []
+
+        def notify(self, text, event="pause", critical=False):
+            self.enviados.append((text, event))
+            return self.ok
+
+    def setUp(self):
+        super().setUp()
+        self.remoto = self._RemotoFake()
+        self.m = Monitor(config=self.cfg, provider=FakeProvider(),
+                         store=GlobalPauseStateStore(self.cfg), remote=self.remoto)
+
+    def _sessao_parada(self, session_id="sess-idle", state="WAITING_TOOL",
+                       idade_s=30 * 60.0):
+        from suite_core.run_manifest import ManifestStore, manifest_path
+        loja = ManifestStore()
+        loja.open_run(session_id=session_id, goal="objetivo sigiloso", plan_path="/p/x.md",
+                      phases=[{"id": "f1", "title": "fase f1"}],
+                      planned_tests=[], acceptance=[])
+        loja.set_state(session_id, "RUNNING")
+        if state != "RUNNING":
+            loja.set_state(session_id, state)
+        caminho = manifest_path(session_id)
+        velho = time.time() - idade_s
+        os.utime(caminho, (velho, velho))
+        return loja
+
+    def _checar(self):
+        self.m._last_idle_notice_check = 0.0
+        self.m._notice_idle_runs()
+
+    def test_sessao_parada_recebe_um_aviso_rotulo(self):
+        self._sessao_parada()
+        self._checar()
+        self.assertEqual(len(self.remoto.enviados), 1)
+        texto, evento = self.remoto.enviados[0]
+        self.assertEqual(evento, "completion")
+        self.assertIn("sess-idle"[:12], texto)
+        self.assertIn("WAITING_TOOL", texto)
+        self.assertNotIn("sigiloso", texto,
+                         "o aviso e rotulo, nao conteudo — objetivo nao pode vazar")
+        # Dedup: segunda varredura não repete.
+        self._checar()
+        self.assertEqual(len(self.remoto.enviados), 1,
+                         "o watchdog pingou a mesma sessao duas vezes")
+
+    def test_sessao_fresca_nao_recebe_aviso(self):
+        self._sessao_parada(idade_s=60.0)
+        self._checar()
+        self.assertEqual(self.remoto.enviados, [])
+
+    def test_estado_ja_coberto_pelo_verificador_nao_duplica(self):
+        # BLOCKED esta em NOTIFIABLE do stop_verifier: o verificador ja avisou (ou vai avisar
+        # com release/retry) — o watchdog avisar tambem seria a mesma sessao pingando 2x.
+        self._sessao_parada(session_id="sess-blocked", state="BLOCKED")
+        self._checar()
+        self.assertEqual(self.remoto.enviados, [])
+
+    def test_envio_falhado_devolve_o_direito_de_tentar(self):
+        from suite_core.run_manifest import manifest_path
+        self.remoto.ok = False
+        loja = self._sessao_parada()
+        self._checar()
+        self.assertEqual(len(self.remoto.enviados), 1)
+        m = loja.load("sess-idle")
+        self.assertNotIn("IDLE_WATCHDOG", m.notified,
+                         "envio falhado prendeu a chave (SUB-09)")
+        # O claim/release reescreveu o manifesto (mtime renovado): o retry real acontece só
+        # após NOVO prazo de inatividade — anti-spam natural quando o Telegram está fora.
+        # O teste reenvelhece o arquivo para exercitar o retry.
+        velho = time.time() - 30 * 60.0
+        os.utime(manifest_path("sess-idle"), (velho, velho))
+        self.remoto.ok = True
+        self._checar()
+        self.assertEqual(len(self.remoto.enviados), 2,
+                         "envio falhado prendeu a chave e calou o watchdog")
+        m = loja.load("sess-idle")
+        self.assertIn("IDLE_WATCHDOG", m.notified)
 
 
 class TestAmbienteDoFilho(GovernorTestCase):

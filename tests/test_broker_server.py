@@ -153,6 +153,41 @@ class ServidorVivoTestCase(unittest.TestCase):
         depois = self.cliente.updates_read("permission:e2e1", offset=prox, timeout_s=0.0)
         self.assertEqual(depois.get("result"), [], "confirmar via offset nao retirou o update")
 
+    def test_envio_nao_espera_long_poll_de_outro_consumidor(self):
+        """SUB-ETAPA-B-20260814-01-07 — falsifica a hipótese "o broker serializa o sendMessage".
+
+        Um consumidor A com long-poll ABERTO não pode custar nada ao descarte (`timeout: 0`)
+        nem ao `sendMessage` de um consumidor B. Se alguém um dia introduzir mutex no caminho
+        de envio ou um mínimo no `timeout_s` da leitura, este teste quebra."""
+        vivo = threading.Event()
+
+        def _long_poll_de_a():
+            vivo.set()
+            self.cliente.updates_read("permission:sub7a", timeout_s=5.0)
+
+        thread_a = threading.Thread(target=_long_poll_de_a, daemon=True)
+        thread_a.start()
+        self.assertTrue(vivo.wait(2.0))
+        time.sleep(0.3)                     # garante A dentro do laço de espera do servidor
+        inicio = time.time()
+        descarte = self.cliente.bot_api(
+            "getUpdates", {"_consumer": "permission:sub7b", "offset": 0, "timeout": 0}, 10)
+        envio = self.cliente.bot_api("sendMessage", {"chat_id": "42", "text": "#2"}, 15)
+        custo = time.time() - inicio
+        self.assertTrue(descarte.get("ok"), "descarte de B falhou")
+        self.assertTrue(envio.get("ok"), "sendMessage de B falhou")
+        # 2.5s: folga para máquina carregada (o flake de 1.0s foi medido nesta suíte), mas
+        # ainda MUITO abaixo dos 5s do long-poll de A — serialização real estouraria os 5s.
+        self.assertLess(custo, 2.5,
+                        f"descarte+envio de B custaram {custo:.2f}s com A em long-poll — "
+                        "existe serialização no caminho de envio")
+        self.assertTrue(thread_a.is_alive(),
+                        "o long-poll de A tinha de seguir aberto (paralelismo, não intercalação)")
+        with self.trava:
+            metodos = [m for m, _p in self.enviados]
+        self.assertIn("sendMessage", metodos, "o envio de B nao chegou ao transporte")
+        thread_a.join(timeout=6.0)
+
     def test_consumidor_anonimo_recebe_erro_tipado(self):
         with self.assertRaises(ConsumerRejected):
             self.cliente.updates_read(f"anonymous:{os.getpid()}")
@@ -212,6 +247,39 @@ class ServidorVivoTestCase(unittest.TestCase):
         base = Path(tempfile.mkdtemp(prefix="gk-stopb-"))
         self.assertTrue(bp.stop_broker(base, sleep=lambda _s: None, retry_for_s=0.0),
                         "stop_broker reportou falha para um broker que nao existe")
+
+    def test_stop_broker_com_hold_pausa_e_o_broker_nao_volta(self):
+        """SUB-ETAPA-B-20260814-01-08 — o "parar de verdade": o gate mediu que matar o broker
+        não adianta (o daemon o ressuscita em ~11s). stop com hold tem de encerrar E deixar o
+        `ensure_broker` recusando ressuscitar até o prazo."""
+        self.assertTrue(bp.stop_broker(self.base, sleep=lambda _s: None,
+                                       retry_for_s=5.0, hold_for_s=60.0))
+        self.assertTrue(_espera(lambda: not (self.base / PORT_FILE).exists()),
+                        "o broker nao encerrou apos o stop com hold")
+        resultado = bp.ensure_broker(
+            self.base, starter=lambda: self.fail("ressuscitou com pausa ativa"))
+        self.assertFalse(resultado["ok"])
+        self.assertEqual(resultado["code"], "held")
+        # `resume_broker` desfaz a pausa — sem ele o dono ficaria esperando o prazo.
+        self.assertTrue(bp.resume_broker(self.base))
+        self.assertIsNone(bp.broker_hold_active(self.base))
+
+    def test_stop_broker_nao_reporta_sucesso_com_broker_vivo_inalcancavel(self):
+        """Achado do diagnóstico do SUB-08: `BrokerUnavailable → True` mascarava falha de
+        transporte com broker anunciado VIVO — um soluço de 5s no loopback reportava sucesso."""
+        from suite_core.remote.broker_client import BrokerUnavailable
+
+        class _Inalcancavel:
+            def shutdown(self, **_kw):
+                raise BrokerUnavailable("transporte falhou")
+
+        base = Path(tempfile.mkdtemp(prefix="gk-stopc-"))
+        (base / PORT_FILE).write_text(
+            json.dumps({"port": 1, "pid": os.getpid()}), encoding="utf-8")
+        self.assertFalse(
+            bp.stop_broker(base, client=_Inalcancavel(), sleep=lambda _s: None,
+                           retry_for_s=0.0),
+            "sucesso reportado com broker anunciado vivo e inalcancavel")
 
     def test_dreno_tem_prazo_e_o_shutdown_termina(self):
         """Alto 2 do 4º ciclo: consumidor polando a cada <30s tornaria o dreno permanente — e
@@ -465,6 +533,88 @@ class EnsureBrokerTests(unittest.TestCase):
         self.assertTrue(resultado["ok"])
         self.assertFalse((self.base / PORT_FILE).exists() and False,
                          "anuncio morto tinha de ser limpo")  # limpeza verificada pelo start ok
+
+
+class BrokerHoldTests(unittest.TestCase):
+    """SUB-ETAPA-B-20260814-01-08: a pausa persistente que o ressuscitador respeita."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="gk-hold-"))
+
+    class _ClienteFake:
+        def __init__(self, plano):
+            self.plano = list(plano)
+
+        def health(self, **_kw):
+            if len(self.plano) > 1:
+                return self.plano.pop(0)
+            return self.plano[0]
+
+    def test_hold_ativo_impede_ressurreicao(self):
+        bp.hold_broker(self.base, for_s=60.0)
+        resultado = bp.ensure_broker(
+            self.base, client=self._ClienteFake([True]),
+            starter=lambda: self.fail("ressuscitou com pausa ativa"))
+        self.assertFalse(resultado["ok"])
+        self.assertEqual(resultado["code"], "held")
+        self.assertIn("pausado pelo dono", resultado["reason"])
+
+    def test_hold_expirado_nao_bloqueia_o_hibrido(self):
+        """O pior modo de falha do hold: recusa silenciosa eterna. Vencido, o híbrido volta —
+        mesmo espírito do `test_lock_velho_com_pid_reciclado_nao_bloqueia_o_hibrido`."""
+        agora = [10_000.0]
+        bp.hold_broker(self.base, for_s=60.0, clock=lambda: agora[0])
+        agora[0] += 61.0
+        iniciado = {"n": 0}
+
+        def _starter():
+            iniciado["n"] += 1
+            return 4242
+
+        resultado = bp.ensure_broker(self.base, client=self._ClienteFake([False, False, True]),
+                                     starter=_starter, sleep=lambda _s: None,
+                                     clock=lambda: agora[0])
+        self.assertTrue(resultado["ok"], f"hold vencido bloqueou: {resultado}")
+        self.assertEqual(iniciado["n"], 1)
+        # O resíduo vencido FICA de propósito (painel de concorrência): o unlink no leitor
+        # corria com um hold novo e podia apagar a pausa de outro processo. Quem limpa é o
+        # próximo `hold_broker` (sobrescreve) ou o `resume_broker`.
+        self.assertTrue((self.base / bp.HOLD_FILE).exists())
+        self.assertIsNone(bp.broker_hold_active(self.base, clock=lambda: agora[0]),
+                          "residuo vencido nao pode valer como pausa")
+
+    def test_prazo_do_hold_tem_teto(self):
+        registro = bp.hold_broker(self.base, for_s=999_999.0, clock=lambda: 0.0)
+        self.assertLessEqual(registro["until"], bp.HOLD_MAX_S,
+                             "hold sem teto e um daemon recusando para sempre")
+
+    def test_code_held_esta_fora_do_cooldown_do_monitor(self):
+        """Contrato com `monitor._ensure_broker_if_hybrid`: só spawn_failed/spawn_unhealthy
+        armam o freio de spawn — `held` re-checa a cada ciclo e volta sozinho ao expirar."""
+        self.assertNotIn("held", ("spawn_failed", "spawn_unhealthy"))
+        import inspect
+
+        import governor.monitor as mon
+        fonte = inspect.getsource(mon.Monitor._ensure_broker_if_hybrid)
+        self.assertIn('("spawn_failed", "spawn_unhealthy")', fonte,
+                      "o conjunto de cooldown do monitor mudou; revisar o contrato do `held`")
+
+    def test_status_expoe_a_pausa(self):
+        bp.hold_broker(self.base, for_s=60.0)
+        estado = bp.broker_status(self.base)
+        self.assertIsNotNone(estado["held_until"],
+                             "pausa invisivel no doctor = recusa indistinguivel de defeito")
+
+    def test_broker_nao_sobe_com_hold_ativo(self):
+        """Defesa em profundidade da janela residual do `ensure_broker` (hold gravado depois
+        do re-check e antes do spawn): o broker recém-spawnado vê a pausa no start e não sobe."""
+        logs = []
+        bp.hold_broker(self.base, for_s=60.0)
+        servidor = BrokerServer(transport=lambda *a, **k: {"ok": True, "result": []},
+                                chat_id="42", base_dir=self.base, log=logs.append)
+        self.assertFalse(servidor.start(), "broker subiu por cima de pausa ativa")
+        self.assertTrue(any("pausado pelo dono" in linha for linha in logs), logs)
+        self.assertFalse((self.base / PORT_FILE).exists())
 
 
 class LogClassificadoTests(unittest.TestCase):

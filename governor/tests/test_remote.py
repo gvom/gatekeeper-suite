@@ -42,6 +42,44 @@ class TestRemoteBridge(GovernorTestCase):
         b = RemoteInteractionBridge(self.cfg, enabled=True, transport=boom, chat_id=CHAT)
         self.assertFalse(b.notify("x"))
 
+    def test_falha_de_entrega_deixa_traco_classificado(self):
+        """SUB-ETAPA-B-20260814-01-09: 6 de 24 conclusões chegaram e não havia COMO saber —
+        a falha de envio não gerava telemetria. Agora gera, só com classe, nunca o texto."""
+        from unittest import mock
+        eventos = []
+
+        def _grava(nome, dados):
+            eventos.append((nome, dict(dados)))
+
+        def boom(*a):
+            raise RuntimeError("net down")
+
+        with mock.patch("suite_core.telemetry.record_event", _grava):
+            b = RemoteInteractionBridge(self.cfg, enabled=True, transport=boom, chat_id=CHAT)
+            self.assertFalse(b.notify("segredo-que-nao-pode-vazar", event="completion"))
+            nao_ok = RemoteInteractionBridge(
+                self.cfg, enabled=True, chat_id=CHAT,
+                transport=lambda *a: {"ok": False, "error_code": 429})
+            self.assertFalse(nao_ok.notify("x", event="completion"))
+        nomes = [n for n, _d in eventos]
+        self.assertEqual(nomes, ["remote_notify_failed", "remote_notify_failed"])
+        self.assertEqual(eventos[0][1]["cause"], "RuntimeError")
+        self.assertEqual(eventos[1][1]["cause"], "api_not_ok")
+        for _n, dados in eventos:
+            self.assertNotIn("segredo", json.dumps(dados),
+                             "o traco carregou o texto da mensagem")
+
+    def test_desligado_por_escolha_nao_deixa_traco(self):
+        """Desligado não é falha: traço aqui treinaria a ler ruído como incidente."""
+        from unittest import mock
+        eventos = []
+        with mock.patch("suite_core.telemetry.record_event",
+                        lambda nome, dados: eventos.append(nome)):
+            b = RemoteInteractionBridge(self.cfg)  # enabled=False (sem env)
+            b._transport = TelegramRecorder()
+            self.assertFalse(b.notify("x"))
+        self.assertEqual(eventos, [])
+
     def test_ask_authenticated(self):
         rec = TelegramRecorder(from_chat=CHAT)
         b = RemoteInteractionBridge(self.cfg, enabled=True, transport=rec, chat_id=CHAT, timeout=2)

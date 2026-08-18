@@ -491,6 +491,73 @@ class Monitor:
         except Exception as erro:
             _log(self._config, f"[MANIFEST] varredura de abandono falhou ({type(erro).__name__})")
 
+    # Sessão morta não produz mais `Stop`, e sem `Stop` não há veredito nem aviso — 2 das 8
+    # sessões medidas morreram em WAITING_TOOL em silêncio (diagnóstico do SUB-03, rota (b)
+    # escolhida pelo dono em 2026-08-17). O watchdog é o ÚNICO processo que sobrevive à sessão.
+    IDLE_NOTICE_CHECK_S = 300.0
+    IDLE_NOTICE_AFTER_S = 25 * 60.0
+    _IDLE_NOTICE_KEY = "IDLE_WATCHDOG"
+    # Estados que o verificador de encerramento JÁ notifica (contrato de stop_verifier.py,
+    # NOTIFIABLE): avisar de novo aqui seria a mesma sessão pingando duas vezes.
+    _IDLE_STATES_JA_COBERTOS = ("COMPLETED", "COMPLETED_WITH_WARNINGS",
+                                "COMPLETED_PENDING_SUGGESTIONS", "BLOCKED", "FAILED",
+                                "PAUSED_BY_GOVERNOR")
+
+    def _notice_idle_runs(self) -> None:
+        """UM aviso-rótulo por sessão ACTIVE parada além do prazo, com veredito não terminal.
+
+        Rótulo, não conteúdo (mesma política da Fase 6): id curto + fases k/M + último estado.
+        Dedup pelo livro `notified` do próprio manifesto (`claim_notification`) — à prova de
+        reinício do daemon, e o release devolve o direito quando o envio falha (SUB-09).
+
+        `event="completion"` de propósito: desligar a preferência de conclusão cala TAMBÉM
+        este watchdog — quem não quer aviso de fim de sessão não quer aviso de sessão inativa.
+        Decisão consciente, não carona acidental (INFO 2 do painel de compatibilidade).
+        """
+        agora = self._clock()
+        ultimo = getattr(self, "_last_idle_notice_check", 0.0)
+        if ultimo and agora - ultimo < self.IDLE_NOTICE_CHECK_S:
+            return
+        self._last_idle_notice_check = agora
+        try:
+            # Governor pausado: a inatividade é a pausa, e a pausa já foi avisada.
+            if self._store.read().is_paused():
+                return
+        except Exception:
+            pass
+        try:
+            from suite_core.run_manifest import ManifestStore, manifest_path
+            loja = ManifestStore()
+            for manifesto in loja.open_runs():
+                if manifesto.state in self._IDLE_STATES_JA_COBERTOS:
+                    continue
+                try:
+                    # mtime, não relógio interno: qualquer escrita no manifesto (veredito novo,
+                    # fase registrada) é atividade — e é wall clock, como o arquivo.
+                    idade_s = time.time() - manifest_path(manifesto.session_id).stat().st_mtime
+                except OSError:
+                    continue
+                if idade_s < self.IDLE_NOTICE_AFTER_S:
+                    continue
+                if not loja.claim_notification(manifesto.session_id, self._IDLE_NOTICE_KEY):
+                    continue
+                feitas = sum(1 for f in manifesto.phases if f.status == "done")
+                texto = (f"⏳ Sessao {manifesto.session_id[:12]} inativa ha "
+                         f"{int(idade_s // 60)}min — fases {feitas}/{len(manifesto.phases)}, "
+                         f"ultimo estado: {manifesto.state}")
+                enviado = False
+                try:
+                    enviado = bool(self._remote.notify(texto, event="completion"))
+                except Exception:
+                    enviado = False
+                if not enviado:
+                    loja.release_notification(manifesto.session_id, self._IDLE_NOTICE_KEY)
+                else:
+                    _log(self._config, f"[MANIFEST] aviso de inatividade enviado para "
+                                       f"{manifesto.session_id[:12]}")
+        except Exception as erro:
+            _log(self._config, f"[MANIFEST] watchdog de inatividade falhou ({type(erro).__name__})")
+
     def _check_for_updates(self) -> None:
         """Verifica uma vez por dia e avisa uma vez por versao. NUNCA aplica.
 
@@ -519,6 +586,7 @@ class Monitor:
         self._ensure_broker_if_hybrid()
         self._serve_config_ui()
         self._sweep_abandoned_runs()
+        self._notice_idle_runs()
         self._check_for_updates()
         try:
             snapshot = self._provider.fetch_usage()

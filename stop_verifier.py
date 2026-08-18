@@ -395,8 +395,17 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
                 notificado = False
             if not notificado:
                 # Liberar devolve o direito de tentar no próximo `Stop`. Sem isto, uma queda do
-                # Telegram apagaria a notificação para sempre.
-                store.release_notification(session_id, chave)
+                # Telegram apagaria a notificação para sempre. E o release que FALHA precisa de
+                # traço (SUB-09): a chave presa cala os vereditos seguintes desta família —
+                # medido: 9 `BLOCKED` mudos numa sessão, invisíveis até a investigação.
+                solto = store.release_notification(session_id, chave)
+                try:
+                    from suite_core.telemetry import record_event
+                    record_event("completion_notify_failed", {
+                        "state": veredito.state, "key": str(chave)[:40],
+                        "key_stuck": not solto})
+                except Exception:
+                    pass
 
     # A tela de sugestões vem DEPOIS da conclusão: primeiro você fica sabendo que o trabalho
     # autorizado acabou, depois decide sobre o que está fora dele. A ordem inversa faria a
