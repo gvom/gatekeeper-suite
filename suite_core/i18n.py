@@ -89,6 +89,15 @@ GATEKEEPER = {
     "ask_header": {"pt": "🛡 Guardian pede confirmacao",
                    "en": "🛡 Guardian needs confirmation"},
     "ask_tool": {"pt": "Ferramenta", "en": "Tool"},
+    # Sessão de origem + estado do autonômo DAQUELA sessão (P02, decisão do dono 2026-08-18):
+    # com várias sessões pedindo ao mesmo chat, sem esta linha o dono não sabe de onde veio o
+    # pedido nem que o autonômo que ativou vale só para uma delas.
+    "ask_session": {"pt": "Sessao", "en": "Session"},
+    "ask_auto_on": {"pt": "autonomo: ativo, piso {floor} · expira ~{min}min",
+                    "en": "autonomous: on, {floor} floor · expires ~{min}min"},
+    "ask_auto_on_noexp": {"pt": "autonomo: ativo, piso {floor}",
+                          "en": "autonomous: on, {floor} floor"},
+    "ask_auto_off": {"pt": "autonomo: inativo", "en": "autonomous: off"},
     "ask_risk": {"pt": "Risco", "en": "Risk"},
     "ask_reason": {"pt": "Motivo", "en": "Reason"},
 
@@ -116,6 +125,16 @@ GATEKEEPER = {
     "outcome_local": {"pt": "🤔 Você pediu decisao local", "en": "🤔 You asked to decide locally"},
     "outcome_auto": {"pt": "🤖 Aprovado + modo autonomo ATIVADO",
                      "en": "🤖 Approved + autonomous mode ENABLED"},
+    # Variante com ESCOPO, usada pelo callback do botão (P02, relato de 2026-08-18): sem "só
+    # nesta sessão X, expira ~N min" no desfecho, o dono ativava numa sessão e estranhava outra
+    # pedir de novo. Chave separada da simples: o mapa default de desfechos resolve sem kwargs
+    # e um {scope} obrigatório ali quebraria o fallback.
+    "outcome_auto_scoped": {
+        "pt": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid}, expira em ~{min} min)",
+        "en": "🤖 Approved + autonomous mode ENABLED (this session {sid} only, expires in ~{min} min)"},
+    "outcome_auto_scoped_noexp": {
+        "pt": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid})",
+        "en": "🤖 Approved + autonomous mode ENABLED (this session {sid} only)"},
     "outcome_floor": {"pt": "⬆ Aprovado + piso elevado", "en": "⬆ Approved + floor raised"},
     "outcome_floor_down": {"pt": "⬇ Aprovado + piso reduzido",
                            "en": "⬇ Approved + floor lowered"},

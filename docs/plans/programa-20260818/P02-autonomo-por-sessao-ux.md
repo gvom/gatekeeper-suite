@@ -63,7 +63,23 @@ ExitPlanMode; painel 3 revisores; suíte+harness; `install.py` (toca hook); comm
 
 ## 7. Registro de Execução
 
-(vazio)
+**2026-08-18 — EXECUTADO. Etapa 0: NÃO REPRODUZ bug de persistência** (provado
+programaticamente: persiste na mesma sessão e entre processos; sessões concorrentes não se
+sobrescrevem; sessão B não herda de A; TTL expira — o falso positivo inicial era manipulação
+do campo errado no teste). Causas do relato: sessões DIFERENTES (CWDs distintos) + TTL de 1h
+vencendo em sessões longas. O `[NATIVA] regra 'ask' sobrepõe allow` é plataforma, não bug.
+
+**Executado (escopo UX + TTL):** linha `Sessao: <cwd-curto> · autonomo: <ativo, piso X ·
+expira ~Nmin | inativo>` no cabeçalho de toda permissão remota (`_ask_session_line`,
+best-effort, redact, chaves i18n espelhadas); desfecho do botão A com escopo explícito
+(`outcome_auto_scoped`: "só nesta sessão <sid8>, expira em ~N min"); **TTL default 3600→18000
+(5h, decisão do dono)** em código/help/config_registry/CONFIGURATION.md.
+
+**Painel 3-0** (segurança: cwd só vai ao chat do próprio dono, nota menor de username em cwd
+raso; concorrência: leituras best-effort pré-existentes, efeito só cosmético e conservador;
+compat: cabeçalho não é parseado por posição, fallback `outcome_auto` intacto, paridade nos 4
+lugares do TTL). Harness 758 OK (+8 chks), suíte 1837, i18n 25, install.py aplicado.
+**Status: CONCLUÍDO.**
 
 ## 8. Conflitos
 

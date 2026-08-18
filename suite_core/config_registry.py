@@ -211,7 +211,7 @@ _INVENTORY: Tuple[Setting, ...] = (
        "Orcamento para decidir uma edicao no projeto.", minimum=10, maximum=400, steps=(10, 30, 60), remote_editable=True),
     _s("GATEKEEPER_SUSPICIOUS_TIMEOUT", "guardiao", "duration_s", "180",
        "Orcamento para decidir uma edicao suspeita.", minimum=10, maximum=400, steps=(10, 30, 60), remote_editable=True),
-    _s("GATEKEEPER_AUTONOMOUS_TTL", "guardiao", "duration_s", "3600",
+    _s("GATEKEEPER_AUTONOMOUS_TTL", "guardiao", "duration_s", "18000",
        "Validade do modo autonomo na sessao.", minimum=60, maximum=86400,
        sensitivity="critical", steps=(300, 900, 3600)),
     _s("GATEKEEPER_CACHE_TTL", "guardiao", "duration_s", "3600",

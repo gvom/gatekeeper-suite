@@ -3700,6 +3700,30 @@ try:
 finally:
     (qg._resolver_llm_call, qg._auto_floor, qg.log) = _saved_p01f2
 
+# ── P02: linha `Sessao:` no cabeçalho + desfecho com escopo + TTL 5h ──
+print("\n── P02: sessao de origem e estado do autonomo na permissao ──")
+chk("TTL default 5h", "ok" if qg.AUTONOMOUS_TTL == 18000 or os.environ.get("GATEKEEPER_AUTONOMOUS_TTL") else "fail", "ok")
+
+_ev_p02 = {"session_id": _FULL, "cwd": CWD,
+           "tool_name": "Bash", "tool_input": {"command": "echo x"}}
+_linha = qg._ask_session_line(_ev_p02)
+chk("linha contem Sessao:", "ok" if _linha.startswith(qg._t("ask_session")) else "fail", "ok")
+chk("linha mostra origem (cwd curto)", "ok" if "backend-principal" in _linha else f"fail: {_linha}", "ok")
+chk("inativo por default", "ok" if "inativo" in _linha or "off" in _linha else f"fail: {_linha}", "ok")
+
+qg._apply_autonomous(_FULL, "on")
+_linha = qg._ask_session_line(_ev_p02)
+chk("ativo mostra piso", "ok" if ("ativo" in _linha and "strict" in _linha) else f"fail: {_linha}", "ok")
+chk("ativo mostra expiracao em min", "ok" if "min" in _linha else f"fail: {_linha}", "ok")
+_linha_b = qg._ask_session_line({"session_id": "b" * 36, "cwd": CWD,
+                                 "tool_name": "Bash", "tool_input": {"command": "echo x"}})
+chk("sessao B nao mostra o estado de A", "ok" if "inativo" in _linha_b or "off" in _linha_b else "fail", "ok")
+qg._apply_autonomous(_FULL, "off")
+
+_scoped = qg._t("outcome_auto_scoped", sid="abcd1234", min=300)
+chk("outcome scoped tem sid e minutos",
+    "ok" if ("abcd1234" in _scoped and "300" in _scoped) else f"fail: {_scoped}", "ok")
+
 # Bloqueante #1 do painel: chain VAZIA no open não pode pular o headless nem mentir exaustão.
 print("\n── P01: resolver com chain vazia no open (headless de verdade) ──")
 _saved_p01cv = (qg._build_backend_chain, qg._claude_headless_raw, qg._auto_floor,

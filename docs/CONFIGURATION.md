@@ -43,7 +43,7 @@ checked for reachability when used.
 | `GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT` | `180` | Headless fallback timeout in seconds. One measured call costs 94-118 s of wall clock on Windows, of which ~56-60 s is fixed CLI startup, so the previous `90` killed every attempt before it answered. |
 | `GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET` | `100` | Minimum remaining chain budget before the headless fallback is attempted at all. Below it the call cannot finish, so it is skipped instead of burning the rest of the deadline. |
 | `GATEKEEPER_CLAUDE_CLI` | resolved | Explicit path to the Claude Code binary. When unset it is resolved through `PATH` and then `%APPDATA%\npm\claude.cmd\|.exe`, because Windows `CreateProcess` only appends `.exe` and never finds the npm shim from the bare name. |
-| `GATEKEEPER_AUTONOMOUS_TTL` | `3600` | Autonomous-state TTL; `0` disables expiry. |
+| `GATEKEEPER_AUTONOMOUS_TTL` | `18000` | Autonomous-state TTL (5h); `0` disables expiry. |
 
 ### Wizard presets
 

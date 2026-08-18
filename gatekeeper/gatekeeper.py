@@ -44,7 +44,7 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
   CLAUDE_HEADLESS       "true" habilita fallback `claude -p` p/ risco alto (default true)
   CLAUDE_HEADLESS_MODEL modelo do headless (default haiku)
   CLAUDE_HEADLESS_TIMEOUT  timeout do headless, seg
-  AUTONOMOUS_TTL        expiração do modo autônomo, seg (default 3600; 0 = sem expirar)
+  AUTONOMOUS_TTL        expiração do modo autônomo, seg (default 18000 = 5h; 0 = sem expirar)
   REMOTE_ENABLED        "true" habilita ask remoto via Telegram
   REMOTE_TOKEN          bot token do Telegram
   REMOTE_CHAT_ID        chat_id autorizado (única origem aceita p/ decisões remotas)
@@ -858,7 +858,9 @@ def _save_session_full(session_id: str, history: list, existing: dict) -> None:
 # que expira). Protegido por HMAC(session_id) — flag forjado/copiado é inválido.
 # O session file e o secret estão em SENSITIVE_PATH_PATTERNS: o próprio agente
 # não consegue escrever neles via Bash/Edit (viraria 'ask'/veto).
-AUTONOMOUS_TTL   = int(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", "3600"))  # 0 = sem expiração
+# Default 5h (P02, decisão do dono 2026-08-18): 1h expirava no meio de sessões longas e o
+# "desativou sozinho" parecia bug — o cabeçalho remoto agora mostra a expiração restante.
+AUTONOMOUS_TTL   = int(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", "18000"))  # 0 = sem expiração
 _SECRET_KEY_FILE = _gatekeeper_path("gatekeeper_secret.key")
 
 def _get_or_create_secret() -> bytes:
@@ -6246,6 +6248,10 @@ _UI_LANG = None
 _FALLBACK_PT = {
     "ask_header": "🛡 Guardian pede confirmacao",
     "ask_tool": "Ferramenta",
+    "ask_session": "Sessao",
+    "ask_auto_on": "autonomo: ativo, piso {floor} · expira ~{min}min",
+    "ask_auto_on_noexp": "autonomo: ativo, piso {floor}",
+    "ask_auto_off": "autonomo: inativo",
     "ask_risk": "Risco",
     "ask_reason": "Motivo",
     "btn_allow": "✅ Allow",
@@ -6263,6 +6269,9 @@ _FALLBACK_PT = {
     "outcome_deny": "❌ Negado por você",
     "outcome_local": "🤔 Você pediu decisao local",
     "outcome_auto": "🤖 Aprovado + modo autonomo ATIVADO",
+    "outcome_auto_scoped": ("🤖 Aprovado + modo autonomo ATIVADO "
+                            "(so nesta sessao {sid}, expira em ~{min} min)"),
+    "outcome_auto_scoped_noexp": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid})",
     "outcome_floor": "⬆ Aprovado + piso elevado",
     "outcome_floor_down": "⬇ Aprovado + piso reduzido",
     "outcome_auto_off": "🚫 Aprovado + modo autônomo DESLIGADO",
@@ -7243,6 +7252,41 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
 # dependeu do fluxo de permissao em nenhum momento.
 
 
+def _ask_session_line(event: dict) -> str:
+    """Linha `Sessao:` do cabeçalho remoto (P02): origem do pedido + estado do autonômo.
+
+    Medido no relato do dono (2026-08-18): duas permissões de SESSÕES diferentes no mesmo chat
+    pareciam contradição ("ativei o autonômo e ele pediu de novo dizendo inativo") — o modo é
+    por sessão de propósito, e sem esta linha isso é invisível. Best-effort: qualquer falha na
+    leitura do estado devolve "inativo" em vez de derrubar o envio da permissão.
+    """
+    sid = str(event.get("session_id") or "")
+    cwd = str(event.get("cwd") or "")
+    origem = ""
+    if cwd:
+        try:
+            partes = [p for p in re.split(r"[\\/]+", cwd.strip("\\/")) if p]
+            origem = "/".join(partes[-2:])[-40:]
+        except Exception:
+            origem = ""
+    if not origem:
+        origem = sid[:8] or "?"
+    estado = _t("ask_auto_off")
+    try:
+        if sid and _is_autonomous(sid):
+            data = _load_session(sid)
+            fl = _auto_floor(sid, data)
+            if AUTONOMOUS_TTL:
+                ts = float((data.get("autonomous") or {}).get("ts") or 0)
+                resta = max(0, int((AUTONOMOUS_TTL - (time.time() - ts)) // 60))
+                estado = _t("ask_auto_on", floor=fl, min=resta)
+            else:
+                estado = _t("ask_auto_on_noexp", floor=fl)
+    except Exception:
+        pass
+    return f"{_t('ask_session')}: {redact(origem)} · {estado}"
+
+
 def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                        tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
@@ -7386,6 +7430,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         _cabecalho = [
             _t("ask_header"),
             f"{_t('ask_tool')}: {tool_name}",
+            _ask_session_line(event),
             f"{_t('ask_risk')}: {tier}",
             # `reason` vem do LLM e pode ecoar o comando; sem redact() ele ia em claro para o
             # Telegram e, agora que a store guarda o texto, tambem para o disco.
@@ -7552,6 +7597,13 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     try:
                         _amsg = _apply_autonomous(event.get("session_id", ""), "on")
                         log(f"[REMOTE] {_amsg}")
+                        # Desfecho com ESCOPO (P02): "ATIVADO" sem dizer que vale so para
+                        # esta sessao fez o dono esperar o modo em outra sessao do mesmo chat.
+                        _sid8 = str(event.get("session_id", ""))[:8] or "?"
+                        _outcome = (_t("outcome_auto_scoped", sid=_sid8,
+                                       min=AUTONOMOUS_TTL // 60)
+                                    if AUTONOMOUS_TTL else
+                                    _t("outcome_auto_scoped_noexp", sid=_sid8))
                     except Exception as e:
                         log(f"[REMOTE] falha ao ativar autonomo: {e}")
                 elif code == "C":
