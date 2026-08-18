@@ -486,7 +486,10 @@ def _backend_timeout(backend: str) -> int:
 REMOTE_ENABLED = os.getenv("GATEKEEPER_REMOTE", "").lower() == "telegram"
 REMOTE_TOKEN   = os.getenv("GATEKEEPER_REMOTE_TOKEN", "")
 REMOTE_CHAT_ID = os.getenv("GATEKEEPER_REMOTE_CHAT_ID", "")
-REMOTE_TIMEOUT = int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "60"))
+# Default 200s (P03, decisao do dono 2026-08-18): 60s era MENOR que a latencia do
+# classificador local (ollama 60-90s medidos) — a mensagem nascia no PreToolUse e o
+# PermissionRequest reaproveitava um pedido ja VENCIDO: "expirava instantaneamente".
+REMOTE_TIMEOUT = int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "200"))
 
 # Modo do fluxo de permissao remota. Congelado no import como todas as constantes remotas acima,
 # e DERIVADO de `suite_core.remote` — este arquivo nao interpreta `GATEKEEPER_REMOTE_MODE`, senao
@@ -7380,11 +7383,20 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         # Sem descartar updates: o dono pode ter respondido depois do timeout anterior.
         offset = 0
         deadline = _remote_ask_deadline(_active)
-        if time.time() >= deadline:
+        # Piso no reaproveitamento (P03): abrir um poll com resto de segundos e um dono que
+        # nao respondeu ate aqui so produz a "expiracao instantanea" vista do celular — trata
+        # como vencido JA, com o mesmo caminho do prazo esgotado. O piso ESCALA com o prazo
+        # (5%, teto 10s): um piso fixo de 10s engoliria prazos curtos inteiros (os testes
+        # rodam com REMOTE_TIMEOUT=2 e flagraram exatamente isso).
+        _piso_reuso = min(10.0, REMOTE_TIMEOUT / 20.0)
+        if time.time() >= deadline - _piso_reuso:
             # Prazo vencido no reaproveitamento: marca expirado e deixa o `finally` retirar o
             # teclado. Antes este ramo devolvia "ask" SEM tocar na mensagem, e era um dos dois
             # pontos em que o teclado ficava vivo para sempre.
-            log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
+            if time.time() < deadline:
+                log(f"[REMOTE] reuso com resto <{_piso_reuso:.0f}s; expirando agora")
+            else:
+                log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
             _soltar_poll()
             return "ask", reason
         log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")

@@ -3700,6 +3700,29 @@ try:
 finally:
     (qg._resolver_llm_call, qg._auto_floor, qg.log) = _saved_p01f2
 
+# ── P03: default 200s + piso de reaproveitamento (reuso quase vencido não abre poll) ──
+print("\n── P03: prazo remoto 200s e piso de reuso ──")
+chk("REMOTE_TIMEOUT default 200",
+    "ok" if qg.REMOTE_TIMEOUT == 200 or os.environ.get("GATEKEEPER_REMOTE_TIMEOUT") else "fail", "ok")
+_saved_p03 = (qg._remote_ask_active, qg._tg_api, qg._question_lease)
+try:
+    import time as _t03
+    qg._question_lease = lambda: None
+    def _boom_tg(*a, **k):
+        raise AssertionError("abriu poll/rede com resto <10s")
+    qg._tg_api = _boom_tg
+    qg._remote_ask_active = lambda escopo, **k: ("cafe1234", {
+        "state": qg.ASK_PENDING, "message_id": 1,
+        "ts": _t03.time() - qg.REMOTE_TIMEOUT + 5,   # restam ~5s do prazo
+    })
+    _ev_p03 = {"session_id": _FULL, "cwd": CWD,
+               "tool_name": "Bash", "tool_input": {"command": "echo x"}}
+    _dec, _rs = qg._remote_ask_legacy(_ev_p03, "Bash", {"command": "echo x"},
+                                      "low", "r", "ck-p03")
+    chk("reuso com resto <10s -> ask imediato, sem rede", _dec, "ask")
+finally:
+    (qg._remote_ask_active, qg._tg_api, qg._question_lease) = _saved_p03
+
 # ── P02: linha `Sessao:` no cabeçalho + desfecho com escopo + TTL 5h ──
 print("\n── P02: sessao de origem e estado do autonomo na permissao ──")
 chk("TTL default 5h", "ok" if qg.AUTONOMOUS_TTL == 18000 or os.environ.get("GATEKEEPER_AUTONOMOUS_TTL") else "fail", "ok")

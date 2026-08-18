@@ -75,7 +75,25 @@ modo legacy real com cronômetro (200s honrados).
 
 ## 7. Registro de Execução
 
-(vazio)
+**2026-08-18 — EXECUTADO.** Etapa 0 fechou as causas com evidência de log:
+
+- **(a)/(b)**: default 60s < latência do classificador local (ollama 60-90s) → o
+  PermissionRequest reaproveitava pedido JÁ VENCIDO (`_remote_ask_deadline = ts+TIMEOUT`) e a
+  varredura marcava "Expirada" logo após a chegada. **Fix:** default 200s (código, registry —
+  ladder ganhou "200" —, CONFIGURATION.md, teste do legado atualizado) + piso de reuso
+  escalado `min(10s, TIMEOUT/20)`: resto menor → expira já, sem poll natimorto.
+- **(c)**: teclado ficava só na PRIMEIRA mensagem; comandos longos punham continuações por
+  último (a mensagem visível) sem botões. **Fix:** `send_with_html` invertido — continuações
+  antes (best-effort), principal com teclado POR ÚLTIMO e incondicional; retorno/message_id
+  continuam da principal (resolvedor/varredura intactos).
+- **(d)**: 3 sub-causas confirmadas no log real — anti-reenvio com prazo curto (mitigado pelo
+  200s; janela 400s agora documentada), transporte morto (época do broker derrubado, já
+  tratado no SUB-08) e decisão local sem envio (desenho). Todas têm log próprio; sem código.
+
+**Painel 3-0** (segurança/concorrência/compat; 2 notas de doc fechadas na hora: docstring do
+módulo telegram_format + janela 400s no CONFIGURATION.md). Harness 760 OK, suíte completa
+verde após ajustar 2 testes que fixavam o default antigo, install.py aplicado.
+**Status: CONCLUÍDO.**
 
 ## 8. Conflitos
 

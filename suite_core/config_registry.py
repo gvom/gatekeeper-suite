@@ -72,7 +72,7 @@ _FLOORS = ("strict", "balanced", "open")
 # Escadas de duração: a UI oferece estes valores como botão, então nenhum número chega por
 # texto livre e não há parsing de entrada do usuário.
 _TIMEOUT_LADDER = ("60", "120", "180", "240", "300")
-_REMOTE_LADDER = ("30", "60", "120", "240", "420")
+_REMOTE_LADDER = ("30", "60", "120", "200", "240", "420")
 _MODES = ("legacy", "hybrid")
 _DEGRADED = ("local", "abort")
 _BROKER_START_LADDER = ("3", "5", "10", "20", "30")
@@ -112,7 +112,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_REMOTE_TOKEN", "remoto", "text", "",
        "Token do bot. Nunca transmitido nem editavel remotamente.",
        sensitivity="sensitive"),
-    _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "60",
+    _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "200",
        "Quanto tempo esperar sua resposta antes de cair no terminal.",
        ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60)),
     # ETAPA-B Fase 5. Opt-in do LEGADO: no hibrido o fechamento e padrao do modo e esta chave nao

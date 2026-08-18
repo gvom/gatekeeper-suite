@@ -10,7 +10,7 @@ A sessão executora atualiza o **Registro de Execução** do próprio arquivo E 
 |---|---|---|---|---|
 | [P01](P01-cadeia-llm-exaustao-e-open.md) | 1, 2 | Cadeia LLM: exaustão total + piso open decide tudo | **CONCLUÍDO** | 2026-08-18 |
 | [P02](P02-autonomo-por-sessao-ux.md) | 3 | Autonômo por sessão: bug real vs TTL/sessões + UX | **CONCLUÍDO** (Etapa 0: bug NÃO reproduz; entregue UX + TTL 5h) | 2026-08-18 |
-| [P03](P03-entrega-telegram-confiavel.md) | 4 | Entrega Telegram: expiração/botões/não-chega + 200s | pendente | — |
+| [P03](P03-entrega-telegram-confiavel.md) | 4 | Entrega Telegram: expiração/botões/não-chega + 200s | **CONCLUÍDO** | 2026-08-18 |
 | [P04](P04-composicao-piso-conteudo-smart-review.md) | 5.1, 6, 13 | Piso×conteúdo×smart review + calibração | pendente | — |
 | [P05](P05-log-diario-permissoes-gc-store.md) | 5.2, 10 | Log diário de permissões + GC do store | pendente | — |
 | [P06](P06-teclado-autonomo-sem-allow.md) | 7 | Teclado: estado sem allow, re-edição in-place | pendente | — |

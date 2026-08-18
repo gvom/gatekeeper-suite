@@ -21,9 +21,10 @@ importa. Por isso:
 
 ## Divisão
 
-Acima do limite, o excedente vai em mensagens de continuação **sem teclado**. Os botões ficam na
-primeira mensagem, que é a que o callback resolve — espalhar botões por várias mensagens criaria
-vários caminhos de decisão para o mesmo pedido.
+Acima do limite, o excedente vai em mensagens de continuação **sem teclado**, enviadas ANTES da
+principal (P03, 2026-08-18): os botões ficam na mensagem principal, enviada por ÚLTIMO — a última
+mensagem é a visível no Telegram, e era nela que faltavam botões. Espalhar botões por várias
+mensagens criaria vários caminhos de decisão para o mesmo pedido.
 """
 from __future__ import annotations
 
@@ -120,11 +121,15 @@ def plain_fallback(header_lines: List[str], body: str, *, limit: int = 400) -> s
 def send_with_html(transport, chat_id: str, primary: str, continuations: List[str], *,
                    reply_markup: Optional[dict] = None, timeout: int = 15,
                    plain: Optional[str] = None, log=None) -> Optional[dict]:
-    """Envia em HTML e, se o Telegram recusar, reenvia em texto puro.
+    """Envia as continuações PRIMEIRO e a principal (com o teclado) POR ÚLTIMO.
 
-    Devolve a resposta da **primeira** mensagem, que é a que carrega o teclado e cujo `message_id`
-    o resolvedor edita depois. Continuação que falha não invalida o pedido: o essencial já chegou, e
-    abortar por causa dela transformaria uma mensagem a menos em nenhuma decisão.
+    Ordem invertida em 2026-08-18 (P03, sintoma medido): com o teclado só na primeira
+    mensagem, um comando longo fazia as continuações chegarem DEPOIS — e no Telegram a última
+    mensagem é a visível, então o dono via "permissão sem botões". Com a principal por último,
+    os botões ficam sempre na mensagem visível, e ela é INCONDICIONAL: continuação que falha
+    não impede a decisão de chegar.
+
+    Devolve a resposta da mensagem **principal**, cujo `message_id` o resolvedor edita depois.
     """
     def _log(msg):
         if log is not None:
@@ -132,6 +137,14 @@ def send_with_html(transport, chat_id: str, primary: str, continuations: List[st
                 log(msg)
             except Exception:
                 pass
+
+    for extra in continuations:
+        try:
+            transport("sendMessage", {"chat_id": chat_id, "text": extra, "parse_mode": "HTML",
+                                      "disable_web_page_preview": True}, timeout)
+        except Exception as erro:
+            _log(f"[REMOTE] continuacao nao enviada: {type(erro).__name__}: {erro}")
+            break
 
     payload = {"chat_id": chat_id, "text": primary, "parse_mode": "HTML",
                "disable_web_page_preview": True}
@@ -152,12 +165,4 @@ def send_with_html(transport, chat_id: str, primary: str, continuations: List[st
             return transport("sendMessage", simples, timeout)
         except Exception as erro:
             return {"ok": False, "description": f"{type(erro).__name__}: {erro}"}
-
-    for extra in continuations:
-        try:
-            transport("sendMessage", {"chat_id": chat_id, "text": extra, "parse_mode": "HTML",
-                                      "disable_web_page_preview": True}, timeout)
-        except Exception as erro:
-            _log(f"[REMOTE] continuacao nao enviada: {type(erro).__name__}: {erro}")
-            break
     return resposta

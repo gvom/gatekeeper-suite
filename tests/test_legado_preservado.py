@@ -103,8 +103,10 @@ class TestPrazoDoLegadoVemDaConfiguracao(unittest.TestCase):
         guarda que só procurasse `60` no texto, e `* 60` produziria `7380`."""
         self.assertEqual(self._timeout_com("123"), 123)
 
-    def test_sem_configuracao_nenhuma_o_prazo_e_60(self):
-        self.assertEqual(self._timeout_com(None), 60)
+    def test_sem_configuracao_nenhuma_o_prazo_e_200(self):
+        # Default 60→200 em 2026-08-18 (P03, decisão do dono): 60s era menor que a latência do
+        # classificador local e toda permissão remota nascia praticamente vencida.
+        self.assertEqual(self._timeout_com(None), 200)
 
     # Nao ha caso afirmando que o `settings.json` sozinho muda o prazo: eu escrevi um, e ele
     # estava ERRADO. `gatekeeper.py` reconcilia o ambiente com o arquivo no import, mas so para

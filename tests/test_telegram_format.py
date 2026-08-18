@@ -140,11 +140,17 @@ class TestEnvio(unittest.TestCase):
         self.assertEqual(payload["parse_mode"], "HTML")
         self.assertIn("reply_markup", payload)
 
-    def test_continuacoes_vao_sem_teclado(self):
+    def test_continuacoes_vao_primeiro_e_sem_teclado(self):
+        """Ordem invertida (P03, 2026-08-18): continuações ANTES, principal com o teclado POR
+        ÚLTIMO — no Telegram a última mensagem é a visível, e era nela que faltavam botões."""
         enviar = self.transporte([{"ok": True}, {"ok": True}])
         tf.send_with_html(enviar, "123", "p", ["c1"], reply_markup={"inline_keyboard": []})
         self.assertEqual(len(enviar.chamadas), 2)
-        self.assertNotIn("reply_markup", enviar.chamadas[1][1])
+        self.assertEqual(enviar.chamadas[0][1]["text"], "c1")
+        self.assertNotIn("reply_markup", enviar.chamadas[0][1])
+        self.assertEqual(enviar.chamadas[1][1]["text"], "p")
+        self.assertIn("reply_markup", enviar.chamadas[1][1],
+                      "o teclado tem de estar na ULTIMA mensagem (a visivel)")
 
     def test_html_recusado_reenvia_texto_puro(self):
         """É a garantia central: o pior caso volta ao comportamento de antes, nunca a nenhum pedido."""
@@ -170,17 +176,19 @@ class TestEnvio(unittest.TestCase):
         self.assertFalse(resposta["ok"])
 
     def test_continuacao_que_falha_nao_invalida_o_pedido(self):
-        # O essencial ja chegou; abortar por causa de uma mensagem a menos daria nenhuma decisao.
+        # Com a ordem invertida a garantia ficou MAIS forte: a principal nem depende das
+        # continuações — elas falham primeiro e a decisão chega mesmo assim.
         estado = {"n": 0}
 
         def enviar(metodo, payload, timeout):
             estado["n"] += 1
-            if estado["n"] == 1:
+            if payload.get("text") == "p":
                 return {"ok": True, "result": {"message_id": 1}}
             raise RuntimeError("caiu na continuacao")
 
         resposta = tf.send_with_html(enviar, "123", "p", ["c1", "c2"], plain="puro")
-        self.assertTrue(resposta["ok"])
+        self.assertTrue(resposta["ok"], "principal tem de ir mesmo com TODA continuacao caindo")
+        self.assertEqual(resposta["result"]["message_id"], 1)
 
 
 class TestIntegracaoNoGuardiao(unittest.TestCase):

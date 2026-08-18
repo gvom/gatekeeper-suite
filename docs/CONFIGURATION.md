@@ -62,7 +62,7 @@ Presets configure policy defaults; they do not automatically enable autonomous m
 | `GATEKEEPER_REMOTE` | — | Set to `telegram` to enable remote approval/notification. |
 | `GATEKEEPER_REMOTE_TOKEN` | — | Bot token. Entered with hidden terminal input by the wizard. |
 | `GATEKEEPER_REMOTE_CHAT_ID` | — | The only chat ID authorized to answer. Numeric, e.g. `1234567890`; negative for groups. |
-| `GATEKEEPER_REMOTE_TIMEOUT` | `60` | Seconds the owner has to answer, counted from when the message is sent. Bounds permissions, questions and elicitations in both modes. |
+| `GATEKEEPER_REMOTE_TIMEOUT` | `200` | Seconds the owner has to answer, counted from when the message is sent. A re-ask of the same tool call within `max(60, 2x timeout)` (400s at the default) is suppressed instead of re-sent. Bounds permissions, questions and elicitations in both modes. |
 | `GATEKEEPER_REMOTE_MODE` | `legacy` | Permission flow. See below. Missing or unrecognised value means `legacy`. |
 | `GATEKEEPER_CLOSE_ON_LOCAL` | `false` | Legacy opt-in: answering in the terminal closes the pending remote message instead of letting it expire. Hybrid does this by default; the flag is not consulted there. |
 
