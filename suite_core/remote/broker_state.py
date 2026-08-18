@@ -109,9 +109,22 @@ class BrokerState:
                  clock: Callable[[], float] = time.time,
                  buffer_cap: int = BUFFER_CAP,
                  update_ttl_s: float = UPDATE_TTL_S,
-                 consumer_ttl_s: float = CONSUMER_TTL_S) -> None:
+                 consumer_ttl_s: float = CONSUMER_TTL_S,
+                 persist_report_every_n: int = 500,
+                 persist_report_every_s: float = 900.0,
+                 log: Callable[[str], None] = lambda _m: None) -> None:
         self._lock = threading.RLock()
         self._clock = clock
+        # Medição do `_persist` (plano pós-triagem, Fase 4): o achado do SUB-07 apontou este
+        # como a única serialização real do broker (arquivo inteiro sob o RLock a cada commit,
+        # ~80KB medidos) — MEDIR antes de otimizar, para não trocar durabilidade por latência
+        # às cegas. Uma linha agregada a cada N persists OU a cada S segundos, o que vier
+        # primeiro (só por contagem, uma janela de baixo tráfego atrasaria o 1º sinal por horas).
+        self._log = log
+        self._persist_report_every_n = max(1, int(persist_report_every_n))
+        self._persist_report_every_s = float(persist_report_every_s)
+        self._persist_amostras_ms: List[float] = []
+        self._persist_report_ts = clock()
         self._persist_path = persist_path
         self._cap = int(buffer_cap)
         self._update_ttl = float(update_ttl_s)
@@ -223,11 +236,36 @@ class BrokerState:
         self._cursors = {n: min(v, self._high_water + 1) for n, v in self._cursors.items()}
 
     def _persist(self) -> None:
+        """Grava o estado, cronometrado. O `finally` mede também o caminho de ERRO — falha real
+        de disco (retries + backoff) é justamente o pior caso que a medição existe para pegar."""
+        if self._persist_path is None:
+            return
+        inicio = time.perf_counter()
+        try:
+            self._persist_para_disco()
+        finally:
+            self._registra_persist_ms((time.perf_counter() - inicio) * 1000.0)
+
+    def _registra_persist_ms(self, ms: float) -> None:
+        """Acumula em memória (já sob o RLock de quem chamou `_persist`); loga só o agregado."""
+        self._persist_amostras_ms.append(ms)
+        agora = self._clock()
+        n = len(self._persist_amostras_ms)
+        if (n < self._persist_report_every_n
+                and (agora - self._persist_report_ts) < self._persist_report_every_s):
+            return
+        amostras = sorted(self._persist_amostras_ms)
+        p50 = amostras[n // 2] if n % 2 else amostras[n // 2 - 1]
+        p95 = amostras[min(n - 1, int(n * 0.95))]
+        self._log(f"[BROKER] persist: n={n} p50={p50:.1f}ms p95={p95:.1f}ms "
+                  f"max={amostras[-1]:.1f}ms")
+        self._persist_amostras_ms = []
+        self._persist_report_ts = agora
+
+    def _persist_para_disco(self) -> None:
         """Grava o estado. Retenta o `os.replace` — o `[WinError 5]` sob leitor concorrente é
         deste sistema de arquivos (D9/D10, medidos). Falha persistente propaga: quem chama decide
         se reverte a memória (ingest) ou se o disco ficar atrás é aceitável (gc)."""
-        if self._persist_path is None:
-            return
         ultimo: Optional[Exception] = None
         for tentativa in range(_PERSIST_TRIES):
             try:

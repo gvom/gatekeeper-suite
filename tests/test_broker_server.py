@@ -381,18 +381,40 @@ class PollLoopTests(unittest.TestCase):
     def test_renovacao_acontece_em_todo_ciclo(self):
         """A renovação vive num finally: NENHUM caminho do corpo pode pulá-la — sem ela o lease
         envelhece e um poller legado o rouba (dois getUpdates no mesmo token)."""
-        import suite_core.paths as _paths
 
         def _vazio(metodo, params, timeout):
             time.sleep(0.02)
             return {"ok": True, "result": []}
 
         self._servidor(_vazio, poll_wait_s=1)
-        caminho = _paths.suite_dir() / "telegram-poll.lock"
+        # `self.base`, não `suite_dir()`: o lease agora nasce no base_dir do servidor. A versão
+        # anterior lia do suite_dir() REAL e só passava porque o bug de isolamento existia.
+        caminho = self.base / "telegram-poll.lock"
         primeiro = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
         time.sleep(1.4)
         segundo = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
         self.assertGreater(segundo, primeiro, "o lease de vida nao foi renovado no ciclo")
+
+    def test_lease_nasce_no_base_dir_e_nunca_no_suite_dir(self):
+        """Guarda dupla do isolamento (plano pós-triagem, Fase 1). A asserção NEGATIVA é a que
+        importa: sem ela o teste não distingue "nasce em self._base" de "nasce nos dois". O
+        CLAUDE_CONFIG_DIR vai para um tempdir DIFERENTE de self.base — se coincidissem, o teste
+        passaria verde com o próprio bug que existe para impedir."""
+        from unittest import mock
+
+        import suite_core.paths as _paths
+
+        def _vazio(metodo, params, timeout):
+            time.sleep(0.02)
+            return {"ok": True, "result": []}
+
+        config_isolado = tempfile.mkdtemp(prefix="gk-cfg-isolado-")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config_isolado}):
+            self._servidor(_vazio, poll_wait_s=1)
+            self.assertTrue((self.base / "telegram-poll.lock").exists(),
+                            "o lease nao nasceu no base_dir do servidor")
+            self.assertFalse((_paths.suite_dir() / "telegram-poll.lock").exists(),
+                             "o lease VAZOU para o suite_dir() — de volta ao bug de isolamento")
 
 
 class ClienteSemBrokerTests(unittest.TestCase):

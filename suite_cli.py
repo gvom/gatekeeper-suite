@@ -480,6 +480,70 @@ def _parse_until(raw: str) -> str:
     return target.isoformat()
 
 
+def command_broker(args: argparse.Namespace) -> int:
+    """`broker status|stop [--hold MIN]|resume` — a CLI do SUB-08.
+
+    `stop --hold` derruba o transporte remoto por N minutos: pede confirmação e imprime o
+    prazo ANTES de agir (mesmo padrão do repair/rollback). Sem `--hold`, o daemon do governor
+    ressuscita o broker em segundos (medido no gate: ~11s) — o aviso diz isso.
+    """
+    import time as _time
+
+    from suite_core.remote import broker_process as bp
+
+    if args.broker_command == "status":
+        estado = bp.broker_status()
+        held = estado.get("held_until")
+        linhas = [
+            f"anunciado:   {'sim' if estado['announced'] else 'nao'}",
+            f"pid:         {estado['pid'] or '-'} ({'vivo' if estado['pid_alive'] else 'morto/ausente'})",
+            f"health:      {'OK' if estado['healthy'] else 'sem resposta'}",
+            f"lease poll:  {('pid ' + str(estado['poll_lease_other_pid'])) if estado['poll_lease_other_pid'] else 'livre/proprio'}",
+            f"pausa:       {('ate ' + _time.strftime('%H:%M', _time.localtime(held))) if held else 'nenhuma'}",
+        ]
+        print("\n".join(linhas))
+        return 0
+
+    if args.broker_command == "resume":
+        ok = bp.resume_broker()
+        if ok:
+            print("Pausa removida; o daemon do governor pode ressuscitar o broker no proximo ciclo.")
+            return 0
+        print("Nao consegui remover o arquivo de pausa.", file=sys.stderr)
+        return 1
+
+    # stop [--hold MIN]
+    hold_min = getattr(args, "hold", None)
+    hold_s: Optional[float] = None
+    if hold_min is not None:
+        try:
+            hold_s = max(1.0, float(hold_min) * 60.0)
+        except (TypeError, ValueError):
+            print(f"Nao entendi --hold {hold_min!r}. Use minutos, ex.: --hold 10.")
+            return 2
+        ate = _time.strftime("%H:%M", _time.localtime(_time.time() + min(hold_s, bp.HOLD_MAX_S)))
+        print(f"O broker sera encerrado e o daemon NAO o ressuscitara ate {ate} — "
+              "permissoes e perguntas remotas ficam INDISPONIVEIS nesse periodo.")
+    else:
+        print("O broker sera encerrado, mas SEM --hold o daemon do governor o ressuscita em "
+              "segundos (medido: ~11s). Use --hold N para uma pausa real.")
+    if not getattr(args, "yes", False):
+        try:
+            resposta = input("Continuar? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return 130
+        if resposta not in {"y", "yes", "s", "sim"}:
+            print("Cancelado.")
+            return 0
+    ok = bp.stop_broker(hold_for_s=hold_s)
+    if ok:
+        print("Broker encerrado." + (" Pausa registrada." if hold_s is not None else ""))
+        return 0
+    print("Encerramento NAO confirmado (broker anunciado vivo e inalcancavel, ou o dreno "
+          "nao venceu no prazo).", file=sys.stderr)
+    return 1
+
+
 def command_governor(args: argparse.Namespace) -> int:
     from governor.config import load_config
     from governor.metrics import MetricsUnavailable, UsageMetricsProvider
@@ -838,6 +902,18 @@ def build_parser() -> argparse.ArgumentParser:
         "restart", help="recycle the daemon so a fix on disk takes effect")
     govrestart.add_argument("--json", action="store_true")
     governor.set_defaults(func=command_governor, governor_command="status", json=False)
+
+    broker = sub.add_parser("broker", help="inspect, stop and pause the hybrid Telegram broker")
+    brsub = broker.add_subparsers(dest="broker_command")
+    brsub.add_parser("status", help="announced/alive/health, poll lease owner, active pause")
+    brstop = brsub.add_parser(
+        "stop", help="drain and stop; WITHOUT --hold the governor daemon resurrects it in seconds")
+    brstop.add_argument("--hold", type=float, metavar="MIN",
+                        help="pausa real: o daemon nao ressuscita o broker por MIN minutos "
+                             "(teto 60); remoto fica indisponivel no periodo")
+    brstop.add_argument("-y", "--yes", action="store_true", help="nao pedir confirmacao")
+    brsub.add_parser("resume", help="remove the pause so the daemon can bring the broker back")
+    broker.set_defaults(func=command_broker, broker_command="status", hold=None, yes=False)
 
     manifest = sub.add_parser("manifest", help="inspect and prune run manifests")
     mansub = manifest.add_subparsers(dest="manifest_command")

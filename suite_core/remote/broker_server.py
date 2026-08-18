@@ -125,7 +125,7 @@ class BrokerServer:
         self._clock = clock
         self._poll_wait = int(poll_wait_s)
         self._state = state if state is not None else BrokerState(
-            self._base / STATE_FILE, clock=clock)
+            self._base / STATE_FILE, clock=clock, log=log)
         # Plano, Fase 3: segredo novo a cada start, arquivo próprio, nunca logado.
         self._secret = _secrets.token_urlsafe(32)
         self._parar = threading.Event()
@@ -166,7 +166,12 @@ class BrokerServer:
                 return False
         except ImportError:
             pass
-        self._lease = FileLease(POLL_LEASE, clock=self._clock)
+        # `directory=self._base`, como STATE/SECRET/PORT_FILE já fazem — só o lease destoava.
+        # NO-OP em produção (self._base default = suite_dir(), o mesmo default do FileLease);
+        # em teste, isola o lease no tmpdir: sem isto os brokers de TESTE competiam pelo
+        # telegram-poll REAL da máquina e podiam derrubar o broker de produção (flakes medidos,
+        # achado registrado no SUBGAPS-20260817-01).
+        self._lease = FileLease(POLL_LEASE, directory=self._base, clock=self._clock)
         if not self._lease.acquire():
             self._log("[BROKER] lease telegram-poll com outro processo; nao subo (poller legado vivo?)")
             return False

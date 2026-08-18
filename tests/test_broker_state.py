@@ -631,5 +631,77 @@ class TestIsolamento(unittest.TestCase):
                     UpdatesReadRequest.from_dict(corpo)
 
 
+class TestMedicaoDoPersist(unittest.TestCase):
+    """Plano pós-triagem, Fase 4: medir o `_persist` (a única serialização real do broker)
+    antes de qualquer otimização. Agregado por contagem OU por tempo, o que vier primeiro."""
+
+    def _estado(self, tmp, relogio, **kw):
+        import tempfile
+        from pathlib import Path
+        caminho = Path(tempfile.mkdtemp(prefix="gk-persist-med-")) / "state.json"
+        logs = []
+        estado = BrokerState(caminho, clock=relogio, log=logs.append, **kw)
+        return estado, logs
+
+    def test_agrega_por_contagem_com_n_parametrizavel(self):
+        """Dirige o AGREGADOR direto (um `ingest` pode persistir mais de uma vez — contar
+        flushes por ingest mediria o chamador, não o contrato do agregador)."""
+        relogio = RelogioFake()
+        estado, logs = self._estado(None, relogio, persist_report_every_n=3,
+                                     persist_report_every_s=99999.0)
+        for ms in (1.0, 2.0, 9.0):
+            estado._registra_persist_ms(ms)
+        pers = [linha for linha in logs if "persist:" in linha]
+        self.assertEqual(len(pers), 1, f"esperava 1 agregado na 3a amostra: {logs}")
+        self.assertRegex(pers[0], r"n=3 p50=2\.0ms p95=9\.0ms max=9\.0ms")
+        # Janela zerada: as próximas 2 amostras não logam nada.
+        estado._registra_persist_ms(1.0)
+        estado._registra_persist_ms(1.0)
+        self.assertEqual(len([l for l in logs if "persist:" in l]), 1)
+
+    def test_agrega_por_tempo_em_janela_de_baixo_trafego(self):
+        relogio = RelogioFake()
+        estado, logs = self._estado(None, relogio, persist_report_every_n=500,
+                                     persist_report_every_s=900.0)
+        estado._registra_persist_ms(1.0)
+        self.assertEqual([l for l in logs if "persist:" in l], [],
+                         "1 amostra dentro da janela nao pode logar")
+        relogio.avanca(901.0)
+        estado._registra_persist_ms(2.0)
+        pers = [linha for linha in logs if "persist:" in linha]
+        self.assertEqual(len(pers), 1, "janela de tempo vencida tinha de soltar o agregado")
+        self.assertIn("n=2", pers[0])
+
+    def test_ingest_alimenta_o_agregador(self):
+        """A fiação: uma gravação real passa pelo cronômetro e produz amostra."""
+        relogio = RelogioFake()
+        estado, logs = self._estado(None, relogio, persist_report_every_n=1,
+                                     persist_report_every_s=99999.0)
+        estado.ingest([_clique(1)])
+        self.assertTrue(any("persist:" in l for l in logs),
+                        f"ingest nao passou pelo cronometro: {logs}")
+
+    def test_persist_que_falha_e_medido_mesmo_assim(self):
+        """O caminho de ERRO (retries + backoff) é o pior caso — não pode escapar da medição."""
+        from unittest import mock
+        relogio = RelogioFake()
+        estado, logs = self._estado(None, relogio, persist_report_every_n=1,
+                                     persist_report_every_s=99999.0)
+        with mock.patch.object(bs, "atomic_write_json", side_effect=OSError("disco travado")), \
+                mock.patch.object(bs.time, "sleep"):
+            with self.assertRaises(OSError):
+                estado.ingest([_clique(1)])
+        pers = [linha for linha in logs if "persist:" in linha]
+        self.assertEqual(len(pers), 1, "falha de persistencia escapou da medicao")
+
+    def test_sem_persist_path_nao_mede_noop(self):
+        relogio = RelogioFake()
+        logs = []
+        estado = BrokerState(None, clock=relogio, log=logs.append, persist_report_every_n=1)
+        estado.ingest([_clique(1)])
+        self.assertEqual([l for l in logs if "persist:" in l], [],
+                         "no-op de memoria pura nao e amostra de disco")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

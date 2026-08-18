@@ -184,3 +184,60 @@ do `ServidorVivoTestCase`, falha em massa "o broker de teste nao subiu").
 - `BrokerState._persist` sob RLock com arquivo de 80KB por commit — só medir (SUB-07, achado
   secundário).
 - Isolamento do POLL_LEASE nos testes (achado acima).
+
+## Plano pós-triagem (aprovado 2026-08-18) — os 4 itens
+
+### Fase 1 — Isolamento do POLL_LEASE — CONCLUÍDA 2026-08-18
+
+`FileLease(POLL_LEASE, directory=self._base)` em `BrokerServer.start()` (NO-OP em produção; os
+6 leitores de produção conferidos resolvem em `suite_dir()`). `test_renovacao_acontece_em_todo_
+ciclo` corrigido (lia do `suite_dir()` real — só passava POR CAUSA do bug). Guarda dupla nova
+`test_lease_nasce_no_base_dir_e_nunca_no_suite_dir` (existe em `self.base` E não existe em
+`suite_dir()`, com `CLAUDE_CONFIG_DIR` isolado). 3 rodadas: 47 passed cada, zero flake.
+
+### Fase 2 — Latência do ollama — DIAGNÓSTICO FECHADO 2026-08-18: causa INTRÍNSECA
+
+Medição ao vivo (`_call_ollama_adapter` + `GET /api/ps`, máquina do dono):
+
+| Medida | Valor |
+|---|---|
+| GPU | AMD Radeon RX Vega 10 integrada (2GB) — **sem suporte ollama**; `size_vram: 0` confirmado durante inferência (CPU-only) |
+| Servidor | app de startup do usuário (`Ollama.lnk`), **não serviço** — medido MORTO na manhã de 18/08 (ConnectionRefused) após responder às 02:xx; `keep_alive: "2h"` (já presente, gatekeeper.py:4458) é irrelevante quando o processo morre |
+| Inferência FRIA (servidor recém-subido, cache de prefixo vazio) | **115.3s** |
+| Inferência QUENTE (p50 de 3) | **22.7s** (19.6–24.4s) |
+
+Explicação dos 58–90s do gate: mistura de chamadas frias/mornas num servidor que reinicia e
+perde o cache de prefixo. Config existente já está otimizada (prompt compacto ~970 tokens,
+`num_predict=150`, `num_ctx=4096` explícito, `keep_alive` 2h): **KPI p50<15s inatingível por
+config nesta máquina** — mesmo quente, geração ~7 tok/s em CPU dá ~20s.
+
+Recomendações para decisão do dono (fora do escopo, não executadas): (a) manter o servidor
+ollama sempre vivo (serviço Windows/Task Scheduler com restart) — elimina as frias de 115s, o
+maior ganho prático; (b) modelo menor (`qwen2.5:0.5b` — o código já mediu 12s); (c) backend
+remoto gratuito como primário (`gatekeeper-suite configure`; doctor avisa "no configured
+backend"). Nada de config do repo foi alterado nesta fase (dentro do previsto: "causa
+documentada como intrínseca").
+
+### Fase 3 — CLI do broker — CONCLUÍDA 2026-08-18
+
+`suite_cli.py broker status | stop [--hold MIN] [-y] | resume` (`command_broker`), mapeando as
+funções prontas do SUB-08. `stop` pede confirmação `[y/N]` (ou `--yes`) e imprime o prazo
+("indisponível até HH:MM") ANTES de agir; sem `--hold`, avisa que o daemon ressuscita em ~11s.
+`tests/test_cli_broker.py`: 9 testes (parsing + dispatch com mocks, sem broker vivo). Smoke
+manual contra o broker real OK.
+
+### Fase 4 — Medição do `_persist` — CONCLUÍDA 2026-08-18
+
+`BrokerState._persist` cronometrado em `try/finally` (o caminho de ERRO é medido); agregador em
+memória com flush por contagem OU tempo (`persist_report_every_n=500`/`every_s=900`,
+parametrizáveis); 1 linha `[BROKER] persist: n=.. p50=..ms p95=..ms max=..ms` no broker.log
+(log injetado pelo server). 5 testes em `TestMedicaoDoPersist`. Acompanhamento registrado pelo
+painel (BAIXO, sem ação): o `self._log` do agregado roda sob o RLock — se o p95 subir em
+produção, emitir a linha fora do lock.
+
+### Fechamento do plano pós-triagem (2026-08-18)
+
+Painel 3-0 (concorrência, segurança, compatibilidade — 1 BAIXO de doc corrigido na hora:
+CLI `broker` adicionado à lista de removabilidade do híbrido). Suíte 1831 passed + harness
+724 OK. `install.py` rodado. Itens que PERMANECEM abertos por decisão de escopo: as 3
+recomendações do ollama acima (decisão do dono).
