@@ -50,4 +50,95 @@ O_APPEND é pré-existente; classe de erro no broker.log é superfície local (m
 
 ### Lote 2 — em investigação (SUB-07, SUB-08)
 
-### Lote 3 — aguardando decisão do dono (SUB-03)
+#### SUB-07 — DIAGNÓSTICO FECHADO (2026-08-17): hipótese do gate era FALSA
+
+**Nem o broker nem o lease `telegram-poll` serializam o `sendMessage`.** Evidência viva em
+`~/.claude/gatekeeper.log.1` (janela 23:52–23:55 de 2026-08-14): a 2ª sessão só ENTROU no
+caminho remoto às 23:54:35 — 45s DEPOIS de a 1ª já ter sido respondida (23:53:50) — porque
+estava presa no classificador local (ollama `qwen2.5:1.5b`, inferências de 58.7s e 66.6s; a
+2ª mensagem nasceu do `PermissionRequest` da regra nativa às 23:54:35). Nada esperou nada:
+não havia envio #2 pendente durante a espera do #1.
+
+Verificação estática dos suspeitos, todos limpos: `_question_lease` no híbrido devolve
+`_LeaseInerte` (não bloqueia); descarte `{"timeout": 0}` não vira long-poll (clamp sem mínimo,
+`broker_protocol.py:195`); `open_read` é contador por consumidor, não mutex
+(`broker_state.py:415-417`); RLock só dentro de `read()`/`commit()`, espera fora; `sendMessage`
+sem lock (thread por request).
+
+Correções de leitura do gate: em `gate…-02.md:65`, "23:54:35" é o PermissionRequest da 2ª
+sessão, não a resposta da 1ª (que foi 23:53:50/23:53:52); nonce correto é `3a340f6d` (doc
+grafou `3a34ef6d`).
+
+**Plano aprovável (mínimo):** (1) observabilidade — `log()` após `_remote_ask_sent`
+(`gatekeeper.py:7334`) com nonce/message_id/session_id/elapsed do envio + `sent_ts` na store;
+(2) documental — reescrever achado de UX 3 e ressalvas do gate (causa: latência do
+classificador, não serialização) e corrigir o nonce; (3) teste que falsifica a hipótese
+(`test_envio_nao_espera_long_poll_de_outro_consumidor` em ServidorVivoTestCase); (4) latência
+do ollama: só registrar (fora do escopo). Achado secundário real, só medir por ora:
+`BrokerState._persist` escreve o arquivo inteiro (80KB) sob o RLock a cada commit.
+
+#### SUB-08 — DIAGNÓSTICO FECHADO (2026-08-17)
+
+**A nota de campo do gate estava mal lida: `stop_broker` FUNCIONA; quem "não deixa parar" é o
+daemon ressuscitador.** Provas nos artefatos vivos:
+
+- `broker.log`: 8 linhas `no ar em` em ~100min — o broker morreu e renasceu repetidas vezes na
+  janela dos experimentos (a linha só sai após `start()` OK, `broker_server.py:185`).
+- Epoch `1787001087` = 18:11:27 local = exatamente a partida do pid 18824 (`broker-port.json`
+  mtime 18:11) — era o lease do processo NOVO, não um sobrevivente. E `FileLease.renew`
+  **reestampa `createdAt`** (`locks.py:191` → `_payload` `locks.py:126`): "createdAt velho + pid
+  vivo" não existe neste desenho; `1787001455` é o MESMO processo novo renovando.
+- Hipótese "aceite não para" descartada no código: `_shutdown` → `stop()` → threads todas
+  `daemon=True` → `run()` retorna → `SystemExit`. Nada non-daemon segura o processo.
+- Duas afirmações da nota corrigidas: (1) "o dreno reinicia a cada consumo" é **falso** — T0
+  ancora na cadência dos PEDIDOS de shutdown (gap 6s) e o prazo de 60s vence leitura aberta; uma
+  chamada de `stop_broker` (retry 75s) sempre atravessa → aceite. (2) "desligar exige taskkill"
+  é **falso** — taskkill 12:00:36 → daemon renasceu o broker 12:00:47 (11s), e deixa resíduo de
+  lease + porta + **segredo** no disco.
+- **Bug latente real encontrado**: `BrokerUnavailable → return True` em `stop_broker`
+  (`broker_process.py:190-194`) inclui falha de transporte do POST local com broker vivo — um
+  soluço de 5s no loopback reporta sucesso. E 409 `draining` não está em `_ERRORS_BY_CODE`
+  (`broker_protocol.py:100-104`).
+- Lacuna de observabilidade que causou a leitura errada: `stop()` não loga nada — morte por
+  shutdown, kill ou crash são indistinguíveis no log.
+
+**Proposta recomendada (a): pausa persistente com prazo.** `stop_broker(hold_for_s=N)` grava
+`broker-hold.json {until, pid, reason}` antes do shutdown; `ensure_broker` checa primeiro e
+devolve `{"ok": False, "code": "held"}` sem subir processo; `resume_broker()` desfaz; prazo
+obrigatório (default ~10min) para a flag nunca ser eterna. Correções menores no mesmo pacote:
+`stop_broker` distinguir "não há broker" (True) de "não consegui falar com broker anunciado
+vivo" (False); uma linha de log em `stop()`. Testes: 5 casos desenhados (hold ativo impede
+ressurreição, hold expirado não bloqueia, `held` fora do cooldown do monitor, stop+hold de
+ponta a ponta, sucesso falso com broker vivo inalcançável).
+
+### Lote 3 — SUB-03: DIAGNÓSTICO FECHADO (2026-08-17)
+
+**A hipótese do gate atribuiu o `WAITING_USER` à sessão errada** (era da sessão `2d73e7ea`,
+fase-7; confusão UTC vs local). O caso medido (`4dd28f56`): `PENDING_WORK` 03:26Z → re-prompt →
+`WAITING_TOOL` 03:30Z (tarefa de fundo) → terminal fechou → **nenhum `Stop` novo → nenhum
+veredito de conclusão, jamais**. Não existe gancho `SessionEnd` na política; o único vigia é
+`_sweep_abandoned_runs` (daemon, 1x/h, fecha após 3 dias, não avisa nada).
+
+Mapa dos estados (200 vereditos medidos em telemetry.jsonl, 8 sessões): `NOTIFIABLE` hoje =
+COMPLETED*, BLOCKED, FAILED, PAUSED_BY_GOVERNOR (`stop_verifier.py:56-59`). WAITING_TOOL = 46%
+dos vereditos (fim de turno, não de execução) — notificá-lo treinaria o dono a ignorar avisos.
+2 das 8 sessões morreram em WAITING_TOOL sem aviso.
+
+**Achado grave independente (vira SUB-09):** entrega silenciosa — dos 24 `COMPLETED`, só **6**
+chegaram. `notify()` engole a falha (`governor/remote.py:105-106`) sem telemetria; e chaves
+presas no livro `notified` do manifesto (release que falha é engolido,
+`run_manifest.py:590-595`) calaram 9 vereditos `BLOCKED` seguintes na sessão atual.
+
+**Recomendação: rota (b) — watchdog no daemon** (`_notice_idle_runs` junto de
+`_sweep_abandoned_runs`): para cada `open_runs()` ACTIVE com manifesto parado >20-30min,
+governor não pausado e veredito não terminal → UMA mensagem-rótulo (sessão curta + fases k/M +
+último estado), dedup via `claim_notification(session_id, "IDLE_WATCHDOG")`. ~60 linhas +
+testes. Pré-requisito bloqueante: SUB-09 (telemetria de falha de envio + release garantido).
+Rota (a) ampliar NOTIFIABLE: rejeitada (spam de WAITING_TOOL e não cobre sessão morta). Rota
+(c) manter: só defensável combinada com (b).
+
+### SUB-09 (novo, achado da investigação do SUB-03) — entrega silenciosa de notificações
+
+Estado atual: falha de envio invisível (sem telemetria, `notified: false` apenas) e chave presa
+no livro `notified` cala vereditos seguintes. Desejado: telemetria da falha em
+`notify()`/`stop_verifier.py:394-399` + release garantido da chave. ~25 linhas + testes.
