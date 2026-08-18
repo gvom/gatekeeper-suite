@@ -437,6 +437,25 @@ with _mock.patch.object(_ur, 'urlopen', return_value=mock_resp):
 chk("urllib GET no payload", body, '{"models":[]}')
 chk("urllib was_streamed=False", "ok" if not was_streamed else "fail", "ok")
 
+# _call_openai_compat manda User-Agent proprio: sem ele o urllib assina "Python-urllib/x.y" e
+# o Cloudflare da Cerebras responde 403 "error 1010" MESMO com key valida (medido 2026-08-18:
+# 403 sem UA, 200 com UA, mesma key) — o backend inteiro vira fantasma na cadeia.
+_ua_capturado = {}
+def _espiona_post(url, payload, headers, total_timeout, provider_key=None,
+                  accept_stream=False, stream_parser=None, **_kw):
+    _ua_capturado.update(headers or {})
+    return '{"choices":[{"message":{"content":"{}"}}]}', False
+_post_real = qg._http_post_json
+qg._http_post_json = _espiona_post
+try:
+    qg._call_openai_compat("sys", "user", "modelo-x", "key-x", "https://api.exemplo/v1", 10)
+finally:
+    qg._http_post_json = _post_real
+chk("openai_compat manda User-Agent do suite",
+    "ok" if str(_ua_capturado.get("User-Agent", "")).startswith("gatekeeper-suite/") else "fail", "ok")
+chk("openai_compat nao vaza key no UA",
+    "ok" if "key-x" not in str(_ua_capturado.get("User-Agent", "")) else "fail", "ok")
+
 # ═══════════════════════════════════════════════════════════════════════════
 # v8.1: Features novas (parse robusto, Windows danger, risco, autonomo, extracao)
 # ═══════════════════════════════════════════════════════════════════════════

@@ -78,17 +78,22 @@ _CHAVES_DE_BACKEND = ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY
 
 
 def _sem_chaves_do_gatekeeper(env: dict) -> dict:
-    """`env` sem nada que pertenca ao Gatekeeper, nas DUAS grafias do prefixo.
+    """Marca para REMOÇÃO (valor vazio) tudo que pertence ao Gatekeeper, nas DUAS grafias.
 
     Desmarcar o componente tem de levar a configuracao dele junto — inclusive o token do Telegram.
     A versao anterior filtrava so `GATEKEEPER_*`, e numa instalacao anterior ao rename o
     `settings.json` guarda `QWEN_GUARDIAN_REMOTE_TOKEN`: o token sobrevivia a desmarcacao e era
     regravado no arquivo. Quem desmarca o componente esta pedindo para tirar o segredo dali.
+
+    Valor VAZIO em vez de omitir (2026-08-18): "ausente do plano" deixou de remover — os fluxos
+    parciais do instalador não mencionam o que não perguntaram, e a remoção implícita apagou a
+    cadeia de backends e as keys do dono em 2026-08-04. O vazio é o pedido explícito de remoção
+    que `merge_settings` e `SecretStore.merge` honram.
     """
     return {
-        chave: valor for chave, valor in env.items()
-        if not chave.startswith(_PREFIXOS_DO_GATEKEEPER)
-        and chave not in _CHAVES_DE_BACKEND
+        chave: ("" if (chave.startswith(_PREFIXOS_DO_GATEKEEPER)
+                       or chave in _CHAVES_DE_BACKEND) else valor)
+        for chave, valor in env.items()
     }
 
 
@@ -698,8 +703,15 @@ def merge_settings(
             settings_env = {}
             data["env"] = settings_env
         if replace_managed_env:
+            # So SEGREDOS saem incondicionalmente do settings (hardening: segredo mora no
+            # cofre). Config nao-secreta ausente do plano FICA (2026-08-18): "o plano nao
+            # mencionou" nao e "remover" — fluxos parciais (preset, draft, profile, secao nao
+            # revisitada) nao mencionam o que nao perguntaram, e a versao anterior apagou
+            # GATEKEEPER_BACKEND/BACKEND_CHAIN do dono em 2026-08-04 (transacao 3bf13ea0).
+            # Remocao intencional tem canal proprio: valor vazio no plano (loop abaixo), que e
+            # o que a desmarcacao de componente passa a usar.
             for key in list(settings_env):
-                if key in MANAGED_ENV_KEYS and (is_secret_name(key) or key not in (env_updates or {})):
+                if key in MANAGED_ENV_KEYS and is_secret_name(key):
                     del settings_env[key]
                     env_changed += 1
         for key, value in (env_updates or {}).items():
@@ -919,7 +931,8 @@ def review_and_edit_plan(prompt: Prompt, plan: InstallPlan, existing_env: Dict[s
             if COMPONENT_GATEKEEPER not in components:
                 env = _sem_chaves_do_gatekeeper(env)
             if COMPONENT_GOVERNOR not in components:
-                env = {k: v for k, v in env.items() if not k.startswith("GOVERNOR_")}
+                # Vazio = remoção explícita (mesmo contrato de `_sem_chaves_do_gatekeeper`).
+                env = {k: ("" if k.startswith("GOVERNOR_") else v) for k, v in env.items()}
         elif action == 3:
             if COMPONENT_GATEKEEPER not in components:
                 prompt.warning("Enable Gatekeeper before configuring its providers.")

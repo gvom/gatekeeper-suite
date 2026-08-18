@@ -254,11 +254,32 @@ ao cofre (merge, token do Telegram preservado); `GATEKEEPER_BACKEND=gemini` +
 (HTTP 200, 50 modelos), cerebras key VÁLIDA (HTTP 200 com User-Agent; o 403 `error 1010`
 sem UA é Cloudflare, não a key); doctor: `gatekeeper_backends: OK — gemini, cerebras, ollama`.
 
-Pendências deste adendo (triagem futura): (a) descobrir QUAL passo da reinstalação descarta
-env/keys não-remotas — reproduzível comparando `install.py`/`configure` com os backups; (b)
-`circuit_breaker: open for cerebras` residual — verificar se o transporte do suite manda
-User-Agent (o 1010 do Cloudflare derrubaria cerebras no caminho real); fecha sozinho se for
-resíduo de contador.
+Pendências deste adendo — **AMBAS INVESTIGADAS E CORRIGIDAS em 2026-08-18**:
+
+**(a) Quem apagou a configuração — causa raiz achada e corrigida.** A janela exata: transação
+`20260804T155433Z-3bf13ea0` (04/08 15:54Z) — última cujo backup ainda tinha chain+keys; a
+seguinte (16:47Z) já não tinha. Mecânica: fluxos do instalador com `replace_managed_env=True`
+(preset/draft/profile/seções não revisitadas) montam o plano a partir do bloco `env` do
+settings.json — que NÃO contém as keys (moram no cofre desde o hardening) — e:
+`SecretStore.merge(replace_managed=True)` ZERAVA o cofre e regravava só o que o plano
+mencionava; `merge_settings` removia do settings toda MANAGED_ENV_KEY ausente do plano.
+"Não mencionado" virava "remover". Correção (princípio: não mencionado FICA; valor VAZIO
+remove): `SecretStore.merge` parte sempre do cofre atual; `merge_settings` com replace só
+remove segredos do settings (hardening mantido); a desmarcação de componente
+(`_sem_chaves_do_gatekeeper` e o filtro GOVERNOR_) passou a pedir remoção explícita com valor
+vazio — que `split_secret_env` preserva e os dois merges honram. Guardas:
+`TestPlanoParcialNaoApagaConfiguracao` (4 testes) + contrato novo do `_sem_chaves`.
+
+**(b) User-Agent — confirmado como bug real e corrigido.** `_call_openai_compat` (o caminho
+REAL de cerebras/gemini/custom) mandava só Content-Type+Authorization; o urllib assinava
+`Python-urllib/x.y` e o Cloudflare da Cerebras bloqueava com 403 `error 1010` MESMO com key
+válida (medido: 403 sem UA, 200 com UA, mesma key) — o backend era fantasma na cadeia e só o
+circuit breaker aberto denunciava. Fix: `User-Agent: gatekeeper-suite/2` no header (mesmo UA
+dos doctors). Guardas: 2 chk no harness (726 OK). Validação fim-a-fim pós-fix: cerebras
+atravessou o Cloudflare e respondeu **HTTP 402 payment_required** — a CONTA do dono está sem
+billing (ação do dono se quiser o 2º elo; a cadeia trata 402 como quota e pula); gemini
+respondeu 429 de quota momentânea do free-tier (testes do dia). A cadeia degrada como
+desenhada: gemini → cerebras → ollama.
 
 Painel 3-0 (concorrência, segurança, compatibilidade — 1 BAIXO de doc corrigido na hora:
 CLI `broker` adicionado à lista de removabilidade do híbrido). Suíte 1831 passed + harness

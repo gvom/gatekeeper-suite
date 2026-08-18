@@ -544,6 +544,9 @@ class TestDesmarcarOGatekeeperLevaOSegredoJunto(unittest.TestCase):
     """
 
     def test_o_prefixo_legado_sai_junto_com_o_canonico(self):
+        """Contrato novo (2026-08-18): remoção é EXPLÍCITA — valor vazio, não omissão. A
+        omissão virava no-op depois que `merge_settings`/`SecretStore.merge` pararam de tratar
+        "ausente do plano" como remover (a remoção implícita apagou a cadeia do dono em 04/08)."""
         limpo = install._sem_chaves_do_gatekeeper({
             "GATEKEEPER_REMOTE_TOKEN": "111:CANONICO",
             "QWEN_GUARDIAN_REMOTE_TOKEN": "222:LEGADO",
@@ -552,7 +555,11 @@ class TestDesmarcarOGatekeeperLevaOSegredoJunto(unittest.TestCase):
             "GOVERNOR_MAX_USAGE": "90",
             "PATH": "/usr/bin",
         })
-        self.assertEqual(limpo, {"GOVERNOR_MAX_USAGE": "90", "PATH": "/usr/bin"})
+        self.assertEqual(limpo, {
+            "GATEKEEPER_REMOTE_TOKEN": "", "QWEN_GUARDIAN_REMOTE_TOKEN": "",
+            "QWEN_GUARDIAN_REMOTE_CHAT_ID": "", "OPENAI_API_KEY": "",
+            "GOVERNOR_MAX_USAGE": "90", "PATH": "/usr/bin",
+        })
         # Nenhum pedaço de segredo sobrou, sob nenhuma chave.
         self.assertNotIn("CANONICO", repr(limpo))
         self.assertNotIn("LEGADO", repr(limpo))
@@ -562,6 +569,74 @@ class TestDesmarcarOGatekeeperLevaOSegredoJunto(unittest.TestCase):
         mantidos = {"GOVERNOR_STATE_FILE_PATH": "/x", "CLAUDE_CONFIG_DIR": "/y",
                     "GATEKEEPERISH_NAO_E_NOSSO": "z"}
         self.assertEqual(install._sem_chaves_do_gatekeeper(dict(mantidos)), mantidos)
+
+
+class TestPlanoParcialNaoApagaConfiguracao(unittest.TestCase):
+    """A perda de 2026-08-04 (transação 3bf13ea0): um plano com replace que não mencionava a
+    cadeia de backends nem as keys apagou ambas — settings e cofre — e o dono só percebeu duas
+    semanas depois, pela lentidão. Estas guardas fixam: não mencionado FICA; vazio REMOVE."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="gk-inst-parcial-")
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+
+    def test_merge_settings_com_replace_preserva_nao_secreto_ausente_do_plano(self):
+        settings_path = os.path.join(self.tmpdir, "settings.json")
+        with open(settings_path, "w", encoding="utf-8") as handle:
+            json.dump({"env": {
+                "GATEKEEPER_BACKEND": "gemini",
+                "GATEKEEPER_BACKEND_CHAIN": "gemini,cerebras,ollama",
+                "GATEKEEPER_GEMINI_API_KEY": "segredo-que-sai",
+            }}, handle)
+        with mock.patch.object(install, "config_dir", return_value=self.tmpdir):
+            install.merge_settings(
+                os.path.join(self.tmpdir, "hooks"),
+                components=(COMPONENT_GOVERNOR,),
+                env_updates={"GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "95"},
+                replace_managed_env=True,
+            )
+        with open(settings_path, encoding="utf-8") as handle:
+            env = json.load(handle)["env"]
+        self.assertEqual(env.get("GATEKEEPER_BACKEND_CHAIN"), "gemini,cerebras,ollama",
+                         "plano parcial apagou a cadeia do dono (regressao de 04/08)")
+        self.assertEqual(env.get("GATEKEEPER_BACKEND"), "gemini")
+        self.assertNotIn("GATEKEEPER_GEMINI_API_KEY", env,
+                         "segredo tem de continuar saindo do settings (hardening)")
+
+    def test_merge_settings_remove_por_valor_vazio(self):
+        settings_path = os.path.join(self.tmpdir, "settings.json")
+        with open(settings_path, "w", encoding="utf-8") as handle:
+            json.dump({"env": {"GATEKEEPER_BACKEND_CHAIN": "gemini,ollama"}}, handle)
+        with mock.patch.object(install, "config_dir", return_value=self.tmpdir):
+            install.merge_settings(
+                os.path.join(self.tmpdir, "hooks"),
+                env_updates={"GATEKEEPER_BACKEND_CHAIN": ""},
+                replace_managed_env=True,
+            )
+        with open(settings_path, encoding="utf-8") as handle:
+            env = json.load(handle)["env"]
+        self.assertNotIn("GATEKEEPER_BACKEND_CHAIN", env,
+                         "vazio e o pedido explicito de remocao e tem de valer")
+
+    def test_cofre_com_replace_preserva_segredo_nao_mencionado(self):
+        from suite_core.secrets import SecretStore
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.tmpdir}):
+            loja = SecretStore()
+            loja.write({"GATEKEEPER_GEMINI_API_KEY": "key-do-dono",
+                        "GATEKEEPER_REMOTE_TOKEN": "token"})
+            loja.merge({"GATEKEEPER_REMOTE_TOKEN": "token-novo"}, replace_managed=True)
+            depois = SecretStore().read()
+        self.assertEqual(depois.get("GATEKEEPER_GEMINI_API_KEY"), "key-do-dono",
+                         "replace zerou o cofre e apagou key nao mencionada (regressao de 04/08)")
+        self.assertEqual(depois.get("GATEKEEPER_REMOTE_TOKEN"), "token-novo")
+
+    def test_cofre_remove_por_valor_vazio(self):
+        from suite_core.secrets import SecretStore
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.tmpdir}):
+            loja = SecretStore()
+            loja.write({"GATEKEEPER_GEMINI_API_KEY": "key"})
+            loja.merge({"GATEKEEPER_GEMINI_API_KEY": ""}, replace_managed=True)
+            self.assertNotIn("GATEKEEPER_GEMINI_API_KEY", SecretStore().read())
 
 
 if __name__ == "__main__":

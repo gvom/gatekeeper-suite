@@ -60,11 +60,17 @@ class SecretStore:
             atomic_write_json(self.path, filtered, mode=0o600)
 
     def merge(self, updates: Mapping[str, str], *, replace_managed: bool = False, transaction=None) -> Dict[str, str]:
-        current = {} if replace_managed else self.read()
-        if replace_managed:
-            # Preserve secrets that are not mentioned by the managed plan only when the
-            # caller intentionally passes them back (the wizard does this for configured keys).
-            current = {}
+        """Aplica `updates` sobre o cofre. Remoção é EXPLÍCITA: valor vazio remove a chave.
+
+        `replace_managed` NÃO zera mais o cofre (2026-08-18): zerar transformava "o plano não
+        mencionou" em "remover", e os fluxos parciais do instalador (presets, draft, profile,
+        seções não revisitadas) não têm COMO mencionar segredos que vivem só aqui — o
+        `existing_env` deles é o bloco `env` do settings.json, sem as keys. Foi assim que as
+        keys de gemini/cerebras/openrouter sumiram em 2026-08-04 (transação
+        `20260804T155433Z-3bf13ea0`) e o classificador local ficou sozinho no caminho crítico
+        por duas semanas. O parâmetro permanece pela compatibilidade de chamada; quem quer
+        remover manda a chave com valor vazio — o wizard faz isso ao desmarcar componente."""
+        current = self.read()
         for key, value in updates.items():
             if not is_secret_name(key):
                 continue

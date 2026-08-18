@@ -4530,6 +4530,11 @@ def _call_openai_compat(
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
+        # Sem UA explicito o urllib manda "Python-urllib/x.y" e o Cloudflare da Cerebras
+        # bloqueia com 403 "error 1010" (bot detection) MESMO com key valida — medido em
+        # 2026-08-18: 403 sem UA, 200 com UA, mesma key. O backend inteiro ficava fantasma na
+        # cadeia e so o circuit breaker aberto denunciava. Mesmo UA dos doctors do suite.
+        "User-Agent": "gatekeeper-suite/2",
     }
     body, was_streamed = _http_post_json(
         url=url,
