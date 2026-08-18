@@ -8,7 +8,7 @@ A sessão executora atualiza o **Registro de Execução** do próprio arquivo E 
 
 | Plano | Tópicos | Tema | Status | Atualizado |
 |---|---|---|---|---|
-| [P01](P01-cadeia-llm-exaustao-e-open.md) | 1, 2 | Cadeia LLM: exaustão total + piso open decide tudo | pendente | — |
+| [P01](P01-cadeia-llm-exaustao-e-open.md) | 1, 2 | Cadeia LLM: exaustão total + piso open decide tudo | **CONCLUÍDO** | 2026-08-18 |
 | [P02](P02-autonomo-por-sessao-ux.md) | 3 | Autonômo por sessão: bug real vs TTL/sessões + UX | pendente | — |
 | [P03](P03-entrega-telegram-confiavel.md) | 4 | Entrega Telegram: expiração/botões/não-chega + 200s | pendente | — |
 | [P04](P04-composicao-piso-conteudo-smart-review.md) | 5.1, 6, 13 | Piso×conteúdo×smart review + calibração | pendente | — |

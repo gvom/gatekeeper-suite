@@ -19,6 +19,21 @@ session. Important consequences:
 
 These choices should be evaluated against the sensitivity of the environment.
 
+## Autonomous mode and the `open` floor
+
+The autonomous resolver operates under a per-session floor (`strict`/`balanced`/`open`). On
+`strict` and `balanced`, resolver exhaustion keeps the conservative decision (ask/deny). The
+`open` floor is different **by explicit owner decision (2026-08-18)**: categories that lower
+floors block deterministically (exfiltration, destruction outside the project, privilege
+escalation, secrets) are submitted to exhaustive multi-backend analysis — the configured chain
+plus a final `claude -p` headless step — and, only if every method is inconclusive, the action
+is **allowed** with the reason `[OPEN] analise exaustiva inconclusiva`. Two safeguards remain
+non-negotiable on every floor, including `open`: `guard_state` (the session cannot modify the
+guard's own files/state) is a hard stop, and every bypassed category is recorded with an
+`[OPEN-OVERRIDE]` audit line in `gatekeeper.log` — including actions approved by the low-risk
+fast path. Treat the `open` floor as equivalent to running unattended with no deterministic
+brake, and prefer `balanced` in sensitive environments.
+
 ## Secrets
 
 The guided installer separates secrets from normal Claude Code settings:

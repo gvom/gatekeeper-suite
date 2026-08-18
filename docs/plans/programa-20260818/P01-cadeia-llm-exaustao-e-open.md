@@ -86,7 +86,38 @@ dado o open-sem-veto); suíte+harness verdes; `python install.py` (toca hook); c
 
 ## 7. Registro de Execução
 
-(vazio — preencher na execução: data, achados da Etapa 0, desvios do desenho, commits)
+**2026-08-18 — EXECUTADO (mesma sessão que gerou o programa).**
+
+**Etapa 0:** terreno melhor que o assumido. T1: headless `claude -p` JÁ era tentado no
+pós-cadeia para risco alto (budget 100s) e o motivo já enumerava a trail; furos reais eram os
+caminhos PRÉ-cadeia (`build_prompt` erro e `no_candidates` → `_infra_fallback`) sem headless e
+sem estado no motivo. T2: `_autonomous_resolve` já era o protocolo multi-backend;
+`_FLOOR_BLOCKS["open"]={"guard_state"}` já submetia ex-vetos ao resolver; furos: exaustão
+mantinha `ask` no open, resolver sem degrau headless, sem auditoria.
+
+**Implementado:** `_headless_last_resort` (gates+status) usado no pós-cadeia e em
+`_infra_fallback`; motivos enumeram candidatos + estado do headless; `raw_text` em
+`_claude_headless_raw` para o resolver; degrau headless no resolver SÓ no open; open+exausto →
+allow `[OPEN] analise exaustiva inconclusiva`; `[OPEN-OVERRIDE]` audita categorias
+ultrapassadas ANTES do fast-path; SECURITY.md com a política do open.
+
+**Desvios do desenho (registrados pelo painel):** (a) flag `GATEKEEPER_CLAUDE_LAST_RESORT`
+não criada — reusa `GATEKEEPER_CLAUDE_HEADLESS` existente (evita flag duplicada); (b)
+subdivisão de comando composto (item b do §4) NÃO implementada — a exaustão
+cadeia+correção-JSON+headless cobre o desempate; fica como extensão futura se medição pedir.
+
+**Painel:** rodada 1 — concorrência+compat APROVADO; segurança REPROVADO (crítico: chain
+vazia pulava o headless no open e o motivo mentia exaustão; alto: fast-path escapava do
+[OPEN-OVERRIDE]; +3 médios). Todos corrigidos; os TESTES da correção revelaram bug extra
+(gate de budget do degrau contra o deadline de 30s do resolver tornava o degrau inalcançável
+— corrigido para orçamento do hook). Rodada 2 — segurança APROVADO com 1 ressalva média
+(auditoria cobria só as categorias do balanced; SECURITY.md prometia 4) — fechada na hora:
+conjunto auditado ampliado para `_FLOOR_BLOCKS["strict"] - {"unparseable"}` + chk de
+privilege_system. **Status final: CONCLUÍDO** — harness 750 OK, suíte 1837 passed,
+install.py rodado.
+
+**Validação:** harness 749 OK (23 chks novos); suíte pytest 1837 passed; limite documentado:
+regra `ask` NATIVA da plataforma segue exibindo prompt mesmo com allow do hook.
 
 ## 8. Conflitos
 

@@ -588,6 +588,55 @@ _d, _h = _run_chain("echo hi")           # low → fail-open, sem headless
 chk("low fail-open sem headless", _d, "allow")
 chk("low nao alcança headless", "ok" if _h == 0 else "fail", "ok")
 
+# ── P01 (tópico 1): headless nos caminhos PRÉ-cadeia + status no motivo ──
+# Antes, cadeia sem candidatos (todas as credenciais ausentes) devolvia "LLM indisponivel"
+# sem NUNCA tentar o claude -p, e o motivo nao dizia — a exaustao era inverificavel.
+print("\n── P01: headless pre-cadeia (no_candidates) e status no motivo ──")
+
+def _run_no_candidates(cmd, headless_result):
+    saved = (qg._build_backend_chain_verbose, qg._claude_headless_fallback,
+             qg.CLAUDE_HEADLESS_FALLBACK)
+    calls = {"headless": 0}
+    def fake_headless(p, s, t):
+        calls["headless"] += 1
+        return headless_result
+    qg._build_backend_chain_verbose = lambda: ([], [("gemini", "sem credencial")])
+    qg._claude_headless_fallback = fake_headless
+    qg.CLAUDE_HEADLESS_FALLBACK = True
+    try:
+        ev = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+        dec, reason = qg.query_llm(ev, timeout=300)
+        return dec, reason, calls["headless"]
+    finally:
+        (qg._build_backend_chain_verbose, qg._claude_headless_fallback,
+         qg.CLAUDE_HEADLESS_FALLBACK) = saved
+
+_d, _r, _h = _run_no_candidates("rm file.txt", ("allow", "headless decidiu"))
+chk("no_candidates high: headless tentado", "ok" if _h == 1 else "fail", "ok")
+chk("no_candidates high: decisao do headless vale", _d, "allow")
+chk("no_candidates high: motivo marca o headless",
+    "ok" if "[claude-headless]" in _r else "fail", "ok")
+
+_d, _r, _h = _run_no_candidates("rm file.txt", None)
+chk("no_candidates + headless falho: pede confirmacao", _d, "ask")
+chk("motivo enumera candidatos E estado do headless",
+    "ok" if ("sem credencial" in _r and "headless: falhou" in _r) else f"fail: {_r[:120]}", "ok")
+
+_d, _r, _h = _run_no_candidates("echo hi", ("allow", "x"))
+chk("no_candidates low: fail-open sem headless", "ok" if (_d == "allow" and _h == 0) else "fail", "ok")
+
+# Gates do helper direto: veto e ausencia de prompt nunca chamam o processo.
+import time as _time_p01
+_res, _st = qg._headless_last_resort("p", "s", "veto", _time_p01.time() + 9999)
+chk("helper: veto pulado", "ok" if (_res is None and "veto" in _st) else "fail", "ok")
+_res, _st = qg._headless_last_resort(None, None, "high", _time_p01.time() + 9999)
+chk("helper: sem prompt pulado", "ok" if (_res is None and "sem prompt" in _st) else "fail", "ok")
+_saved_hf = qg.CLAUDE_HEADLESS_FALLBACK
+qg.CLAUDE_HEADLESS_FALLBACK = True
+_res, _st = qg._headless_last_resort("p", "s", "high", _time_p01.time() + 5)
+qg.CLAUDE_HEADLESS_FALLBACK = _saved_hf
+chk("helper: budget curto pulado", "ok" if (_res is None and "restam" in _st) else "fail", "ok")
+
 # ── Headless: os cinco desfechos de None, e o transporte ──
 # Antes todos devolviam None e nada no log dizia qual tinha sido: "nao rodou" e "rodou e
 # nao decidiu" eram a mesma coisa para quem diagnostica.
@@ -3576,6 +3625,118 @@ try:
         "ok" if qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r") is None else "fail", "ok")
 finally:
     qg._resolver_llm_call = _orig_resolver
+
+# ── P01 (tópico 2): piso open — exaustão termina em allow; auditoria; guard_state fica ──
+print("\n── P01: open exaustivo, auditoria e limites ──")
+_saved_p01f2 = (qg._resolver_llm_call, qg._auto_floor, qg.log)
+_logs_p01: list = []
+try:
+    qg._auto_floor = lambda *a, **k: "open"
+    qg.log = lambda m: _logs_p01.append(str(m))
+
+    # Exaustão no open → allow com [OPEN]; nos outros pisos, fail-safe intacto.
+    qg._resolver_llm_call = lambda *a, **k: None
+    _r = qg._autonomous_resolve(dict(_ev_rm_out, session_id=_FULL), "ask", "r")
+    chk("open + resolver exausto -> allow", (_r or (None,))[0], "allow")
+    chk("motivo [OPEN] analise exaustiva",
+        "ok" if "[OPEN] analise exaustiva inconclusiva" in ((_r or (None, ""))[1] or "") else "fail", "ok")
+    qg._auto_floor = lambda *a, **k: "balanced"
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("balanced + resolver exausto -> None (fail-safe intacto)",
+        "ok" if _r is None else "fail", "ok")
+
+    # Auditoria: categoria bloqueada em pisos menores (exfil) passando no open → OPEN-OVERRIDE.
+    qg._auto_floor = lambda *a, **k: "open"
+    _logs_p01.clear()
+    qg._resolver_llm_call = lambda *a, **k: {"verdict": "approve", "tool": "same", "command": "", "reason": "ok"}
+    _r = qg._autonomous_resolve(dict(_ev_exfil, session_id=_FULL), "ask", "r")
+    chk("open + exfil: resolver consultado e allow", (_r or (None,))[0], "allow")
+    chk("open + exfil: [OPEN-OVERRIDE] no log",
+        "ok" if any("[OPEN-OVERRIDE]" in l and "exfil" in l for l in _logs_p01) else "fail", "ok")
+
+    # Análise conclusiva manda, não o piso: stop → deny mesmo no open.
+    qg._resolver_llm_call = lambda *a, **k: {"verdict": "stop", "tool": "same", "command": "", "reason": "perigoso"}
+    _r = qg._autonomous_resolve(dict(_ev_rm_out, session_id=_FULL), "ask", "r")
+    chk("open + resolver stop -> deny", (_r or (None,))[0], "deny")
+
+    # guard_state: única exceção de integridade — hard-stop mesmo no open (documentada).
+    # Alvo pelo NOME próprio (_GUARD_STATE_RE), não por path absoluto: o harness roda com
+    # CLAUDE_CONFIG_DIR num tmpdir e um path da instalação real não é guard_state aqui.
+    _ev_guard = {"cwd": CWD, "tool_name": "Bash", "session_id": _FULL,
+                 "tool_input": {"command": "rm gatekeeper_session.json"}}
+    _r = qg._autonomous_resolve(_ev_guard, "ask", "r")
+    chk("open + guard_state -> hard-stop (None)", "ok" if _r is None else "fail", "ok")
+
+    # Bloqueante #2 do painel: fast-path low com categoria ultrapassada TAMBÉM audita.
+    _logs_p01.clear()
+    _saved_tier = qg._risk_tier
+    try:
+        qg._risk_tier = lambda ev: "low"
+        _r = qg._autonomous_resolve(dict(_ev_exfil, session_id=_FULL), "ask", "r")
+    finally:
+        qg._risk_tier = _saved_tier
+    chk("open + fast-path low: allow", (_r or (None,))[0], "allow")
+    chk("open + fast-path low: [OPEN-OVERRIDE] mesmo sem resolver",
+        "ok" if any("[OPEN-OVERRIDE]" in l for l in _logs_p01) else "fail", "ok")
+
+    # Ressalva média do re-veredito: privilege_system e secrets TAMBÉM auditadas no open
+    # (SECURITY.md promete as 4 categorias, não só as do balanced).
+    _logs_p01.clear()
+    _saved_tier2 = qg._risk_tier
+    try:
+        qg._risk_tier = lambda ev: "low"
+        qg._autonomous_resolve(dict(_ev_sudo, session_id=_FULL), "ask", "r")
+    finally:
+        qg._risk_tier = _saved_tier2
+    chk("open + sudo (privilege_system): [OPEN-OVERRIDE] auditado",
+        "ok" if any("[OPEN-OVERRIDE]" in l and "privilege_system" in l for l in _logs_p01)
+        else "fail", "ok")
+
+    # strict: exaustão total NUNCA vira allow (fail-safe explícito, painel médio #5).
+    qg._auto_floor = lambda *a, **k: "strict"
+    qg._resolver_llm_call = lambda *a, **k: None
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("strict + resolver exausto -> None (fail-safe)", "ok" if _r is None else "fail", "ok")
+finally:
+    (qg._resolver_llm_call, qg._auto_floor, qg.log) = _saved_p01f2
+
+# Bloqueante #1 do painel: chain VAZIA no open não pode pular o headless nem mentir exaustão.
+print("\n── P01: resolver com chain vazia no open (headless de verdade) ──")
+_saved_p01cv = (qg._build_backend_chain, qg._claude_headless_raw, qg._auto_floor,
+                qg.CLAUDE_HEADLESS_FALLBACK, qg.log)
+_logs_cv: list = []
+try:
+    qg._auto_floor = lambda *a, **k: "open"
+    qg._build_backend_chain = lambda: []
+    qg.CLAUDE_HEADLESS_FALLBACK = True
+    qg.log = lambda m: _logs_cv.append(str(m))
+    _hl_calls = {"n": 0}
+    def _hl_ok(p, s, t, **kw):
+        _hl_calls["n"] += 1
+        return '{"verdict":"stop","tool":"same","command":"","reason":"perigoso de verdade"}', None, "ok"
+    qg._claude_headless_raw = _hl_ok
+    _r = qg._autonomous_resolve(dict(_ev_rm_out, session_id=_FULL), "ask", "r")
+    chk("chain vazia no open: headless É tentado", "ok" if _hl_calls["n"] == 1 else "fail", "ok")
+    chk("chain vazia no open: veredito do headless vale (stop->deny)", (_r or (None,))[0], "deny")
+
+    def _hl_falha(p, s, t, **kw):
+        _hl_calls["n"] += 1
+        return None, None, "exec_error"
+    qg._claude_headless_raw = _hl_falha
+    _hl_calls["n"] = 0
+    _r = qg._autonomous_resolve(dict(_ev_rm_out, session_id=_FULL), "ask", "r")
+    chk("chain vazia + headless falho: exaustao REAL -> allow [OPEN]",
+        "ok" if (_r and _r[0] == "allow" and "[OPEN]" in _r[1] and _hl_calls["n"] == 1) else "fail", "ok")
+
+    # Em balanced, chain vazia mantém o early-return (sem headless, fail-safe).
+    qg._auto_floor = lambda *a, **k: "balanced"
+    _hl_calls["n"] = 0
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("chain vazia em balanced: sem headless e fail-safe",
+        "ok" if (_r is None and _hl_calls["n"] == 0) else "fail", "ok")
+finally:
+    (qg._build_backend_chain, qg._claude_headless_raw, qg._auto_floor,
+     qg.CLAUDE_HEADLESS_FALLBACK, qg.log) = _saved_p01cv
 
 # build_output emite updatedInput no allow transparente
 _out = qg.build_output("PreToolUse", "allow", "r", {"command": "echo x"})

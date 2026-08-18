@@ -4883,15 +4883,27 @@ def _failopen_count_inc() -> None:
     except Exception:
         pass
 
-def _infra_fallback(event: dict, fallback: str, note: str) -> Tuple[str, str]:
-    """Politica calibrada quando TODOS os backends de decisao falharam (infra)."""
+def _infra_fallback(event: dict, fallback: str, note: str, *,
+                    prompt: Optional[str] = None, system: Optional[str] = None,
+                    deadline: Optional[float] = None) -> Tuple[str, str]:
+    """Politica calibrada quando TODOS os backends de decisao falharam (infra).
+
+    P01 (tópico 1): antes de pedir confirmacao para risco alto, este caminho passa a tentar o
+    headless `claude -p` — os call sites PRE-cadeia (build_prompt erro, cadeia sem candidatos)
+    devolviam "LLM indisponivel" sem nunca tentar o ultimo fallback, e o motivo nao dizia. O
+    fail-open de risco baixo/medio fica intacto: rapido e sem custo, como sempre foi.
+    """
     tier = _risk_tier(event)
     if _failopen_allows(tier):
         _failopen_count_inc()
         log(f"[FAIL-OPEN] backends indisponiveis; risco={tier}; auto-allow. ({note})")
         return "allow", f"[FAIL-OPEN] LLM indisponivel; comando de risco {tier} auto-aprovado ({note})"
-    log(f"[FAIL-OPEN] recusado; risco={tier}; ask. ({note})")
-    return fallback, f"LLM indisponivel e risco {tier}; confirmacao necessaria ({note})"
+    _dl = deadline if deadline is not None else _phase_deadline(REQUEST_TIMEOUT)
+    res, hstatus = _headless_last_resort(prompt, system, tier, _dl)
+    if res:
+        return res[0], f"[claude-headless] {res[1]}"
+    log(f"[FAIL-OPEN] recusado; risco={tier}; ask. ({note}; {hstatus})")
+    return fallback, f"LLM indisponivel e risco {tier}; confirmacao necessaria ({note}; {hstatus})"
 
 # ─── Fallback final: subagente claude -p headless (Fase 5C) ──────────────────
 def _governor_paused() -> bool:
@@ -4942,7 +4954,8 @@ _HEADLESS_JSON_INSTRUCTION = (
 
 
 def _claude_headless_raw(user_prompt: str, system_prompt: str,
-                         timeout: int) -> Tuple[Optional[str], Optional[str], str]:
+                         timeout: int, *, raw_text: bool = False,
+                         ) -> Tuple[Optional[str], Optional[str], str]:
     """Ultima linha da cadeia: pede a decisao a um `claude -p` headless isolado.
 
     Devolve `(decision, reason, status)`, com `status` em HEADLESS_STATUSES.
@@ -5025,6 +5038,12 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
         pass
     if not isinstance(inner, str):
         inner = json.dumps(inner)
+    if raw_text:
+        # Chamador com schema PRÓPRIO (o resolver do modo autônomo, P01 tópico 2): devolve o
+        # texto cru para ele parsear — aplicar `_parse_llm_response` aqui descartaria uma
+        # resposta válida do OUTRO schema como off_schema.
+        log("[claude-headless] status=ok (raw_text)")
+        return inner, None, "ok"
     # Sentinela vazia como fallback, deliberadamente: `_parse_llm_response` devolve o proprio
     # fallback quando nada parseia e tambem quando a decisao e invalida. Com "ask" ali, uma
     # resposta ilegivel virava uma decisao `ask` FABRICADA que o log reportava como real
@@ -5055,6 +5074,39 @@ def _claude_headless_fallback(user_prompt: str, system_prompt: str,
         return None
     return decision, reason or ""
 
+
+def _headless_last_resort(prompt: Optional[str], system: Optional[str], tier: str,
+                          deadline: float) -> Tuple[Optional[Tuple[str, str]], str]:
+    """Último degrau de exaustão: `claude -p` com TODOS os gates dentro (P01, tópico 1).
+
+    Devolve `(resultado, status)` — o STATUS vai para o motivo do dono: "confirmacao
+    necessaria" sem dizer se o headless foi tentado deixava a exaustão inverificável (a
+    pergunta literal do dono: "foi porque todos estão indisponíveis INCLUINDO o claude
+    headless?"). Status possíveis: `ok` | `falhou` | `pulado (desligado|veto|sem prompt|
+    restam Ns < MINs)`.
+    """
+    if not CLAUDE_HEADLESS_FALLBACK:
+        return None, "headless: pulado (desligado)"
+    if tier == "veto":
+        return None, "headless: pulado (veto)"
+    if not prompt or not system:
+        return None, "headless: pulado (sem prompt)"
+    remaining = deadline - time.time()
+    if remaining <= CLAUDE_HEADLESS_MIN_BUDGET:
+        return None, (f"headless: pulado (restam {int(remaining)}s < "
+                      f"{CLAUDE_HEADLESS_MIN_BUDGET}s)")
+    log(f"[CHAIN] risco={tier}; tentando fallback headless claude -p")
+    try:
+        res = _claude_headless_fallback(
+            prompt, system, min(int(remaining), CLAUDE_HEADLESS_TIMEOUT))
+    except Exception as e:
+        log(f"[CHAIN] claude headless falhou: {type(e).__name__}: {e}")
+        return None, f"headless: falhou ({type(e).__name__})"
+    if res:
+        return res, "headless: ok"
+    return None, "headless: falhou (sem decisao valida)"
+
+
 def query_llm(
     event: dict,
     fallback: Optional[str] = None,
@@ -5072,13 +5124,20 @@ def query_llm(
     if _fallback not in VALID_DECISIONS:
         _fallback = "ask"
 
+    nonce = secrets.token_hex(8)
+    prompt = None
+    system = None
     try:
-        nonce = secrets.token_hex(8)
         prompt = build_prompt(event, nonce)
         system = build_system_prompt(nonce)
     except Exception as e:
         log(f"ERRO build_prompt: {type(e).__name__}: {e}")
-        return _infra_fallback(event, _fallback, f"erro build_prompt: {e}")
+        # O que foi construído ANTES da falha viaja junto (painel do P01, médio #3): se só o
+        # system falhou, o helper ainda recusa por "sem prompt" — mas o status no motivo passa
+        # a dizer a verdade em vez de o call site esconder o que tinha em mãos.
+        return _infra_fallback(event, _fallback, f"erro build_prompt: {e}",
+                               prompt=prompt, system=system,
+                               deadline=_phase_deadline(_timeout))
 
     # Versao minimal (privacidade) montada sob demanda p/ backend de terceiros.
     _prompt_minimal: Optional[str] = None
@@ -5097,8 +5156,11 @@ def query_llm(
     trail = _ChainTrail(_dropped)
     if not chain:
         # Antes esta mensagem dizia "nenhum backend LLM configurado" mesmo para quem tinha
-        # configurado varios — o descarte por falta de credencial era invisivel.
-        return _infra_fallback(event, _fallback, trail.no_candidates_reason())
+        # configurado varios — o descarte por falta de credencial era invisivel. Com prompt e
+        # system ja construidos, o headless entra como ultimo degrau (P01, tópico 1).
+        return _infra_fallback(event, _fallback, trail.no_candidates_reason(),
+                               prompt=prompt, system=system,
+                               deadline=_phase_deadline(_timeout))
 
     # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
     # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.
@@ -5217,29 +5279,18 @@ def query_llm(
         )
 
     # Risco alto (nao-veto): ultima tentativa de decisao REAL via headless claude -p
-    # antes de pedir confirmacao. Veto nunca chega aqui a allow.
-    remaining = deadline - time.time()
-    if CLAUDE_HEADLESS_FALLBACK and tier != "veto" and remaining <= CLAUDE_HEADLESS_MIN_BUDGET:
-        # Antes o gate era `> 25`, o que iniciava chamadas que nao tinham como terminar:
-        # queimava o resto do deadline e devolvia None.
-        log(f"[CHAIN] headless pulado: restam {int(remaining)}s, "
-            f"minimo {CLAUDE_HEADLESS_MIN_BUDGET}s")
-    if CLAUDE_HEADLESS_FALLBACK and remaining > CLAUDE_HEADLESS_MIN_BUDGET and tier != "veto":
-        log(f"[CHAIN] risco={tier}; tentando fallback headless claude -p")
-        try:
-            res = _claude_headless_fallback(
-                prompt, system, min(int(remaining), CLAUDE_HEADLESS_TIMEOUT)
-            )
-            if res:
-                return res[0], f"[claude-headless] {res[1]}"
-        except Exception as e:
-            log(f"[CHAIN] claude headless falhou: {type(e).__name__}: {e}")
+    # antes de pedir confirmacao. Veto nunca chega aqui a allow. Todos os gates (flag,
+    # veto, budget) vivem no helper, e o STATUS entra no motivo final — sem ele, a
+    # exaustao que o dono pediu para conferir era inverificavel (P01, tópico 1).
+    res, hstatus = _headless_last_resort(prompt, system, tier, deadline)
+    if res:
+        return res[0], f"[claude-headless] {res[1]}"
 
     # Sem decisao confiavel para risco alto/vetado → pedir confirmacao (ou remoto).
-    log(f"[FAIL-OPEN] recusado; risco={tier}; ask")
+    log(f"[FAIL-OPEN] recusado; risco={tier}; ask ({hstatus})")
     return _fallback, (
         f"LLM indisponivel e risco {tier}; confirmacao necessaria "
-        f"(candidatos: {trail.summary()})"
+        f"(candidatos: {trail.summary()}; {hstatus})"
     )
 
 
@@ -5423,7 +5474,11 @@ def _parse_resolver_response(content: str) -> Optional[dict]:
     }
 
 def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optional[int] = None) -> Optional[dict]:
-    """Consulta a cadeia de backends (SEM headless, p/ não consumir o limite da conta). None em falha."""
+    """Consulta a cadeia de backends. None em falha.
+
+    Headless `claude -p` NÃO entra nos pisos strict/balanced (economia deliberada do limite da
+    conta) — mas entra como último degrau NO PISO OPEN (P01, tópico 2): o dono pediu exaustão
+    de todos os métodos antes de o open decidir sozinho, e o custo é a política do piso."""
     _timeout = timeout if timeout is not None else min(REQUEST_TIMEOUT, 30)
     try:
         system = _build_resolver_system()
@@ -5431,10 +5486,15 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
     except Exception:
         return None
     chain = [b for b in _build_backend_chain() if not _backend_circuit_is_open(b)]
-    if not chain:
+    if not chain and floor != "open":
         # Havia aqui um segundo teste, contra o contador agregado, alimentado por falhas de
         # backends DIFERENTES: tres falhas quaisquer desligavam o resolvedor autonomo inteiro
         # por 60s. E o acoplamento cruzado que o cooldown por backend elimina.
+        #
+        # No piso OPEN o early-return NAO vale (painel de seguranca do P01, bloqueante #1):
+        # sair aqui pulava o degrau headless e o `_autonomous_resolve` anunciava "analise
+        # exaustiva (cadeia+headless)" sobre uma exaustao que nunca aconteceu — chain vazia
+        # (sem credencial ou tudo em cooldown) precisa cair no headless antes de desistir.
         return None
     # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
     # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.
@@ -5456,6 +5516,29 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
             _backend_circuit_failure(backend)
             log(f"[RESOLVER] backend {backend!r} falhou: {type(e).__name__}: {e}")
             continue
+    # Último degrau, SÓ no open: headless claude -p com o prompt do RESOLVER (o schema da
+    # resposta é o do resolver, então o parse é o _parse_resolver_response — não o de decisão).
+    #
+    # Orçamento do HOOK, não o `deadline` do loop: o resolver trabalha com teto de ~30s
+    # (`min(REQUEST_TIMEOUT, 30)`) e o gate de 100s (CLAUDE_HEADLESS_MIN_BUDGET) contra esse
+    # deadline tornava o degrau INALCANÇÁVEL — o teste de chain vazia flagrou. O mínimo aqui é
+    # o operacional do `claude -p` (~30s), e o teto continua sendo o que resta do hook.
+    if floor == "open" and CLAUDE_HEADLESS_FALLBACK:
+        remaining = _phase_deadline(CLAUDE_HEADLESS_TIMEOUT) - time.time()
+        if remaining > 30:
+            log("[RESOLVER] cadeia esgotada no piso open; tentando headless claude -p")
+            try:
+                bruto, _n, _status = _claude_headless_raw(
+                    prompt, system, min(int(remaining), CLAUDE_HEADLESS_TIMEOUT),
+                    raw_text=True)
+                verdict = _parse_resolver_response(bruto) if isinstance(bruto, str) else None
+                if verdict:
+                    return verdict
+                log(f"[RESOLVER] headless sem veredito valido (status={_status})")
+            except Exception as e:
+                log(f"[RESOLVER] headless falhou: {type(e).__name__}: {e}")
+        else:
+            log(f"[RESOLVER] headless pulado no open: restam {int(remaining)}s")
     return None
 
 def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
@@ -5466,12 +5549,36 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
         log(f"[AUTO-RESOLVE] hard-stop no piso '{floor}'; mantem {base_decision}")
         return None
     tier = _risk_tier(event)
+    # Auditoria do open ANTES do fast-path (painel de seguranca do P01, bloqueante #2): um
+    # Edit/Write fora do projeto pode carregar categoria `destroy_outside` e ainda assim sair
+    # com tier `low` — o fast-path o aprovaria SEM esta linha no log, e o rastro que o dono
+    # pediu para o open ganharia um ponto cego exatamente nas categorias que os pisos menores
+    # bloqueiam. Quando uma delas passa no open — pelo fast-path OU pelo resolver — a linha
+    # abaixo é o que sobra para a auditoria.
+    if floor == "open":
+        # O conjunto auditado é o do STRICT (menos `unparseable`, que é ruído de parsing):
+        # auditar só o do balanced deixava `privilege_system` e `secrets` sem rastro no open —
+        # contradizendo o que docs/SECURITY.md promete (ressalva média do re-veredito).
+        # `guard_state` no conjunto é inofensivo: o hard-stop acima o intercepta antes.
+        _ultrapassadas = _floor_categories(event) & (_FLOOR_BLOCKS["strict"] - {"unparseable"})
+        if _ultrapassadas:
+            log("[OPEN-OVERRIDE] categoria(s) "
+                f"{', '.join(sorted(_ultrapassadas))} submetida(s) a analise "
+                "(piso open)")
     # Fast-path clássico: 'ask' de risco baixo/médio → allow direto (sem LLM).
     if base_decision == "ask" and tier not in ("veto", "high"):
         return ("allow", f"[AUTO-ALLOW|piso={floor}] risco {tier}: {base_reason}", None)
     # Risco alto/vetado PORÉM liberado pelo piso (ou base 'deny') → resolver decide.
     verdict = _resolver_llm_call(event, base_reason, floor)
     if not verdict:
+        if floor == "open":
+            # P01, tópico 2: no open, exaustão SEM veredito termina em allow — a política do
+            # piso é "os backends decidem; inconclusivo após esgotar todos os métodos = allow".
+            # Nos demais pisos o fail-safe (manter ask/deny) continua sendo a resposta certa.
+            log("[AUTO-RESOLVE] resolver exausto no piso open; allow por politica do piso")
+            return ("allow",
+                    "[OPEN] analise exaustiva inconclusiva (cadeia+headless); "
+                    f"allow por politica do piso open. Base: {base_reason}", None)
         log(f"[AUTO-RESOLVE] resolver indisponivel (piso={floor}); fail-safe → mantem {base_decision}")
         return None
     v = verdict["verdict"]
