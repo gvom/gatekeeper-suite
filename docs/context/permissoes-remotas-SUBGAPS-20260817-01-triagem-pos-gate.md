@@ -235,7 +235,30 @@ parametrizáveis); 1 linha `[BROKER] persist: n=.. p50=..ms p95=..ms max=..ms` n
 painel (BAIXO, sem ação): o `self._log` do agregado roda sob o RLock — se o p95 subir em
 produção, emitir a linha fora do lock.
 
-### Fechamento do plano pós-triagem (2026-08-18)
+### Adendo (2026-08-18): a cadeia de backends tinha SUMIDO — restaurada
+
+Pergunta do dono ("cerebras/gemini estavam cadastrados antes; o fallback não funciona?")
+levou ao achado: a cadeia `gemini,cerebras,ollama` + `GATEKEEPER_BACKEND=gemini` existia no
+settings.json até **2026-08-04** (visto em `settings.json.bak-20260804-094726`) e as 3 API
+keys existiam no cofre (backup de transação `20260724T180705Z-28508b77`). Em algum momento
+entre 04/08 e 17/08 (provável: reinstalação 2.0.0; `env-snapshot.json` mtime 17/08 17:55) a
+cadeia foi removida do settings E as keys do cofre — o fallback continuou funcionando, mas
+backend sem credencial é pulado, então a cadeia efetiva colapsou para só `ollama`. Foi ISSO
+que pôs o classificador local de 22-115s no caminho crítico de toda decisão (contexto da
+Fase 2 acima) e gerou o WARN "no configured backend".
+
+**Restauração executada (ambiente, não repo):** keys de gemini/cerebras/openrouter de volta
+ao cofre (merge, token do Telegram preservado); `GATEKEEPER_BACKEND=gemini` +
+`GATEKEEPER_BACKEND_CHAIN=gemini,cerebras,ollama` de volta ao bloco env do settings.json
+(via `settings_writer._write_settings_env`, escrita cirúrgica). Validação: gemini key VÁLIDA
+(HTTP 200, 50 modelos), cerebras key VÁLIDA (HTTP 200 com User-Agent; o 403 `error 1010`
+sem UA é Cloudflare, não a key); doctor: `gatekeeper_backends: OK — gemini, cerebras, ollama`.
+
+Pendências deste adendo (triagem futura): (a) descobrir QUAL passo da reinstalação descarta
+env/keys não-remotas — reproduzível comparando `install.py`/`configure` com os backups; (b)
+`circuit_breaker: open for cerebras` residual — verificar se o transporte do suite manda
+User-Agent (o 1010 do Cloudflare derrubaria cerebras no caminho real); fecha sozinho se for
+resíduo de contador.
 
 Painel 3-0 (concorrência, segurança, compatibilidade — 1 BAIXO de doc corrigido na hora:
 CLI `broker` adicionado à lista de removabilidade do híbrido). Suíte 1831 passed + harness
