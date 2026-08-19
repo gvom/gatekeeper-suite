@@ -8,8 +8,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -239,6 +241,33 @@ def command_logs(args: argparse.Namespace) -> int:
         command = ["powershell", "-NoProfile", "-Command", f"Get-Content -Wait -Tail {args.lines} '{selected}'"] if os.name == "nt" else ["tail", "-n", str(args.lines), "-f", str(selected)]
         return subprocess.run(command, check=False).returncode
     lines = selected.read_text(encoding="utf-8", errors="replace").splitlines()[-args.lines:]
+    print("\n".join(lines))
+    return 0
+
+
+def command_decisions(args: argparse.Namespace) -> int:
+    """Exibe o log diário de decisões de permissão (P05).
+
+    A GRAVAÇÃO é sempre-on (auditoria retroativa); `GATEKEEPER_TRACE` gateia apenas
+    esta exibição. `--date` é validado com `re.fullmatch` (não `$`, que aceita `\\n`
+    final) antes de compor o caminho — anti-traversal.
+    """
+    trace = os.environ.get("GATEKEEPER_TRACE") or _settings_env().get("GATEKEEPER_TRACE", "")
+    if str(trace).lower() not in ("1", "true", "yes"):
+        print("GATEKEEPER_TRACE está desligado; a gravação continua sempre ativa.")
+        print("Para exibir aqui: defina GATEKEEPER_TRACE=true (env ou settings.json) e rode de novo.")
+        return 1
+    date = args.date or time.strftime("%Y-%m-%d")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        print(f"Data inválida: {date!r} (esperado YYYY-MM-DD)", file=sys.stderr)
+        return 2
+    path = config_base_dir() / "gatekeeper-suite" / "decisions" / f"DECISIONS-{date}.jsonl"
+    if not path.exists():
+        print(f"Sem registro para {date}: {path}", file=sys.stderr)
+        return 1
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if args.tail and args.tail > 0:
+        lines = lines[-args.tail:]
     print("\n".join(lines))
     return 0
 
@@ -823,6 +852,11 @@ def build_parser() -> argparse.ArgumentParser:
     logs.add_argument("--max-bytes", type=int, default=2_000_000)
     logs.add_argument("--backups", type=int, default=3)
     logs.set_defaults(func=command_logs)
+
+    decisions = sub.add_parser("decisions", help="show the daily permission-decision audit log")
+    decisions.add_argument("--date", help="day to read (YYYY-MM-DD; default: today)")
+    decisions.add_argument("--tail", type=int, default=50, help="show only the last N lines (default: 50; 0 = all)")
+    decisions.set_defaults(func=command_decisions)
 
     bundle = sub.add_parser("support-bundle", help="create a redacted diagnostic bundle")
     bundle.add_argument("--output")

@@ -970,6 +970,156 @@ def get_session_summary(event: dict) -> str:
     lines.append("<<<SESSION_CONTEXT_END>>>")
     return '\n'.join(lines)
 
+# ─── Auditoria diária de decisões de permissão (P05, tópico 10) ──────────────
+# ESCOPO: somente decisões de PERMISSÃO de tool call (allow/ask/deny, incluindo o
+# allow por fail-open). As demais saídas do hook ficam deliberadamente FORA deste
+# log: CLI dispatch, guarda anti-recursão `inside`, erro de leitura de stdin,
+# `UserPromptSubmit` chat-cmd, `PostToolUse` e `ExitPlanMode` — nenhuma delas é uma
+# decisão de permissão, e "ponto único de decisão" não existe neste arquivo.
+#
+# Regras herdadas do plano (painéis v1/v2):
+#   * `source` é EXPLÍCITO por call site (`_set_audit_source`), nunca derivado por
+#     regex/substring do motivo — a heurística `_is_infra_reason` fica restrita ao
+#     uso que já tinha (cache de fail-open).
+#   * `tier` só entra quando já foi computado no caminho da decisão; `tier: null`
+#     em allow é decisão de NÃO-repropagação (o LLM computa tier dentro de
+#     `query_llm` e o valor não volta a `main()`), não "tier inexistente".
+#   * `chain` é opcional: só quando uma `_ChainTrail` rodou nesta invocação. O
+#     global reflete a ÚLTIMA cadeia executada (o smart review também roda uma).
+#     Ausência de `chain` é informação — a `source` já diz o caminho.
+#   * redact() SEMPRE antes de truncar (comando 500, motivo 800), inclusive
+#     defensivamente nos labels/whys da chain — hoje são literais fixos; o redact
+#     protege call site futuro.
+#   * Gravação sempre-on, append best-effort: falha de auditoria NUNCA bloqueia a
+#     decisão. `GATEKEEPER_TRACE` gateia só a EXIBIÇÃO (`suite_cli.py decisions`).
+#   * 0o600 no arquivo; no Windows o mode é limitação conhecida (NTFS ignora os
+#     bits POSIX) — declarada aqui, sem mitigação extra.
+DECISIONS_DIR = os.path.join(_gatekeeper_config_dir(), "gatekeeper-suite", "decisions")
+DECISIONS_RETENTION_DAYS = 7
+_DECISIONS_NAME_RE = re.compile(r"DECISIONS-(\d{4}-\d{2}-\d{2})\.jsonl")  # via fullmatch: `$` aceitaria `\n` final
+
+# Fonte explícita da decisão corrente, gravada pelo call site que a produziu.
+# Cada invocação de hook é um processo novo; o global é o carregador do valor do
+# ponto de decisão (make_decision/query_llm/pós-processamento) até a escrita única
+# em main(), que o passa como parâmetro explícito a `_audit_decision`.
+_AUDIT_SOURCE: Optional[str] = None
+# Classe da falha de leitura/revisão de conteúdo, quando houve (ex.: OSError).
+_AUDIT_READ_FAIL: Optional[str] = None
+
+def _set_audit_source(source: str) -> None:
+    globals()["_AUDIT_SOURCE"] = source
+
+def _decisions_path(day: str) -> str:
+    return os.path.join(DECISIONS_DIR, f"DECISIONS-{day}.jsonl")
+
+def _decisions_retention(now: float) -> None:
+    """Apaga arquivos com mais de DECISIONS_RETENTION_DAYS dias.
+
+    Mecanismo próprio e mais simples que `rotate_log` (que rotaciona por TAMANHO —
+    analogia errada para retenção por idade). Roda só na primeira escrita do dia.
+    """
+    try:
+        nomes = os.listdir(DECISIONS_DIR)
+    except OSError:
+        return
+    corte = now - DECISIONS_RETENTION_DAYS * 86400.0
+    for nome in nomes:
+        m = _DECISIONS_NAME_RE.fullmatch(nome)
+        if not m:
+            continue
+        try:
+            ts = time.mktime(time.strptime(m.group(1), "%Y-%m-%d"))
+        except (ValueError, OverflowError):
+            continue
+        if ts < corte:
+            try:
+                os.remove(os.path.join(DECISIONS_DIR, nome))
+                log(f"[AUDIT] retencao: removido {nome}")
+            except OSError:
+                pass
+
+def _audit_chain_snapshot() -> Optional[dict]:
+    """Serializa a última `_ChainTrail` executada, com redact defensivo em labels/whys.
+
+    Entries/dropped vão BRUTOS (sem o corte de 190 do `summary()`); teto de exibição
+    é problema do CLI, não do arquivo de auditoria. Latência/erro por backend saem
+    daqui — sem campos soltos duplicados no registro.
+    """
+    trail = globals().get("_GATEKEEPER_LAST_CHAIN")
+    if trail is None:
+        return None
+    try:
+        return {
+            "entries": [[b, redact(str(label)), round(float(secs), 3)]
+                        for b, label, secs in trail.entries],
+            "dropped": [[b, redact(str(why))] for b, why in trail.dropped],
+        }
+    except Exception:
+        return None
+
+def _audit_decision(event: dict, hook_event: str, decision: str, reason: str,
+                    key: str, source: str, tier: Optional[str],
+                    cached: bool) -> None:
+    """Grava 1 linha JSONL da decisão de permissão no arquivo do dia."""
+    tool_name, tool_input = _resolve_tool_info(event)
+    cmd = ""
+    composto: Optional[bool] = None
+    dentro_projeto: Optional[bool] = None
+    cwd = event.get("cwd", "") or ""
+    if isinstance(tool_input, dict):
+        if tool_name == "Bash":
+            raw = str(tool_input.get("command", "") or "")
+            cmd = raw
+            # Barato (string, sem AST): auditoria não recomputa parse — mesma regra
+            # do tier. Falso positivo em literal com '|' é aceitável para triagem.
+            composto = any(op in raw for op in ("&&", "||", ";", "|"))
+        elif tool_name in EDIT_TOOLS:
+            alvo = str(tool_input.get("file_path", "") or tool_input.get("path", "") or "")
+            cmd = f"{tool_name} {alvo}".strip()
+            if alvo and cwd:
+                try:
+                    _abs = os.path.abspath(os.path.join(cwd, alvo)) \
+                        if not os.path.isabs(alvo) else os.path.abspath(alvo)
+                    dentro_projeto = _abs.lower().startswith(os.path.abspath(cwd).lower() + os.sep)
+                except (ValueError, OSError):
+                    dentro_projeto = None
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "hook": hook_event,
+        "session": str(event.get("session_id", ""))[:8],
+        "key": str(key)[:16],   # chave normalizada existente: correlaciona PreToolUse+PermissionRequest
+        "cwd": redact(cwd),     # painel 3: único campo livre fora do redact custava zero fechar
+        "tool": tool_name,
+        "cmd": redact(cmd.replace("\r", " ").replace("\n", " "))[:500],
+        "composto": composto,
+        "dentro_projeto": dentro_projeto,
+        "tier": tier,
+        "decision": decision,
+        "source": source,
+        "cached": cached,
+        "reason": redact(str(reason))[:800],
+        "falha_leitura": globals().get("_AUDIT_READ_FAIL"),
+        "chain": _audit_chain_snapshot(),
+    }
+    day = time.strftime("%Y-%m-%d")
+    path = _decisions_path(day)
+    primeira_do_dia = not os.path.exists(path)
+    # mode só vale na criação (e é limitação conhecida no Windows, como o 0o600).
+    os.makedirs(DECISIONS_DIR, mode=0o700, exist_ok=True)
+    linha = json.dumps(entry, ensure_ascii=False)
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+    try:
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(linha + "\n")
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    if primeira_do_dia:
+        _decisions_retention(time.time())
+
 # ─── Padrões de redação para logs ────────────────────────────────────────────
 # NAO tentar preservar caminho longo aqui. Duas tentativas foram medidas contra a funcao
 # viva e as duas pioraram a seguranca, entao a redacao agressiva de `[A-Za-z0-9+/]{60,}`
@@ -3654,6 +3804,8 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
         return full_p
 
     sr_trail = _ChainTrail()
+    # Auditoria (P05): o global reflete a ÚLTIMA cadeia executada — inclusive esta.
+    globals()["_GATEKEEPER_LAST_CHAIN"] = sr_trail
 
     def _call_sr(full_p: str, min_p: str) -> Optional[dict]:
         """Percorre a MESMA cadeia de backends de `query_llm`.
@@ -3756,6 +3908,7 @@ def make_decision(event: dict) -> Tuple[str, str]:
                 quick = None
             if quick:
                 log(f"Pré-filtro decidiu: {quick[0]} | {quick[1]}")
+                _set_audit_source("prefiltro")
                 return quick
 
     # Injeta o tool_input resolvido no event para query_ollama/build_prompt
@@ -3769,15 +3922,21 @@ def make_decision(event: dict) -> Tuple[str, str]:
         enriched["_edit_tier"] = tier
 
         if tier == "safe":
+            _set_audit_source("edicao-segura")
             return "allow", "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso"
 
         # Smart Review: analise multi-papel com contexto do projeto e da sessao
         if SMART_REVIEW_ENABLED and tier in SMART_REVIEW_TIERS:
             log(f"Smart Review ativado para tier={tier!r}")
-            return _smart_review(enriched, tier)
+            _sr = _smart_review(enriched, tier)
+            # DEPOIS da chamada: o smart review usa a cadeia LLM por dentro, e o
+            # call site interno gravaria "backend:x"; a decisão aqui é dele.
+            _set_audit_source("smart-review")
+            return _sr
 
         if tier == "project":
             # Auto-aprovar: analise estatica ja foi feita por _classify_edit
+            _set_audit_source("edicao-projeto")
             return "allow", "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou"
 
         # tier == "suspicious": LLM com timeout maximo; pior caso e ask, nunca block.
@@ -4949,12 +5108,15 @@ def _infra_fallback(event: dict, fallback: str, note: str, *,
     if _failopen_allows(tier):
         _failopen_count_inc()
         log(f"[FAIL-OPEN] backends indisponiveis; risco={tier}; auto-allow. ({note})")
+        _set_audit_source("fail-open")
         return "allow", f"[FAIL-OPEN] LLM indisponivel; comando de risco {tier} auto-aprovado ({note})"
     _dl = deadline if deadline is not None else _phase_deadline(REQUEST_TIMEOUT)
     res, hstatus = _headless_last_resort(prompt, system, tier, _dl)
     if res:
+        _set_audit_source("headless")
         return res[0], f"[claude-headless] {res[1]}"
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask. ({note}; {hstatus})")
+    _set_audit_source("exaustao")
     return fallback, f"LLM indisponivel e risco {tier}; confirmacao necessaria ({note}; {hstatus})"
 
 # ─── Fallback final: subagente claude -p headless (Fase 5C) ──────────────────
@@ -5206,6 +5368,9 @@ def query_llm(
 
     chain, _dropped = _build_backend_chain_verbose()
     trail = _ChainTrail(_dropped)
+    # Auditoria (P05): a trilha é mutada in-place; o global expõe a ÚLTIMA cadeia
+    # executada na invocação (mesmo padrão de `_GATEKEEPER_LAST_BACKEND`).
+    globals()["_GATEKEEPER_LAST_CHAIN"] = trail
     if not chain:
         # Antes esta mensagem dizia "nenhum backend LLM configurado" mesmo para quem tinha
         # configurado varios — o descarte por falta de credencial era invisivel. Com prompt e
@@ -5299,6 +5464,7 @@ def query_llm(
             _backend_circuit_success(backend)
             decision, reason = _parse_llm_response(content_str, _fallback)
             globals()["_GATEKEEPER_LAST_BACKEND"] = backend
+            _set_audit_source(f"backend:{backend}")
             globals()["_GATEKEEPER_LAST_BACKEND_LATENCY_MS"] = max(0.0, (time.time() - _backend_started_at) * 1000.0)
             return decision, f"[{backend}] {reason}"
         except Exception as e:
@@ -5325,6 +5491,7 @@ def query_llm(
     if _failopen_allows(tier):
         _failopen_count_inc()
         log(f"[FAIL-OPEN] cadeia esgotada; risco={tier}; auto-allow")
+        _set_audit_source("fail-open")
         return "allow", (
             f"[FAIL-OPEN] LLM indisponivel; comando de risco {tier} "
             f"auto-aprovado (cadeia esgotada)"
@@ -5336,10 +5503,12 @@ def query_llm(
     # exaustao que o dono pediu para conferir era inverificavel (P01, tópico 1).
     res, hstatus = _headless_last_resort(prompt, system, tier, deadline)
     if res:
+        _set_audit_source("headless")
         return res[0], f"[claude-headless] {res[1]}"
 
     # Sem decisao confiavel para risco alto/vetado → pedir confirmacao (ou remoto).
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask ({hstatus})")
+    _set_audit_source("exaustao")
     return _fallback, (
         f"LLM indisponivel e risco {tier}; confirmacao necessaria "
         f"(candidatos: {trail.summary()}; {hstatus})"
@@ -6039,6 +6208,36 @@ def _remote_ask_prune(store: dict, now: float) -> None:
     nunca havia sido removido — e sem `message_id` aquele teclado fica inapagavel.
     """
     asks = store.get("asks") or {}
+    # GC de `pending` órfão (P05, tópico 5.2): sessões passadas deixavam centenas de
+    # `pending` para sempre — ignorados por idade (corte 900s) mas nunca removidos.
+    # Critério é IDADE PURA: a entry não tem sessão/PID, então "sessão viva" não é
+    # verificável; a janela teórica 400-420s (dono vivo até o timeout do hook) é
+    # benigna — o CAS do dono vira no-op e callback tardio já é recusado hoje.
+    # A transição roda AQUI, sob o lease de `_remote_ask_write` (FileLease não é
+    # reentrante: chamar `_remote_ask_cas`/`_remote_ask_expire` daqui auto-bloquearia);
+    # single-writer sob o lease é o mesmo CAS. Depois: sweep existente retira o
+    # teclado → settled → tumba de 25h. Nenhuma remoção incondicional.
+    _gc_expirados = 0
+    for entry in asks.values():
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("state") or ASK_PENDING) != ASK_PENDING:
+            continue
+        try:
+            _idade = now - float(entry.get("ts", 0))
+        except (TypeError, ValueError):
+            continue
+        if _idade > 2 * REMOTE_TIMEOUT:
+            if entry.get("message_id"):
+                entry["state"] = ASK_EXPIRED          # entra na fila do sweep
+            else:
+                # Sem `message_id` não há teclado a retirar e o sweep o pularia para
+                # sempre; mesmo desfecho que `_remote_ask_expire` dá a esse caso.
+                entry["state"] = ASK_UNRECOVERABLE    # settled → tumba de 25h
+            _gc_expirados += 1
+    if _gc_expirados:
+        log(f"[REMOTE][GC] {_gc_expirados} 'pending' orfao(s) com idade > "
+            f"{2 * REMOTE_TIMEOUT:.0f}s expirados; sweep fara a limpeza gradual")
     keep: dict = {}
     for nonce, entry in asks.items():
         if not isinstance(entry, dict):
@@ -8390,6 +8589,7 @@ def main() -> None:
     cached = cache_get(key)
     if cached:
         decision, reason = cached
+        _set_audit_source("cache")
     else:
         try:
             decision, reason = make_decision(event)
@@ -8406,6 +8606,7 @@ def main() -> None:
             log(f"ERRO geral: {type(e).__name__}: {e} → fallback: {FALLBACK_DECISION}")
             log(f"Traceback:\n{tb_str}")
             decision, reason = FALLBACK_DECISION, f"fallback após erro: {e}"
+            _set_audit_source("erro-geral")
 
     # ── Pós-processamento de 'ask'/'deny': resolver autônomo → ask remoto → hint ──
     updated_input: Optional[dict] = None
@@ -8425,12 +8626,18 @@ def main() -> None:
         reason = (f"{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
                   f"(regra 'ask' sobrepoe o allow do hook)")
         log("[NATIVA] PermissionRequest apos allow: regra nativa pediu decisao → fluxo de resolucao")
+        # Transitório: se conteúdo/autônomo/remoto resolverem abaixo, eles sobrescrevem.
+        _set_audit_source("nativa")
+
+    # Tier para auditoria: só o valor JÁ computado neste funil (nunca recomputar).
+    _audit_tier: Optional[str] = None
 
     if decision in ("ask", "deny"):
         sid = event.get("session_id", "")
         _tn, _ti = _resolve_tool_info(event)
         ev_risk = dict(event); ev_risk["tool_name"] = _tn; ev_risk["tool_input"] = _ti
         tier = _risk_tier(ev_risk)
+        _audit_tier = tier
         vetoed = tier in ("veto", "high")
 
         # Análise de conteúdo antes do resolvedor: quando o guardião não sabe, ler o corpo é o que
@@ -8442,12 +8649,15 @@ def main() -> None:
             except Exception as erro:
                 log(f"[CONTEUDO] revisao falhou: {type(erro).__name__}: {erro}")
                 revisao = None
+                # Auditoria: classe da falha de leitura/revisão de conteúdo.
+                globals()["_AUDIT_READ_FAIL"] = type(erro).__name__
             if revisao is not None:
                 nova, nota = revisao
                 reason = _compose_content_reason(reason, nova, nota)
                 if nova in ("allow", "deny"):
                     log(f"[CONTEUDO] decisao por conteudo: {nova}")
                     decision = nova
+                    _set_audit_source("conteudo")
 
         # Modo autônomo: o resolver decide approve/rewrite/stop (com gate por piso + fail-safe).
         if _is_autonomous(sid):
@@ -8455,6 +8665,7 @@ def main() -> None:
             if res is not None:
                 decision, reason, updated_input = res
                 log(f"[AUTO-RESOLVE] {decision} (piso={_auto_floor(sid)})")
+                _set_audit_source("autonomo")
 
         # Por que um pedido foi ou nao ao Telegram. O log dizia apenas a decisao final, e
         # descobrir que uma escrita de plano nunca chegou ao celular exigiu correlacionar tier,
@@ -8479,6 +8690,7 @@ def main() -> None:
                     rdecision, rreason = remote_ask(ev_risk, _tn, _ti, tier, reason, key)
                     if rdecision in ("allow", "ask", "deny"):
                         decision, reason = rdecision, rreason
+                        _set_audit_source("remoto")
                 except Exception as e:
                     log(f"AVISO remote_ask: {type(e).__name__}: {e}")
                 if decision == "ask":
@@ -8515,6 +8727,14 @@ def main() -> None:
         record_decision(event, decision)
     except Exception as e:
         log(f"AVISO record_decision: {e}")
+
+    # Auditoria diária (P05): sempre-on, best-effort — falha NUNCA bloqueia a decisão.
+    try:
+        _audit_decision(event, hook_event, decision, reason, key,
+                        source=globals().get("_AUDIT_SOURCE") or "desconhecida",
+                        tier=_audit_tier, cached=bool(cached))
+    except Exception as e:
+        log(f"AVISO auditoria de decisao: {type(e).__name__}: {e}")
 
     output = build_output(hook_event, decision, reason, updated_input)
     if output:
