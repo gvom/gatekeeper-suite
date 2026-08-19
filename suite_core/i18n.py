@@ -110,36 +110,23 @@ GATEKEEPER = {
     "btn_accept": {"pt": "✔ Aceitar", "en": "✔ Accept"},
     "btn_decline": {"pt": "✖ Recusar", "en": "✖ Decline"},
 
-    # Botões do modo autônomo. O espaço duplo depois do ícone é intencional: no cliente do
-    # Telegram um único espaço deixa emoji e texto colados dentro da cápsula do botão.
-    "btn_auto_on": {"pt": "🤖  Allow + Autônomo", "en": "🤖  Allow + Autonomous"},
-    "btn_auto_off": {"pt": "🚫  Allow + sair do autônomo",
-                     "en": "🚫  Allow + leave autonomous"},
+    # Botões do modo autônomo (P06): ações de ESTADO, sem "Allow +" — mudar autônomo/piso
+    # não decide mais a permissão; a decisão terminal fica só com Allow/Deny/Local.
+    # O espaço duplo depois do ícone é intencional: no cliente do Telegram um único espaço
+    # deixa emoji e texto colados dentro da cápsula do botão.
+    "btn_auto_on": {"pt": "🤖  Autônomo", "en": "🤖  Autonomous"},
+    "btn_auto_off": {"pt": "🚫  Sair do autônomo",
+                     "en": "🚫  Leave autonomous"},
     # `icon` varia com o destino (⬆ subir, ⬇ descer, ⚠ subir para 'open') e por isso entra como
     # parâmetro: um rótulo por direção multiplicaria as chaves sem mudar a frase.
-    "btn_floor_to": {"pt": "{icon}  Allow + piso {floor}",
-                     "en": "{icon}  Allow + {floor} floor"},
+    "btn_floor_to": {"pt": "{icon}  piso {floor}",
+                     "en": "{icon}  {floor} floor"},
 
     "outcome_allow": {"pt": "✅ Aprovado por você", "en": "✅ Approved by you"},
     "outcome_deny": {"pt": "❌ Negado por você", "en": "❌ Denied by you"},
     "outcome_local": {"pt": "🤔 Você pediu decisao local", "en": "🤔 You asked to decide locally"},
-    "outcome_auto": {"pt": "🤖 Aprovado + modo autonomo ATIVADO",
-                     "en": "🤖 Approved + autonomous mode ENABLED"},
-    # Variante com ESCOPO, usada pelo callback do botão (P02, relato de 2026-08-18): sem "só
-    # nesta sessão X, expira ~N min" no desfecho, o dono ativava numa sessão e estranhava outra
-    # pedir de novo. Chave separada da simples: o mapa default de desfechos resolve sem kwargs
-    # e um {scope} obrigatório ali quebraria o fallback.
-    "outcome_auto_scoped": {
-        "pt": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid}, expira em ~{min} min)",
-        "en": "🤖 Approved + autonomous mode ENABLED (this session {sid} only, expires in ~{min} min)"},
-    "outcome_auto_scoped_noexp": {
-        "pt": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid})",
-        "en": "🤖 Approved + autonomous mode ENABLED (this session {sid} only)"},
-    "outcome_floor": {"pt": "⬆ Aprovado + piso elevado", "en": "⬆ Approved + floor raised"},
-    "outcome_floor_down": {"pt": "⬇ Aprovado + piso reduzido",
-                           "en": "⬇ Approved + floor lowered"},
-    "outcome_auto_off": {"pt": "🚫 Aprovado + modo autônomo DESLIGADO",
-                         "en": "🚫 Approved + autonomous mode DISABLED"},
+    # P06: os desfechos dos códigos de estado (A/U/B/C) saíram do fechamento da mensagem —
+    # clique de estado não decide nem encerra; o resultado vai no answerCallbackQuery.
     "answered_terminal": {"pt": "⌨️ Respondido no terminal", "en": "⌨️ Answered in the terminal"},
     "expired_terminal": {"pt": "⏳ Expirada — responda no terminal",
                          "en": "⏳ Expired — answer in the terminal"},

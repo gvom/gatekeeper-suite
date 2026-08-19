@@ -1052,7 +1052,8 @@ _hint = qg._autonomous_hint()
 chk("hint menciona 'gk auto on'", "ok" if "gk auto on" in _hint else "fail", "ok")
 chk("hint menciona prefixo !", "ok" if "!python" in _hint else "fail", "ok")
 
-# botão remoto "A" (Allow + Autônomo): callback autenticado ativa autônomo e retorna allow
+# botão remoto "A" (P06): callback autenticado ativa o autônomo SEM decidir — o laço
+# segue esperando Allow/Deny/Local e, sem decisão, expira em ask.
 qg._apply_autonomous(_FULL, "off")  # garante estado inicial
 _saved_r = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT, qg._tg_api, qg.secrets.token_hex)
 qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT = "fake", "123", 2
@@ -1064,21 +1065,30 @@ def _cap_A(n):
         _stA["n"] = v
     return v
 qg.secrets.token_hex = _cap_A
+_markupsA: list = []
 def _tg_A(m, p, t, **_kw):
     if m == "sendMessage":
+        return {"ok": True, "result": {"message_id": 71}}
+    if m == "editMessageReplyMarkup":
+        _markupsA.append(p)
         return {"ok": True}
     if m == "getUpdates":
         if _stA["n"] is None:
             return {"ok": True, "result": []}
         return {"ok": True, "result": [{"update_id": 7, "callback_query":
-                {"id": "cqA", "from": {"id": 123}, "data": f"A:{_stA['n']}"}}]}
+                {"id": "cqA", "from": {"id": 123},
+                 "message": {"message_id": 71, "text": "pergunta"},
+                 "data": f"A:{_stA['n']}"}}]}
     return {"ok": True}
 qg._tg_api = _tg_A
 try:
     _evA = {"session_id": _FULL, "tool_name": "Bash", "tool_input": {"command": "rm x.txt"}}
     _dA, _rA = qg.remote_ask(_evA, "Bash", _evA["tool_input"], "high", "motivo")
-    chk("botao remoto A -> allow", _dA, "allow")
+    chk("botao remoto A -> NAO decide (expira em ask)", _dA, "ask")
     chk("botao remoto A -> autonomo ATIVADO", "ok" if qg._is_autonomous(_FULL) else "fail", "ok")
+    chk("botao remoto A -> teclado re-editado in-place",
+        "ok" if any(_p.get("reply_markup", {}).get("inline_keyboard")
+                    for _p in _markupsA) else "fail", "ok")
 finally:
     (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT, qg._tg_api, qg.secrets.token_hex) = _saved_r
     qg._apply_autonomous(_FULL, "off")  # limpa estado após o teste
@@ -1208,22 +1218,29 @@ chk("primeira linha intacta no ultimo piso", str(_codes[0]), "['a', 'd', 'l']")
 chk("no ultimo piso nao oferece subir",
     "ok" if "U" not in [c for r in _codes for c in r] else "fail", "ok")
 
-# Cor: `style` da Bot API 9.4 so tem verde/vermelho/azul. Fica reservado ao que e terminal e ao
-# liga-desliga do autonomo. Piso NAO leva cor — um botao vermelho que aprova, ao lado do Deny
-# vermelho que nega, e um clique errado esperando acontecer.
+# Cor (P06): `style` da Bot API 9.4 so tem verde/vermelho/azul e fica reservado ao que e
+# TERMINAL (allow/deny/local). Botao de ESTADO (autonomo e piso) nao leva cor nenhuma —
+# sao movimentos reversiveis, e cor ao lado do Deny e um clique errado esperando acontecer.
 qg._apply_floor(_FULL, "balanced")
 _styles = _kb_styles(_NONCE, _FULL)
 chk("allow verde", _styles.get("a"), "success")
 chk("deny vermelho", _styles.get("d"), "danger")
 chk("local azul", _styles.get("l"), "primary")
-chk("sair do autonomo azul", _styles.get("C"), "primary")
+chk("sair do autonomo sem cor", "ok" if _styles.get("C") is None else "fail", "ok")
 chk("botao de subir piso sem cor", "ok" if _styles.get("U") is None else "fail", "ok")
 chk("botao de descer piso sem cor", "ok" if _styles.get("B") is None else "fail", "ok")
 qg._apply_autonomous(_FULL, "off")
-chk("botao de ativar autonomo azul", _kb_styles(_NONCE, _FULL).get("A"), "primary")
+chk("botao de ativar autonomo sem cor",
+    "ok" if _kb_styles(_NONCE, _FULL).get("A") is None else "fail", "ok")
 chk("vermelho e exclusivo do deny",
     "ok" if [c for c, s in _kb_styles(_NONCE, _FULL).items() if s == "danger"] == ["d"] else "fail",
     "ok")
+chk("cor so nos terminais",
+    "ok" if all(s is None for c, s in _kb_styles(_NONCE, _FULL).items()
+                if c not in ("a", "d", "l")) else "fail", "ok")
+_labels_p06 = _kb_labels(_NONCE, _FULL)
+chk("rotulo de estado sem 'Allow +'",
+    "ok" if not any("Allow +" in t for t in _labels_p06) else "fail", "ok")
 
 # Piso fixado pela politica de projeto: escrever no session file nao muda nada, porque
 # `_auto_floor` da copia instalada faz project_floor sobrescrever a sessao. Oferecer o
@@ -1315,11 +1332,18 @@ _okC, _flC, _ = qg._raise_floor(_FULL)
 chk("concorrencia: parte do valor relido", f"{_okC}:{_flC}", "False:open")
 qg._apply_autonomous(_FULL, "off")
 
-# ─── callback ponta a ponta ──────────────────────────────────────────────────
-print("\n── callback 'U': aprova e sobe um piso ──")
+# ─── callback ponta a ponta (P06: estado NAO decide) ─────────────────────────
+print("\n── callback de estado: muda estado, re-edita teclado, laco segue ──")
 
-def _run_callback(code, floor_inicial, ativo=True):
-    """remote_ask com _tg_api mockado devolvendo um clique em `code`."""
+_CB_SEQ = {"i": 0}  # varia o comando por rodada: a janela anti-reenvio bloqueia repeticao
+
+def _run_callback(seq, floor_inicial, ativo=True):
+    """remote_ask com _tg_api mockado entregando `seq` de cliques, um por getUpdates.
+
+    Item de `seq`: codigo str, ou (codigo, cq_id) para forjar replay do MESMO clique.
+    Devolve (dec, motivo, edits, answers, markups, dur).
+    """
+    _CB_SEQ["i"] += 1
     qg._apply_autonomous(_FULL, "on" if ativo else "off", floor=floor_inicial)
     if not ativo:
         qg._apply_floor(_FULL, floor_inicial)
@@ -1334,79 +1358,116 @@ def _run_callback(code, floor_inicial, ativo=True):
             estado["n"] = v
         return v
     qg.secrets.token_hex = _cap
-    edits, answers = [], []
+    edits, answers, markups = [], [], []
     def _tg(m, p, t, **_kw):
         if m == "sendMessage":
             return {"ok": True, "result": {"message_id": 55}}
         if m == "editMessageText":
             edits.append(p)
             return {"ok": True}
+        if m == "editMessageReplyMarkup":
+            markups.append(p)
+            return {"ok": True}
         if m == "answerCallbackQuery":
             answers.append(p)
             return {"ok": True}
         if m == "getUpdates":
-            if estado["n"] is None or estado["cliques"] >= 2:
+            if "offset" not in p:
+                # Descarte pre-envio (timeout 0, sem offset): nada pendente — senao o
+                # descarte engoliria o primeiro clique da sequencia.
                 return {"ok": True, "result": []}
+            if estado["n"] is None or estado["cliques"] >= len(seq):
+                return {"ok": True, "result": []}
+            item = seq[estado["cliques"]]
             estado["cliques"] += 1
+            code, cq_id = item if isinstance(item, tuple) else (item, f"cq{estado['cliques']}")
             return {"ok": True, "result": [{"update_id": 20 + estado["cliques"],
-                    "callback_query": {"id": f"cq{estado['cliques']}", "from": {"id": 123},
+                    "callback_query": {"id": cq_id, "from": {"id": 123},
                                        "message": {"message_id": 55, "text": "pergunta"},
                                        "data": f"{code}:{estado['n']}"}}]}
         return {"ok": True}
     qg._tg_api = _tg
     try:
-        ev = {"session_id": _FULL, "tool_name": "Bash", "tool_input": {"command": "rm y.txt"}}
+        ev = {"session_id": _FULL, "tool_name": "Bash",
+              "tool_input": {"command": f"rm y{_CB_SEQ['i']}.txt"}}
+        _t0 = qg.time.time()
         dec, motivo = qg.remote_ask(ev, "Bash", ev["tool_input"], "high", "motivo")
-        return dec, motivo, edits, answers
+        return dec, motivo, edits, answers, markups, qg.time.time() - _t0
     finally:
         (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg.REMOTE_TIMEOUT,
          qg._tg_api, qg.secrets.token_hex) = salvo
 
-_d, _r, _edits, _answers = _run_callback("U", "strict")
-chk("callback U -> allow", _d, "allow")
+# 'U' sozinho: muda o piso, re-edita o teclado, NAO decide — expira em ask no prazo
+# ORIGINAL (clique de estado nao estende o deadline).
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["U"], "strict")
+chk("callback U -> NAO decide (expira em ask)", _d, "ask")
 chk("callback U -> piso subiu para balanced", qg._auto_floor(_FULL), "balanced")
-chk("mensagem editada mostra o piso novo",
-    "ok" if _edits and "balanced" in _edits[-1].get("text", "") else "fail", "ok")
 chk("callback U -> feedback imediato no aparelho",
-    "ok" if _answers and any("balanced" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+    "ok" if any("balanced" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+chk("callback U -> teclado re-editado in-place",
+    "ok" if any(p.get("reply_markup", {}).get("inline_keyboard") for p in _markups)
+    else "fail", "ok")
+chk("callback U -> prazo NAO estendido pelo clique de estado",
+    "ok" if _dur < 2 + 2.5 else f"fail: {_dur:.1f}s", "ok")
+chk("callback U -> mensagem NAO fecha com 'Aprovado'",
+    "ok" if not any("Aprovado" in str(e.get("text", "")) for e in _edits) else "fail", "ok")
 
-# Repetido: o CAS de decisao unica ja barra o segundo, entao o piso nao sobe duas vezes.
-_d, _r, _edits, _answers = _run_callback("U", "strict")
-chk("callback U repetido -> sobe apenas um", qg._auto_floor(_FULL), "balanced")
+# Estado + decisao na MESMA mensagem: U aplica, allow decide.
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["U", "a"], "strict")
+chk("U depois allow -> decide allow", _d, "allow")
+chk("U depois allow -> piso subiu", qg._auto_floor(_FULL), "balanced")
 
-# Mensagem antiga com 'U' ja no topo: aprova, nao sobe, e explica.
-_d, _r, _edits, _answers = _run_callback("U", "open")
-chk("U no topo -> ainda aprova", _d, "allow")
+# Replay do MESMO clique (mesmo callback_query id): o dedup persistente segura o piso —
+# o CAS nao protege mais os codigos de estado, e o reuso de poll rele updates antigos.
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(
+    [("U", "cqdup"), ("U", "cqdup"), "a"], "strict")
+chk("replay do mesmo clique U -> sobe apenas um", qg._auto_floor(_FULL), "balanced")
+chk("replay -> ainda decide allow no fim", _d, "allow")
+
+# 'U' ja no topo: nao move, explica no ack, e NAO decide.
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["U", "a"], "open")
 chk("U no topo -> piso intacto", qg._auto_floor(_FULL), "open")
-chk("U no topo -> desfecho explica",
-    "ok" if _edits and "open" in _edits[-1].get("text", "") else "fail", "ok")
+chk("U no topo -> ack explica",
+    "ok" if any("open" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
 
-# 'A' antigo com o modo ja ativo continua ativando (idempotente), nunca virando raise.
+# 'A' com o modo ja ativo: idempotente, nunca vira raise; e deny depois de A prova que a
+# decisao nao reverte o estado (estado e decisao sao ortogonais).
 qg._apply_autonomous(_FULL, "on", floor="strict")
-_d, _r, _edits, _answers = _run_callback("A", "strict")
-chk("A antigo -> allow", _d, "allow")
-chk("A antigo NAO sobe piso", qg._auto_floor(_FULL), "strict")
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["A", "d"], "strict")
+chk("A com modo ativo -> NAO sobe piso", qg._auto_floor(_FULL), "strict")
+chk("deny apos A -> decisao deny", _d, "deny")
+chk("deny apos A -> autonomo segue ativo (estado nao e revertido)",
+    "ok" if qg._is_autonomous(_FULL) else "fail", "ok")
 
-# ─── 'B': aprova e desce um piso ─────────────────────────────────────────────
-print("\n── callback 'B': aprova e desce um piso ──")
-_d, _r, _edits, _answers = _run_callback("B", "open")
-chk("callback B -> allow", _d, "allow")
+# 'A' partindo de inativo: ativa, informa o ESCOPO no ack, allow decide.
+qg._apply_autonomous(_FULL, "off")
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["A", "a"], "strict", ativo=False)
+chk("callback A -> autonomo ATIVADO", "ok" if qg._is_autonomous(_FULL) else "fail", "ok")
+chk("callback A -> allow apos estado", _d, "allow")
+chk("callback A -> ack informa escopo (sessao)",
+    "ok" if any("sessao" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+chk("callback A -> ack lembra de decidir",
+    "ok" if any("Decida" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+
+# ─── 'B': desce um piso sem decidir ──────────────────────────────────────────
+print("\n── callback 'B': desce um piso sem decidir ──")
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["B", "a"], "open")
 chk("callback B -> piso desceu para balanced", qg._auto_floor(_FULL), "balanced")
-chk("callback B -> mensagem editada mostra o piso novo",
-    "ok" if _edits and "balanced" in _edits[-1].get("text", "") else "fail", "ok")
+chk("callback B -> decisao veio do allow, nao do B", _d, "allow")
+chk("callback B -> feedback do piso novo",
+    "ok" if any("balanced" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
 
-_d, _r, _edits, _answers = _run_callback("B", "strict")
-chk("B no piso mais rigido -> ainda aprova", _d, "allow")
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["B", "a"], "strict")
 chk("B no piso mais rigido -> piso intacto", qg._auto_floor(_FULL), "strict")
-chk("B no piso mais rigido -> desfecho explica",
-    "ok" if _edits and "strict" in _edits[-1].get("text", "") else "fail", "ok")
+chk("B no piso mais rigido -> ack explica",
+    "ok" if any("strict" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
 
-# ─── 'C': aprova e desliga o modo autonomo ───────────────────────────────────
-print("\n── callback 'C': aprova e sai do modo autonomo ──")
-_d, _r, _edits, _answers = _run_callback("C", "balanced")
-chk("callback C -> allow", _d, "allow")
+# ─── 'C': desliga o modo autonomo sem decidir ────────────────────────────────
+print("\n── callback 'C': sai do modo autonomo sem decidir ──")
+_d, _r, _edits, _answers, _markups, _dur = _run_callback(["C", "a"], "balanced")
 chk("callback C -> autonomo desligado",
     "ok" if not qg._is_autonomous(_FULL) else "fail", "ok")
+chk("callback C -> decisao veio do allow, nao do C", _d, "allow")
 # Sair do modo nao mexe no piso: religar depois volta para onde o dono tinha deixado, em vez de
 # ressuscitar em 'strict' e dar a impressao de que o piso escolhido se perdeu.
 chk("callback C -> piso preservado para a proxima ativacao", qg._auto_floor(_FULL), "balanced")
@@ -1437,13 +1498,13 @@ finally:
 
 # Fluxo normal intacto: protecao contra regressao.
 for _code, _esperado in (("a", "allow"), ("d", "deny"), ("l", "ask")):
-    _d, _r, _e, _a = _run_callback(_code, "strict")
+    _d, _r, _e, _a, _m, _du = _run_callback([_code], "strict")
     chk(f"fluxo normal '{_code}' inalterado", _d, _esperado)
 
 # Codigo desconhecido continua degradando para 'ask'. Todo botao novo TEM de ser tratado no
 # callback: o CAS ja consumiu o nonce quando o codigo chega aqui, entao um codigo esquecido
 # viraria uma pergunta que o dono ja respondeu voltando para o terminal.
-_d, _r, _e, _a = _run_callback("Z", "strict")
+_d, _r, _e, _a, _m, _du = _run_callback(["Z"], "strict")
 chk("codigo desconhecido -> ask (fail-safe)", _d, "ask")
 qg._apply_autonomous(_FULL, "off")
 qg._apply_floor(_FULL, "strict")
@@ -3743,9 +3804,8 @@ _linha_b = qg._ask_session_line({"session_id": "b" * 36, "cwd": CWD,
 chk("sessao B nao mostra o estado de A", "ok" if "inativo" in _linha_b or "off" in _linha_b else "fail", "ok")
 qg._apply_autonomous(_FULL, "off")
 
-_scoped = qg._t("outcome_auto_scoped", sid="abcd1234", min=300)
-chk("outcome scoped tem sid e minutos",
-    "ok" if ("abcd1234" in _scoped and "300" in _scoped) else f"fail: {_scoped}", "ok")
+# P06: o escopo (sessao/expiracao) saiu do desfecho da mensagem e vive no ack do clique
+# de estado — coberto na secao "callback de estado" (chk "ack informa escopo").
 
 # Bloqueante #1 do painel: chain VAZIA no open não pode pular o headless nem mentir exaustão.
 print("\n── P01: resolver com chain vazia no open (headless de verdade) ──")

@@ -45,8 +45,8 @@ LITERAIS_PT = {
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
     "outcome_local": "🤔 Você pediu decisao local",
-    "outcome_auto": "🤖 Aprovado + modo autonomo ATIVADO",
-    "outcome_floor": "⬆ Aprovado + piso elevado",
+    # P06: outcome_auto/outcome_floor saíram do catálogo — clique de estado não encerra
+    # a mensagem; o snapshot acompanha a remoção deliberada, não uma regressão.
     "answered_terminal": "⌨️ Respondido no terminal",
     "expired_terminal": "⏳ Expirada — responda no terminal",
 }
@@ -226,7 +226,7 @@ class TestGuardiao(unittest.TestCase):
         try:
             m._UI_LANG = None
             rotulo = m._t("btn_floor_to", icon="⬆", floor="balanced")
-            self.assertEqual(rotulo, "⬆  Allow + piso balanced")
+            self.assertEqual(rotulo, "⬆  piso balanced")
             self.assertNotIn("{", rotulo, "o template vazou para o botão")
         finally:
             i18n.language = original

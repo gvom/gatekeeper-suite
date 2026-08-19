@@ -6511,19 +6511,15 @@ _FALLBACK_PT = {
     "btn_terminal_short": "✖ Terminal",
     "btn_accept": "✔ Aceitar",
     "btn_decline": "✖ Recusar",
-    "btn_auto_on": "🤖  Allow + Autônomo",
-    "btn_auto_off": "🚫  Allow + sair do autônomo",
-    "btn_floor_to": "{icon}  Allow + piso {floor}",
+    # P06: rótulos de estado sem "Allow +" — mudar autônomo/piso não decide a permissão.
+    "btn_auto_on": "🤖  Autônomo",
+    "btn_auto_off": "🚫  Sair do autônomo",
+    "btn_floor_to": "{icon}  piso {floor}",
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
     "outcome_local": "🤔 Você pediu decisao local",
-    "outcome_auto": "🤖 Aprovado + modo autonomo ATIVADO",
-    "outcome_auto_scoped": ("🤖 Aprovado + modo autonomo ATIVADO "
-                            "(so nesta sessao {sid}, expira em ~{min} min)"),
-    "outcome_auto_scoped_noexp": "🤖 Aprovado + modo autonomo ATIVADO (so nesta sessao {sid})",
-    "outcome_floor": "⬆ Aprovado + piso elevado",
-    "outcome_floor_down": "⬇ Aprovado + piso reduzido",
-    "outcome_auto_off": "🚫 Aprovado + modo autônomo DESLIGADO",
+    # P06: desfechos dos códigos de estado (A/U/B/C) removidos — clique de estado não
+    # encerra a mensagem; o resultado vai no answerCallbackQuery.
     "answered_terminal": "⌨️ Respondido no terminal",
     "expired_terminal": "⏳ Expirada — responda no terminal",
     "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
@@ -6683,14 +6679,11 @@ def _remote_ask_bump(store: dict, nonce: str, now: float) -> bool:
 
 
 _REMOTE_OUTCOME_KEYS = {
+    # P06: so codigos TERMINAIS tem desfecho de fechamento. A/U/B/C viraram acoes de
+    # estado — nao encerram a mensagem, entao nao tem entrada aqui.
     "a": "outcome_allow",
     "d": "outcome_deny",
     "l": "outcome_local",
-    "A": "outcome_auto",
-    # Fallback: o desfecho real de "U"/"B" e montado no callback, com o piso resultante.
-    "U": "outcome_floor",
-    "B": "outcome_floor_down",
-    "C": "outcome_auto_off",
 }
 
 
@@ -6741,6 +6734,81 @@ def _remote_clear_keyboard(message_id: object,
             f"{f', retry_after={wait}' if wait else ''}): "
             f"{str(resp.get('description'))[:120]}")
     return kind
+
+
+def _remote_edit_keyboard(message_id: object, keyboard: dict) -> str:
+    """Substitui o teclado da MESMA mensagem (P06): reflete o novo estado in-place.
+
+    Devolve a classe do desfecho (`TG_*`). "message is not modified" e benigno — e o
+    que um clique de estado repetido produz quando o teclado recomputado sai igual.
+    """
+    if not message_id:
+        return TG_TERMINAL
+    try:
+        resp = _tg_send("editMessageReplyMarkup", {
+            "chat_id": REMOTE_CHAT_ID, "message_id": message_id,
+            "reply_markup": keyboard,
+        }, 10)
+    except Exception as e:
+        log(f"[REMOTE] re-edicao de teclado falhou: {type(e).__name__}: {e}")
+        return TG_UNKNOWN
+    kind, wait = _tg_classify(resp)
+    if kind not in (TG_OK, TG_BENIGN):
+        log(f"[REMOTE] re-edicao de teclado nao confirmada ({kind}"
+            f"{f', retry_after={wait}' if wait else ''}): "
+            f"{str(resp.get('description'))[:120]}")
+    return kind
+
+
+def _remote_ask_mark_state_click(nonce: str, cq_id: str) -> bool:
+    """Registra um clique de ESTADO (A/U/B/C) no pedido `nonce`.
+
+    P06: cliques de estado nao consomem o nonce, entao o CAS de decisao nao os protege
+    de replay — e o reaproveitamento de poll relê updates antigos (`offset = 0`), o que
+    re-entregaria um `U` ja aplicado e moveria o piso DE NOVO. O dedup e persistente e
+    fica na entry, sob o mesmo lease de `_remote_ask_write` (transacao unica).
+
+    Devolve a CAUSA, nao um bool — o painel de concorrencia flagrou o ack mentindo
+    "ja aplicado" para um clique que o lease ocupado impediu de aplicar:
+      "aplicar"       primeira vez; o chamador aplica a acao de estado;
+      "duplicado"     cq_id ja visto — replay; so ack;
+      "resolvido"     entry ausente/fora de `pending`; so ack;
+      "indisponivel"  lease ocupado ou escrita perdida — NADA aplicado; ack pede
+                      novo toque (fail-closed para mudanca de estado).
+
+    Limitacao conhecida (aceita no painel): `state_cbs` tem cap 20 — reabrir replay
+    exigiria >20 cliques de estado no MESMO nonce dentro da vida do pedido, e o pior
+    caso e um passo extra de piso, clampado e visivel no ack/log.
+    """
+    if not nonce or not cq_id:
+        return "resolvido"
+
+    resultado = {"r": "indisponivel"}
+
+    def _mutate(store: dict, now: float):
+        entry = (store.get("asks") or {}).get(nonce)
+        if not isinstance(entry, dict) or str(entry.get("state") or ASK_PENDING) != ASK_PENDING:
+            resultado["r"] = "resolvido"
+            return False
+        vistos = entry.get("state_cbs") or []
+        if not isinstance(vistos, list):
+            vistos = []
+        if cq_id in vistos:
+            resultado["r"] = "duplicado"
+            return False
+        entry["state_cbs"] = (vistos + [cq_id])[-20:]
+        resultado["r"] = "aplicar"
+        return True
+
+    try:
+        if _remote_ask_write(_mutate):
+            return "aplicar"
+    except Exception as e:
+        log(f"[REMOTE] dedup de clique de estado falhou: {type(e).__name__}: {e}")
+        return "indisponivel"
+    # mutate marcou a causa; se nem chegou a rodar (lease) ou a escrita se perdeu
+    # depois de marcar "aplicar", o clique NAO foi persistido → "indisponivel".
+    return resultado["r"] if resultado["r"] != "aplicar" else "indisponivel"
 
 
 def _remote_stored_text(nonce: str) -> str:
@@ -7429,13 +7497,17 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
 
     Codigos: `A` ativar, `U` subir, `B` baixar, `C` cancelar. Nenhum reaproveita letra ja
     usada, e nenhum se distingue de outro apenas pela caixa: `d`/`D` num callback que decide
-    permissao seria uma troca de significado a um bit de distancia. Um botao antigo tambem
-    nunca passa a fazer o que nao anunciou quando foi enviado.
+    permissao seria uma troca de significado a um bit de distancia.
+
+    P06: A/U/B/C sao acoes de ESTADO — mudam autonomo/piso SEM decidir a permissao; o laco
+    re-edita este teclado in-place e segue esperando Allow/Deny/Local. Por isso os rotulos
+    nao dizem mais "Allow +", e um botao antigo com "Allow + Autonomo" clicado apos o
+    upgrade passa a SO mudar estado (compat aceita: o ack explica que falta decidir).
 
     Cor: `style` existe na Bot API desde a 9.4 e so tem tres valores (verde/vermelho/azul).
-    Fica reservado ao que e terminal — allow, deny, local — e ao liga-desliga do autonomo.
-    Botao de piso nao leva cor nenhuma: sao movimentos reversiveis, e pintar um deles de
-    vermelho ao lado do Deny convidaria ao clique errado no lugar mais caro possivel.
+    Fica reservado ao que e TERMINAL — allow, deny, local. Botao de estado (autonomo e
+    piso) nao leva cor nenhuma: sao movimentos reversiveis, e pintar um deles ao lado do
+    Deny convidaria ao clique errado no lugar mais caro possivel.
     """
     rows = [[
         {"text": _t("btn_allow"), "callback_data": f"a:{nonce}", "style": "success"},
@@ -7447,12 +7519,11 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     except Exception:
         active = False
     if not active:
-        rows.append([{"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}",
-                      "style": "primary"}])
+        rows.append([{"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}"}])
         return {"inline_keyboard": rows}
     # Com o modo ativo, sair dele e sempre oferecido — inclusive com o piso fixado pelo projeto,
     # porque desligar o autonomo nao e mudanca de piso e a politica do projeto nao a impede.
-    sair = [{"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}", "style": "primary"}]
+    sair = [{"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}"}]
     if _floor_pinned_by_project():
         log("[AUTO] piso fixado pela politica do projeto; sem botoes de piso")
         rows.append(sair)
@@ -7665,6 +7736,9 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # seguem para o terminal como antes.
             if str(_active.get("state")) == ASK_ANSWERED:
                 _code = str(_active.get("outcome") or "")
+                # Compat pre-P06: cliques de estado nao gravam mais `answered` com estes
+                # codigos, mas uma entry gravada ANTES do upgrade ainda pode estar na
+                # janela anti-reenvio — e naquela epoca eles significavam allow.
                 if _code in ("U", "B", "A", "C"):
                     _dec_reuso, _rs_reuso = "allow", "[REMOTE] aprovado remotamente pelo dono"
                 else:
@@ -7811,6 +7885,103 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     log("[REMOTE] nonce nao confere; ignorando (possivel replay)")
                     continue
                 code = data.split(":", 1)[0]
+                if code in ("A", "U", "B", "C"):
+                    # P06: acoes de ESTADO — mudam autonomo/piso SEM decidir a permissao.
+                    # O nonce NAO e consumido (o CAS abaixo continua sendo o portao
+                    # exclusivo da decisao) e o prazo NAO se estende: o deadline e da
+                    # DECISAO, nao do ajuste de estado. O dedup persistente cobre o replay
+                    # que o CAS nao cobre mais (reuso de poll relê updates com offset=0).
+                    _sid_estado = event.get("session_id", "")
+                    _cq_id = str(cq.get("id") or "")
+                    _marca = _remote_ask_mark_state_click(nonce, _cq_id)
+                    if _marca != "aplicar":
+                        # Ack honesto (painel): "indisponivel" = nada foi aplicado
+                        # (lease/escrita) — pedir novo toque, nao fingir dedup.
+                        try:
+                            _tg_api("answerCallbackQuery", {
+                                "callback_query_id": cq.get("id"),
+                                "text": ("Nao consegui registrar agora; toque de novo"
+                                         if _marca == "indisponivel"
+                                         else "Já aplicado ou pedido resolvido"),
+                                "show_alert": False,
+                            }, 10)
+                        except Exception:
+                            pass
+                        continue
+                    _ack = "Recebido pelo Guardian"
+                    if code == "A":
+                        try:
+                            _amsg = _apply_autonomous(_sid_estado, "on")
+                            log(f"[REMOTE] {_amsg}")
+                            # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava
+                            # numa sessao e estranhava outra pedir de novo.
+                            _sid8 = str(_sid_estado)[:8] or "?"
+                            if _amsg.startswith("[ERRO]"):
+                                _ack = f"Falha ao ativar o autonomo: {_amsg[:120]}"
+                            elif AUTONOMOUS_TTL:
+                                _ack = (f"🤖 Autonomo ATIVADO (sessao {_sid8}, "
+                                        f"expira em ~{AUTONOMOUS_TTL // 60} min). "
+                                        f"Decida: Allow/Deny/Local.")
+                            else:
+                                _ack = (f"🤖 Autonomo ATIVADO (so nesta sessao {_sid8}). "
+                                        f"Decida: Allow/Deny/Local.")
+                        except Exception as e:
+                            log(f"[REMOTE] falha ao ativar autonomo: {e}")
+                            _ack = f"Falha ao ativar: {type(e).__name__}"
+                    elif code == "C":
+                        # Diferente de "A", a falha aqui PRECISA aparecer: se o
+                        # desligamento nao gravou, a sessao segue resolvendo sozinha e o
+                        # dono acabou de ser informado do contrario.
+                        try:
+                            _amsg = _apply_autonomous(_sid_estado, "off")
+                            log(f"[REMOTE] {_amsg}")
+                            if _is_autonomous(_sid_estado):
+                                _ack = "⚠ O modo autonomo NAO desligou"
+                            else:
+                                _ack = "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local."
+                        except Exception as e:
+                            log(f"[REMOTE] falha ao desligar autonomo: {e}")
+                            _ack = f"Falha ao desligar: {type(e).__name__}"
+                    else:  # "U"/"B": mover exatamente um piso, a partir do piso RELIDO
+                        _subindo = code == "U"
+                        _mover = _raise_floor if _subindo else _lower_floor
+                        try:
+                            _floor_result = _mover(_sid_estado)
+                        except Exception as e:
+                            log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
+                            _floor_result = (False, _auto_floor(_sid_estado),
+                                             f"[ERRO] {type(e).__name__}")
+                        _moved, _floor_now, _floor_msg = _floor_result
+                        log(f"[REMOTE] {_floor_msg}")
+                        if _moved:
+                            _ack = (f"{'⬆' if _subindo else '⬇'} Piso agora: "
+                                    f"{_floor_now}. Decida: Allow/Deny/Local.")
+                        else:
+                            # Nunca um sucesso silencioso: diz por que o piso nao mudou.
+                            _ack = f"Piso segue {_floor_now} — {_floor_msg[:120]}"
+                    try:
+                        _tg_api("answerCallbackQuery", {
+                            "callback_query_id": cq.get("id"), "text": _ack,
+                        }, 10)
+                    except Exception:
+                        pass
+                    # A MESMA mensagem reflete o novo estado: teclado recomputado do zero.
+                    # Releitura antes do edit (painel, TOCTOU): se outro caminho fechou o
+                    # pedido entre a marcacao e aqui (resolved_local, expiracao, sweep),
+                    # re-editar RECOLOCARIA um teclado morto numa mensagem ja resolvida —
+                    # e nada o removeria depois, porque a entry ja esta settled.
+                    _entrada_pos = _remote_ask_by_nonce(nonce)
+                    if (isinstance(_entrada_pos, dict)
+                            and str(_entrada_pos.get("state") or ASK_PENDING) == ASK_PENDING):
+                        _msg_estado = cq.get("message") or {}
+                        _remote_edit_keyboard(
+                            _msg_estado.get("message_id") or message_id,
+                            _permission_keyboard(nonce, _sid_estado),
+                        )
+                    else:
+                        log("[REMOTE] estado aplicado, mas o pedido ja foi resolvido "
+                            "em outro caminho; teclado nao re-editado")
+                    continue
                 # CAS antes de agir: e o portao de uma decisao vencedora. Um callback
                 # duplicado, ou um que chegue depois de o prazo ter marcado `expired`,
                 # encontra estado diferente de `pending` e nao produz decisao nenhuma.
@@ -7825,60 +7996,10 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         pass
                     continue
                 decided = True
-                # A acao de piso roda ANTES de editar a mensagem: o desfecho tem de dizer o
-                # piso resultante, e antes a edicao acontecia primeiro, com um texto fixo.
+                # P06: aqui so chegam codigos TERMINAIS (a/d/l) e desconhecidos — os de
+                # estado (A/U/B/C) foram tratados ANTES do CAS e nunca consomem o nonce.
                 _outcome = _REMOTE_OUTCOME.get(code, "Resolvido")
                 _ack = "Recebido pelo Guardian"
-                _floor_result: Optional[Tuple[bool, str, str]] = None
-                if code in ("U", "B"):
-                    # Allow + mover exatamente um piso. Parte do piso RELIDO agora, nao do que
-                    # o teclado assumiu quando a mensagem foi montada.
-                    _subindo = code == "U"
-                    _mover = _raise_floor if _subindo else _lower_floor
-                    try:
-                        _floor_result = _mover(event.get("session_id", ""))
-                    except Exception as e:
-                        log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
-                        _floor_result = (False, _auto_floor(event.get("session_id", "")),
-                                         f"[ERRO] {type(e).__name__}")
-                    _moved, _floor_now, _floor_msg = _floor_result
-                    log(f"[REMOTE] {_floor_msg}")
-                    if _moved:
-                        _outcome = f"{'⬆' if _subindo else '⬇'} Aprovado + piso agora '{_floor_now}'"
-                        _ack = f"Piso: {_floor_now}"
-                    else:
-                        # Nunca um sucesso silencioso: aprova e diz por que o piso nao mudou.
-                        _outcome = (f"✅ Aprovado — piso segue '{_floor_now}'\n{_floor_msg}")
-                        _ack = f"Piso segue {_floor_now}"
-                elif code == "A":
-                    # Allow + ativar modo autonomo p/ a sessao (nao cobre risco alto/vetado)
-                    try:
-                        _amsg = _apply_autonomous(event.get("session_id", ""), "on")
-                        log(f"[REMOTE] {_amsg}")
-                        # Desfecho com ESCOPO (P02): "ATIVADO" sem dizer que vale so para
-                        # esta sessao fez o dono esperar o modo em outra sessao do mesmo chat.
-                        _sid8 = str(event.get("session_id", ""))[:8] or "?"
-                        _outcome = (_t("outcome_auto_scoped", sid=_sid8,
-                                       min=AUTONOMOUS_TTL // 60)
-                                    if AUTONOMOUS_TTL else
-                                    _t("outcome_auto_scoped_noexp", sid=_sid8))
-                    except Exception as e:
-                        log(f"[REMOTE] falha ao ativar autonomo: {e}")
-                elif code == "C":
-                    # Allow + desligar o modo autonomo. Diferente de "A", a falha aqui PRECISA
-                    # aparecer: se o desligamento nao gravou, a sessao segue resolvendo sozinha
-                    # e o dono acabou de ser informado do contrario.
-                    try:
-                        _amsg = _apply_autonomous(event.get("session_id", ""), "off")
-                        log(f"[REMOTE] {_amsg}")
-                        if _is_autonomous(event.get("session_id", "")):
-                            _outcome = ("⚠ Aprovado — o modo autonomo NAO desligou.\n"
-                                        f"{_amsg}")
-                            _ack = "Autonomo continua ativo"
-                    except Exception as e:
-                        log(f"[REMOTE] falha ao desligar autonomo: {e}")
-                        _outcome = f"⚠ Aprovado — falha ao desligar o autonomo: {type(e).__name__}"
-                        _ack = "Falha ao desligar"
                 try:
                     _tg_api("answerCallbackQuery", {
                         "callback_query_id": cq.get("id"), "text": _ack,
@@ -7890,16 +8011,6 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     _msg.get("message_id") or message_id, _msg.get("text"), _outcome,
                     nonce=nonce,
                 )
-                if code in ("U", "B"):
-                    _moved, _floor_now, _floor_msg = _floor_result or (False, "?", "")
-                    _verbo = "subiu" if code == "U" else "desceu"
-                    return "allow", (
-                        f"[REMOTE] aprovado + piso {_verbo} para '{_floor_now}'" if _moved
-                        else f"[REMOTE] aprovado; piso segue '{_floor_now}' -- {_floor_msg}")
-                if code == "A":
-                    return "allow", "[REMOTE] aprovado + modo autonomo ATIVADO pelo dono"
-                if code == "C":
-                    return "allow", "[REMOTE] aprovado + modo autonomo DESLIGADO pelo dono"
                 dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
                 log(f"[REMOTE] decisao remota autenticada: {dec}")
                 return dec, rs
