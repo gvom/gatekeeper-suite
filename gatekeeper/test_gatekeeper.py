@@ -4111,6 +4111,93 @@ chk("comando inofensivo segue low",
     qg._risk_tier({"tool_name": "Bash", "tool_input": {"command": "echo ola"}, "cwd": "C:/tmp",
                    "session_id": "s"}), "low")
 
+# ━━━ P04: composicao piso×[CONTEUDO], calibracao textual e smart review ━━━
+print("\n━━━ P04: composicao do motivo, calibracao e smart review ━━━")
+
+# T13 — hierarquia do motivo quando o CONTEUDO nao decide (piso barrou): a nota
+# LIDERA e a opiniao do backend vira contexto rotulado, sem contradicao textual.
+_razao = "[ollama] pode rodar automaticamente"
+_nota = ("[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao: "
+         "executa codigo no shell")
+_comp = qg._compose_content_reason(_razao, None, _nota)
+chk("piso barrou: nota lidera o motivo",
+    "ok" if _comp.startswith(_nota) else _comp, "ok")
+chk("piso barrou: backend vira opiniao preliminar",
+    "ok" if "opiniao preliminar do backend" in _comp else _comp, "ok")
+chk("conteudo decidiu allow: ordem classica preservada",
+    qg._compose_content_reason(_razao, "allow", _nota), f"{_razao} | {_nota}")
+chk("sem nota: motivo do backend intacto",
+    qg._compose_content_reason(_razao, None, ""), _razao)
+
+# T5.1 — proporcionalidade: 10 edicoes benignas de texto/dados fora do projeto
+# recebem a instrucao de calibracao no prompt; script e arquivo sensivel NAO.
+_benignos = [
+    "C:/Users/gvome/Documents/planos/roadmap.md",
+    "C:/tmp/notas.txt",
+    "C:/tmp/leia-me.rst",
+    "C:/tmp/manual.adoc",
+    "C:/tmp/dados.json",
+    "C:/tmp/config-exemplo.yaml",
+    "C:/tmp/pipeline.yml",
+    "C:/tmp/projeto.toml",
+    "C:/tmp/tabela.csv",
+    "C:/Users/gvome/Desktop/CHANGELOG.md",
+]
+for _alvo in _benignos:
+    _p = qg.build_prompt({"hook_event_name": "PreToolUse", "tool_name": "Edit",
+                          "tool_input": {"file_path": _alvo, "old_string": "a",
+                                         "new_string": "b"},
+                          "cwd": "C:/tmp", "session_id": "s"}, "n1")
+    chk(f"calibracao presente p/ benigno: {_os.path.basename(_alvo)}",
+        "ok" if "Calibração" in _p else "sem-calibracao", "ok")
+for _alvo, _rotulo in (("C:/tmp/script.py", "script"),
+                       ("C:/tmp/secrets.md", "sensivel")):
+    _p = qg.build_prompt({"hook_event_name": "PreToolUse", "tool_name": "Edit",
+                          "tool_input": {"file_path": _alvo, "old_string": "a",
+                                         "new_string": "b"},
+                          "cwd": "C:/tmp", "session_id": "s"}, "n1")
+    chk(f"calibracao ausente p/ {_rotulo}",
+        "ok" if "Calibração" not in _p else "calibrou-indevido", "ok")
+
+# T6 — smart review benigno nao vira ask; exaustao ganha o degrau headless.
+_dec_sr, _mot_sr = qg._format_smart_review_output(
+    {"decision": "allow", "reason": "edicao benigna de documentacao"},
+    "suspicious", "ask")
+chk("SR benigno converte em allow (sem ask)", _dec_sr, "allow")
+# SR nunca decide alem de allow/ask (VALID_DECISIONS): perigoso segue pedindo,
+# e decisao fora do vocabulario ("deny") cai no fallback ask, nunca em allow.
+_dec_sr2, _ = qg._format_smart_review_output(
+    {"decision": "ask", "reason": "remove verificador de seguranca"},
+    "suspicious", "ask")
+chk("SR perigoso continua ask", _dec_sr2, "ask")
+_dec_sr3, _ = qg._format_smart_review_output(
+    {"decision": "deny", "reason": "vocabulario invalido"}, "suspicious", "ask")
+chk("SR decisao invalida cai no fallback ask", _dec_sr3, "ask")
+
+_evt_sr = {"hook_event_name": "PreToolUse", "tool_name": "Edit",
+           "tool_input": {"file_path": "C:/tmp/notas.md", "old_string": "a",
+                          "new_string": "b"},
+           "cwd": "C:/tmp", "session_id": "s"}
+_orig_chain_sr = qg._build_backend_chain_verbose
+_orig_headless_sr = qg._headless_last_resort
+try:
+    qg._build_backend_chain_verbose = lambda: ([], [("ollama", "unhealthy")])
+    qg._headless_last_resort = (
+        lambda prompt, system, tier, deadline: (("allow", "conteudo benigno"), "ok"))
+    _dec_h, _mot_h = qg._smart_review(_evt_sr, "suspicious")
+    chk("SR exausto cai no headless (decisao)", _dec_h, "allow")
+    chk("SR exausto cai no headless (trilha)",
+        "ok" if "[Smart Review][claude-headless]" in _mot_h else _mot_h, "ok")
+    qg._headless_last_resort = (
+        lambda prompt, system, tier, deadline: (None, "sem candidatos"))
+    _dec_v, _mot_v = qg._smart_review(_evt_sr, "suspicious")
+    chk("SR exausto sem headless: fallback ask", _dec_v, "ask")
+    chk("SR exausto sem headless: motivo explica",
+        "ok" if "sem resposta" in _mot_v else _mot_v, "ok")
+finally:
+    qg._build_backend_chain_verbose = _orig_chain_sr
+    qg._headless_last_resort = _orig_headless_sr
+
 print(f"\n━━━ RESULTADO: {PASS} OK | {FAIL} FAIL ━━━\n")
 
 # Sem isto o script saia SEMPRE 0: o passo de CI passava verde mesmo com todos os

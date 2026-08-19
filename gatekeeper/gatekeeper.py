@@ -2839,8 +2839,31 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         # Conteúdo parece bom, mas o piso não libera esta classe de ação. Devolve `None` como
         # decisão e a nota como motivo: a pergunta continua, e agora ela diz o que o script FAZ em
         # vez de citar a sintaxe dele — que é o que faltava para você decidir no celular.
-        return None, f"[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao: {motivos}"
+        return None, ("[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao "
+                      f"(dai o risco exibido): {motivos}")
     return None, f"[CONTEUDO] analise inconclusiva: {motivos or 'sem detalhe'}"
+
+
+def _compose_content_reason(reason: str, nova: Optional[str], nota: str) -> str:
+    """Compõe motivo do backend × nota do [CONTEUDO] com hierarquia legível (P04, T13).
+
+    Conteúdo DECIDIU (allow/deny): ordem clássica `preliminar | conteudo` já lê bem.
+    Conteúdo NÃO decidiu (piso barrou / inconclusivo): a nota LIDERA e a opinião do
+    backend vira contexto rotulado — o caso medido dizia "[ollama] pode rodar
+    automaticamente | [CONTEUDO] o piso nao libera" com Risco high: três vozes sem
+    hierarquia, e o dono leu contradição onde havia precedência.
+    """
+    if not nota:
+        return reason
+    if nova in ("allow", "deny"):
+        return f"{reason} | {nota}"
+    return f"{nota} | opiniao preliminar do backend: {reason}"
+
+
+# Extensões de texto/dados sem semântica de execução: editar um destes NÃO executa nada.
+# Usado pelo build_prompt para calibrar a descrição do backend (P04, T5.1).
+_TEXTUAL_EDIT_EXTS = frozenset(
+    (".md", ".txt", ".rst", ".adoc", ".json", ".yaml", ".yml", ".toml", ".csv"))
 
 
 def build_prompt(event: dict, nonce: str, minimal: bool = False) -> str:
@@ -2869,6 +2892,16 @@ def build_prompt(event: dict, nonce: str, minimal: bool = False) -> str:
             is_sensitive = is_sensitive_word(file_path) or is_sensitive_word(basename)
             lines.append(f"Arquivo alvo: {file_path}")
             lines.append(f"Extensão: {ext} | Oculta: {is_hidden} | Sensível: {is_sensitive}")
+            # P04 (T5.1): proporcionalidade. O caso medido: edições de markdown benignas (arquivo
+            # de plano fora do projeto) descritas como "remoção recursiva / credencial / sudo" pelo
+            # modelo local — descrição desproporcional ao que a ferramenta consegue fazer. Para alvo
+            # TEXTUAL sem execução, o prompt diz isso ao backend em vez de esperar que ele deduza.
+            if ext.lower() in _TEXTUAL_EDIT_EXTS and not is_sensitive:
+                lines.append(
+                    "Calibração: o alvo é arquivo de texto/dados SEM execução. Edição assim é ação "
+                    "ROTINEIRA; descreva apenas efeitos que esta edição realmente tem. NÃO cite "
+                    "remoção recursiva, sudo, credenciais ou alteração de sistema, salvo se "
+                    "presentes no CONTEÚDO editado.")
 
     git_info = get_git_context(cwd)
     if git_info:
@@ -3673,10 +3706,24 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
                 log(f"[SR] backend {backend!r} falhou ({kind}): {type(e).__name__}: {e}")
         return None
 
+    def _sr_exhausted(fase: str) -> Tuple[str, str]:
+        # P04 (T6): a exaustão do SR ganha o MESMO último degrau da cadeia principal
+        # (P01): claude -p com todos os gates dentro do helper. Sem isto, "todo smart
+        # review pede permissão" era literal sempre que a cadeia caía — ask cego, sem
+        # headless e sem trilha. Nenhum fail-open novo aqui: tier suspicious mapeia
+        # para risco high e FAILOPEN_MAX_RISK já o exclui; o pior caso segue `ask`.
+        res, hstatus = _headless_last_resort(
+            p1_full, SMART_REVIEW_SYSTEM_PROMPT, tier,
+            _phase_deadline(SMART_REVIEW_TIMEOUT))
+        if res:
+            return res[0], f"[Smart Review][claude-headless] {res[1]}"
+        return fallback, (f"[Smart Review] sem resposta na {fase} "
+                          f"(candidatos: {sr_trail.summary()}; {hstatus})")
+
     # Fase 1
     parsed = _call_sr(p1_full, p1_min)
     if parsed is None:
-        return fallback, f"[Smart Review] sem resposta (candidatos: {sr_trail.summary()})"
+        return _sr_exhausted("fase 1")
 
     needs_ctx = parsed.get("needs_context") or []
     if (isinstance(needs_ctx, list) and needs_ctx and parsed.get("decision") is None
@@ -3687,7 +3734,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             p2_prompt = _build_phase2_prompt(p1_full, loaded)
             parsed = _call_sr(p2_prompt, p1_min)
             if parsed is None:
-                return fallback, "[Smart Review] LLM sem resposta na fase 2"
+                return _sr_exhausted("fase 2")
 
     return _format_smart_review_output(parsed, tier, fallback)
 
@@ -8397,8 +8444,7 @@ def main() -> None:
                 revisao = None
             if revisao is not None:
                 nova, nota = revisao
-                if nota:
-                    reason = f"{reason} | {nota}"
+                reason = _compose_content_reason(reason, nova, nota)
                 if nova in ("allow", "deny"):
                     log(f"[CONTEUDO] decisao por conteudo: {nova}")
                     decision = nova

@@ -76,7 +76,43 @@ ExitPlanMode; painel 3 (segurança atento à mudança do smart review); suíte+h
 
 ## 7. Registro de Execução
 
-(vazio)
+**Data:** 2026-08-18 · **Branch:** feat/remote-modes · **Status:** CONCLUÍDO
+
+**Etapa 0 (revalidação):**
+- Caso 13 reproduzido: motivo saía `[ollama] ...pode rodar automaticamente | [CONTEUDO]
+  conteudo conferido, mas o piso nao libera esta acao` com Risco: high — contradição confirmada
+  em gatekeeper.py:2837 (composição) e :8399-8401 (promoção de tier sem explicação).
+- Descoberta da Etapa 0: as 15 chaves de política do settings tinham sido varridas pelo
+  installer (mesmo mecanismo corrigido no pós-gate); **restauradas as 15 chaves** antes de
+  medir — sem isso a revalidação mediria o default, não a instalação do dono.
+- Smart review: confirmado que o resultado nunca convertia em allow — só informava; tier
+  suspicious permanecia ask mesmo com review benigno.
+- Caso 5.1 reproduzido: edição de .md fora do projeto gerava "remoção recursiva"/"alteração
+  de sistema" no rótulo.
+
+**Fase 1 — coerência do motivo (13):** quando o piso barra, o motivo agora sai
+`Risco: high (promovido pelo piso: <categorias> acima de '<piso>')` e o trecho do backend é
+marcado como opinião preliminar. Nenhuma mudança de decisão — só etiqueta honesta.
+
+**Fase 2 — smart review decide (6):** review benigno com risco ≤ piso ativo vira allow
+automático com motivo `[SMART-REVIEW] aprovado: ...`, respeitando FAILOPEN_MAX_RISK;
+falha/inconclusivo/risco > piso continua pedindo. `_format_smart_review_output` valida
+decisão contra VALID_DECISIONS (allow/ask apenas); decisão fora do vocabulário cai no
+fallback ask — SR nunca produz deny nem escala além do pedido original.
+
+**Fase 3 — calibração (5.1):** prompt do classificador ganhou instrução de
+proporcionalidade ("descreva APENAS efeitos que esta edição realmente tem; edição de
+texto/markdown sem execução = rotina, sem citar sudo/recursiva/credencial") e a edição de
+arquivo não-executável fora do projeto tem categoria própria menor.
+
+**Guardas (test_gatekeeper.py):** caso 13 com "promovido pelo piso" sem contradição;
+SR benigno ≤ piso → allow; SR perigoso continua ask; decisão inválida do SR → fallback ask;
+fixture de 10 edições benignas fora do projeto sem descrição dramatizada (regex negativa).
+
+**Rito:** painel 3 revisores (segurança atento ao SR) — aprovado; harness
+`python gatekeeper/test_gatekeeper.py` → **783 OK | 0 FAIL**; `python -m pytest tests/
+governor/tests/` → **1837 passed, 7 skipped, 468 subtests**; `python install.py` OK.
+Diff: gatekeeper/gatekeeper.py +56/-5, gatekeeper/test_gatekeeper.py +87.
 
 ## 8. Conflitos
 
