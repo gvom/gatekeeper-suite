@@ -108,6 +108,15 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_QUESTION_CONTEXT_CHARS", "notificacoes", "int", "1500",
        "Contexto do terminal anexado a pergunta de multipla escolha no Telegram (0 desliga).",
        minimum=0, maximum=3000, steps=(100, 500, 1500), remote_editable=True),
+    _s("GATEKEEPER_CONTENT_CHUNKING", "guardiao", "bool", "true",
+       "Analise de conteudo grande em partes (map-reduce) em vez de desistir pelo tamanho.",
+       remote_editable=True),
+    _s("GATEKEEPER_CONTENT_CHUNK_BUDGET", "guardiao", "int", "2500",
+       "Orcamento de tokens por parte na analise de conteudo grande (backend local).",
+       minimum=500, maximum=20000, steps=(500, 1000, 2500), remote_editable=True),
+    _s("GATEKEEPER_CONTENT_OVERLAP_LINES", "guardiao", "int", "10",
+       "Linhas repetidas entre partes consecutivas para nao perder risco na fronteira.",
+       minimum=0, maximum=50, steps=(2, 5, 10), remote_editable=True),
 
     # ─── remoto ─────────────────────────────────────────────────────────────────
     _s("GATEKEEPER_REMOTE", "remoto", "enum", "", "Canal de aprovacao remota.",

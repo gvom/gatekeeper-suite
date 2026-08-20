@@ -2822,6 +2822,29 @@ def get_git_context(cwd: str) -> str:
 # para fora da máquina, e `all` redige antes de enviar. É a mesma disciplina de `THIRD_PARTY_MINIMAL`.
 CONTENT_ANALYSIS_MODE = os.getenv("GATEKEEPER_CONTENT_ANALYSIS", "local").strip().lower()
 CONTENT_ANALYSIS_TIMEOUT = int(os.getenv("GATEKEEPER_CONTENT_TIMEOUT", "180"))
+# P10 (tópico 14): conteudo acima do orcamento do backend deixava de virar "analise
+# inconclusiva" muda (teto de 6 fatias, ZERO chamadas) e passa a map-reduce semantico.
+CONTENT_CHUNKING = os.getenv("GATEKEEPER_CONTENT_CHUNKING", "true").lower() == "true"
+# "BUDGET", nao "TOKENS", no nome: o schema do registry marca qualquer chave com
+# "TOKEN" como segredo (e este e um orcamento, nao uma credencial).
+CONTENT_CHUNK_TOKENS = int(os.getenv("GATEKEEPER_CONTENT_CHUNK_BUDGET", "2500"))
+CONTENT_OVERLAP_LINES = int(os.getenv("GATEKEEPER_CONTENT_OVERLAP_LINES", "10"))
+
+
+def _content_chunk_budget(backend: str) -> int:
+    """Orcamento de tokens por fatia, dimensionado pelo backend ATIVO.
+
+    ollama local: num_ctx=4096 e prompt de sistema ~970 tokens → ~2.5k uteis (default).
+    gemini/cerebras tem janelas muito maiores: 4x o orcamento reduz o numero de
+    chamadas sem chegar perto do limite deles. O env e o piso comum dos dois casos.
+    """
+    try:
+        base = max(500, CONTENT_CHUNK_TOKENS)
+    except (TypeError, ValueError):
+        base = 2500
+    if not _is_local_backend(backend):
+        return base * 4
+    return base
 
 
 def _content_backend(mode: str) -> Tuple[Optional[str], str]:
@@ -2951,8 +2974,41 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         return _dispatch_backend(backend, sistema, usuario, CONTENT_ANALYSIS_TIMEOUT,
                                  keep_system=True)
 
-    resultado = ca.analyse(unidades, chamar, goal=objetivo, phase=fase, facts=fatos,
-                           redact=redator)
+    # P10: deteccao automatica pelo orcamento do backend ATIVO. Pequeno = fluxo atual
+    # intacto (zero chamadas extras); grande = map-reduce semantico com teto de TEMPO
+    # no lugar do teto de fatias que produzia "grande demais" sem UMA chamada.
+    from suite_core import content_chunking as cc
+    _total_tokens = sum(cc.estimate_tokens(u.content) for u in unidades)
+    _budget = _content_chunk_budget(backend)
+    if CONTENT_CHUNKING and _total_tokens > _budget:
+        _cab = [l for l in (
+            f"Objetivo declarado da execucao: {objetivo}" if objetivo else "",
+            f"Fase corrente: {fase}" if fase else "",
+        ) if l]
+        if fatos:
+            _cab.append("Fatos de caminho (calculados localmente): " + "; ".join(fatos[:6]))
+
+        def chamar_parte(sistema: str, usuario: str, restante: float) -> str:
+            return _dispatch_backend(
+                backend, sistema, usuario,
+                max(5, int(min(CONTENT_ANALYSIS_TIMEOUT, restante))), keep_system=True)
+
+        _res = cc.analyse_large(
+            unidades, chamar_parte, budget_tokens=_budget,
+            overlap_lines=CONTENT_OVERLAP_LINES,
+            deadline=_phase_deadline(CONTENT_ANALYSIS_TIMEOUT),
+            header="\n".join(_cab), redact=redator)
+        _cats = ", ".join(_res.get("categories") or []) or "nenhuma categoria de risco"
+        _extra = "; ".join(str(m) for m in (_res.get("reasons") or []))
+        resultado = {
+            "verdict": _res.get("verdict"),
+            "reasons": [f"analisado em {_res.get('analysed')}/{_res.get('total')} "
+                        f"partes: {_cats}"] + ([_extra] if _extra else []),
+            "chunks": _res.get("analysed"),
+        }
+    else:
+        resultado = ca.analyse(unidades, chamar, goal=objetivo, phase=fase, facts=fatos,
+                               redact=redator)
     veredito = str(resultado.get("verdict"))
     motivos = "; ".join(str(m) for m in (resultado.get("reasons") or []))
     log(f"[CONTEUDO] {backend} | {veredito} | {resultado.get('chunks')} trecho(s) | {motivos[:120]}")

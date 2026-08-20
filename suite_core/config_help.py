@@ -354,6 +354,18 @@ _OUTROS = {
     "GATEKEEPER_NOTIFY_HEARTBEAT":
         "Avisa periodicamente que a pausa continua ativa. Desligar reduz mensagem durante pausa "
         "longa e remove o sinal de que ela nao foi esquecida.",
+    "GATEKEEPER_CONTENT_CHUNKING":
+        "Conteudo maior que o orcamento do backend e analisado em partes (chunk semantico "
+        "com overlap + pior parte manda) em vez de devolver 'analise inconclusiva' sem "
+        "nenhuma chamada. Desligar restaura o teto antigo de 6 fatias.",
+    "GATEKEEPER_CONTENT_CHUNK_BUDGET":
+        "Orcamento de tokens por parte na analise de conteudo grande, para o backend "
+        "local (backends remotos usam 4x). Maior = menos chamadas e mais contexto por "
+        "parte; menor = mais chamadas dentro do mesmo teto de tempo.",
+    "GATEKEEPER_CONTENT_OVERLAP_LINES":
+        "Quantas linhas do fim de uma parte se repetem no comeco da seguinte. E o que "
+        "garante que um heredoc ou string atravessando a fronteira apareca inteiro em "
+        "pelo menos uma janela de leitura.",
     "GATEKEEPER_NOTIFY_PLAN_READY":
         "Avisa no Telegram quando um plano fica pronto aguardando aprovacao no terminal "
         "(ExitPlanMode). Desligar deixa o plano parado em silencio — voce so descobre "

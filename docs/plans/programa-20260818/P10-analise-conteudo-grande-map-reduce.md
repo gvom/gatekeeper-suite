@@ -74,7 +74,41 @@ finding); suíte+harness; `install.py`; commit. Medição final com 3 arquivos r
 
 ## 7. Registro de Execução
 
-(vazio)
+- 2026-08-19: Etapa 0 reproduzida em código: unidade de 48KB → `ca.analyse` devolvia
+  `unclear` "grande demais para analise completa" com **zero** chamadas (teto
+  MAX_CHUNKS=6 × 6000 chars). P04 re-ancorado (`_compose_content_reason` compõe o
+  motivo novo); P01 sem interseção (call site único do `_content_review` em main).
+- 2026-08-19: **Implementado.** Novo `suite_core/content_chunking.py`:
+  `estimate_tokens` (bytes/4; densidade medida 3.4-4.6 nos fixtures — margem de saída
+  15% absorve), `chunk_marked`/`chunk` (fronteiras semânticas por tipo via regex leve
+  — code/markdown/text —, overlap de linhas, linha gigante cortada por caracteres sai
+  MARCADA), `FINDING_PROMPT` (finding estruturado {verdict, categories, evidence,
+  reason}, sem resumo-de-resumo, com few-shot e regra "trecho benigno NÃO prova o
+  todo"), `parse_finding` (enum fechado), `reduce_findings` (pior parte manda; parcial
+  nunca vira safe), `analyse_large` (serial, teto de TEMPO no lugar do teto de fatias,
+  early-exit no dangerous, `caller(system, user, restante)`). Integração em
+  `_content_review`: detecção automática — `estimate_tokens ≤ _content_chunk_budget
+  (backend ativo: local=2500 default, remoto=4x)` mantém o caminho atual intacto;
+  acima disso, map-reduce com deadline `_phase_deadline(CONTENT_TIMEOUT)` e motivo
+  "[CONTEUDO] analisado em X/N partes: <categorias>". Dangerous continua exigindo
+  corroboração mecânica; safe parcial não existe (reduce força unclear). Envs:
+  `GATEKEEPER_CONTENT_CHUNKING` (true), `GATEKEEPER_CONTENT_CHUNK_BUDGET` (2500 —
+  "BUDGET" e não "TOKENS" no nome: o schema do registry marca "TOKEN" como segredo),
+  `GATEKEEPER_CONTENT_OVERLAP_LINES` (10); registradas com help.
+- 2026-08-19: Painel 3 (segurança: diluição de risco): APROVADO-COM-RESSALVAS.
+  Incorporadas as 4 acionáveis: (HIGH) fatia char-cut sem janela inteira sai marcada
+  e NUNCA conta como safe no reduce; (MEDIUM) enum desconhecido no reduce → unclear
+  (regra no reduce, não só no parser); (MEDIUM) `Unit.truncated` → aviso "LIDO
+  PARCIALMENTE" no rótulo + safe→unclear no reduce (regressão vs legado fechada);
+  (LOW) few-shot + "sem bloco de codigo" no FINDING_PROMPT. Registrada sem ação
+  (paridade com o legado): a cerca de marcadores não é explicada ao modelo; header
+  global sem redact. Docstring do chunk corrigida (overclaim do overlap: bloco maior
+  que a janela nunca aparece inteiro — coberto por prompt + cap de unclear).
+- 2026-08-19: Verificação — suíte 1541 passed (+20 em tests/test_content_chunking.py,
+  guardas §5 completos), harness 793 OK, `install.py` aplicado. Medição (rito): 3
+  arquivos reais — gatekeeper.py 433KB → 69 fatias em 12.8ms; suite_cli.py 46KB → 8
+  fatias em 1.9ms; content_analysis.py 17KB → 3 fatias em 0.5ms; todas as fatias
+  dentro do limite de 8500 chars (2500 tokens − 15%).
 
 ## 8. Conflitos
 
