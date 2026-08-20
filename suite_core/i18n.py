@@ -127,6 +127,11 @@ GATEKEEPER = {
     "outcome_local": {"pt": "🤔 Você pediu decisao local", "en": "🤔 You asked to decide locally"},
     # P06: os desfechos dos códigos de estado (A/U/B/C) saíram do fechamento da mensagem —
     # clique de estado não decide nem encerra; o resultado vai no answerCallbackQuery.
+    # P09 (revisão da sessão): mensagem NOVA de Telegram segue o padrão do catálogo —
+    # o rótulo nasceu hardcoded e destoava do fluxo de permissão.
+    "plan_ready_notice": {
+        "pt": "📋 Sessao {sid} ({projeto}): plano pronto — aguardando sua aprovacao no terminal",
+        "en": "📋 Session {sid} ({projeto}): plan ready — waiting for your approval in the terminal"},
     "answered_terminal": {"pt": "⌨️ Respondido no terminal", "en": "⌨️ Answered in the terminal"},
     "expired_terminal": {"pt": "⏳ Expirada — responda no terminal",
                          "en": "⏳ Expired — answer in the terminal"},

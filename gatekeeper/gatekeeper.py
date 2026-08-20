@@ -6598,6 +6598,8 @@ _FALLBACK_PT = {
     "outcome_local": "🤔 Você pediu decisao local",
     # P06: desfechos dos códigos de estado (A/U/B/C) removidos — clique de estado não
     # encerra a mensagem; o resultado vai no answerCallbackQuery.
+    "plan_ready_notice": ("📋 Sessao {sid} ({projeto}): plano pronto — "
+                          "aguardando sua aprovacao no terminal"),
     "answered_terminal": "⌨️ Respondido no terminal",
     "expired_terminal": "⏳ Expirada — responda no terminal",
     "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
@@ -7601,8 +7603,7 @@ def _notify_plan_ready(event: dict) -> None:
         return
     sid8 = sid[:8] or "?"
     projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
-    texto = (f"📋 Sessao {sid8} ({projeto}): plano pronto — "
-             f"aguardando sua aprovacao no terminal")
+    texto = _t("plan_ready_notice", sid=sid8, projeto=projeto)
     try:
         resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 10)
         if not resp.get("ok"):

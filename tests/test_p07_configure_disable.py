@@ -95,7 +95,7 @@ class TestConfigureSet(unittest.TestCase):
     def test_chave_desconhecida_erra_com_dica(self):
         rc, out = _run(suite_cli.command_configure, _ns(set=["GATEKEEPER_NAO_EXISTE=1"]))
         self.assertEqual(rc, 1)
-        self.assertIn("desconhecida", out)
+        self.assertIn("unknown key", out)
 
 
 class TestConfigureList(unittest.TestCase):

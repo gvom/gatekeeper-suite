@@ -257,20 +257,20 @@ def _configure_route(key: str, value: str, *, advanced: bool) -> tuple[bool, str
 
     setting = reg.SETTINGS.get(key)
     if setting is None:
-        return False, f"chave desconhecida: {key} (veja configure --advanced --list)"
+        return False, f"unknown key: {key} (see configure --advanced --list)"
     if setting.sensitivity == "sensitive":
         SecretStore().merge({key: value})
-        return True, ("segredo gravado no cofre" if value.strip()
-                      else "segredo removido do cofre")
+        return True, ("secret stored in the vault" if value.strip()
+                      else "secret removed from the vault")
     if not advanced and not setting.remote_editable:
-        return False, (f"{key} esta fora do conjunto basico "
-                       f"(sensibilidade '{setting.sensitivity}'); use --advanced")
+        return False, (f"{key} is outside the basic set "
+                       f"(sensitivity '{setting.sensitivity}'); use --advanced")
     if value == "":
         res = settings_writer.unset_key(key)
         return res.ok, res.detail
     if advanced and setting.sensitivity == "critical":
-        print(f"[aviso] {key} e CRITICA: valor errado pode trancar o canal remoto "
-              "ou mudar o comportamento do guardiao. Alterando mesmo assim.")
+        print(f"[warning] {key} is CRITICAL: a wrong value can lock you out of the "
+              "remote channel or change the guardian's behavior. Applying anyway.")
     res = settings_writer.set_key(key, value, require_editable=not advanced)
     return res.ok, res.detail
 
@@ -292,8 +292,8 @@ def _configure_list(group: str, *, advanced: bool) -> int:
         linhas.append(f"{setting.category}/{sub:14} {key:42} "
                       f"{marcado or '(default)':24} [{origem}] {setting.description}")
     if not linhas:
-        print(f"nenhuma chave no grupo {group!r}"
-              + ("" if advanced else " no conjunto basico; tente --advanced"))
+        print(f"no keys in group {group!r}"
+              + ("" if advanced else " within the basic set; try --advanced"))
         return 1
     print("\n".join(linhas))
     return 0
@@ -304,16 +304,16 @@ def _configure_interactive(*, advanced: bool) -> int:
     from suite_core import config_registry as reg
 
     if not sys.stdin.isatty():
-        print("sem terminal interativo; use --list, --set K=V ou --unset K",
+        print("no interactive terminal; use --list, --set K=V or --unset K",
               file=sys.stderr)
         return 2
     categorias = sorted({s.category for s in reg.SETTINGS.values()
                          if advanced or s.remote_editable})
     while True:
-        print("\nGrupos:")
+        print("\nGroups:")
         for i, c in enumerate(categorias, start=1):
             print(f"  {i}. {c}")
-        escolha = input("grupo (numero, vazio sai): ").strip()
+        escolha = input("group (number, empty exits): ").strip()
         if not escolha:
             return 0
         try:
@@ -325,7 +325,7 @@ def _configure_interactive(*, advanced: bool) -> int:
         for i, k in enumerate(chaves, start=1):
             atual, origem = reg.effective(k)
             print(f"  {i}. {k} = {reg.mask(k, atual) or '(default)'} [{origem}]")
-        escolha = input("chave (numero, vazio volta): ").strip()
+        escolha = input("key (number, empty goes back): ").strip()
         if not escolha:
             continue
         try:
@@ -334,12 +334,12 @@ def _configure_interactive(*, advanced: bool) -> int:
             continue
         setting = reg.SETTINGS[chave]
         atual, origem = reg.effective(chave)
-        print(f"\n{chave}\n  {setting.description}\n  atual: "
+        print(f"\n{chave}\n  {setting.description}\n  current: "
               f"{reg.mask(chave, atual) or '(default)'} [{origem}] | default: "
-              f"{setting.default!r} | tipo: {setting.kind}")
-        novo = input("novo valor (vazio remove/volta ao default): ")
+              f"{setting.default!r} | kind: {setting.kind}")
+        novo = input("new value (empty removes / back to default): ")
         ok, detalhe = _configure_route(chave, novo.strip(), advanced=advanced)
-        print(("[ok] " if ok else "[erro] ") + detalhe)
+        print(("[ok] " if ok else "[error] ") + detalhe)
 
 
 def command_configure(args: argparse.Namespace) -> int:
@@ -351,15 +351,15 @@ def command_configure(args: argparse.Namespace) -> int:
         rc = 0
         for item in (args.set or []):
             if "=" not in item:
-                print(f"[erro] esperado CHAVE=valor, recebido {item!r}", file=sys.stderr)
+                print(f"[error] expected KEY=value, got {item!r}", file=sys.stderr)
                 return 2
             chave, valor = item.split("=", 1)
             ok, detalhe = _configure_route(chave.strip(), valor.strip(), advanced=advanced)
-            print(("[ok] " if ok else "[erro] ") + f"{chave.strip()}: {detalhe}")
+            print(("[ok] " if ok else "[error] ") + f"{chave.strip()}: {detalhe}")
             rc = rc if ok else 1
         for chave in (args.unset or []):
             ok, detalhe = _configure_route(chave.strip(), "", advanced=advanced)
-            print(("[ok] " if ok else "[erro] ") + f"{chave.strip()}: {detalhe}")
+            print(("[ok] " if ok else "[error] ") + f"{chave.strip()}: {detalhe}")
             rc = rc if ok else 1
         return rc
     return _configure_interactive(advanced=advanced)
@@ -371,10 +371,10 @@ def command_disable(args: argparse.Namespace) -> int:
     res = settings_writer.set_key("GATEKEEPER_SUITE_DISABLED", "true",
                                   require_editable=False)
     if not res.ok:
-        print(f"[erro] {res.detail}", file=sys.stderr)
+        print(f"[error] {res.detail}", file=sys.stderr)
         return 1
-    print("suite DESLIGADA: hooks em passthrough imediato (guardiao, governor, gates).")
-    print("Religar: suite_cli.py enable. Remocao real dos hooks: uninstall.py.")
+    print("suite DISABLED: hooks now pass through immediately (guardian, governor, gates).")
+    print("Re-enable with: suite_cli.py enable. Real hook removal: uninstall.py.")
     return 0
 
 
@@ -383,11 +383,11 @@ def command_enable(args: argparse.Namespace) -> int:
     res = settings_writer.set_key("GATEKEEPER_SUITE_DISABLED", "false",
                                   require_editable=False)
     if not res.ok:
-        print(f"[erro] {res.detail}", file=sys.stderr)
+        print(f"[error] {res.detail}", file=sys.stderr)
         return 1
-    print("suite LIGADA de novo.")
-    print("Atencao: se GATEKEEPER_SUITE_DISABLED estiver exportada no shell, ela vence "
-          "o settings ate a variavel sair do ambiente.")
+    print("suite ENABLED again.")
+    print("Note: if GATEKEEPER_SUITE_DISABLED is exported in your shell, it wins over "
+          "settings until the variable leaves the environment.")
     return 0
 
 
@@ -400,16 +400,16 @@ def command_decisions(args: argparse.Namespace) -> int:
     """
     trace = os.environ.get("GATEKEEPER_TRACE") or _settings_env().get("GATEKEEPER_TRACE", "")
     if str(trace).lower() not in ("1", "true", "yes"):
-        print("GATEKEEPER_TRACE está desligado; a gravação continua sempre ativa.")
-        print("Para exibir aqui: defina GATEKEEPER_TRACE=true (env ou settings.json) e rode de novo.")
+        print("GATEKEEPER_TRACE is off; recording stays always-on regardless.")
+        print("To display here: set GATEKEEPER_TRACE=true (env or settings.json) and run again.")
         return 1
     date = args.date or time.strftime("%Y-%m-%d")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-        print(f"Data inválida: {date!r} (esperado YYYY-MM-DD)", file=sys.stderr)
+        print(f"Invalid date: {date!r} (expected YYYY-MM-DD)", file=sys.stderr)
         return 2
     path = config_base_dir() / "gatekeeper-suite" / "decisions" / f"DECISIONS-{date}.jsonl"
     if not path.exists():
-        print(f"Sem registro para {date}: {path}", file=sys.stderr)
+        print(f"No record for {date}: {path}", file=sys.stderr)
         return 1
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     if args.tail and args.tail > 0:
