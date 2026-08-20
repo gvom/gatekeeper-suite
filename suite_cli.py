@@ -1154,6 +1154,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    # Console Windows usa cp1252 e um '→' num detail derruba o comando INTEIRO com
+    # UnicodeEncodeError depois de a gravação já ter acontecido (medido no configure
+    # --set UI_LANGUAGE). Degradar o glifo é melhor que mentir falha.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))

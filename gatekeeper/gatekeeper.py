@@ -5785,7 +5785,7 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
     de todos os métodos antes de o open decidir sozinho, e o custo é a política do piso."""
     _timeout = timeout if timeout is not None else min(REQUEST_TIMEOUT, 30)
     try:
-        system = _build_resolver_system()
+        system = _build_resolver_system() + _llm_lang_note()
         prompt = _build_resolver_prompt(event, base_reason, floor)
     except Exception:
         return None
