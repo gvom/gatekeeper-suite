@@ -90,6 +90,8 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     ("remoto", r"^GATEKEEPER_REMOTE(_MODE|_TIMEOUT)?$", "canal"),
     # ETAPA-B Fase 5: comportamento do canal, nao do hibrido — a chave e o opt-in do LEGADO.
     ("remoto", r"^GATEKEEPER_CLOSE_ON_LOCAL$", "canal"),
+    # P11: espelho do terminal (modo live).
+    ("remoto", r"^GATEKEEPER_LIVE", "live"),
 )
 
 # Rótulos dos grupos. Faltando, o próprio identificador é mostrado — grupo sem rótulo é feio, grupo
@@ -106,6 +108,7 @@ LABELS: Dict[str, Dict[str, str]] = {
     "sessao": {"pt": "Sessao e cache", "en": "Session and cache"},
     "interno": {"pt": "Interno e diagnostico", "en": "Internal and diagnostics"},
     "transporte": {"pt": "Transporte", "en": "Transport"},
+    "live": {"pt": "Modo live", "en": "Live mode"},
     "retentativa": {"pt": "Retentativa", "en": "Retry"},
     "timeouts": {"pt": "Prazos", "en": "Timeouts"},
     "limiares": {"pt": "Limiares de uso", "en": "Usage thresholds"},

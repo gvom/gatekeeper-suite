@@ -1,0 +1,225 @@
+"""Modo live (P11, tópico 15): espelho do terminal no Telegram, 1 mensagem por sessão.
+
+Cada sessão mantém UMA mensagem no chat com o texto mais recente do terminal — a
+atualização EDITA a mensagem da própria sessão, nunca a de outra (o requisito duro do
+dono é o isolamento por mensagem). O espelho é do TEXTO do assistant + cabeçalhos de
+ação (`● Tool(alvo)`); resultado de ferramenta NÃO entra.
+
+Entrega silenciosa: SÓ o `sendMessage` que CRIA (ou recria) a mensagem live leva
+`disable_notification=True`. Edições (`editMessageText`) não levam nem exigem o
+parâmetro, e nenhum outro sendMessage do projeto é afetado — o transporte/broker
+propaga `params` verbatim (medido em broker_server._bot_api), então não há wrapper a
+mudar nem default a tocar.
+
+Como todo módulo no caminho do hook: NÃO decide, NÃO bloqueia — o `api` é injetado,
+falha vira retorno classificado ("error:*"), nunca exceção para o chamador.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from typing import Callable, List, Optional
+
+from .paths import config_base_dir
+
+BUDGET_CHARS = 3500          # margem sob os 4096 do Telegram (prefixo incluso)
+STATE_TTL_S = 24 * 3600.0    # estado de sessão morta some na próxima escrita
+
+
+def live_dir() -> str:
+    return str(config_base_dir() / "gatekeeper-suite" / "live")
+
+
+def _state_path(sid: str) -> str:
+    seguro = "".join(c for c in sid if c.isalnum() or c in "-_")[:64] or "anon"
+    return os.path.join(live_dir(), f"{seguro}.json")
+
+
+def _load_state(sid: str) -> dict:
+    try:
+        with open(_state_path(sid), encoding="utf-8") as f:
+            dados = json.load(f)
+        return dados if isinstance(dados, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(sid: str, estado: dict) -> None:
+    """Escrita ATÔMICA (tmp + os.replace): leitura rasgada devolvia `{}` e o push
+    seguinte CRIAVA uma segunda mensagem live — a órfã congelada que o painel
+    flagrou. Corrida residual (Stop e PostToolUse criando ao MESMO tempo, sem
+    leitura rasgada no meio) fica documentada: probabilidade baixa, custo = uma
+    mensagem duplicada silenciosa; a última gravação vence e o fluxo se recupera."""
+    os.makedirs(live_dir(), exist_ok=True)
+    destino = _state_path(sid)
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(estado, f)
+    os.replace(tmp, destino)
+
+
+def _prune_states(now: float) -> None:
+    """Higiene barata: estados de sessões mortas (> TTL) somem na escrita seguinte."""
+    try:
+        for nome in os.listdir(live_dir()):
+            caminho = os.path.join(live_dir(), nome)
+            try:
+                if now - os.path.getmtime(caminho) > STATE_TTL_S:
+                    os.remove(caminho)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def _tool_target(entrada: dict) -> str:
+    """Alvo curto para o cabeçalho `● Tool(alvo)` — primeiro campo reconhecível."""
+    dados = entrada.get("input")
+    if not isinstance(dados, dict):
+        return ""
+    for campo in ("file_path", "path", "pattern", "url", "command", "description",
+                  "query", "skill", "prompt"):
+        valor = dados.get(campo)
+        if isinstance(valor, str) and valor.strip():
+            alvo = valor.strip().splitlines()[0]
+            return alvo[:57] + "…" if len(alvo) > 58 else alvo
+    return ""
+
+
+def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
+           redact: Optional[Callable[[str], str]] = None) -> str:
+    """Texto do exemplo do dono: assistant integral + `● Tool(alvo)`; sem resultados.
+
+    Lê só a CAUDA do transcript (256KB) e devolve os ÚLTIMOS `budget` chars após o
+    redact — o transcript pode conter QUALQUER coisa; redigir ANTES do corte é a
+    mesma regra do P09.
+    """
+    if not transcript_path or not str(transcript_path).lower().endswith(".jsonl"):
+        return ""
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            tamanho = f.tell()
+            f.seek(max(0, tamanho - 262_144))
+            bruto = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    partes: List[str] = []
+    for linha in bruto.splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        try:
+            entrada = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(entrada, dict) or entrada.get("type") != "assistant":
+            continue  # resultado de ferramenta/usuário NÃO entram no espelho
+        conteudo = (entrada.get("message") or {}).get("content")
+        if isinstance(conteudo, str):
+            if conteudo.strip():
+                partes.append(conteudo.strip())
+            continue
+        if not isinstance(conteudo, list):
+            continue
+        for bloco in conteudo:
+            if not isinstance(bloco, dict):
+                continue
+            if bloco.get("type") == "text" and str(bloco.get("text") or "").strip():
+                partes.append(str(bloco["text"]).strip())
+            elif bloco.get("type") == "tool_use":
+                nome = str(bloco.get("name") or "?")
+                alvo = _tool_target(bloco)
+                partes.append(f"● {nome}({alvo})" if alvo else f"● {nome}()")
+    texto = "\n".join(partes).strip()
+    if not texto:
+        return ""
+    if redact is not None:
+        texto = redact(texto)
+    return texto[-budget:]
+
+
+def prefix(sid: str, cwd: str, *, clock: Callable[[], float] = time.time) -> str:
+    """`🖥 <cwd-curto|sid8> · <hh:mm>` — sempre a primeira linha da mensagem live."""
+    curto = os.path.basename(str(cwd or "").rstrip("\\/")) or (sid[:8] or "?")
+    hora = time.strftime("%H:%M", time.localtime(clock()))
+    return f"🖥 {curto}|{sid[:8] or '?'} · {hora}"
+
+
+def _descricao(resp: object) -> str:
+    if isinstance(resp, dict):
+        return str(resp.get("description") or "").lower()
+    return ""
+
+
+def push(sid: str, cabecalho: str, texto: str, api: Callable, chat_id: str, *,
+         throttle_s: float = 3.0, timeout_s: int = 2,
+         clock: Callable[[], float] = time.time) -> str:
+    """Cria/edita a mensagem live DESTA sessão. Devolve a classe do desfecho.
+
+      "sent"              criou (sendMessage, disable_notification=True — SÓ aqui)
+      "resent"            mensagem perdida/apagada → recriada, também silenciosa
+      "edited"            editMessageText da mensagem própria (SEM o parâmetro)
+      "skipped-same"      hash igual: nada mudou, nenhuma chamada
+      "skipped-throttle"  dentro da janela de silêncio entre edits
+      "error:<classe>"    falha classificada; nunca levanta
+
+    Estado por sessão em `live/<sid>.json` {message_id, hash, ts}: sessão B nunca
+    enxerga (nem edita) a mensagem de A.
+    """
+    if not texto:
+        return "skipped-same"
+    corpo = f"{cabecalho}\n{texto}" if cabecalho else texto
+    corpo = corpo[-4000:]  # cinto: nunca estourar os 4096 do Telegram
+    agora = clock()
+    estado = _load_state(sid)
+    marca = hashlib.sha256(corpo.encode("utf-8", "replace")).hexdigest()[:16]
+    if estado.get("hash") == marca:
+        return "skipped-same"
+    try:
+        ts_anterior = float(estado.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        ts_anterior = 0.0
+    if agora - ts_anterior < max(0.0, throttle_s):
+        return "skipped-throttle"
+
+    def _criar() -> str:
+        # `disable_notification` EXCLUSIVO deste envio (e do reenvio): a mensagem
+        # live atualiza o tempo todo e não pode vibrar o bolso do dono a cada tool
+        # call. Nenhum outro sendMessage do projeto recebe o parâmetro.
+        resp = api("sendMessage", {
+            "chat_id": chat_id, "text": corpo, "disable_notification": True,
+        }, timeout_s)
+        if not (isinstance(resp, dict) and resp.get("ok")):
+            return f"error:send({_descricao(resp)[:40] or 'sem-ok'})"
+        resultado = resp.get("result") if isinstance(resp.get("result"), dict) else {}
+        _save_state(sid, {"message_id": resultado.get("message_id"),
+                          "hash": marca, "ts": agora})
+        _prune_states(agora)
+        return "sent"
+
+    try:
+        mid = estado.get("message_id")
+        if not mid:
+            return _criar()
+        resp = api("editMessageText", {
+            "chat_id": chat_id, "message_id": mid, "text": corpo,
+        }, timeout_s)
+        if isinstance(resp, dict) and resp.get("ok"):
+            _save_state(sid, {"message_id": mid, "hash": marca, "ts": agora})
+            return "edited"
+        descricao = _descricao(resp)
+        if "not modified" in descricao:
+            # Conteúdo idêntico no servidor (hash local perdido): conta como sucesso.
+            _save_state(sid, {"message_id": mid, "hash": marca, "ts": agora})
+            return "edited"
+        if "not found" in descricao or "can't be edited" in descricao \
+                or "message to edit" in descricao:
+            # Mensagem apagada/perdida: recria — TAMBÉM silenciosa, mesma regra.
+            saida = _criar()
+            return "resent" if saida == "sent" else saida
+        return f"error:edit({descricao[:40] or 'sem-ok'})"
+    except Exception as erro:
+        return f"error:{type(erro).__name__}"

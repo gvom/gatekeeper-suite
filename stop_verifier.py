@@ -433,6 +433,63 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     return HookResult(verdict=veredito, notified=notificado)
 
 
+def _live_push_final(payload: dict) -> None:
+    """Espelho live no Stop (P11): render + push com throttle ZERO.
+
+    Throttle zero de propósito: o Stop costuma chegar segundos após o último
+    PostToolUse, e a janela de 3s engoliria exatamente o texto FINAL do turno — o
+    hash continua impedindo edit sem mudança. Transporte: `direct_telegram_api`
+    (sendMessage/edit direto não disputa o lock do getUpdates — o 409 que o broker
+    serializa é só do polling); token vem do cofre via `load_secrets_into_environ`.
+    """
+    import os
+
+    env_live = str(os.environ.get("GATEKEEPER_LIVE") or "").strip().lower()
+    if env_live in ("0", "false", "no", "off"):
+        return
+    from suite_core import live_mirror
+    from suite_core.paths import config_base_dir
+    if env_live not in ("1", "true", "yes", "on"):
+        try:
+            flag = config_base_dir() / "gatekeeper-suite" / "live" / "enabled.json"
+            with open(flag, encoding="utf-8") as f:
+                if not bool(json.load(f).get("enabled")):
+                    return
+        except (OSError, ValueError):
+            return
+    from suite_core.secrets import load_secrets_into_environ
+    load_secrets_into_environ()
+    if str(os.environ.get("GATEKEEPER_REMOTE") or "").lower() != "telegram":
+        return
+    token = str(os.environ.get("GATEKEEPER_REMOTE_TOKEN") or "")
+    chat = str(os.environ.get("GATEKEEPER_REMOTE_CHAT_ID") or "")
+    if not (token and chat):
+        return
+    try:
+        # Espelho dos padroes do guardiao (painel P11, ressalva 1): `redact_value` era
+        # para valores de config e deixava passar o que o PostToolUse redigia.
+        from suite_core.secret_patterns import redact_text as _redigir
+    except Exception:
+        # FAIL-CLOSED (ressalva 2): sem redator, transcript NAO sai da maquina.
+        return
+    sid = str(payload.get("session_id") or "")
+    texto = live_mirror.render(str(payload.get("transcript_path") or ""),
+                               redact=_redigir)
+    if not texto:
+        return
+    from suite_core.remote.telegram_direct import direct_telegram_api
+
+    def _api(metodo: str, params: dict, timeout: int) -> dict:
+        # `wall_clock` (ressalva 4): timeout de socket nao cobre getaddrinfo — o repo
+        # ja mediu 59s com timeout=2. Teto de parede real de 2s; duplicata rara de
+        # sendMessage numa mensagem live editavel custa quase nada.
+        return direct_telegram_api(metodo, params, timeout, token=token,
+                                   wall_clock=2.0)
+
+    cab = live_mirror.prefix(sid, str(payload.get("cwd") or ""))
+    live_mirror.push(sid, cab, texto, _api, chat, throttle_s=0.0, timeout_s=2)
+
+
 def main(stdin_text: Optional[str] = None) -> int:
     # P07: interruptor mestre — dono desligou a suite; nada de segurar o Stop.
     try:
@@ -448,6 +505,12 @@ def main(stdin_text: Optional[str] = None) -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
+    # P11: push FINAL do espelho live — o texto de conclusão do turno só existe no
+    # Stop (o PostToolUse para na última ferramenta). Best-effort, nunca segura o Stop.
+    try:
+        _live_push_final(payload)
+    except Exception:
+        pass
     try:
         resultado = run(payload)
     except Exception:

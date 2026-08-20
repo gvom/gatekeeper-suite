@@ -354,6 +354,16 @@ _OUTROS = {
     "GATEKEEPER_NOTIFY_HEARTBEAT":
         "Avisa periodicamente que a pausa continua ativa. Desligar reduz mensagem durante pausa "
         "longa e remove o sinal de que ela nao foi esquecida.",
+    "GATEKEEPER_LIVE":
+        "Espelho do terminal no Telegram: cada sessao mantem UMA mensagem com o texto "
+        "mais recente (tool calls colapsados), editada in-place e criada em silencio "
+        "(sem som/vibracao). Tambem liga/desliga pelo chat com `gk live on|off`. "
+        "ESCOPO GLOBAL: ligado, TODO projeto/sessao deste usuario emite para o mesmo "
+        "chat — inclusive projetos sensiveis abertos em paralelo.",
+    "GATEKEEPER_LIVE_THROTTLE":
+        "Intervalo minimo entre edicoes da mensagem live de uma mesma sessao. Menor = "
+        "espelho mais fresco e mais chamadas a Bot API; o rate do Telegram e "
+        "compartilhado com as permissoes remotas.",
     "GATEKEEPER_SUITE_DISABLED":
         "Interruptor mestre da suite: com true, TODOS os hooks (guardiao, governor, "
         "gates de plano, verificador) devolvem passthrough imediato — nada e analisado, "

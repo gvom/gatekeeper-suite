@@ -130,6 +130,12 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_CONTENT_OVERLAP_LINES", "guardiao", "int", "10",
        "Linhas repetidas entre partes consecutivas para nao perder risco na fronteira.",
        minimum=0, maximum=50, steps=(2, 5, 10), remote_editable=True),
+    _s("GATEKEEPER_LIVE", "remoto", "bool", "false",
+       "Modo live: espelho do terminal no Telegram, uma mensagem por sessao.",
+       remote_editable=True),
+    _s("GATEKEEPER_LIVE_THROTTLE", "remoto", "duration_s", "3",
+       "Intervalo minimo entre edicoes da mensagem live de uma sessao.",
+       minimum=1, maximum=60, steps=(1, 3, 10), remote_editable=True),
 
     # ─── remoto ─────────────────────────────────────────────────────────────────
     _s("GATEKEEPER_REMOTE", "remoto", "enum", "", "Canal de aprovacao remota.",

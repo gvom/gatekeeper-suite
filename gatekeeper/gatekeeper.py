@@ -8703,6 +8703,7 @@ def _help_report() -> str:
         "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
         "  gk auto off | status   desliga / consulta",
         "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
+        "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
         "  gk help                esta ajuda",
         "Pisos de execucao (modo autonomo):",
     ]
@@ -8822,6 +8823,78 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     lines.append(f"  Modo autonomo: {'ATIVO' if _is_autonomous(sid) else 'inativo'} | piso '{fl}' ({_FLOOR_LEGEND[fl]})")
     return "\n".join(lines)
 
+# ─── Modo live (P11): espelho do terminal no Telegram, 1 mensagem por sessão ──
+LIVE_ENV = os.getenv("GATEKEEPER_LIVE", "").strip().lower()
+try:
+    LIVE_THROTTLE_S = float(os.getenv("GATEKEEPER_LIVE_THROTTLE", "3"))
+except (TypeError, ValueError):
+    # Env malformada nao pode derrubar o IMPORT do guardiao inteiro (painel P11,
+    # ressalva 5): um `=abc` aqui deixaria ate o PreToolUse de seguranca fail-open.
+    LIVE_THROTTLE_S = 3.0
+LIVE_FLAG_FILE = _gatekeeper_path(os.path.join("gatekeeper-suite", "live", "enabled.json"))
+
+
+def _live_enabled() -> bool:
+    """Env vence (precedência documentada); sem env, vale o toggle do `gk live`."""
+    if LIVE_ENV in ("1", "true", "yes", "on"):
+        return True
+    if LIVE_ENV in ("0", "false", "no", "off"):
+        return False
+    try:
+        with open(LIVE_FLAG_FILE, encoding="utf-8") as f:
+            return bool(json.load(f).get("enabled"))
+    except (OSError, ValueError):
+        return False
+
+
+def _apply_live(sub: str) -> str:
+    if sub not in ("on", "off", "status"):
+        return "uso: gk live on|off|status"
+    if sub == "status":
+        return ("[LIVE] ativo — cada sessao mantem sua mensagem no Telegram"
+                if _live_enabled() else "[LIVE] inativo")
+    try:
+        os.makedirs(os.path.dirname(LIVE_FLAG_FILE), exist_ok=True)
+        with open(LIVE_FLAG_FILE, "w", encoding="utf-8") as f:
+            json.dump({"enabled": sub == "on", "ts": time.time()}, f)
+    except OSError as e:
+        return f"[LIVE] falha ao gravar o toggle: {type(e).__name__}"
+    if LIVE_ENV:
+        return (f"[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={LIVE_ENV!r} "
+                "esta exportada e vence ate sair do ambiente")
+    return "[LIVE] ligado — espelho por sessao no Telegram" if sub == "on" \
+        else "[LIVE] desligado"
+
+
+def _live_push(event: dict) -> None:
+    """Best-effort no PostToolUse/Stop: NUNCA atrasa a ferramenta (timeout 2s, sem retry)."""
+    if not (_live_enabled() and REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
+        return
+    try:
+        from suite_core import live_mirror
+    except Exception:
+        return  # sem suite_core no path: live silenciosamente indisponível
+    try:
+        sid = str(event.get("session_id") or "")
+        texto = live_mirror.render(str(event.get("transcript_path") or ""),
+                                   redact=redact)
+        if not texto:
+            return
+        cab = live_mirror.prefix(sid, str(event.get("cwd") or ""))
+
+        def _api_2s(metodo: str, params: dict, timeout: int) -> dict:
+            # `wall_clock` (painel, ressalva 4): timeout de socket nao cobre DNS —
+            # medido 59s com timeout=2 neste repo. Teto de parede REAL de 2s.
+            return _tg_api(metodo, params, timeout, wall_clock=2.0)
+
+        saida = live_mirror.push(sid, cab, texto, _api_2s, REMOTE_CHAT_ID,
+                                 throttle_s=LIVE_THROTTLE_S, timeout_s=2)
+        if saida.startswith("error:"):
+            log(f"[LIVE] {saida}")
+    except Exception as e:
+        log(f"[LIVE] push falhou: {type(e).__name__}: {e}")
+
+
 def _handle_prompt_command(event: dict) -> Optional[str]:
     """Roteia comandos 'gk ...' do chat. Retorna a mensagem, ou None se não for comando."""
     prompt = event.get("prompt") or event.get("user_prompt") or event.get("prompt_text") or ""
@@ -8850,6 +8923,11 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
             return _apply_autonomous(sid, "on", floor=sub)
         floor = parts[3] if len(parts) > 3 else None
         return _apply_autonomous(sid, sub, floor=floor)
+    if verb == "live":
+        # P11: escopo GLOBAL de propósito (todas as sessões emitem; o isolamento do
+        # requisito do dono é por MENSAGEM — uma por sessão, cada uma edita só a sua).
+        sub = parts[2].lower() if len(parts) > 2 else "status"
+        return _apply_live(sub)
     return _help_report()
 
 # ─── Entrada principal ───────────────────────────────────────────────────────
@@ -8909,6 +8987,11 @@ def main() -> None:
             _close_remote_ask_on_local(event)
         except Exception as e:
             log(f"AVISO close-on-local: {e}")
+        # P11: cadência natural do espelho live — best-effort, orçamento ≤2s, sem retry.
+        try:
+            _live_push(event)
+        except Exception as e:
+            log(f"AVISO live: {e}")
         sys.exit(0)
 
     _validate_config_once()
