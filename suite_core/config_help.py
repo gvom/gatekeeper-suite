@@ -354,6 +354,15 @@ _OUTROS = {
     "GATEKEEPER_NOTIFY_HEARTBEAT":
         "Avisa periodicamente que a pausa continua ativa. Desligar reduz mensagem durante pausa "
         "longa e remove o sinal de que ela nao foi esquecida.",
+    "GATEKEEPER_NOTIFY_PLAN_READY":
+        "Avisa no Telegram quando um plano fica pronto aguardando aprovacao no terminal "
+        "(ExitPlanMode). Desligar deixa o plano parado em silencio — voce so descobre "
+        "voltando ao terminal. Skill que apenas escreve o arquivo de plano nao emite o "
+        "evento: use /plan para garantir o aviso.",
+    "GATEKEEPER_QUESTION_CONTEXT_CHARS":
+        "Quantos caracteres do texto que PRECEDE uma pergunta de multipla escolha vao "
+        "junto dela ao Telegram (citacao expansivel). 0 desliga; a pergunta e as opcoes "
+        "nunca sao cortadas por causa do contexto.",
     "GATEKEEPER_NOTIFY_COMPLETION":
         "Avisa quando o verificador confirma que o trabalho terminou. Preferencia propria, separada "
         "do aviso de recuperacao: desligar 'sessao pode ser retomada' nao deveria calar a conclusao.",

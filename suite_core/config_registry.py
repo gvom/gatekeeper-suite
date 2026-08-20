@@ -102,6 +102,12 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_NOTIFY_COMPLETION", "notificacoes", "bool", "true",
        "Avisa quando o verificador confirma que o trabalho terminou, ficou bloqueado ou falhou.",
        remote_editable=True, target="notification-store"),
+    _s("GATEKEEPER_NOTIFY_PLAN_READY", "notificacoes", "bool", "true",
+       "Avisa quando um plano fica pronto aguardando aprovacao no terminal.",
+       remote_editable=True),
+    _s("GATEKEEPER_QUESTION_CONTEXT_CHARS", "notificacoes", "int", "1500",
+       "Contexto do terminal anexado a pergunta de multipla escolha no Telegram (0 desliga).",
+       minimum=0, maximum=3000, steps=(100, 500, 1500), remote_editable=True),
 
     # ─── remoto ─────────────────────────────────────────────────────────────────
     _s("GATEKEEPER_REMOTE", "remoto", "enum", "", "Canal de aprovacao remota.",

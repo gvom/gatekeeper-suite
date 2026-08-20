@@ -6884,6 +6884,66 @@ QUESTION_TOOL = "AskUserQuestion"
 # mantemos o texto completo na mensagem.
 QUESTION_BTN_MAX = 40
 QUESTION_TEXT_MAX = 3500  # margem sob o limite de 4096 caracteres do sendMessage
+# P09 (tópico 11): orcamento de CONTEXTO anexado a pergunta — as ultimas linhas do texto
+# do assistant que precede o AskUserQuestion no transcript. 0 desliga.
+QUESTION_CONTEXT_CHARS = int(os.getenv("GATEKEEPER_QUESTION_CONTEXT_CHARS", "1500"))
+
+
+def _question_transcript_context(event: dict) -> str:
+    """Texto do assistant que PRECEDE o AskUserQuestion, lido do transcript da sessao.
+
+    Sem isto a decisao chegava ao Telegram so com pergunta+opcoes — o relatorio/tabela
+    que a motivou ficava no terminal (relato do dono, tópico 11). Best-effort em todos
+    os degraus: qualquer falha devolve "" e a pergunta segue sem contexto.
+
+    O transcript pode conter QUALQUER coisa (comando, segredo ecoado): redact()
+    obrigatorio ANTES do corte de orcamento, nunca depois.
+    """
+    if QUESTION_CONTEXT_CHARS <= 0:
+        return ""
+    path = str(event.get("transcript_path") or "")
+    if not path:
+        return ""
+    if not path.lower().endswith(".jsonl"):
+        # Defesa em profundidade (painel): o campo vem do core do Claude Code, mas um
+        # payload forjado apontando arquivo arbitrario ecoaria conteudo no Telegram.
+        log("[QUESTION] transcript_path sem sufixo .jsonl; ignorando contexto")
+        return ""
+    try:
+        # Cauda do arquivo, nao o arquivo inteiro: transcripts crescem por sessao e o
+        # texto que interessa e o do ULTIMO turno.
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            tamanho = f.tell()
+            f.seek(max(0, tamanho - 262_144))
+            bruto = f.read().decode("utf-8", errors="replace")
+    except OSError as e:
+        log(f"[QUESTION] transcript ilegivel ({type(e).__name__}); pergunta segue sem contexto")
+        return ""
+    for linha in reversed(bruto.splitlines()):
+        linha = linha.strip()
+        if not linha:
+            continue
+        try:
+            entrada = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(entrada, dict) or entrada.get("type") != "assistant":
+            continue
+        conteudo = (entrada.get("message") or {}).get("content")
+        textos: List[str] = []
+        if isinstance(conteudo, str):
+            textos = [conteudo]
+        elif isinstance(conteudo, list):
+            textos = [str(b.get("text") or "") for b in conteudo
+                      if isinstance(b, dict) and b.get("type") == "text"]
+        texto = "\n".join(t for t in textos if t.strip()).strip()
+        if not texto:
+            # Turno so com tool_use (o proprio AskUserQuestion): o texto esta num
+            # turno anterior — continua subindo.
+            continue
+        return redact(texto)[-QUESTION_CONTEXT_CHARS:]
+    return ""
 
 
 def _html_escape(value: object) -> str:
@@ -6931,15 +6991,15 @@ def _question_describe(questions: List[dict]) -> str:
 
 
 def _question_message(question: dict, index: int, total: int, options: List[dict],
-                      done: Optional[List[str]] = None) -> str:
+                      done: Optional[List[str]] = None, context: str = "") -> str:
     header = _html_escape(question.get("header") or "Decisão")
     lines = ["<b>Claude precisa de uma decisão</b>"]
     if total > 1:
         lines.append(f"Pergunta {index + 1} de {total}")
     for entry in (done or []):
         lines.append(f"✓ {entry}")
-    lines.append("")
-    lines.append(f"<b>{header}</b> — {_html_escape(question.get('question'))}")
+    corpo = [""]
+    corpo.append(f"<b>{header}</b> — {_html_escape(question.get('question'))}")
     details = []
     for position, option in enumerate(options, start=1):
         label = _html_escape(option.get("label"))
@@ -6947,9 +7007,22 @@ def _question_message(question: dict, index: int, total: int, options: List[dict
         details.append(f"{position}. <b>{label}</b>" + (f" — {description}" if description else ""))
     if details:
         # Blockquote expansível mantém descrições longas sem poluir a tela.
-        lines += ["", "<blockquote expandable>" + "\n".join(details) + "</blockquote>"]
+        corpo += ["", "<blockquote expandable>" + "\n".join(details) + "</blockquote>"]
     if question.get("multiSelect"):
-        lines += ["", "<i>Marque quantas quiser e toque em Confirmar.</i>"]
+        corpo += ["", "<i>Marque quantas quiser e toque em Confirmar.</i>"]
+    if context:
+        # P09: contexto ACIMA da pergunta, em citacao expansivel. O ajuste ao teto corta
+        # o CONTEXTO (pela frente — a cauda e o que precede a pergunta), nunca a
+        # pergunta/opcoes. Corte pos-escape pode partir uma entidade HTML no comeco do
+        # trecho ("amp;..."): cosmetico e aceito, em troca da garantia de teto.
+        base_len = len("\n".join(lines + corpo))
+        disponivel = QUESTION_TEXT_MAX - base_len - 64
+        if disponivel >= 80:
+            esc = _html_escape(context)
+            if len(esc) > disponivel:
+                esc = esc[-disponivel:]
+            lines += ["", "<blockquote expandable>🧾 " + esc + "</blockquote>"]
+    lines += corpo
     text = "\n".join(lines)
     return text if len(text) <= QUESTION_TEXT_MAX else text[:QUESTION_TEXT_MAX] + "…"
 
@@ -7086,11 +7159,16 @@ def _escopo_consumidor(nome: str):
     return escopo
 
 
-def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dict]:
+def _question_ask_remote(questions: List[dict], deadline: float,
+                         context: str = "") -> Optional[dict]:
     """Conduz o formulario no Telegram.
 
     Retorna {indice_da_pergunta: [indices_de_opcao]} quando TODAS forem respondidas, ou
     None em cancelamento/prazo/erro — nesse caso a decisao segue para o terminal.
+
+    `context` (P09): texto do terminal que precede a pergunta, ja redigido e dentro do
+    orcamento — entra em toda re-renderizacao (a mensagem e UMA, reescrita por pergunta,
+    entao o contexto continua visivel do inicio ao fim do formulario).
     """
     if not (REMOTE_TOKEN and REMOTE_CHAT_ID):
         return None
@@ -7123,7 +7201,7 @@ def _question_ask_remote(questions: List[dict], deadline: float) -> Optional[dic
                 return None
             multi = bool(question.get("multiSelect"))
             selected: set = set()
-            text = _question_message(question, index, total, options, done)
+            text = _question_message(question, index, total, options, done, context)
             keyboard = _question_keyboard(question, token, index, options, selected)
             try:
                 if message_id is None:
@@ -7404,6 +7482,71 @@ def _handle_elicitation_event(event: dict) -> None:
         _manifest_close_interaction(sessao, interacao)
 
 
+# P09 (tópico 12): "plano pronto, aguardando aprovacao" — aviso sincrono no proprio
+# evento ExitPlanMode. LIMITE documentado e aceito no plano: skill que so ESCREVE o plan
+# file (sem ExitPlanMode) nao emite evento nenhum — sem manifesto aberto nem o watchdog
+# de inatividade cobre. Recomendacao ao dono: usar /plan, que passa por ExitPlanMode.
+NOTIFY_PLAN_READY = os.getenv("GATEKEEPER_NOTIFY_PLAN_READY", "true").lower() == "true"
+PLAN_NOTIFY_FILE = _gatekeeper_path("gatekeeper_plan_notify.json")
+PLAN_NOTIFY_TTL = 6 * 3600.0    # mesma sessao+plano nao repete o rotulo dentro disto
+PLAN_NOTIFY_MAX = 50
+
+
+def _notify_plan_ready(event: dict) -> None:
+    """Mensagem-rotulo unica por sessao+plano quando ExitPlanMode e interceptado.
+
+    O relato do dono (tópico 12): plano pronto aguardando escolha e NENHUM aviso — so
+    descobriu voltando ao terminal. O evento chega duas vezes (PreToolUse e
+    PermissionRequest) e o dedup por sessao+hash do plano segura a repeticao; o arquivo
+    de dedup e best-effort SEM lease (corrida entre as duas passagens e benigna: pior
+    caso, um rotulo duplicado). Nunca bloqueia: qualquer falha e log e segue.
+    """
+    if not (NOTIFY_PLAN_READY and REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
+        return
+    sid = str(event.get("session_id") or "")
+    _tn, tool_input = _resolve_tool_info(event)
+    plano = str((tool_input or {}).get("plan") or "") if isinstance(tool_input, dict) else ""
+    chave = hashlib.sha256(f"{sid}:{plano}".encode("utf-8")).hexdigest()[:16]
+    agora = time.time()
+    vistos: dict = {}
+    try:
+        with open(PLAN_NOTIFY_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            vistos = {str(k): float(v) for k, v in data.items()
+                      if isinstance(v, (int, float))}
+    except (OSError, ValueError):
+        vistos = {}
+    ts = vistos.get(chave)
+    if ts and agora - ts < PLAN_NOTIFY_TTL:
+        log("[PLAN-READY] aviso ja enviado para esta sessao+plano; nao repetindo")
+        return
+    sid8 = sid[:8] or "?"
+    projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
+    texto = (f"📋 Sessao {sid8} ({projeto}): plano pronto — "
+             f"aguardando sua aprovacao no terminal")
+    try:
+        resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 10)
+        if not resp.get("ok"):
+            log(f"[PLAN-READY] sendMessage recusado: {str(resp)[:120]}")
+            return
+    except Exception as e:
+        log(f"[PLAN-READY] envio falhou: {type(e).__name__}: {e}")
+        return
+    log(f"[PLAN-READY] aviso enviado (sessao {sid8})")
+    # Registro do dedup DEPOIS do envio confirmado: falha de envio nao queima a chave.
+    vistos[chave] = agora
+    vistos = {k: v for k, v in vistos.items() if agora - v < 24 * 3600.0}
+    if len(vistos) > PLAN_NOTIFY_MAX:
+        for k in sorted(vistos, key=vistos.get)[:len(vistos) - PLAN_NOTIFY_MAX]:
+            vistos.pop(k, None)
+    try:
+        with open(PLAN_NOTIFY_FILE, "w", encoding="utf-8") as f:
+            json.dump(vistos, f)
+    except OSError as e:
+        log(f"[PLAN-READY] dedup nao gravado: {type(e).__name__}: {e}")
+
+
 def _handle_question_event_inner(event: dict) -> None:
     """Decisoes interativas do Claude. Resolve e encerra o processo.
 
@@ -7430,8 +7573,15 @@ def _handle_question_event_inner(event: dict) -> None:
 
     log(f"[QUESTION] {len(questions)} pergunta(s) | {_question_describe(questions)}")
     if REMOTE_ENABLED and questions:
+        # P09: contexto do terminal junto da pergunta. Best-effort — sem transcript,
+        # a pergunta vai como sempre foi.
         try:
-            chosen = _question_ask_remote(questions, time.time() + REMOTE_TIMEOUT)
+            contexto = _question_transcript_context(event)
+        except Exception as e:
+            log(f"[QUESTION] contexto indisponivel: {type(e).__name__}: {e}")
+            contexto = ""
+        try:
+            chosen = _question_ask_remote(questions, time.time() + REMOTE_TIMEOUT, contexto)
         except Exception as e:
             log(f"[QUESTION] fluxo remoto falhou: {type(e).__name__}: {e}")
             chosen = None
@@ -8689,6 +8839,12 @@ def main() -> None:
     if tool_name == QUESTION_TOOL:
         _handle_question_event(event)
     if tool_name == "ExitPlanMode":
+        # P09 (tópico 12): antes de sair, o rotulo "plano pronto" — o dono descobria o
+        # plano parado so voltando ao terminal. Best-effort; dedup por sessao+plano.
+        try:
+            _notify_plan_ready(event)
+        except Exception as e:
+            log(f"[PLAN-READY] aviso falhou: {type(e).__name__}: {e}")
         # A revisao de plano tem hook proprio (`plan_gate.py`), com store, hash e maquina de
         # estados. Aqui a saida e sem output de proposito: o `PermissionRequest` tem matcher `.*`,
         # entao um plano chega a este processo mesmo sem registro em `PreToolUse`, e deixar o

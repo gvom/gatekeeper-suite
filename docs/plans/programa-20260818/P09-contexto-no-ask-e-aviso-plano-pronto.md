@@ -69,7 +69,33 @@ obrigatório); suíte+harness; `install.py`; commit.
 
 ## 7. Registro de Execução
 
-(vazio)
+- 2026-08-19: Etapa 0 revalidada no código — t11: `_question_message` montava só
+  header/pergunta/opções (nenhum contexto; call site único no formulário de mensagem
+  única); t12: `_notice_idle_runs` itera apenas `open_runs()` do ManifestStore — sessão
+  sem manifesto NÃO coberta, e a preferência usada é a de "completion"; não existe hook
+  `Notification` registrado.
+- 2026-08-19: **Implementado.** t11: `_question_transcript_context` lê a cauda (256KB) do
+  transcript JSONL, pega o último texto do assistant (pulando turno só-tool_use),
+  `redact()` ANTES do corte de orçamento (`GATEKEEPER_QUESTION_CONTEXT_CHARS`, default
+  1500, 0 desliga) e anexa em citação expansível ACIMA da pergunta
+  (`_question_message(..., context)`); ajuste ao teto corta o contexto (pela frente,
+  pós-escape), nunca pergunta/opções; best-effort em todos os degraus (transcript
+  ilegível → pergunta vai sem contexto). t12: `_notify_plan_ready` no evento
+  ExitPlanMode — mensagem-rótulo (sessão 8 + basename do cwd, ZERO conteúdo do plano),
+  gate `GATEKEEPER_NOTIFY_PLAN_READY` (default true), dedup por sha256(sessão:plano)
+  em `gatekeeper_plan_notify.json` (TTL 6h, prune 24h, cap 50, registrado só após envio
+  confirmado). Limite documentado e aceito: skill que só escreve o plan file (sem
+  ExitPlanMode) não emite evento — recomendar /plan. Envs registradas em
+  config_registry + config_help.
+- 2026-08-19: Painel 3 (segurança: transcript): APROVADO-COM-RESSALVAS. Incorporada:
+  exigir sufixo `.jsonl` no `transcript_path` (defesa em profundidade contra payload
+  forjado ecoando arquivo arbitrário). Registrada sem ação (padrão pré-existente dos
+  ~15 int envs): leitura runtime sem clamp do registry — neutralizada pelo orçamento
+  da mensagem. Verificação: suíte 1520 passed (+14 em
+  tests/test_question_context_plan_ready.py), harness 793 OK (dublê de
+  `_question_ask_remote` atualizado para a assinatura com `context`), `install.py`
+  aplicado. Pendente do dono: célula viva (AskUserQuestion com relatório antes; plano
+  via /plan sem responder → rótulo no Telegram).
 
 ## 8. Conflitos
 
