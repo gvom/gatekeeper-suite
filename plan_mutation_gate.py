@@ -65,6 +65,13 @@ def _deny(reason: str) -> int:
 
 
 def main(stdin_text=None) -> int:
+    # P07: interruptor mestre — dono desligou a suite; o gate fica inerte.
+    try:
+        from suite_core.kill_switch import suite_disabled
+        if suite_disabled():
+            return 0
+    except Exception:
+        pass
     try:
         from plan_review.config import ConfigError, load_config
     except Exception:

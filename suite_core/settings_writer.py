@@ -187,8 +187,14 @@ def _target_path(setting: registry.Setting) -> Path:
 def set_key(key: str, valor: object, *, chat_id: str = "",
             authorized_chat_id: Optional[str] = None,
             lease_timeout: float = 5.0,
+            require_editable: bool = True,
             _writer: Optional[Callable] = None) -> WriteResult:
-    """Aplica uma alteração. Devolve o resultado; nunca levanta."""
+    """Aplica uma alteração. Devolve o resultado; nunca levanta.
+
+    `require_editable=False` (P07) é a porta do CLI LOCAL `configure --advanced`:
+    `remote_editable` protege o canal do Telegram, não o dono na própria máquina.
+    Callback remoto continua passando pelo default True.
+    """
     texto = "" if valor is None else str(valor).strip()
     anterior, _origem = registry.effective(key) if key in registry.SETTINGS else ("", "default")
 
@@ -201,7 +207,7 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
     if authorized_chat_id is not None and str(chat_id) != str(authorized_chat_id):
         return falha("chat nao autorizado")
 
-    ok, motivo = registry.validate(key, texto, require_editable=True)
+    ok, motivo = registry.validate(key, texto, require_editable=require_editable)
     if not ok:
         return falha(motivo)
 
@@ -304,3 +310,48 @@ def undo(entrada: dict, *, chat_id: str = "",
                            "valor anterior esta mascarado na auditoria; desfazer escreveria a mascara")
     return set_key(key, str(entrada.get("from") or ""), chat_id=chat_id,
                    authorized_chat_id=authorized_chat_id)
+
+
+def unset_key(key: str, *, lease_timeout: float = 5.0,
+              _writer: Optional[Callable] = None) -> WriteResult:
+    """Remove a chave do bloco `env` do settings.json (P07, `configure --unset`).
+
+    Diferente de `set_key(key, "")` — que grava STRING VAZIA e pode nem validar
+    (int/enum) —, remover devolve a chave ao DEFAULT do registry. Cirúrgico como o
+    resto do arquivo: lease, backup, auditoria; o resto do settings fica intacto.
+    """
+    setting = registry.SETTINGS.get(key)
+    if setting is None:
+        return WriteResult(False, key, "", "", f"chave desconhecida: {key}")
+    if setting.target == "notification-store":
+        # No store não existe "ausente": o campo é sempre materializado. Voltar ao
+        # default é gravar o default — sem caminho separado de remoção.
+        return set_key(key, setting.default, require_editable=False,
+                       lease_timeout=lease_timeout, _writer=_writer)
+    anterior, _origem = registry.effective(key)
+    caminho = settings_path()
+    lease = FileLease("settings-write", directory=caminho.parent, stale_after=30.0)
+    if not lease.acquire(timeout=max(0.0, lease_timeout)):
+        return WriteResult(False, key, "", anterior,
+                           "outra alteracao em andamento; tente de novo")
+    writer = _writer or atomic_write_json
+    try:
+        backup = _backup(caminho)
+        dados = load_json(caminho, {})
+        if not isinstance(dados, dict):
+            dados = {}
+        bloco = dados.get("env")
+        dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
+        existia = key in dados["env"]
+        dados["env"].pop(key, None)
+        writer(caminho, dados, mode=0o600)
+    except Exception as erro:
+        detalhe = f"falha ao remover: {type(erro).__name__}: {erro}"
+        _audit(key, anterior, "", "", False, detalhe)
+        return WriteResult(False, key, "", anterior, detalhe)
+    finally:
+        lease.release()
+    detalhe = ("removida; volta ao default do registry" if existia
+               else "nao estava no settings; nada a remover")
+    _audit(key, anterior, "", "", True, detalhe)
+    return WriteResult(True, key, "", anterior, detalhe)

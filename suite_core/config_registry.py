@@ -85,6 +85,12 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_UI_LANGUAGE", "interface", "enum", "pt",
        "Idioma da tela de configuracao no Telegram.",
        choices=("pt", "en"), remote_editable=True),
+    # P07: interruptor mestre. NUNCA remote_editable — desligar o guardiao pelo canal
+    # que o guardiao protege seria a escada encostada no proprio muro. So CLI local.
+    # `critical` e o que exclui a chave da regra "bool normal ⟹ editavel por botao".
+    _s("GATEKEEPER_SUITE_DISABLED", "interface", "bool", "false",
+       "Desliga a suite inteira: todos os hooks viram passthrough imediato.",
+       sensitivity="critical"),
 
     # ─── notificações: o conjunto de menor risco, e o primeiro editável ──────────
     _s("GATEKEEPER_NOTIFY_PAUSE", "notificacoes", "bool", "true",
@@ -105,6 +111,13 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_NOTIFY_PLAN_READY", "notificacoes", "bool", "true",
        "Avisa quando um plano fica pronto aguardando aprovacao no terminal.",
        remote_editable=True),
+    # Lidas por notifications.py desde antes do P07; estavam fora do registry (fantasmas
+    # achados pela auditoria de paridade). Kind `text`: hora 0-23 OU vazio (desligado) —
+    # um `int` obrigaria default numerico e mudaria o comportamento "ausente = sem janela".
+    _s("GATEKEEPER_NOTIFY_QUIET_START", "notificacoes", "text", "",
+       "Inicio da janela de silencio das notificacoes (hora 0-23; vazio desliga)."),
+    _s("GATEKEEPER_NOTIFY_QUIET_END", "notificacoes", "text", "",
+       "Fim da janela de silencio das notificacoes (hora 0-23; vazio desliga)."),
     _s("GATEKEEPER_QUESTION_CONTEXT_CHARS", "notificacoes", "int", "1500",
        "Contexto do terminal anexado a pergunta de multipla escolha no Telegram (0 desliga).",
        minimum=0, maximum=3000, steps=(100, 500, 1500), remote_editable=True),

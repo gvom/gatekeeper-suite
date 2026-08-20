@@ -110,6 +110,18 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         None if writable else "Grant write permission or set CLAUDE_CONFIG_DIR.",
     ))
 
+    # P07: interruptor mestre em primeiro plano — uma suite desligada "funciona"
+    # perfeitamente em silencio, e o doctor tem de dizer o porque.
+    try:
+        from .kill_switch import suite_disabled
+        if suite_disabled():
+            items.append(HealthItem(
+                "suite", "warning", "DISABLED by owner (GATEKEEPER_SUITE_DISABLED)",
+                "Re-enable with: suite_cli.py enable",
+            ))
+    except Exception:
+        pass
+
     commands = _hook_commands(settings)
     # A politica tambem registra. No modo hardened os hooks moram nela de proposito e saem do
     # escopo de usuario para nao executar duas vezes; contar so o `settings.json` fazia o relatorio

@@ -20,6 +20,13 @@ except Exception:
 
 
 def main() -> int:
+    # P07: interruptor mestre — dono desligou a suite; nem o daemon sobe.
+    try:
+        from suite_core.kill_switch import suite_disabled
+        if suite_disabled():
+            return 0
+    except Exception:
+        pass
     try:
         from governor.monitor import spawn_detached
         spawn_detached()

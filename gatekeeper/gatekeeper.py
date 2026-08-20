@@ -168,6 +168,28 @@ def _gatekeeper_path(name: str) -> str:
     return os.path.join(_gatekeeper_config_dir(), name)
 
 
+def _suite_disabled() -> bool:
+    """Interruptor mestre (P07): espelho inline de `suite_core.kill_switch.suite_disabled`.
+
+    Env exportada vence (precedencia documentada); depois o settings.json AO VIVO — o
+    bloco `env` vira foto no inicio da sessao, e um `suite_cli disable` no meio dela
+    seria inerte se so a foto contasse. Falha de leitura = suite LIGADA: o interruptor
+    desliga a protecao, entao o erro dele nunca pode desliga-la por acidente.
+    """
+    if str(os.getenv("GATEKEEPER_SUITE_DISABLED") or "").strip().lower() in (
+            "1", "true", "yes", "on"):
+        return True
+    try:
+        with open(os.path.join(_gatekeeper_config_dir(), "settings.json"),
+                  encoding="utf-8") as f:
+            dados = json.load(f)
+        bloco = dados.get("env") if isinstance(dados, dict) else {}
+        return str((bloco or {}).get("GATEKEEPER_SUITE_DISABLED") or "").strip().lower() \
+            in ("1", "true", "yes", "on")
+    except (OSError, ValueError):
+        return False
+
+
 # ─── Configuração ────────────────────────────────────────────────────────────
 # ANTES de qualquer constante: reconcilia o ambiente com o `settings.json` atual.
 #
@@ -8847,6 +8869,12 @@ def main() -> None:
     # Guarda anti-recursao (Fase 5C): se rodando DENTRO de um subagente claude -p
     # disparado por este proprio hook, sair imediatamente sem output (= default CC).
     if inside:
+        sys.exit(0)
+
+    # P07: interruptor mestre — dono desligou a suite; passthrough imediato, sem ler
+    # stdin nem emitir output (= default do Claude Code). Copia inline da regra de
+    # `suite_core.kill_switch` porque a copia instalada roda sem suite_core no path.
+    if _suite_disabled():
         sys.exit(0)
 
     try:

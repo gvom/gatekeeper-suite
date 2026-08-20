@@ -434,6 +434,13 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
 
 
 def main(stdin_text: Optional[str] = None) -> int:
+    # P07: interruptor mestre — dono desligou a suite; nada de segurar o Stop.
+    try:
+        from suite_core.kill_switch import suite_disabled
+        if suite_disabled():
+            return 0
+    except Exception:
+        pass
     try:
         bruto = sys.stdin.read() if stdin_text is None else stdin_text
         payload = json.loads(bruto or "{}")

@@ -245,6 +245,152 @@ def command_logs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_route(key: str, value: str, *, advanced: bool) -> tuple[bool, str]:
+    """Grava UMA chave pelo canal certo: cofre para segredo, settings para o resto.
+
+    Contrato de 2026-08-18 preservado: escrita cirurgica (`set_key`/`unset_key`
+    tocam so a chave pedida; `SecretStore.merge` — vazio REMOVE, nao mencionado FICA).
+    """
+    from suite_core import config_registry as reg
+    from suite_core import settings_writer
+    from suite_core.secrets import SecretStore
+
+    setting = reg.SETTINGS.get(key)
+    if setting is None:
+        return False, f"chave desconhecida: {key} (veja configure --advanced --list)"
+    if setting.sensitivity == "sensitive":
+        SecretStore().merge({key: value})
+        return True, ("segredo gravado no cofre" if value.strip()
+                      else "segredo removido do cofre")
+    if not advanced and not setting.remote_editable:
+        return False, (f"{key} esta fora do conjunto basico "
+                       f"(sensibilidade '{setting.sensitivity}'); use --advanced")
+    if value == "":
+        res = settings_writer.unset_key(key)
+        return res.ok, res.detail
+    if advanced and setting.sensitivity == "critical":
+        print(f"[aviso] {key} e CRITICA: valor errado pode trancar o canal remoto "
+              "ou mudar o comportamento do guardiao. Alterando mesmo assim.")
+    res = settings_writer.set_key(key, value, require_editable=not advanced)
+    return res.ok, res.detail
+
+
+def _configure_list(group: str, *, advanced: bool) -> int:
+    from suite_core import config_registry as reg
+    from suite_core.config_groups import subcategory_for
+
+    linhas = []
+    for key, setting in sorted(reg.SETTINGS.items()):
+        if not advanced and not setting.remote_editable:
+            continue
+        if group and setting.category != group and \
+                subcategory_for(key, setting.category) != group:
+            continue
+        atual, origem = reg.effective(key)
+        marcado = reg.mask(key, atual)
+        sub = subcategory_for(key, setting.category)
+        linhas.append(f"{setting.category}/{sub:14} {key:42} "
+                      f"{marcado or '(default)':24} [{origem}] {setting.description}")
+    if not linhas:
+        print(f"nenhuma chave no grupo {group!r}"
+              + ("" if advanced else " no conjunto basico; tente --advanced"))
+        return 1
+    print("\n".join(linhas))
+    return 0
+
+
+def _configure_interactive(*, advanced: bool) -> int:
+    """Menu por grupos: categoria → chave → valor. Sem TTY, oriente e saia."""
+    from suite_core import config_registry as reg
+
+    if not sys.stdin.isatty():
+        print("sem terminal interativo; use --list, --set K=V ou --unset K",
+              file=sys.stderr)
+        return 2
+    categorias = sorted({s.category for s in reg.SETTINGS.values()
+                         if advanced or s.remote_editable})
+    while True:
+        print("\nGrupos:")
+        for i, c in enumerate(categorias, start=1):
+            print(f"  {i}. {c}")
+        escolha = input("grupo (numero, vazio sai): ").strip()
+        if not escolha:
+            return 0
+        try:
+            categoria = categorias[int(escolha) - 1]
+        except (ValueError, IndexError):
+            continue
+        chaves = sorted(k for k, s in reg.SETTINGS.items()
+                        if s.category == categoria and (advanced or s.remote_editable))
+        for i, k in enumerate(chaves, start=1):
+            atual, origem = reg.effective(k)
+            print(f"  {i}. {k} = {reg.mask(k, atual) or '(default)'} [{origem}]")
+        escolha = input("chave (numero, vazio volta): ").strip()
+        if not escolha:
+            continue
+        try:
+            chave = chaves[int(escolha) - 1]
+        except (ValueError, IndexError):
+            continue
+        setting = reg.SETTINGS[chave]
+        atual, origem = reg.effective(chave)
+        print(f"\n{chave}\n  {setting.description}\n  atual: "
+              f"{reg.mask(chave, atual) or '(default)'} [{origem}] | default: "
+              f"{setting.default!r} | tipo: {setting.kind}")
+        novo = input("novo valor (vazio remove/volta ao default): ")
+        ok, detalhe = _configure_route(chave, novo.strip(), advanced=advanced)
+        print(("[ok] " if ok else "[erro] ") + detalhe)
+
+
+def command_configure(args: argparse.Namespace) -> int:
+    """Configuracao standalone (P07): muda a suite instalada sem passar pelo wizard."""
+    advanced = bool(args.advanced)
+    if args.list or args.group:
+        return _configure_list(args.group or "", advanced=advanced)
+    if args.set or args.unset:
+        rc = 0
+        for item in (args.set or []):
+            if "=" not in item:
+                print(f"[erro] esperado CHAVE=valor, recebido {item!r}", file=sys.stderr)
+                return 2
+            chave, valor = item.split("=", 1)
+            ok, detalhe = _configure_route(chave.strip(), valor.strip(), advanced=advanced)
+            print(("[ok] " if ok else "[erro] ") + f"{chave.strip()}: {detalhe}")
+            rc = rc if ok else 1
+        for chave in (args.unset or []):
+            ok, detalhe = _configure_route(chave.strip(), "", advanced=advanced)
+            print(("[ok] " if ok else "[erro] ") + f"{chave.strip()}: {detalhe}")
+            rc = rc if ok else 1
+        return rc
+    return _configure_interactive(advanced=advanced)
+
+
+def command_disable(args: argparse.Namespace) -> int:
+    """Desliga a suite inteira: todo hook vira passthrough imediato (P07)."""
+    from suite_core import settings_writer
+    res = settings_writer.set_key("GATEKEEPER_SUITE_DISABLED", "true",
+                                  require_editable=False)
+    if not res.ok:
+        print(f"[erro] {res.detail}", file=sys.stderr)
+        return 1
+    print("suite DESLIGADA: hooks em passthrough imediato (guardiao, governor, gates).")
+    print("Religar: suite_cli.py enable. Remocao real dos hooks: uninstall.py.")
+    return 0
+
+
+def command_enable(args: argparse.Namespace) -> int:
+    from suite_core import settings_writer
+    res = settings_writer.set_key("GATEKEEPER_SUITE_DISABLED", "false",
+                                  require_editable=False)
+    if not res.ok:
+        print(f"[erro] {res.detail}", file=sys.stderr)
+        return 1
+    print("suite LIGADA de novo.")
+    print("Atencao: se GATEKEEPER_SUITE_DISABLED estiver exportada no shell, ela vence "
+          "o settings ate a variavel sair do ambiente.")
+    return 0
+
+
 def command_decisions(args: argparse.Namespace) -> int:
     """Exibe o log diário de decisões de permissão (P05).
 
@@ -852,6 +998,25 @@ def build_parser() -> argparse.ArgumentParser:
     logs.add_argument("--max-bytes", type=int, default=2_000_000)
     logs.add_argument("--backups", type=int, default=3)
     logs.set_defaults(func=command_logs)
+
+    configure = sub.add_parser(
+        "configure",
+        help="change any installed setting without the install wizard")
+    configure.add_argument("--set", action="append", metavar="KEY=VALUE",
+                           help="write one key surgically (repeatable)")
+    configure.add_argument("--unset", action="append", metavar="KEY",
+                           help="remove the key from settings; back to the registry default")
+    configure.add_argument("--list", action="store_true",
+                           help="print current x default x description")
+    configure.add_argument("--group", help="restrict to a category or subgroup")
+    configure.add_argument("--advanced", action="store_true",
+                           help="expose EVERY registry key, with warnings on critical ones")
+    configure.set_defaults(func=command_configure)
+
+    disable = sub.add_parser("disable", help="turn the whole suite into an immediate passthrough")
+    disable.set_defaults(func=command_disable)
+    enable = sub.add_parser("enable", help="turn the suite back on")
+    enable.set_defaults(func=command_enable)
 
     decisions = sub.add_parser("decisions", help="show the daily permission-decision audit log")
     decisions.add_argument("--date", help="day to read (YYYY-MM-DD; default: today)")

@@ -181,6 +181,13 @@ def record_native_approval(payload: dict, *, store) -> str:
 
 
 def main(stdin_text=None) -> int:
+    # P07: interruptor mestre — dono desligou a suite; o gate fica inerte.
+    try:
+        from suite_core.kill_switch import suite_disabled
+        if suite_disabled():
+            return 0
+    except Exception:
+        pass
     # A configuração vem primeiro e fora do bloco geral: é ela que diz se uma falha deve bloquear
     # ou se o gate deve ser inerte.
     try:

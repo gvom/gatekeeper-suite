@@ -162,6 +162,13 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
 
 
 def main() -> int:
+    # P07: interruptor mestre — dono desligou a suite; passthrough imediato.
+    try:
+        from suite_core.kill_switch import suite_disabled
+        if suite_disabled():
+            return 0
+    except Exception:
+        pass
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except Exception:

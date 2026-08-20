@@ -69,7 +69,40 @@ ExitPlanMode; painel 3 (compat: nada de remoção de chave nesta fase); suíte+h
 
 ## 7. Registro de Execução
 
-(vazio)
+- 2026-08-20: Etapa 0 — inventário: 128 chaves pré-P07 em 7 categorias, 82 editáveis;
+  paridade medida (.env.example 58, docs ~69; 1 fantasma dinâmico legítimo
+  `PER_BACKEND_TIMEOUT_<B>`; 2 fantasmas reais `NOTIFY_QUIET_START/END` lidas pelo
+  código e fora do registry — corrigidas); `--configure-only` existe mas entra no
+  wizard; NENHUM caminho de disable existia.
+- 2026-08-20: **Implementado.** (a) Interruptor mestre `GATEKEEPER_SUITE_DISABLED`
+  (registry: bool, critical, NUNCA remote_editable — o canal protegido não desliga o
+  protetor): `suite_core/kill_switch.py` + checagem no primeiríssimo passo dos 8 entry
+  points (gatekeeper inline `_suite_disabled` — a cópia instalada roda sem suite_core —,
+  governor_barrier, governor_monitor_start, governor_inflight_end, manifest_bootstrap,
+  plan_gate, plan_mutation_gate, stop_verifier); leitura dupla env→settings.json AO
+  VIVO (disable no meio da sessão vale já); falha de leitura = ligada (fail-safe).
+  (b) `suite_cli configure`: `--set K=V`/`--unset K` (escrita cirúrgica via
+  `settings_writer.set_key`/`unset_key` novo; segredo desvia ao cofre via
+  `SecretStore.merge` — contrato 2026-08-18 preservado), `--list [--group]`,
+  `--advanced` (todas as chaves, aviso nas críticas; `set_key` ganhou
+  `require_editable=` com default True compat), menu interativo por grupos.
+  (c) `suite_cli disable|enable` + item `suite: DISABLED by owner` no doctor.
+  (d) Auditoria de redundâncias entregue em `docs/context/config-audit-20260818.md` —
+  6 propostas, NENHUMA aplicada (remoções são breaking; aguardam aprovação do dono);
+  nota: P05 não criou `GATEKEEPER_DEBUG` (reusou GATEKEEPER_TRACE) — conflito previsto
+  ficou sem objeto.
+- 2026-08-20: Painel 3 (compatibilidade): APROVADO-COM-RESSALVAS. Incorporada 3b
+  (expanduser no override do CLAUDE_CONFIG_DIR do kill_switch, alinhando ao espelho
+  inline). Aceita e registrada 3a: leitura extra de settings.json por invocação de
+  hook (arquivo ~KB local; o inline do gatekeeper relê em vez de reusar a
+  reconciliação — deliberado, o interruptor precisa do valor AO VIVO). Ajuste durante
+  a suíte: `SUITE_DISABLED` marcada `critical` para satisfazer a regra derivada
+  "bool normal ⟹ editável por botão" sem abrir edição remota.
+- 2026-08-20: Verificação — suíte 1557 passed (+15 em
+  tests/test_p07_configure_disable.py: escrita cirúrgica, cofre, advanced-list 100%,
+  passthrough real do gatekeeper por subprocesso, paridade docs, espelho do kill
+  switch), harness 793 OK, `install.py` aplicado; doctor vivo com
+  `GATEKEEPER_SUITE_DISABLED=true` exibe `[WARN] suite: DISABLED by owner`.
 
 ## 8. Conflitos
 

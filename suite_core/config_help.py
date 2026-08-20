@@ -354,6 +354,17 @@ _OUTROS = {
     "GATEKEEPER_NOTIFY_HEARTBEAT":
         "Avisa periodicamente que a pausa continua ativa. Desligar reduz mensagem durante pausa "
         "longa e remove o sinal de que ela nao foi esquecida.",
+    "GATEKEEPER_SUITE_DISABLED":
+        "Interruptor mestre da suite: com true, TODOS os hooks (guardiao, governor, "
+        "gates de plano, verificador) devolvem passthrough imediato — nada e analisado, "
+        "nada e bloqueado. So editavel pelo CLI local (suite_cli disable/enable); nunca "
+        "pelo Telegram, para o canal protegido nao poder desligar o protetor.",
+    "GATEKEEPER_NOTIFY_QUIET_START":
+        "Hora (0-23) em que comeca a janela de silencio: notificacoes do governor deixam "
+        "de ser enviadas ate a hora de fim. Vazio desliga a janela.",
+    "GATEKEEPER_NOTIFY_QUIET_END":
+        "Hora (0-23) em que termina a janela de silencio das notificacoes. Vazio desliga "
+        "a janela.",
     "GATEKEEPER_CONTENT_CHUNKING":
         "Conteudo maior que o orcamento do backend e analisado em partes (chunk semantico "
         "com overlap + pior parte manda) em vez de devolver 'analise inconclusiva' sem "
