@@ -173,6 +173,35 @@ class TestGuardiao(unittest.TestCase):
         rotulos = [b["text"] for b in m._permission_keyboard("n1")["inline_keyboard"][0]]
         self.assertEqual(rotulos, ["✅ Allow", "❌ Deny", "🤔 Local"])
 
+    def test_cobertura_en_das_superficies_migradas(self):
+        # Revisão i18n 2026-08-20: acks, formulário, gk chat e motivos fixos.
+        m = self.carregar("en")
+        self.assertEqual(m._t("ack_received"), "Received by the Guardian")
+        self.assertEqual(m._t("question_title"), "Claude needs a decision")
+        self.assertIn("Autonomous mode", m._t("gk_auto_status", estado="x", sid="y", floor="z"))
+        self.assertIn("approved remotely", m._t("reason_remote_allow"))
+        self.assertIn("chain exhausted", m._t("reason_chain_exhausted"))
+
+    def test_nota_de_idioma_nos_prompts_segue_a_config(self):
+        # O texto livre do LLM (reason/summary) é exibido ao dono: o system prompt
+        # informa a língua configurada.
+        pt = self.carregar("pt")
+        self.assertIn("portugues do Brasil", pt.build_system_prompt("n1"))
+        en = self.carregar("en")
+        self.assertIn("in English", en.build_system_prompt("n1"))
+
+    def test_config_writer_catalogo_traduz(self):
+        from suite_core.settings_writer import _cw
+        original = i18n.language
+        i18n.language = lambda **_kw: "en"
+        try:
+            self.assertEqual(_cw("cw_busy"), "another change in progress; try again")
+        finally:
+            i18n.language = original
+        self.assertEqual(
+            i18n.translate(i18n.CONFIG_WRITER, "cw_applied", lang="pt", de="a", para="b"),
+            "aplicado: a → b")
+
     def test_t_nunca_levanta(self):
         m = self.carregar("pt")
         self.assertIsInstance(m._t("chave_que_nao_existe"), str)

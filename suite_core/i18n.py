@@ -127,6 +127,194 @@ GATEKEEPER = {
     "outcome_local": {"pt": "🤔 Você pediu decisao local", "en": "🤔 You asked to decide locally"},
     # P06: os desfechos dos códigos de estado (A/U/B/C) saíram do fechamento da mensagem —
     # clique de estado não decide nem encerra; o resultado vai no answerCallbackQuery.
+    # ── Acks do laço de pesca (revisão i18n 2026-08-20): eram hardcoded desde antes
+    # do P06; o dono pediu cobertura total do que ele lê. pt idêntico ao literal antigo.
+    "ack_already_resolved": {"pt": "Já resolvida", "en": "Already resolved"},
+    "ack_received": {"pt": "Recebido pelo Guardian", "en": "Received by the Guardian"},
+    "ack_state_duplicate": {"pt": "Já aplicado ou pedido resolvido",
+                            "en": "Already applied or request resolved"},
+    "ack_state_unavailable": {"pt": "Nao consegui registrar agora; toque de novo",
+                              "en": "Could not record it now; tap again"},
+    "ack_auto_on": {
+        "pt": "🤖 Autonomo ATIVADO (sessao {sid}, expira em ~{min} min). Decida: Allow/Deny/Local.",
+        "en": "🤖 Autonomous ENABLED (session {sid}, expires in ~{min} min). Decide: Allow/Deny/Local."},
+    "ack_auto_on_noexp": {
+        "pt": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
+        "en": "🤖 Autonomous ENABLED (this session {sid} only). Decide: Allow/Deny/Local."},
+    "ack_auto_on_fail": {"pt": "Falha ao ativar o autonomo: {msg}",
+                         "en": "Failed to enable autonomous: {msg}"},
+    "ack_auto_on_error": {"pt": "Falha ao ativar: {err}", "en": "Failed to enable: {err}"},
+    "ack_auto_still_on": {"pt": "⚠ O modo autonomo NAO desligou",
+                          "en": "⚠ Autonomous mode did NOT turn off"},
+    "ack_auto_off": {"pt": "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local.",
+                     "en": "🚫 Autonomous DISABLED. Decide: Allow/Deny/Local."},
+    "ack_auto_off_error": {"pt": "Falha ao desligar: {err}", "en": "Failed to disable: {err}"},
+    "ack_floor_moved": {"pt": "{icon} Piso agora: {floor}. Decida: Allow/Deny/Local.",
+                        "en": "{icon} Floor now: {floor}. Decide: Allow/Deny/Local."},
+    "ack_floor_stuck": {"pt": "Piso segue {floor} — {motivo}",
+                        "en": "Floor stays {floor} — {motivo}"},
+
+    # ── Formulário de pergunta (AskUserQuestion) ──
+    "question_title": {"pt": "Claude precisa de uma decisão",
+                       "en": "Claude needs a decision"},
+    "question_default_header": {"pt": "Decisão", "en": "Decision"},
+    "question_progress": {"pt": "Pergunta {i} de {n}", "en": "Question {i} of {n}"},
+    "question_nth": {"pt": "Pergunta {i}", "en": "Question {i}"},
+    "question_multi_hint": {"pt": "Marque quantas quiser e toque em Confirmar.",
+                            "en": "Pick as many as you want and tap Confirm."},
+    "question_done_title": {"pt": "Decisão respondida", "en": "Decision answered"},
+
+    # ── Respostas `gk` no chat (terminal) ──
+    "gk_session_read_error": {"pt": "[ERRO] nao foi possivel ler a sessao: {err}",
+                              "en": "[ERROR] could not read the session: {err}"},
+    "gk_no_session": {"pt": "[!] Nenhuma sessao ativa. Rode um comando no Claude Code primeiro.",
+                      "en": "[!] No active session. Run a command in Claude Code first."},
+    "gk_auto_on_not_persisted": {
+        "pt": "[ERRO] o modo autonomo nao persistiu; segue inativo. Verifique permissao de escrita em {path}.",
+        "en": "[ERROR] autonomous mode did not persist; still off. Check write permission on {path}."},
+    "gk_auto_on_ok": {
+        "pt": "[OK] Modo autonomo ATIVADO (sessao {sid}{ttl}) -- piso '{floor}': {legend}. Troque com 'gk floor <nivel>'.",
+        "en": "[OK] Autonomous mode ENABLED (session {sid}{ttl}) -- floor '{floor}': {legend}. Change it with 'gk floor <level>'."},
+    "gk_auto_ttl": {"pt": " (expira em ~{min} min)", "en": " (expires in ~{min} min)"},
+    "gk_auto_off_not_persisted": {
+        "pt": "[ERRO] o modo autonomo NAO desligou; segue ATIVO. Verifique permissao de escrita em {path}.",
+        "en": "[ERROR] autonomous mode did NOT turn off; still ACTIVE. Check write permission on {path}."},
+    "gk_auto_off_ok": {"pt": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
+                       "en": "[OK] Autonomous mode DISABLED for session {sid}."},
+    "gk_auto_status": {"pt": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
+                       "en": "Autonomous mode: {estado} (session {sid}) | floor '{floor}'."},
+    "gk_state_on": {"pt": "ATIVO", "en": "ACTIVE"},
+    "gk_state_off": {"pt": "inativo", "en": "off"},
+    "gk_floor_show": {"pt": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
+                      "en": "Current floor: '{floor}' -- {legend}.\nLevels: {niveis}"},
+    "gk_floor_set": {"pt": "[OK] Piso de execucao definido: '{floor}' -- {legend}.",
+                     "en": "[OK] Execution floor set: '{floor}' -- {legend}."},
+    "gk_floor_pinned": {
+        "pt": "[!] Piso fixado em .gatekeeper-suite.json ('{floor}'); a sessao nao pode sobrepor.",
+        "en": "[!] Floor pinned by .gatekeeper-suite.json ('{floor}'); the session cannot override it."},
+    "gk_floor_at_edge": {"pt": "[!] Piso ja esta no {extremo} ('{floor}').",
+                         "en": "[!] Floor is already at the {extremo} ('{floor}')."},
+    "gk_edge_max": {"pt": "maximo", "en": "maximum"},
+    "gk_edge_min": {"pt": "minimo", "en": "minimum"},
+    "gk_floor_not_persisted": {
+        "pt": "[ERRO] o piso nao persistiu; segue '{floor}'. Verifique permissao de escrita em {path}.",
+        "en": "[ERROR] the floor did not persist; still '{floor}'. Check write permission on {path}."},
+    "gk_floor_shifted": {"pt": "[OK] Piso {verbo} para '{floor}' -- {legend}.",
+                         "en": "[OK] Floor {verbo} to '{floor}' -- {legend}."},
+    "gk_verb_up": {"pt": "subiu", "en": "went up"},
+    "gk_verb_down": {"pt": "desceu", "en": "went down"},
+    "gk_no_session_short": {"pt": "[!] Nenhuma sessao ativa.", "en": "[!] No active session."},
+    "floor_legend_strict": {
+        "pt": "resolve o rotineiro; para em exfiltracao, segredos, sudo/sistema e destruicao fora do projeto",
+        "en": "handles the routine; stops at exfiltration, secrets, sudo/system and destruction outside the project"},
+    "floor_legend_balanced": {
+        "pt": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
+        "en": "handles more; stops only at exfiltration and destruction outside the project"},
+    "floor_legend_open": {
+        "pt": "resolve tudo, exceto mudanca no estado do proprio guard -- use com consciencia",
+        "en": "handles everything except changes to the guard's own state -- use consciously"},
+    "gk_help_title": {"pt": "Gatekeeper -- comandos (digite no chat):",
+                      "en": "Gatekeeper -- commands (type in the chat):"},
+    "gk_help_status": {"pt": "  gk status              visao geral (backend, uso, piso)",
+                       "en": "  gk status              overview (backend, usage, floor)"},
+    "gk_help_auto_on": {"pt": "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
+                        "en": "  gk auto on [level]     enables autonomous mode (default: strict)"},
+    "gk_help_auto_off": {"pt": "  gk auto off | status   desliga / consulta",
+                         "en": "  gk auto off | status   disables / shows"},
+    "gk_help_floor": {"pt": "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
+                      "en": "  gk floor [level|up]    shows, sets or raises the execution floor one level"},
+    "gk_help_live": {"pt": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
+                     "en": "  gk live on|off|status  terminal mirror on Telegram (1 msg per session)"},
+    "gk_help_help": {"pt": "  gk help                esta ajuda", "en": "  gk help                this help"},
+    "gk_help_floors_title": {"pt": "Pisos de execucao (modo autonomo):",
+                             "en": "Execution floors (autonomous mode):"},
+    "gk_help_aliases": {"pt": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open",
+                        "en": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open"},
+    "gk_status_title": {"pt": "📊 Gatekeeper — status", "en": "📊 Gatekeeper — status"},
+    "gk_status_backend": {"pt": "  Backend: {backend} | cadeia: {chain}",
+                          "en": "  Backend: {backend} | chain: {chain}"},
+    "gk_status_none": {"pt": "(nenhuma)", "en": "(none)"},
+    "gk_status_usage_unavailable": {"pt": "  Uso: indisponivel ({err})",
+                                    "en": "  Usage: unavailable ({err})"},
+    "gk_status_usage": {"pt": "  Uso {label}: {pct}% (reset {reset})",
+                        "en": "  Usage {label}: {pct}% (reset {reset})"},
+    "gk_status_auto": {"pt": "  Modo autonomo: {estado} | piso '{floor}' ({legend})",
+                       "en": "  Autonomous mode: {estado} | floor '{floor}' ({legend})"},
+    "gk_live_usage": {"pt": "uso: gk live on|off|status", "en": "usage: gk live on|off|status"},
+    "gk_live_status_on": {"pt": "[LIVE] ativo — cada sessao mantem sua mensagem no Telegram",
+                          "en": "[LIVE] active — each session keeps its own Telegram message"},
+    "gk_live_status_off": {"pt": "[LIVE] inativo", "en": "[LIVE] off"},
+    "gk_live_write_fail": {"pt": "[LIVE] falha ao gravar o toggle: {err}",
+                           "en": "[LIVE] failed to write the toggle: {err}"},
+    "gk_live_env_wins": {
+        "pt": "[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={env!r} esta exportada e vence ate sair do ambiente",
+        "en": "[LIVE] toggle written ({sub}), but GATEKEEPER_LIVE={env!r} is exported and wins until it leaves the environment"},
+    "gk_live_on": {"pt": "[LIVE] ligado — espelho por sessao no Telegram",
+                   "en": "[LIVE] on — per-session mirror on Telegram"},
+    "gk_live_off": {"pt": "[LIVE] desligado", "en": "[LIVE] off"},
+
+    # ── Motivos de decisão: literais fixos (o texto do LLM segue a nota de idioma
+    # nos prompts; ver _llm_lang_note no gatekeeper). Marcadores estruturais como
+    # [FAIL-OPEN]/[CONTEUDO] ficam nos dois idiomas — _INFRA_REASON_MARKS cobre ambos.
+    "reason_remote_allow": {"pt": "[REMOTE] aprovado remotamente pelo dono",
+                            "en": "[REMOTE] approved remotely by the owner"},
+    "reason_remote_deny": {"pt": "[REMOTE] negado remotamente pelo dono",
+                           "en": "[REMOTE] denied remotely by the owner"},
+    "reason_remote_local": {"pt": "[REMOTE] dono pediu decisao local",
+                            "en": "[REMOTE] owner asked to decide locally"},
+    "reason_remote_unknown": {"pt": "[REMOTE] resposta desconhecida",
+                              "en": "[REMOTE] unknown response"},
+    "reason_reused": {"pt": "{reason} (reusada no re-ask da regra nativa)",
+                      "en": "{reason} (reused on the native rule re-ask)"},
+    "reason_edit_safe": {
+        "pt": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
+        "en": "[Safe edit] cosmetic or new file without dangerous content"},
+    "reason_edit_project": {
+        "pt": "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou",
+        "en": "[Project edit] non-sensitive file, static analysis passed"},
+    "reason_content_deny": {
+        "pt": "[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}",
+        "en": "[CONTEUDO] the script does what it should not ({feicoes}): {motivos}"},
+    "reason_content_allow": {
+        "pt": "[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}",
+        "en": "[CONTEUDO] content checked and aligned with the goal: {motivos}"},
+    "reason_content_floor": {
+        "pt": "[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao (dai o risco exibido): {motivos}",
+        "en": "[CONTEUDO] content checked, but the floor does not clear this action (hence the risk shown): {motivos}"},
+    "reason_content_unclear": {"pt": "[CONTEUDO] analise inconclusiva: {motivos}",
+                               "en": "[CONTEUDO] inconclusive analysis: {motivos}"},
+    "reason_no_detail": {"pt": "sem detalhe", "en": "no detail"},
+    "reason_content_uncorroborated": {
+        "pt": ("[CONTEUDO] a analise apontou risco, mas a analise estatica do comando nao "
+               "encontrou a feicao correspondente (tier '{tier}'): {motivos}"),
+        "en": ("[CONTEUDO] the analysis flagged risk, but static analysis of the command "
+               "found no matching feature (tier '{tier}'): {motivos}")},
+    "reason_backend_preliminary": {
+        "pt": "{nota} | opiniao preliminar do backend: {reason}",
+        "en": "{nota} | backend's preliminary opinion: {reason}"},
+    "reason_failopen": {
+        "pt": "[FAIL-OPEN] LLM indisponivel; comando de risco {tier} auto-aprovado ({detail})",
+        "en": "[FAIL-OPEN] LLM unavailable; {tier}-risk command auto-approved ({detail})"},
+    "reason_exhausted": {
+        "pt": "LLM indisponivel e risco {tier}; confirmacao necessaria ({detail})",
+        "en": "LLM unavailable and {tier} risk; confirmation required ({detail})"},
+    "reason_chain_exhausted": {"pt": "cadeia esgotada", "en": "chain exhausted"},
+    "reason_native_ask": {
+        "pt": "{reason} | [NATIVA] a plataforma exige decisao para esta chamada (regra 'ask' sobrepoe o allow do hook)",
+        "en": "{reason} | [NATIVA] the platform requires a decision for this call (an 'ask' rule overrides the hook's allow)"},
+    "reason_question_free": {
+        "pt": "[QUESTION] decisao interativa liberada (sem efeito colateral)",
+        "en": "[QUESTION] interactive decision released (no side effects)"},
+    "reason_question_answered": {"pt": "[QUESTION] respondido pelo dono via Telegram",
+                                 "en": "[QUESTION] answered by the owner via Telegram"},
+    "hint_autonomous": {
+        "pt": ("\n💡 Para nao perguntar mais nesta sessao (acoes de risco alto/vetado continuam "
+               "pedindo):\n   • digite no chat:  gk auto on\n"
+               "   • ou rode nesta sessao (prefixo !):  !python \"{path}\" autonomous on"),
+        "en": ("\n💡 To stop asking in this session (high/vetoed-risk actions still ask):\n"
+               "   • type in the chat:  gk auto on\n"
+               "   • or run in this session (! prefix):  !python \"{path}\" autonomous on")},
+
     # P09 (revisão da sessão): mensagem NOVA de Telegram segue o padrão do catálogo —
     # o rótulo nasceu hardcoded e destoava do fluxo de permissão.
     "plan_ready_notice": {
@@ -140,4 +328,42 @@ GATEKEEPER = {
                       "en": "<b>An MCP server asks for confirmation</b>"},
     "elicit_server": {"pt": "Servidor", "en": "Server"},
     "elicit_tool": {"pt": "Ferramenta", "en": "Tool"},
+}
+
+# Catálogo do `settings_writer` (revisão i18n 2026-08-20): os `detail` aparecem no
+# /config do Telegram e no CLI `configure`. Catálogo PRÓPRIO de propósito: as chaves
+# do GATEKEEPER exigem espelho no fallback do hook (teste chave-a-chave), e estas só
+# existem dentro de `suite_core` — espelhá-las lá seria peso morto no arquivo único.
+# Nota registrada: o `detail` também vai à auditoria (config-audit.jsonl), que passa
+# a acompanhar o idioma vigente no momento da alteração.
+CONFIG_WRITER = {
+    "cw_unauthorized": {"pt": "chat nao autorizado", "en": "unauthorized chat"},
+    "cw_busy": {"pt": "outra alteracao em andamento; tente de novo",
+                "en": "another change in progress; try again"},
+    "cw_write_fail": {"pt": "falha ao gravar: {err}", "en": "failed to write: {err}"},
+    "cw_rollback_ok": {"pt": " — rollback aplicado", "en": " — rollback applied"},
+    "cw_rollback_fail": {"pt": " — rollback FALHOU", "en": " — rollback FAILED"},
+    "cw_not_persisted": {"pt": "a alteracao nao persistiu; segue '{val}'",
+                         "en": "the change did not persist; still '{val}'"},
+    "cw_applied": {"pt": "aplicado: {de} → {para}", "en": "applied: {de} → {para}"},
+    "cw_shadowed": {
+        "pt": " — sem efeito enquanto a variavel de ambiente {chave} estiver exportada no processo",
+        "en": " — no effect while the {chave} environment variable is exported in the process"},
+    "cw_needs_restart": {"pt": " — requer reiniciar o daemon do governor",
+                         "en": " — requires restarting the governor daemon"},
+    "cw_takes_effect": {"pt": " — vale na proxima chamada de ferramenta",
+                        "en": " — takes effect on the next tool call"},
+    "cw_unknown_key": {"pt": "chave desconhecida: {chave}", "en": "unknown key: {chave}"},
+    "cw_removed": {"pt": "removida; volta ao default do registry",
+                   "en": "removed; back to the registry default"},
+    "cw_absent": {"pt": "nao estava no settings; nada a remover",
+                  "en": "was not in settings; nothing to remove"},
+    "cw_remove_fail": {"pt": "falha ao remover: {err}", "en": "failed to remove: {err}"},
+    "cw_undo_invalid": {"pt": "entrada de auditoria invalida",
+                        "en": "invalid audit entry"},
+    "cw_undo_nothing": {"pt": "alteracao nao aplicada; nada a desfazer",
+                        "en": "change was not applied; nothing to undo"},
+    "cw_undo_masked": {
+        "pt": "valor anterior esta mascarado na auditoria; desfazer escreveria a mascara",
+        "en": "previous value is masked in the audit; undoing would write the mask"},
 }

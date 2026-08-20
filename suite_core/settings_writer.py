@@ -23,8 +23,22 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import config_registry as registry
+from . import i18n as _i18n
 from .locks import FileLease
 from .paths import atomic_write_json, config_base_dir, load_json, suite_dir
+
+
+def _cw(key: str, **fmt) -> str:
+    """Texto do writer no idioma em vigor (revisão i18n 2026-08-20).
+
+    Vai ao /config do Telegram, ao CLI `configure` E à auditoria — decisão
+    registrada: o registro histórico acompanha o idioma vigente na alteração.
+    """
+    try:
+        lang = _i18n.language()
+    except Exception:
+        lang = "pt"
+    return _i18n.translate(_i18n.CONFIG_WRITER, key, lang=lang, **fmt)
 
 AUDIT_NAME = "config-audit.jsonl"
 AUDIT_CAP = 500
@@ -205,7 +219,7 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
     # A ordem importa: autorização antes de qualquer leitura de arquivo ou validação, para que
     # um remetente não autorizado não consiga nem sondar a existência de uma chave.
     if authorized_chat_id is not None and str(chat_id) != str(authorized_chat_id):
-        return falha("chat nao autorizado")
+        return falha(_cw("cw_unauthorized"))
 
     ok, motivo = registry.validate(key, texto, require_editable=require_editable)
     if not ok:
@@ -215,7 +229,7 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
     alvo = _target_path(setting)
     lease = FileLease("settings-write", directory=alvo.parent, stale_after=30.0)
     if not lease.acquire(timeout=max(0.0, lease_timeout)):
-        return falha("outra alteracao em andamento; tente de novo")
+        return falha(_cw("cw_busy"))
     writer = _writer or atomic_write_json
     backup = None
     try:
@@ -230,10 +244,10 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
         if backup is not None and backup.is_file():
             try:
                 alvo.write_bytes(backup.read_bytes())
-                detalhe += " — rollback aplicado"
+                detalhe += _cw("cw_rollback_ok")
             except OSError:
-                detalhe += " — rollback FALHOU"
-        return falha(f"falha ao gravar: {detalhe}")
+                detalhe += _cw("cw_rollback_fail")
+        return falha(_cw("cw_write_fail", err=detalhe))
     finally:
         lease.release()
 
@@ -244,7 +258,7 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
     confirmado = _read_target(setting)
     esperado = _canonical(setting, texto)
     if _canonical(setting, confirmado) != esperado:
-        detalhe = f"a alteracao nao persistiu; segue '{registry.mask(key, confirmado)}'"
+        detalhe = _cw("cw_not_persisted", val=registry.mask(key, confirmado))
         if backup is not None and backup.is_file():
             try:
                 alvo.write_bytes(backup.read_bytes())
@@ -254,14 +268,13 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
         return falha(detalhe)
 
     sombreado = registry.shadowed_by_process_env(key)
-    detalhe = f"aplicado: {registry.mask(key, anterior)} → {registry.mask(key, texto)}"
+    detalhe = _cw("cw_applied", de=registry.mask(key, anterior), para=registry.mask(key, texto))
     if sombreado:
-        detalhe += (" — sem efeito enquanto a variavel de ambiente "
-                    f"{key} estiver exportada no processo")
+        detalhe += _cw("cw_shadowed", chave=key)
     elif setting.needs_restart:
-        detalhe += " — requer reiniciar o daemon do governor"
+        detalhe += _cw("cw_needs_restart")
     else:
-        detalhe += " — vale na proxima chamada de ferramenta"
+        detalhe += _cw("cw_takes_effect")
     _audit(key, anterior, texto, chat_id, True, detalhe)
     return WriteResult(True, key, texto, anterior, detalhe,
                        needs_restart=setting.needs_restart, shadowed=sombreado)
@@ -299,15 +312,15 @@ def undo(entrada: dict, *, chat_id: str = "",
     """
     key = str((entrada or {}).get("key") or "")
     if not entrada or not key:
-        return WriteResult(False, key, "", "", "entrada de auditoria invalida")
+        return WriteResult(False, key, "", "", _cw("cw_undo_invalid"))
     if not entrada.get("ok"):
-        return WriteResult(False, key, "", "", "alteracao nao aplicada; nada a desfazer")
+        return WriteResult(False, key, "", "", _cw("cw_undo_nothing"))
     setting = registry.SETTINGS.get(key)
     if setting is None:
-        return WriteResult(False, key, "", "", f"chave desconhecida: {key}")
+        return WriteResult(False, key, "", "", _cw("cw_unknown_key", chave=key))
     if setting.sensitivity == "sensitive":
         return WriteResult(False, key, "", "",
-                           "valor anterior esta mascarado na auditoria; desfazer escreveria a mascara")
+                           _cw("cw_undo_masked"))
     return set_key(key, str(entrada.get("from") or ""), chat_id=chat_id,
                    authorized_chat_id=authorized_chat_id)
 
@@ -332,8 +345,7 @@ def unset_key(key: str, *, lease_timeout: float = 5.0,
     caminho = settings_path()
     lease = FileLease("settings-write", directory=caminho.parent, stale_after=30.0)
     if not lease.acquire(timeout=max(0.0, lease_timeout)):
-        return WriteResult(False, key, "", anterior,
-                           "outra alteracao em andamento; tente de novo")
+        return WriteResult(False, key, "", anterior, _cw("cw_busy"))
     writer = _writer or atomic_write_json
     try:
         backup = _backup(caminho)
@@ -346,12 +358,11 @@ def unset_key(key: str, *, lease_timeout: float = 5.0,
         dados["env"].pop(key, None)
         writer(caminho, dados, mode=0o600)
     except Exception as erro:
-        detalhe = f"falha ao remover: {type(erro).__name__}: {erro}"
+        detalhe = _cw("cw_remove_fail", err=f"{type(erro).__name__}: {erro}")
         _audit(key, anterior, "", "", False, detalhe)
         return WriteResult(False, key, "", anterior, detalhe)
     finally:
         lease.release()
-    detalhe = ("removida; volta ao default do registry" if existia
-               else "nao estava no settings; nada a remover")
+    detalhe = _cw("cw_removed") if existia else _cw("cw_absent")
     _audit(key, anterior, "", "", True, detalhe)
     return WriteResult(True, key, "", anterior, detalhe)

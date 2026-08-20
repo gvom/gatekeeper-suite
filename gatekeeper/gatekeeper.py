@@ -931,12 +931,7 @@ def _autonomous_hint() -> str:
         path = os.path.abspath(__file__)
     except NameError:
         path = "C:\\Users\\gvome\\.claude\\hooks\\gatekeeper.py"
-    return (
-        "\n💡 Para nao perguntar mais nesta sessao (acoes de risco alto/vetado continuam "
-        "pedindo):\n"
-        "   • digite no chat:  gk auto on\n"
-        f'   • ou rode nesta sessao (prefixo !):  !python "{path}" autonomous on'
-    )
+    return _t("hint_autonomous", path=path)
 
 def record_decision(event: dict, decision: str) -> None:
     """Salva decisao no historico da sessao para contexto futuro."""
@@ -1511,7 +1506,9 @@ Só quando o prompt indicar explicitamente que EXCEDEU o limite mesmo após
 extração é que o tamanho deve pesar a favor de "ask"."""
 
 def build_system_prompt(nonce: str) -> str:
-    return SYSTEM_PROMPT_TEMPLATE.format(nonce=nonce)
+    # Nota de idioma (revisão i18n 2026-08-20): o `reason` deste prompt vai direto
+    # ao dono; a língua vem da configuração, não do idioma do template por acaso.
+    return SYSTEM_PROMPT_TEMPLATE.format(nonce=nonce) + _llm_lang_note()
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 def log(message: str) -> None:
@@ -2993,8 +2990,9 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
     def chamar(sistema: str, usuario: str) -> str:
         # `keep_system=True`: esta tarefa tem prompt proprio, com contrato proprio. Sem isto o
         # backend local respondia com o schema de decisao e a analise inteira saia "ilegivel".
-        return _dispatch_backend(backend, sistema, usuario, CONTENT_ANALYSIS_TIMEOUT,
-                                 keep_system=True)
+        # Nota de idioma anexada AQUI (nao no modulo): content_analysis nao conhece config.
+        return _dispatch_backend(backend, sistema + _llm_lang_note(), usuario,
+                                 CONTENT_ANALYSIS_TIMEOUT, keep_system=True)
 
     # P10: deteccao automatica pelo orcamento do backend ATIVO. Pequeno = fluxo atual
     # intacto (zero chamadas extras); grande = map-reduce semantico com teto de TEMPO
@@ -3012,7 +3010,7 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
 
         def chamar_parte(sistema: str, usuario: str, restante: float) -> str:
             return _dispatch_backend(
-                backend, sistema, usuario,
+                backend, sistema + _llm_lang_note(), usuario,
                 max(5, int(min(CONTENT_ANALYSIS_TIMEOUT, restante))), keep_system=True)
 
         _res = cc.analyse_large(
@@ -3058,18 +3056,16 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         # uma interrupcao; `deny` falso custa o trabalho.
         corroborado, feicoes = _content_corroborates(comando)
         if corroborado:
-            return "deny", (f"[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}")
-        return None, (f"[CONTEUDO] a analise apontou risco, mas a analise estatica do comando nao "
-                      f"encontrou a feicao correspondente (tier '{tier}'): {motivos}")
+            return "deny", _t("reason_content_deny", feicoes=feicoes, motivos=motivos)
+        return None, _t("reason_content_uncorroborated", tier=tier, motivos=motivos)
     if veredito == ca.SAFE and tier in ("low", "medium"):
-        return "allow", f"[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}"
+        return "allow", _t("reason_content_allow", motivos=motivos)
     if veredito == ca.SAFE:
         # Conteúdo parece bom, mas o piso não libera esta classe de ação. Devolve `None` como
         # decisão e a nota como motivo: a pergunta continua, e agora ela diz o que o script FAZ em
         # vez de citar a sintaxe dele — que é o que faltava para você decidir no celular.
-        return None, ("[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao "
-                      f"(dai o risco exibido): {motivos}")
-    return None, f"[CONTEUDO] analise inconclusiva: {motivos or 'sem detalhe'}"
+        return None, _t("reason_content_floor", motivos=motivos)
+    return None, _t("reason_content_unclear", motivos=motivos or _t("reason_no_detail"))
 
 
 def _compose_content_reason(reason: str, nova: Optional[str], nota: str) -> str:
@@ -3085,7 +3081,7 @@ def _compose_content_reason(reason: str, nova: Optional[str], nota: str) -> str:
         return reason
     if nova in ("allow", "deny"):
         return f"{reason} | {nota}"
-    return f"{nota} | opiniao preliminar do backend: {reason}"
+    return _t("reason_backend_preliminary", nota=nota, reason=reason)
 
 
 # Extensões de texto/dados sem semântica de execução: editar um destes NÃO executa nada.
@@ -3914,7 +3910,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             started = time.time()
             try:
                 content_str = _dispatch_backend(
-                    backend, SMART_REVIEW_SYSTEM_PROMPT,
+                    backend, SMART_REVIEW_SYSTEM_PROMPT + _llm_lang_note(),
                     _sr_prompt(full_p, min_p, backend),
                     max(CHAIN_MIN_ATTEMPT, int(min(remaining, _backend_timeout(backend)))),
                 )
@@ -3943,7 +3939,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
         # headless e sem trilha. Nenhum fail-open novo aqui: tier suspicious mapeia
         # para risco high e FAILOPEN_MAX_RISK já o exclui; o pior caso segue `ask`.
         res, hstatus = _headless_last_resort(
-            p1_full, SMART_REVIEW_SYSTEM_PROMPT, tier,
+            p1_full, SMART_REVIEW_SYSTEM_PROMPT + _llm_lang_note(), tier,
             _phase_deadline(SMART_REVIEW_TIMEOUT))
         if res:
             return res[0], f"[Smart Review][claude-headless] {res[1]}"
@@ -4001,7 +3997,7 @@ def make_decision(event: dict) -> Tuple[str, str]:
 
         if tier == "safe":
             _set_audit_source("edicao-segura")
-            return "allow", "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso"
+            return "allow", _t("reason_edit_safe")
 
         # Smart Review: analise multi-papel com contexto do projeto e da sessao
         if SMART_REVIEW_ENABLED and tier in SMART_REVIEW_TIERS:
@@ -4015,7 +4011,7 @@ def make_decision(event: dict) -> Tuple[str, str]:
         if tier == "project":
             # Auto-aprovar: analise estatica ja foi feita por _classify_edit
             _set_audit_source("edicao-projeto")
-            return "allow", "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou"
+            return "allow", _t("reason_edit_project")
 
         # tier == "suspicious": LLM com timeout maximo; pior caso e ask, nunca block.
         return query_llm(enriched, fallback="ask", timeout=EDIT_SUSPICIOUS_TIMEOUT)
@@ -4320,7 +4316,9 @@ def _phase_deadline(want: float) -> float:
 
 # Marcas que identificam uma decisao originada de falha de infraestrutura, e nao do conteudo
 # do comando. Sao as unicas que `_infra_fallback`, o fail-open e a cauda da cadeia emitem.
-_INFRA_REASON_MARKS = ("[FAIL-OPEN]", "LLM indisponivel", "candidatos:",
+# Revisão i18n 2026-08-20: com o motivo traduzível, a heurística precisa casar os DOIS
+# idiomas — senão uma decisão de infra em inglês entraria no cache por engano.
+_INFRA_REASON_MARKS = ("[FAIL-OPEN]", "LLM indisponivel", "LLM unavailable", "candidatos:",
                        "nenhum backend LLM configurado", "cadeia pedida sem nenhum candidato")
 
 
@@ -5187,7 +5185,7 @@ def _infra_fallback(event: dict, fallback: str, note: str, *,
         _failopen_count_inc()
         log(f"[FAIL-OPEN] backends indisponiveis; risco={tier}; auto-allow. ({note})")
         _set_audit_source("fail-open")
-        return "allow", f"[FAIL-OPEN] LLM indisponivel; comando de risco {tier} auto-aprovado ({note})"
+        return "allow", _t("reason_failopen", tier=tier, detail=note)
     _dl = deadline if deadline is not None else _phase_deadline(REQUEST_TIMEOUT)
     res, hstatus = _headless_last_resort(prompt, system, tier, _dl)
     if res:
@@ -5195,7 +5193,7 @@ def _infra_fallback(event: dict, fallback: str, note: str, *,
         return res[0], f"[claude-headless] {res[1]}"
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask. ({note}; {hstatus})")
     _set_audit_source("exaustao")
-    return fallback, f"LLM indisponivel e risco {tier}; confirmacao necessaria ({note}; {hstatus})"
+    return fallback, _t("reason_exhausted", tier=tier, detail=f"{note}; {hstatus}")
 
 # ─── Fallback final: subagente claude -p headless (Fase 5C) ──────────────────
 def _governor_paused() -> bool:
@@ -5570,10 +5568,8 @@ def query_llm(
         _failopen_count_inc()
         log(f"[FAIL-OPEN] cadeia esgotada; risco={tier}; auto-allow")
         _set_audit_source("fail-open")
-        return "allow", (
-            f"[FAIL-OPEN] LLM indisponivel; comando de risco {tier} "
-            f"auto-aprovado (cadeia esgotada)"
-        )
+        return "allow", _t("reason_failopen", tier=tier,
+                           detail=_t("reason_chain_exhausted"))
 
     # Risco alto (nao-veto): ultima tentativa de decisao REAL via headless claude -p
     # antes de pedir confirmacao. Veto nunca chega aqui a allow. Todos os gates (flag,
@@ -5587,10 +5583,10 @@ def query_llm(
     # Sem decisao confiavel para risco alto/vetado → pedir confirmacao (ou remoto).
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask ({hstatus})")
     _set_audit_source("exaustao")
-    return _fallback, (
-        f"LLM indisponivel e risco {tier}; confirmacao necessaria "
-        f"(candidatos: {trail.summary()}; {hstatus})"
-    )
+    # `candidatos:` fica fora do catalogo de proposito: e marcador de infra
+    # (_INFRA_REASON_MARKS) e rotulo tecnico da trilha, estavel nos dois idiomas.
+    return _fallback, _t("reason_exhausted", tier=tier,
+                         detail=f"candidatos: {trail.summary()}; {hstatus}")
 
 
 # Alias retrocompat
@@ -5625,6 +5621,15 @@ _FLOOR_LEGEND = {
     "balanced": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
     "open":     "resolve tudo, exceto mudanca no estado do proprio guard -- use com consciencia",
 }
+
+
+def _floor_legend(floor: str) -> str:
+    """Legenda do piso no idioma em vigor (revisão i18n 2026-08-20).
+
+    O dict `_FLOOR_LEGEND` continua existindo como fonte pt para o PROMPT do
+    resolver (texto de LLM, sempre pt-estável); tudo que o DONO lê usa esta função.
+    """
+    return _t(f"floor_legend_{floor}") if floor in _FLOOR_LEGEND else ""
 # Categorias que cada piso NUNCA resolve (hard-stop → mantém ask/deny/remoto).
 # `guard_state` esta nos tres: nenhum piso resolve mudanca no estado do proprio guard, senao o
 # modo autonomo poderia desativar o proprio freio. Isto mantem ask/deny — o dono ainda pode
@@ -6598,6 +6603,109 @@ _FALLBACK_PT = {
     "outcome_local": "🤔 Você pediu decisao local",
     # P06: desfechos dos códigos de estado (A/U/B/C) removidos — clique de estado não
     # encerra a mensagem; o resultado vai no answerCallbackQuery.
+    # ── Revisão i18n 2026-08-20: acks, formulário, gk chat e motivos fixos ──
+    "ack_already_resolved": "Já resolvida",
+    "ack_received": "Recebido pelo Guardian",
+    "ack_state_duplicate": "Já aplicado ou pedido resolvido",
+    "ack_state_unavailable": "Nao consegui registrar agora; toque de novo",
+    "ack_auto_on": ("🤖 Autonomo ATIVADO (sessao {sid}, expira em ~{min} min). "
+                    "Decida: Allow/Deny/Local."),
+    "ack_auto_on_noexp": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
+    "ack_auto_on_fail": "Falha ao ativar o autonomo: {msg}",
+    "ack_auto_on_error": "Falha ao ativar: {err}",
+    "ack_auto_still_on": "⚠ O modo autonomo NAO desligou",
+    "ack_auto_off": "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local.",
+    "ack_auto_off_error": "Falha ao desligar: {err}",
+    "ack_floor_moved": "{icon} Piso agora: {floor}. Decida: Allow/Deny/Local.",
+    "ack_floor_stuck": "Piso segue {floor} — {motivo}",
+    "question_title": "Claude precisa de uma decisão",
+    "question_default_header": "Decisão",
+    "question_progress": "Pergunta {i} de {n}",
+    "question_nth": "Pergunta {i}",
+    "question_multi_hint": "Marque quantas quiser e toque em Confirmar.",
+    "question_done_title": "Decisão respondida",
+    "gk_session_read_error": "[ERRO] nao foi possivel ler a sessao: {err}",
+    "gk_no_session": "[!] Nenhuma sessao ativa. Rode um comando no Claude Code primeiro.",
+    "gk_auto_on_not_persisted": ("[ERRO] o modo autonomo nao persistiu; segue inativo. "
+                                 "Verifique permissao de escrita em {path}."),
+    "gk_auto_on_ok": ("[OK] Modo autonomo ATIVADO (sessao {sid}{ttl}) -- piso '{floor}': "
+                      "{legend}. Troque com 'gk floor <nivel>'."),
+    "gk_auto_ttl": " (expira em ~{min} min)",
+    "gk_auto_off_not_persisted": ("[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
+                                  "Verifique permissao de escrita em {path}."),
+    "gk_auto_off_ok": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
+    "gk_auto_status": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
+    "gk_state_on": "ATIVO",
+    "gk_state_off": "inativo",
+    "gk_floor_show": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
+    "gk_floor_set": "[OK] Piso de execucao definido: '{floor}' -- {legend}.",
+    "gk_floor_pinned": ("[!] Piso fixado em .gatekeeper-suite.json ('{floor}'); "
+                        "a sessao nao pode sobrepor."),
+    "gk_floor_at_edge": "[!] Piso ja esta no {extremo} ('{floor}').",
+    "gk_edge_max": "maximo",
+    "gk_edge_min": "minimo",
+    "gk_floor_not_persisted": ("[ERRO] o piso nao persistiu; segue '{floor}'. "
+                               "Verifique permissao de escrita em {path}."),
+    "gk_floor_shifted": "[OK] Piso {verbo} para '{floor}' -- {legend}.",
+    "gk_verb_up": "subiu",
+    "gk_verb_down": "desceu",
+    "gk_no_session_short": "[!] Nenhuma sessao ativa.",
+    "floor_legend_strict": ("resolve o rotineiro; para em exfiltracao, segredos, "
+                            "sudo/sistema e destruicao fora do projeto"),
+    "floor_legend_balanced": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
+    "floor_legend_open": ("resolve tudo, exceto mudanca no estado do proprio guard "
+                          "-- use com consciencia"),
+    "gk_help_title": "Gatekeeper -- comandos (digite no chat):",
+    "gk_help_status": "  gk status              visao geral (backend, uso, piso)",
+    "gk_help_auto_on": "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
+    "gk_help_auto_off": "  gk auto off | status   desliga / consulta",
+    "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
+    "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
+    "gk_help_help": "  gk help                esta ajuda",
+    "gk_help_floors_title": "Pisos de execucao (modo autonomo):",
+    "gk_help_aliases": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open",
+    "gk_status_title": "📊 Gatekeeper — status",
+    "gk_status_backend": "  Backend: {backend} | cadeia: {chain}",
+    "gk_status_none": "(nenhuma)",
+    "gk_status_usage_unavailable": "  Uso: indisponivel ({err})",
+    "gk_status_usage": "  Uso {label}: {pct}% (reset {reset})",
+    "gk_status_auto": "  Modo autonomo: {estado} | piso '{floor}' ({legend})",
+    "gk_live_usage": "uso: gk live on|off|status",
+    "gk_live_status_on": "[LIVE] ativo — cada sessao mantem sua mensagem no Telegram",
+    "gk_live_status_off": "[LIVE] inativo",
+    "gk_live_write_fail": "[LIVE] falha ao gravar o toggle: {err}",
+    "gk_live_env_wins": ("[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={env!r} "
+                         "esta exportada e vence ate sair do ambiente"),
+    "gk_live_on": "[LIVE] ligado — espelho por sessao no Telegram",
+    "gk_live_off": "[LIVE] desligado",
+    "reason_remote_allow": "[REMOTE] aprovado remotamente pelo dono",
+    "reason_remote_deny": "[REMOTE] negado remotamente pelo dono",
+    "reason_remote_local": "[REMOTE] dono pediu decisao local",
+    "reason_remote_unknown": "[REMOTE] resposta desconhecida",
+    "reason_reused": "{reason} (reusada no re-ask da regra nativa)",
+    "reason_edit_safe": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
+    "reason_edit_project": "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou",
+    "reason_content_deny": "[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}",
+    "reason_content_allow": "[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}",
+    "reason_content_floor": ("[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao "
+                             "(dai o risco exibido): {motivos}"),
+    "reason_content_unclear": "[CONTEUDO] analise inconclusiva: {motivos}",
+    "reason_no_detail": "sem detalhe",
+    "reason_content_uncorroborated": ("[CONTEUDO] a analise apontou risco, mas a analise "
+                                      "estatica do comando nao encontrou a feicao "
+                                      "correspondente (tier '{tier}'): {motivos}"),
+    "reason_backend_preliminary": "{nota} | opiniao preliminar do backend: {reason}",
+    "reason_failopen": ("[FAIL-OPEN] LLM indisponivel; comando de risco {tier} "
+                        "auto-aprovado ({detail})"),
+    "reason_exhausted": "LLM indisponivel e risco {tier}; confirmacao necessaria ({detail})",
+    "reason_chain_exhausted": "cadeia esgotada",
+    "reason_native_ask": ("{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
+                          "(regra 'ask' sobrepoe o allow do hook)"),
+    "reason_question_free": "[QUESTION] decisao interativa liberada (sem efeito colateral)",
+    "reason_question_answered": "[QUESTION] respondido pelo dono via Telegram",
+    "hint_autonomous": ("\n💡 Para nao perguntar mais nesta sessao (acoes de risco alto/vetado "
+                        "continuam pedindo):\n   • digite no chat:  gk auto on\n"
+                        "   • ou rode nesta sessao (prefixo !):  !python \"{path}\" autonomous on"),
     "plan_ready_notice": ("📋 Sessao {sid} ({projeto}): plano pronto — "
                           "aguardando sua aprovacao no terminal"),
     "answered_terminal": "⌨️ Respondido no terminal",
@@ -6606,6 +6714,32 @@ _FALLBACK_PT = {
     "elicit_server": "Servidor",
     "elicit_tool": "Ferramenta",
 }
+
+
+def _ui_lang() -> str:
+    """Idioma em vigor, com o MESMO cache e fallback do `_t` (pt quando incerto)."""
+    global _UI_LANG
+    try:
+        from suite_core.i18n import language
+        if _UI_LANG is None:
+            _UI_LANG = language()
+        return _UI_LANG or "pt"
+    except Exception:
+        return _UI_LANG or "pt"
+
+
+def _llm_lang_note() -> str:
+    """Instrução de idioma para TODO prompt cujo texto livre chega ao dono.
+
+    Revisão i18n 2026-08-20 (pedido do dono): o motivo/summary/evidence que o LLM
+    escreve é exibido no Telegram e no terminal — o prompt informa a língua
+    configurada em vez de herdar o idioma do próprio prompt por acaso.
+    """
+    if _ui_lang() == "en":
+        return ("\nRESPONSE LANGUAGE: write every free-text field of your answer "
+                "(reason, summary, evidence, alternatives) in English.")
+    return ("\nIDIOMA DA RESPOSTA: escreva todos os campos de texto livre da resposta "
+            "(reason, summary, evidence, alternativas) em portugues do Brasil.")
 
 
 def _t(key: str, **formato) -> str:
@@ -7072,10 +7206,10 @@ def _question_describe(questions: List[dict]) -> str:
 
 def _question_message(question: dict, index: int, total: int, options: List[dict],
                       done: Optional[List[str]] = None, context: str = "") -> str:
-    header = _html_escape(question.get("header") or "Decisão")
-    lines = ["<b>Claude precisa de uma decisão</b>"]
+    header = _html_escape(question.get("header") or _t("question_default_header"))
+    lines = [f"<b>{_t('question_title')}</b>"]
     if total > 1:
-        lines.append(f"Pergunta {index + 1} de {total}")
+        lines.append(_t("question_progress", i=index + 1, n=total))
     for entry in (done or []):
         lines.append(f"✓ {entry}")
     corpo = [""]
@@ -7089,7 +7223,7 @@ def _question_message(question: dict, index: int, total: int, options: List[dict
         # Blockquote expansível mantém descrições longas sem poluir a tela.
         corpo += ["", "<blockquote expandable>" + "\n".join(details) + "</blockquote>"]
     if question.get("multiSelect"):
-        corpo += ["", "<i>Marque quantas quiser e toque em Confirmar.</i>"]
+        corpo += ["", f"<i>{_t('question_multi_hint')}</i>"]
     if context:
         # P09: contexto ACIMA da pergunta, em citacao expansivel. O ajuste ao teto corta
         # o CONTEXTO (pela frente — a cauda e o que precede a pergunta), nunca a
@@ -7109,11 +7243,12 @@ def _question_message(question: dict, index: int, total: int, options: List[dict
 
 def _question_summary(questions: List[dict], chosen: dict) -> str:
     """Texto final da mensagem única, com o que foi escolhido em cada pergunta."""
-    lines = ["<b>Decisão respondida</b>", ""]
+    lines = [f"<b>{_t('question_done_title')}</b>", ""]
     for index, question in enumerate(questions):
         options = _question_options(question)
         picks = [str(options[i].get("label")) for i in chosen.get(index, []) if 0 <= i < len(options)]
-        header = _html_escape(question.get("header") or f"Pergunta {index + 1}")
+        header = _html_escape(question.get("header")
+                              or _t("question_nth", i=index + 1))
         lines.append(f"✓ <b>{header}</b>: {_html_escape(', '.join(picks))}")
     return "\n".join(lines)
 
@@ -7635,7 +7770,7 @@ def _handle_question_event_inner(event: dict) -> None:
     hook_event = event.get("hook_event_name", "PreToolUse")
     questions = _question_list(event)
     updated_input: Optional[dict] = None
-    reason = "[QUESTION] decisao interativa liberada (sem efeito colateral)"
+    reason = _t("reason_question_free")
 
     # O mesmo AskUserQuestion chega como PreToolUse e como PermissionRequest. Só o
     # primeiro conduz o formulário: o segundo repetiria as mensagens no Telegram, e
@@ -7671,7 +7806,7 @@ def _handle_question_event_inner(event: dict) -> None:
                 _tn, tool_input = _resolve_tool_info(event)
                 updated_input = dict(tool_input)
                 updated_input["answers"] = answers
-                reason = "[QUESTION] respondido pelo dono via Telegram"
+                reason = _t("reason_question_answered")
                 log(f"[QUESTION] respondido remotamente: {answers}")
                 _note_interaction_outcome("RESOLVED_ALLOW", "respondido via Telegram")
 
@@ -7917,9 +8052,9 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     # Definido antes dos ramos de reaproveitamento: o reuso de decisao (D12) traduz o
     # `outcome` gravado pelo CAS com o MESMO mapa que o laco de pesca usa ao vivo.
     _MAP = {
-        "a": ("allow", "[REMOTE] aprovado remotamente pelo dono"),
-        "d": ("deny",  "[REMOTE] negado remotamente pelo dono"),
-        "l": ("ask",   "[REMOTE] dono pediu decisao local"),
+        "a": ("allow", _t("reason_remote_allow")),
+        "d": ("deny",  _t("reason_remote_deny")),
+        "l": ("ask",   _t("reason_remote_local")),
     }
 
     if _active and str(_active.get("state")) == ASK_PENDING:
@@ -7975,7 +8110,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 if _dec_reuso in ("allow", "deny"):
                     log(f"[REMOTE] reusando decisao remota recente desta chamada: {_dec_reuso}")
                     _soltar_poll()
-                    return _dec_reuso, f"{_rs_reuso} (reusada no re-ask da regra nativa)"
+                    return _dec_reuso, _t("reason_reused", reason=_rs_reuso)
             log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
             _soltar_poll()
             return "ask", reason
@@ -8129,15 +8264,15 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         try:
                             _tg_api("answerCallbackQuery", {
                                 "callback_query_id": cq.get("id"),
-                                "text": ("Nao consegui registrar agora; toque de novo"
+                                "text": (_t("ack_state_unavailable")
                                          if _marca == "indisponivel"
-                                         else "Já aplicado ou pedido resolvido"),
+                                         else _t("ack_state_duplicate")),
                                 "show_alert": False,
                             }, 10)
                         except Exception:
                             pass
                         continue
-                    _ack = "Recebido pelo Guardian"
+                    _ack = _t("ack_received")
                     if code == "A":
                         try:
                             _amsg = _apply_autonomous(_sid_estado, "on")
@@ -8145,18 +8280,16 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                             # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava
                             # numa sessao e estranhava outra pedir de novo.
                             _sid8 = str(_sid_estado)[:8] or "?"
-                            if _amsg.startswith("[ERRO]"):
-                                _ack = f"Falha ao ativar o autonomo: {_amsg[:120]}"
+                            if _amsg.startswith("[ERRO"):
+                                _ack = _t("ack_auto_on_fail", msg=_amsg[:120])
                             elif AUTONOMOUS_TTL:
-                                _ack = (f"🤖 Autonomo ATIVADO (sessao {_sid8}, "
-                                        f"expira em ~{AUTONOMOUS_TTL // 60} min). "
-                                        f"Decida: Allow/Deny/Local.")
+                                _ack = _t("ack_auto_on", sid=_sid8,
+                                          min=AUTONOMOUS_TTL // 60)
                             else:
-                                _ack = (f"🤖 Autonomo ATIVADO (so nesta sessao {_sid8}). "
-                                        f"Decida: Allow/Deny/Local.")
+                                _ack = _t("ack_auto_on_noexp", sid=_sid8)
                         except Exception as e:
                             log(f"[REMOTE] falha ao ativar autonomo: {e}")
-                            _ack = f"Falha ao ativar: {type(e).__name__}"
+                            _ack = _t("ack_auto_on_error", err=type(e).__name__)
                     elif code == "C":
                         # Diferente de "A", a falha aqui PRECISA aparecer: se o
                         # desligamento nao gravou, a sessao segue resolvendo sozinha e o
@@ -8165,12 +8298,12 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                             _amsg = _apply_autonomous(_sid_estado, "off")
                             log(f"[REMOTE] {_amsg}")
                             if _is_autonomous(_sid_estado):
-                                _ack = "⚠ O modo autonomo NAO desligou"
+                                _ack = _t("ack_auto_still_on")
                             else:
-                                _ack = "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local."
+                                _ack = _t("ack_auto_off")
                         except Exception as e:
                             log(f"[REMOTE] falha ao desligar autonomo: {e}")
-                            _ack = f"Falha ao desligar: {type(e).__name__}"
+                            _ack = _t("ack_auto_off_error", err=type(e).__name__)
                     else:  # "U"/"B": mover exatamente um piso, a partir do piso RELIDO
                         _subindo = code == "U"
                         _mover = _raise_floor if _subindo else _lower_floor
@@ -8183,11 +8316,12 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         _moved, _floor_now, _floor_msg = _floor_result
                         log(f"[REMOTE] {_floor_msg}")
                         if _moved:
-                            _ack = (f"{'⬆' if _subindo else '⬇'} Piso agora: "
-                                    f"{_floor_now}. Decida: Allow/Deny/Local.")
+                            _ack = _t("ack_floor_moved",
+                                      icon="⬆" if _subindo else "⬇", floor=_floor_now)
                         else:
                             # Nunca um sucesso silencioso: diz por que o piso nao mudou.
-                            _ack = f"Piso segue {_floor_now} — {_floor_msg[:120]}"
+                            _ack = _t("ack_floor_stuck", floor=_floor_now,
+                                      motivo=_floor_msg[:120])
                     try:
                         _tg_api("answerCallbackQuery", {
                             "callback_query_id": cq.get("id"), "text": _ack,
@@ -8219,7 +8353,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     try:
                         _tg_api("answerCallbackQuery", {
                             "callback_query_id": cq.get("id"),
-                            "text": "Já resolvida", "show_alert": False,
+                            "text": _t("ack_already_resolved"), "show_alert": False,
                         }, 10)
                     except Exception:
                         pass
@@ -8228,7 +8362,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 # P06: aqui so chegam codigos TERMINAIS (a/d/l) e desconhecidos — os de
                 # estado (A/U/B/C) foram tratados ANTES do CAS e nunca consomem o nonce.
                 _outcome = _REMOTE_OUTCOME.get(code, "Resolvido")
-                _ack = "Recebido pelo Guardian"
+                _ack = _t("ack_received")
                 try:
                     _tg_api("answerCallbackQuery", {
                         "callback_query_id": cq.get("id"), "text": _ack,
@@ -8240,7 +8374,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     _msg.get("message_id") or message_id, _msg.get("text"), _outcome,
                     nonce=nonce,
                 )
-                dec, rs = _MAP.get(code, ("ask", "[REMOTE] resposta desconhecida"))
+                dec, rs = _MAP.get(code, ("ask", _t("reason_remote_unknown")))
                 log(f"[REMOTE] decisao remota autenticada: {dec}")
                 return dec, rs
             # Resolvido por OUTRO caminho enquanto pescavamos (o PostToolUse da Fase 5 fechou ao
@@ -8527,10 +8661,10 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
             with open(SESSION_FILE, encoding="utf-8") as f:
                 data = json.load(f)
     except Exception as e:
-        return f"[ERRO] nao foi possivel ler a sessao: {e}"
+        return _t("gk_session_read_error", err=e)
     sid = sid or data.get("session_id")
     if not sid:
-        return "[!] Nenhuma sessao ativa. Rode um comando no Claude Code primeiro."
+        return _t("gk_no_session")
     sub = (sub or "status").lower()
     if sub in ("on", "enable", "true", "1"):
         data["session_id"] = sid
@@ -8544,23 +8678,22 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         # dono parar de conferir cada chamada acreditando que a sessao resolve sozinha — e ela
         # nao resolve. O erro cala em vez de gritar, que e a pior forma de errar aqui.
         if not _is_autonomous(sid):
-            return (f"[ERRO] o modo autonomo nao persistiu; segue inativo. "
-                    f"Verifique permissao de escrita em {SESSION_FILE}.")
-        ttl = f" (expira em ~{AUTONOMOUS_TTL // 60} min)" if AUTONOMOUS_TTL else ""
-        return (f"[OK] Modo autonomo ATIVADO (sessao {sid[:8]}{ttl}) -- piso '{fl}': "
-                f"{_FLOOR_LEGEND[fl]}. Troque com 'gk floor <nivel>'.")
+            return _t("gk_auto_on_not_persisted", path=SESSION_FILE)
+        ttl = _t("gk_auto_ttl", min=AUTONOMOUS_TTL // 60) if AUTONOMOUS_TTL else ""
+        return _t("gk_auto_on_ok", sid=sid[:8], ttl=ttl, floor=fl,
+                  legend=_floor_legend(fl))
     if sub in ("off", "disable", "false", "0"):
         data.pop("autonomous", None)
         _save_session_full(sid, data.get("history", []), data)
         # Desligar tem simetria com ligar, e aqui a falha e mais grave: o dono foi informado de
         # que o freio voltou, e a sessao continuaria resolvendo sozinha em silencio.
         if _is_autonomous(sid):
-            return (f"[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
-                    f"Verifique permissao de escrita em {SESSION_FILE}.")
-        return f"[OK] Modo autonomo DESATIVADO para a sessao {sid[:8]}."
+            return _t("gk_auto_off_not_persisted", path=SESSION_FILE)
+        return _t("gk_auto_off_ok", sid=sid[:8])
     active = _is_autonomous(sid, data)
     fl = _auto_floor(sid, data)
-    return f"Modo autonomo: {'ATIVO' if active else 'inativo'} (sessao {sid[:8]}) | piso '{fl}'."
+    return _t("gk_auto_status", estado=_t("gk_state_on") if active else _t("gk_state_off"),
+              sid=sid[:8], floor=fl)
 
 
 def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:
@@ -8571,19 +8704,19 @@ def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:
             with open(SESSION_FILE, encoding="utf-8") as f:
                 data = json.load(f)
     except Exception as e:
-        return f"[ERRO] nao foi possivel ler a sessao: {e}"
+        return _t("gk_session_read_error", err=e)
     sid = sid or data.get("session_id")
     if not sid:
-        return "[!] Nenhuma sessao ativa. Rode um comando no Claude Code primeiro."
+        return _t("gk_no_session")
     if not floor:
         fl = _auto_floor(sid, data)
-        niveis = " | ".join(f"{k} ({_FLOOR_LEGEND[k]})" for k in _FLOORS)
-        return f"Piso atual: '{fl}' -- {_FLOOR_LEGEND[fl]}.\nNiveis: {niveis}"
+        niveis = " | ".join(f"{k} ({_floor_legend(k)})" for k in _FLOORS)
+        return _t("gk_floor_show", floor=fl, legend=_floor_legend(fl), niveis=niveis)
     fl = _normalize_floor(floor)
     data["session_id"] = sid
     data["auto_floor"] = fl
     _save_session_full(sid, data.get("history", []), data)
-    return f"[OK] Piso de execucao definido: '{fl}' -- {_FLOOR_LEGEND[fl]}."
+    return _t("gk_floor_set", floor=fl, legend=_floor_legend(fl))
 
 
 def _next_floor(current) -> Optional[str]:
@@ -8650,25 +8783,24 @@ def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
             with open(SESSION_FILE, encoding="utf-8") as handle:
                 data = json.load(handle)
     except Exception as error:
-        return False, _auto_floor(sid or ""), f"[ERRO] nao foi possivel ler a sessao: {error}"
+        return False, _auto_floor(sid or ""), _t("gk_session_read_error", err=error)
     sid = sid or data.get("session_id")
     if not sid:
-        return False, "strict", "[!] Nenhuma sessao ativa."
+        return False, "strict", _t("gk_no_session_short")
     current = _auto_floor(sid, data)
     if _floor_pinned_by_project():
-        return False, current, (f"[!] Piso fixado em .gatekeeper-suite.json ('{current}'); "
-                                f"a sessao nao pode sobrepor.")
+        return False, current, _t("gk_floor_pinned", floor=current)
     target = _next_floor(current) if step > 0 else _prev_floor(current)
     if target is None:
-        extremo = "maximo" if step > 0 else "minimo"
-        return False, current, f"[!] Piso ja esta no {extremo} ('{current}')."
+        extremo = _t("gk_edge_max") if step > 0 else _t("gk_edge_min")
+        return False, current, _t("gk_floor_at_edge", extremo=extremo, floor=current)
     data["session_id"] = sid
     data["auto_floor"] = target
     _save_session_full(sid, data.get("history", []), data)
     confirmed = _auto_floor(sid)
     if confirmed != target:
-        return False, confirmed, (f"[ERRO] o piso nao persistiu; segue '{confirmed}'. "
-                                  f"Verifique permissao de escrita em {SESSION_FILE}.")
+        return False, confirmed, _t("gk_floor_not_persisted", floor=confirmed,
+                                    path=SESSION_FILE)
     verbo = "subiu" if step > 0 else "desceu"
     log(f"[AUTO] piso {verbo} {current} -> {target}")
     try:
@@ -8677,7 +8809,9 @@ def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
                      {"from": current, "to": target})
     except Exception:
         pass
-    return True, target, f"[OK] Piso {verbo} para '{target}' -- {_FLOOR_LEGEND[target]}."
+    return True, target, _t("gk_floor_shifted",
+                            verbo=_t("gk_verb_up") if step > 0 else _t("gk_verb_down"),
+                            floor=target, legend=_floor_legend(target))
 
 
 def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
@@ -8699,18 +8833,18 @@ def _lower_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
 def _help_report() -> str:
     """Ajuda dos comandos de chat `gk` + legenda dos pisos."""
     lines = [
-        "Gatekeeper -- comandos (digite no chat):",
-        "  gk status              visao geral (backend, uso, piso)",
-        "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
-        "  gk auto off | status   desliga / consulta",
-        "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
-        "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
-        "  gk help                esta ajuda",
-        "Pisos de execucao (modo autonomo):",
+        _t("gk_help_title"),
+        _t("gk_help_status"),
+        _t("gk_help_auto_on"),
+        _t("gk_help_auto_off"),
+        _t("gk_help_floor"),
+        _t("gk_help_live"),
+        _t("gk_help_help"),
+        _t("gk_help_floors_title"),
     ]
     for k in _FLOORS:
-        lines.append(f"  {k:9} {_FLOOR_LEGEND[k]}")
-    lines.append("Aliases: 1/2/3, safe->strict, yolo|unsafe->open")
+        lines.append(f"  {k:9} {_floor_legend(k)}")
+    lines.append(_t("gk_help_aliases"))
     return "\n".join(lines)
 
 
@@ -8803,25 +8937,29 @@ def _fmt_reset(iso: Optional[str]) -> str:
 
 def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     """Painel de status: backend + uso (5h/7d) + modo autonomo. usage injetavel p/ teste."""
-    lines = ["📊 Gatekeeper — status"]
+    lines = [_t("gk_status_title")]
     try:
         chain = _build_backend_chain()
-        lines.append(f"  Backend: {LLM_BACKEND} | cadeia: {', '.join(chain) or '(nenhuma)'}")
+        lines.append(_t("gk_status_backend", backend=LLM_BACKEND,
+                        chain=", ".join(chain) or _t("gk_status_none")))
     except Exception:
         pass
     u = usage if usage is not None else _fetch_oauth_usage()
     if not isinstance(u, dict) or u.get("error"):
         err = (u or {}).get("error", "desconhecido")
-        lines.append(f"  Uso: indisponivel ({err})")
+        lines.append(_t("gk_status_usage_unavailable", err=err))
     else:
         for win, label in (("five_hour", "5h"), ("seven_day", "7d")):
             w = u.get(win)
             if isinstance(w, dict) and w.get("utilization") is not None:
-                lines.append(f"  Uso {label}: {float(w['utilization']):.0f}% "
-                             f"(reset {_fmt_reset(w.get('resets_at'))})")
+                lines.append(_t("gk_status_usage", label=label,
+                                pct=f"{float(w['utilization']):.0f}",
+                                reset=_fmt_reset(w.get('resets_at'))))
     sid = event.get("session_id", "")
     fl = _auto_floor(sid)
-    lines.append(f"  Modo autonomo: {'ATIVO' if _is_autonomous(sid) else 'inativo'} | piso '{fl}' ({_FLOOR_LEGEND[fl]})")
+    lines.append(_t("gk_status_auto",
+                    estado=_t("gk_state_on") if _is_autonomous(sid) else _t("gk_state_off"),
+                    floor=fl, legend=_floor_legend(fl)))
     return "\n".join(lines)
 
 # ─── Modo live (P11): espelho do terminal no Telegram, 1 mensagem por sessão ──
@@ -8850,21 +8988,18 @@ def _live_enabled() -> bool:
 
 def _apply_live(sub: str) -> str:
     if sub not in ("on", "off", "status"):
-        return "uso: gk live on|off|status"
+        return _t("gk_live_usage")
     if sub == "status":
-        return ("[LIVE] ativo — cada sessao mantem sua mensagem no Telegram"
-                if _live_enabled() else "[LIVE] inativo")
+        return _t("gk_live_status_on") if _live_enabled() else _t("gk_live_status_off")
     try:
         os.makedirs(os.path.dirname(LIVE_FLAG_FILE), exist_ok=True)
         with open(LIVE_FLAG_FILE, "w", encoding="utf-8") as f:
             json.dump({"enabled": sub == "on", "ts": time.time()}, f)
     except OSError as e:
-        return f"[LIVE] falha ao gravar o toggle: {type(e).__name__}"
+        return _t("gk_live_write_fail", err=type(e).__name__)
     if LIVE_ENV:
-        return (f"[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={LIVE_ENV!r} "
-                "esta exportada e vence ate sair do ambiente")
-    return "[LIVE] ligado — espelho por sessao no Telegram" if sub == "on" \
-        else "[LIVE] desligado"
+        return _t("gk_live_env_wins", sub=sub, env=LIVE_ENV)
+    return _t("gk_live_on") if sub == "on" else _t("gk_live_off")
 
 
 def _live_push(event: dict) -> None:
@@ -9058,8 +9193,7 @@ def main() -> None:
     # resolução autônoma efetiva aqui em vez de decorativa.
     if hook_event == "PermissionRequest" and decision == "allow":
         decision = "ask"
-        reason = (f"{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
-                  f"(regra 'ask' sobrepoe o allow do hook)")
+        reason = _t("reason_native_ask", reason=reason)
         log("[NATIVA] PermissionRequest apos allow: regra nativa pediu decisao → fluxo de resolucao")
         # Transitório: se conteúdo/autônomo/remoto resolverem abaixo, eles sobrescrevem.
         _set_audit_source("nativa")
