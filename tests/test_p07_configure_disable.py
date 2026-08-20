@@ -293,6 +293,32 @@ class TestDeprecacoes(unittest.TestCase):
         finally:
             _run(suite_cli.command_configure, _ns(unset=["GATEKEEPER_BACKEND"]))
 
+    def test_vazio_remove_da_chain_vence_a_migracao(self):
+        # Ressalva do painel: remoção intencional (contrato "vazio REMOVE") não pode
+        # ser recriada pela migração na mesma passada.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("inst_v", str(RAIZ / "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        sys.modules["inst_v"] = inst
+        spec.loader.exec_module(inst)
+        import json as _json
+        import tempfile
+        base_sessao = os.environ.get("CLAUDE_CONFIG_DIR")
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["CLAUDE_CONFIG_DIR"] = d
+            self.addCleanup(lambda: os.environ.update(
+                {"CLAUDE_CONFIG_DIR": base_sessao} if base_sessao else {}))
+            caminho = os.path.join(d, "settings.json")
+            with open(caminho, "w", encoding="utf-8") as f:
+                _json.dump({"env": {"GATEKEEPER_BACKEND": "gemini",
+                                    "GATEKEEPER_BACKEND_CHAIN": "gemini"}}, f)
+            hooks = os.path.join(d, "hooks")
+            os.makedirs(hooks, exist_ok=True)
+            inst.merge_settings(hooks, components=(),
+                                env_updates={"GATEKEEPER_BACKEND_CHAIN": ""})
+            dados = _json.load(open(caminho, encoding="utf-8"))
+            self.assertNotIn("GATEKEEPER_BACKEND_CHAIN", dados["env"])
+
     def test_migracao_do_install_compoe_a_chain(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("inst_p", str(RAIZ / "install.py"))

@@ -692,7 +692,9 @@ class ConfigSession:
         try:
             from suite_core.config_help import help_for
             texto_ajuda = help_for(key, lang=lang)
-            if texto_ajuda and texto_ajuda != setting.description:
+            # Dedup no MESMO idioma (ressalva do painel): comparar ajuda EN com a
+            # descrição PT nunca deduplicava em inglês.
+            if texto_ajuda and texto_ajuda != registry.describe(key, lang):
                 ajuda = ("<blockquote expandable>"
                          + texto_ajuda.replace("&", "&amp;").replace("<", "&lt;")
                                       .replace(">", "&gt;") + "</blockquote>")

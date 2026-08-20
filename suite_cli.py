@@ -425,9 +425,12 @@ def _configure_preset(mode: str, *, dry_run: bool) -> int:
         print(f"\n(dry run: {len(mudancas)} change(s) NOT applied)")
         return 0
     rc = 0
-    if segredo:
-        SecretStore().merge(segredo)
     alteradas = {k for k, _de, _para in mudancas}
+    # Só segredos que MUDARAM (ressalva do painel): merge idêntico não tem efeito
+    # lógico, mas reescreve o cofre — simétrico ao filtro do caminho público.
+    segredo_mudou = {k: v for k, v in segredo.items() if k in alteradas}
+    if segredo_mudou:
+        SecretStore().merge(segredo_mudou)
     for key, valor in sorted(publico.items()):
         if key not in alteradas:
             continue

@@ -730,8 +730,12 @@ def merge_settings(
     # com BACKEND/FALLBACK_* e CHAIN vazia ganha a CHAIN equivalente — MESMA derivacao
     # do gatekeeper (_build_backend_chain_verbose) — no ponto natural de upgrade. As
     # chaves antigas FICAM (2 versoes de aviso no doctor); nada e removido.
+    # Ressalva do painel (2026-08-20): se ESTA passada tocou a CHAIN via env_updates —
+    # inclusive o "vazio remove" do contrato de 2026-08-18 — a migração não pode
+    # recriá-la por cima da intenção explícita do chamador.
+    chain_tocada_agora = bool(env_updates) and "GATEKEEPER_BACKEND_CHAIN" in env_updates
     bloco_env = data.get("env")
-    if isinstance(bloco_env, dict) and not str(
+    if not chain_tocada_agora and isinstance(bloco_env, dict) and not str(
             bloco_env.get("GATEKEEPER_BACKEND_CHAIN") or "").strip():
         legado = str(bloco_env.get("GATEKEEPER_BACKEND") or "").strip().lower()
         if legado:
