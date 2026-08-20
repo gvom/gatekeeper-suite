@@ -726,6 +726,27 @@ def merge_settings(
                 settings_env[key] = normalized
                 env_changed += 1
 
+    # Migracao aprovada (plano 2026-08-20, fase 3): CHAIN canonica. Instalacao antiga
+    # com BACKEND/FALLBACK_* e CHAIN vazia ganha a CHAIN equivalente — MESMA derivacao
+    # do gatekeeper (_build_backend_chain_verbose) — no ponto natural de upgrade. As
+    # chaves antigas FICAM (2 versoes de aviso no doctor); nada e removido.
+    bloco_env = data.get("env")
+    if isinstance(bloco_env, dict) and not str(
+            bloco_env.get("GATEKEEPER_BACKEND_CHAIN") or "").strip():
+        legado = str(bloco_env.get("GATEKEEPER_BACKEND") or "").strip().lower()
+        if legado:
+            cadeia = [legado]
+            fb_on = str(bloco_env.get("GATEKEEPER_FALLBACK_ENABLED")
+                        or "").strip().lower() == "true"
+            fb = str(bloco_env.get("GATEKEEPER_FALLBACK_BACKEND") or "").strip().lower()
+            if fb_on and fb and fb not in cadeia:
+                cadeia.append(fb)
+            bloco_env["GATEKEEPER_BACKEND_CHAIN"] = ",".join(cadeia)
+            env_changed += 1
+            ui.write("  ~ migrated deprecated GATEKEEPER_BACKEND"
+                     + ("/FALLBACK_*" if fb_on and fb else "")
+                     + f" -> GATEKEEPER_BACKEND_CHAIN={','.join(cadeia)}")
+
     if os.path.exists(settings_path):
         _secure_backup(settings_path, transaction=transaction)
     if transaction is not None:

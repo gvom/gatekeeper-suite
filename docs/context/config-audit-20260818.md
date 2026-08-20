@@ -24,15 +24,15 @@ breaking; cada proposta abaixo fica aguardando aprovação do dono para virar pl
   `docs/CONFIGURATION.md` existe no registry (ou casa o prefixo dinâmico). A direção
   registry→docs (cobertura total) é trabalho de documentação do P08.
 
-## Propostas de simplificação (AGUARDANDO APROVAÇÃO — nenhuma aplicada)
+## Propostas de simplificação
 
-1. **`GATEKEEPER_BACKEND` vs `GATEKEEPER_BACKEND_CHAIN`**: o primeiro é efetivamente o
-   primeiro elo da cadeia quando a chain está vazia. Proposta: deprecar `GATEKEEPER_BACKEND`
-   (alias de leitura por 2 versões, aviso no doctor) e canonizar a chain. Breaking: perfis e
-   instalações antigas gravam `GATEKEEPER_BACKEND`.
-2. **`GATEKEEPER_FALLBACK_ENABLED` + `GATEKEEPER_FALLBACK_BACKEND` vs chain**: com a cadeia
-   explícita (P01), o par de fallback é um segundo mecanismo para o mesmo fim. Proposta:
-   deprecar o par; migração automática = anexar o fallback ao fim da chain.
+1. **EXECUTADA (2026-08-20, plano de simplificação, fase 3)** — `GATEKEEPER_BACKEND`
+   deprecada em favor da `BACKEND_CHAIN` canônica: campo `deprecated` no registry,
+   fora da vitrine (Telegram e `--list/--all`; `--advanced` mostra com tag), leitura
+   continua (alias por 2 versões), doctor avisa (`deprecated_keys`), wizard/presets
+   não a emitem mais, e `install.py` migra CHAIN vazia + legadas → CHAIN composta.
+2. **EXECUTADA (idem)** — par `FALLBACK_ENABLED`/`FALLBACK_BACKEND` deprecado com o
+   mesmo mecanismo; a migração anexa o fallback ao fim da chain.
 3. **TIMEOUTs sobrepostos** (`GATEKEEPER_TIMEOUT`, `PER_BACKEND_TIMEOUT`,
    `CONNECT_TIMEOUT`, `EDIT_TIMEOUT`, `SUSPICIOUS_TIMEOUT`, `CONTENT_TIMEOUT`,
    `REMOTE_TIMEOUT`, ladders do broker): não há redundância REAL — cada um limita uma fase

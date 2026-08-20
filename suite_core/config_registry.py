@@ -61,6 +61,16 @@ class Setting:
     # dele. Gravar a variavel de ambiente enquanto esse arquivo existe seria inerte — e basta
     # um `gatekeeper-suite notifications set` para cria-lo.
     target: str = "settings-env"      # settings-env | notification-store
+    # Curadoria "Essenciais" (plano de simplificação 2026-08-20): as ~12 chaves que o
+    # dono realmente ajusta viram a PRIMEIRA página das duas superfícies — Telegram
+    # (interseção com `remote_editable`) e CLI `configure --list`. Curadoria explícita,
+    # não regra derivada: "mais usada" é fato de uso, não de tipo.
+    essential: bool = False
+    # Depreciação suave (plano 2026-08-20, fase 3): a chave CONTINUA lida (alias
+    # natural) e gravável, mas some das listas básicas (Telegram e --list/--all) e
+    # aparece no --advanced com a tag [DEPRECATED → <substituta>]. Remoção real só
+    # em versão futura, depois de 2 versões de aviso no doctor.
+    deprecated: str = ""      # vazio = viva; senão, o nome da chave substituta
 
 
 def _s(key, category, kind, default, description, **extra) -> Setting:
@@ -84,7 +94,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # ─── interface ───────────────────────────────────────────────────────────────
     _s("GATEKEEPER_UI_LANGUAGE", "interface", "enum", "pt",
        "Idioma da tela de configuracao no Telegram.",
-       choices=("pt", "en"), remote_editable=True),
+       choices=("pt", "en"), remote_editable=True, essential=True),
     # P07: interruptor mestre. NUNCA remote_editable — desligar o guardiao pelo canal
     # que o guardiao protege seria a escada encostada no proprio muro. So CLI local.
     # `critical` e o que exclui a chave da regra "bool normal ⟹ editavel por botao".
@@ -107,10 +117,10 @@ _INVENTORY: Tuple[Setting, ...] = (
        remote_editable=True, target="notification-store"),
     _s("GATEKEEPER_NOTIFY_COMPLETION", "notificacoes", "bool", "true",
        "Avisa quando o verificador confirma que o trabalho terminou, ficou bloqueado ou falhou.",
-       remote_editable=True, target="notification-store"),
+       remote_editable=True, target="notification-store", essential=True),
     _s("GATEKEEPER_NOTIFY_PLAN_READY", "notificacoes", "bool", "true",
        "Avisa quando um plano fica pronto aguardando aprovacao no terminal.",
-       remote_editable=True),
+       remote_editable=True, essential=True),
     # Lidas por notifications.py desde antes do P07; estavam fora do registry (fantasmas
     # achados pela auditoria de paridade). Kind `text`: hora 0-23 OU vazio (desligado) —
     # um `int` obrigaria default numerico e mudaria o comportamento "ausente = sem janela".
@@ -132,7 +142,7 @@ _INVENTORY: Tuple[Setting, ...] = (
        minimum=0, maximum=50, steps=(2, 5, 10), remote_editable=True),
     _s("GATEKEEPER_LIVE", "remoto", "bool", "false",
        "Modo live: espelho do terminal no Telegram, uma mensagem por sessao.",
-       remote_editable=True),
+       remote_editable=True, essential=True),
     _s("GATEKEEPER_LIVE_THROTTLE", "remoto", "duration_s", "3",
        "Intervalo minimo entre edicoes da mensagem live de uma sessao.",
        minimum=1, maximum=60, steps=(1, 3, 10), remote_editable=True),
@@ -148,7 +158,7 @@ _INVENTORY: Tuple[Setting, ...] = (
        sensitivity="sensitive"),
     _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "200",
        "Quanto tempo esperar sua resposta antes de cair no terminal.",
-       ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60)),
+       ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60), essential=True),
     # ETAPA-B Fase 5. Opt-in do LEGADO: no hibrido o fechamento e padrao do modo e esta chave nao
     # e consultada. Default off porque o contrato "legado intocado por default" vale — a excecao
     # foi registrada na aprovacao do plano.
@@ -160,7 +170,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # quebraria as instalacoes que ja gravaram `telegram`.
     _s("GATEKEEPER_REMOTE_MODE", "remoto", "enum", "legacy",
        "Fluxo da permissao remota: legado estavel ou hibrido experimental.",
-       choices=_MODES, sensitivity="critical", needs_restart=True, session_frozen=True),
+       choices=_MODES, sensitivity="critical", needs_restart=True, session_frozen=True, essential=True),
 
     # ─── híbrido (experimental) ─────────────────────────────────────────────────
     _s("GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION", "remoto", "text", "2.1.216",
@@ -191,15 +201,16 @@ _INVENTORY: Tuple[Setting, ...] = (
        ladder=_TIMEOUT_LADDER, minimum=30, maximum=400, remote_editable=True, steps=(10, 30, 60)),
     _s("GATEKEEPER_AUTO_FLOOR", "guardiao", "enum", "strict",
        "Piso do modo autonomo: quanto o guardiao resolve sozinho.",
-       choices=_FLOORS, sensitivity="critical", remote_editable=True),
+       choices=_FLOORS, sensitivity="critical", remote_editable=True, essential=True),
     _s("GATEKEEPER_FALLBACK", "guardiao", "enum", "ask",
        "Decisao de ultimo recurso quando nada mais decide.", choices=("ask", "deny"),
        sensitivity="critical"),
     _s("GATEKEEPER_FALLBACK_ENABLED", "guardiao", "bool", "false",
-       "Habilita o backend de fallback da cadeia.", remote_editable=True),
+       "Habilita o backend de fallback da cadeia.", remote_editable=True,
+       deprecated="GATEKEEPER_BACKEND_CHAIN"),
     _s("GATEKEEPER_FAILOPEN_MAX_RISK", "guardiao", "enum", "medium",
        "Risco maximo que pode ser auto-aprovado em falha de infraestrutura.",
-       choices=("off", "zero", "low", "medium"), sensitivity="critical"),
+       choices=("off", "zero", "low", "medium"), sensitivity="critical", essential=True),
     _s("GATEKEEPER_FAILOPEN_ALARM", "guardiao", "int", "20",
        "Quantos fail-opens acumulados disparam alarme.", minimum=1, maximum=1000, steps=(5, 10, 20), remote_editable=True),
     _s("GATEKEEPER_DENY_AUTO", "guardiao", "bool", "true",
@@ -209,7 +220,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_DEEP_INSPECTION", "guardiao", "bool", "true",
        "Inspeciona conteudo de edicoes em profundidade.", remote_editable=True),
     _s("GATEKEEPER_SMART_REVIEW", "guardiao", "bool", "false",
-       "Revisao adicional por LLM para edicoes suspeitas.", remote_editable=True),
+       "Revisao adicional por LLM para edicoes suspeitas.", remote_editable=True, essential=True),
     _s("GATEKEEPER_SMART_REVIEW_TIERS", "guardiao", "text", "suspicious",
        "Tiers que acionam o Smart Review."),
     _s("GATEKEEPER_SMART_REVIEW_TIMEOUT", "guardiao", "duration_s", "180",
@@ -233,7 +244,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # facil de tomar por engano na interface mais apertada.
     _s("GATEKEEPER_CONTENT_ANALYSIS", "guardiao", "enum", "local",
        "Analise do conteudo de scripts inline e arquivos do projeto: off, local, all.",
-       choices=("off", "local", "all"), sensitivity="critical"),
+       choices=("off", "local", "all"), sensitivity="critical", essential=True),
     _s("GATEKEEPER_CONTENT_TIMEOUT", "guardiao", "duration_s", "180",
        "Prazo por chamada de analise de conteudo (o fatiamento faz varias).",
        minimum=30, maximum=600, steps=(30, 60, 120), remote_editable=True),
@@ -271,13 +282,15 @@ _INVENTORY: Tuple[Setting, ...] = (
     # ─── backends ───────────────────────────────────────────────────────────────
     _s("GATEKEEPER_BACKEND", "backends", "enum", "ollama", "Backend primario.",
        choices=("ollama", "gemini", "cerebras", "custom", "claude", "openai",
-                "openrouter", "huggingface"), remote_editable=True),
+                "openrouter", "huggingface"), remote_editable=True,
+       deprecated="GATEKEEPER_BACKEND_CHAIN"),
     _s("GATEKEEPER_BACKEND_CHAIN", "backends", "text", "",
        "Cadeia ordenada, csv. Um valor invalido derruba toda decisao para 'ask'.",
-       sensitivity="critical"),
+       sensitivity="critical", essential=True),
     _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "text", "",
-       "Backend de fallback quando nao ha cadeia."),
-    _s("GATEKEEPER_MODEL", "backends", "text", "qwen2.5", "Modelo do Ollama local."),
+       "Backend de fallback quando nao ha cadeia.",
+       deprecated="GATEKEEPER_BACKEND_CHAIN"),
+    _s("GATEKEEPER_MODEL", "backends", "text", "qwen2.5", "Modelo do Ollama local.", essential=True),
     _s("GATEKEEPER_OLLAMA_URL", "backends", "text", "http://localhost:11434/api/chat",
        "Endpoint do Ollama."),
     _s("GATEKEEPER_OLLAMA_NUM_CTX", "backends", "int", "4096",
@@ -441,6 +454,18 @@ def editable() -> List[Setting]:
     return [s for s in _INVENTORY if s.remote_editable]
 
 
+def essentials(*, remote_only: bool = False) -> List[Setting]:
+    """As chaves curadas como essenciais, na ordem do inventário.
+
+    `remote_only=True` é o recorte do Telegram: lá só faz sentido oferecer o que o
+    canal pode editar; o CLI mostra a curadoria inteira (text/critical inclusos).
+    """
+    achadas = [s for s in _INVENTORY if s.essential]
+    if remote_only:
+        achadas = [s for s in achadas if s.remote_editable]
+    return achadas
+
+
 def categories() -> List[str]:
     vistas: List[str] = []
     for s in _INVENTORY:
@@ -453,12 +478,35 @@ def by_category(category: str) -> List[Setting]:
     return [s for s in _INVENTORY if s.category == category]
 
 
+def describe(key: str, lang: str = "pt") -> str:
+    """Descrição no idioma pedido (fase 4 do plano 2026-08-20).
+
+    O `en` mora num mapa irmão (config_registry_en) para o inventário não inchar;
+    ausência de tradução cai no pt — descrição faltando é pior que idioma errado.
+    """
+    setting = SETTINGS.get(key)
+    if setting is None:
+        return ""
+    if str(lang).lower() == "en":
+        try:
+            from .config_registry_en import DESCRIPTIONS_EN
+            return DESCRIPTIONS_EN.get(key) or setting.description
+        except Exception:
+            return setting.description
+    return setting.description
+
+
 def search(termo: str) -> List[Setting]:
     alvo = str(termo or "").strip().lower()
     if not alvo:
         return []
+    try:
+        from .config_registry_en import DESCRIPTIONS_EN
+    except Exception:
+        DESCRIPTIONS_EN = {}
     return [s for s in _INVENTORY
-            if alvo in s.key.lower() or alvo in s.description.lower()]
+            if alvo in s.key.lower() or alvo in s.description.lower()
+            or alvo in DESCRIPTIONS_EN.get(s.key, "").lower()]
 
 
 # ─── mascaramento ────────────────────────────────────────────────────────────

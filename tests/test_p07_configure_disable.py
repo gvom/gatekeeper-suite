@@ -31,7 +31,8 @@ from suite_core.secrets import SecretStore  # noqa: E402
 
 
 def _ns(**kw):
-    base = {"set": None, "unset": None, "list": False, "group": None, "advanced": False}
+    base = {"set": None, "unset": None, "list": False, "group": None,
+            "advanced": False, "all": False, "find": None}
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -106,11 +107,85 @@ class TestConfigureList(unittest.TestCase):
         faltando = set(reg.SETTINGS) - vistas
         self.assertEqual(faltando, set(), f"fora do --advanced --list: {sorted(faltando)}")
 
-    def test_list_basico_e_subconjunto(self):
+    def test_list_default_mostra_so_essenciais(self):
+        # Plano 2026-08-20: o default deixou de despejar ~84 linhas.
         _rc, out = _run(suite_cli.command_configure, _ns(list=True))
+        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", out))
+        essenciais = {s.key for s in reg.essentials()}
+        self.assertEqual(vistas & set(reg.SETTINGS), essenciais)
+
+    def test_list_all_e_o_comportamento_antigo(self):
+        _rc, out = _run(suite_cli.command_configure, _ns(list=True, all=True))
         vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", out))
         nao_editaveis = {k for k, s in reg.SETTINGS.items() if not s.remote_editable}
         self.assertEqual(vistas & nao_editaveis, set())
+        self.assertGreater(len(vistas & set(reg.SETTINGS)), len(reg.essentials()))
+
+    def test_find_busca_por_nome_e_descricao(self):
+        rc, out = _run(suite_cli.command_configure, _ns(find="live"))
+        self.assertEqual(rc, 0)
+        self.assertIn("GATEKEEPER_LIVE", out)
+        rc, _out = _run(suite_cli.command_configure, _ns(find="zzz-nao-existe"))
+        self.assertEqual(rc, 1)
+
+    def test_curadoria_essencial_valida(self):
+        ess = reg.essentials()
+        self.assertTrue(8 <= len(ess) <= 16, len(ess))
+        # Telegram: recorte editável não pode ser vazio nem conter não-editável.
+        tele = reg.essentials(remote_only=True)
+        self.assertTrue(tele)
+        self.assertTrue(all(s.remote_editable for s in tele))
+        # Toda essencial tem help (mesma exigência do inventário inteiro).
+        from suite_core.config_help import help_for
+        for s in ess:
+            self.assertTrue(help_for(s.key), s.key)
+
+
+class TestConfigurePreset(unittest.TestCase):
+    """Fase 2 do plano 2026-08-20: perfil do installer sem o wizard."""
+
+    def _ns(self, **kw):
+        base = {"set": None, "unset": None, "list": False, "group": None,
+                "advanced": False, "all": False, "find": None,
+                "preset": None, "dry_run": False}
+        base.update(kw)
+        return argparse.Namespace(**base)
+
+    def test_dry_run_mostra_diff_e_nao_grava(self):
+        # Garante drift: remove uma chave do perfil para o diff nunca ser vazio
+        # (os testes compartilham o CLAUDE_CONFIG_DIR da sessão).
+        _run(suite_cli.command_configure,
+             _ns(unset=["GATEKEEPER_SMART_REVIEW"], advanced=True))
+        antes = dict(_settings_env())
+        rc, out = _run(suite_cli.command_configure,
+                       self._ns(preset="recommended", dry_run=True))
+        self.assertEqual(rc, 0)
+        self.assertIn("dry run", out)
+        self.assertIn("GATEKEEPER_SMART_REVIEW", out)
+        self.assertEqual(_settings_env(), antes)
+
+    def test_aplicacao_grava_e_nao_apaga_o_nao_mencionado(self):
+        # Semeia uma chave fora do preset: tem de sobreviver intacta.
+        _run(suite_cli.command_configure,
+             _ns(set=["GATEKEEPER_CACHE_TTL=4321"], advanced=True))
+        rc, out = _run(suite_cli.command_configure, self._ns(preset="recommended"))
+        self.assertEqual(rc, 0)
+        env = _settings_env()
+        self.assertEqual(env.get("GATEKEEPER_CACHE_TTL"), "4321")
+        self.assertIn("applied", out)
+        # Reaplicar é idempotente: nada a mudar.
+        rc, out = _run(suite_cli.command_configure, self._ns(preset="recommended"))
+        self.assertEqual(rc, 0)
+        self.assertIn("nothing to change", out)
+        # Roteamento notification-store: a chave NAO vai ao settings env.
+        self.assertNotIn("GATEKEEPER_NOTIFY_PAUSE", env)
+        from suite_core.notifications import NotificationPreferenceStore
+        self.assertTrue(NotificationPreferenceStore().path.is_file())
+
+    def test_private_forca_cadeia_local(self):
+        rc, _out = _run(suite_cli.command_configure, self._ns(preset="private"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(_settings_env().get("GATEKEEPER_BACKEND_CHAIN"), "ollama")
 
 
 class TestDisableEnable(unittest.TestCase):
@@ -159,6 +234,128 @@ class TestDisableEnable(unittest.TestCase):
             self.assertIn("suite_disabled", texto, f"{nome} sem o interruptor mestre")
         gk = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
         self.assertIn("_suite_disabled", gk)
+
+
+class TestDeprecacoes(unittest.TestCase):
+    """Fase 3 do plano 2026-08-20: CHAIN canônica; deprecadas fora da vitrine."""
+
+    _LEGADAS = ("GATEKEEPER_BACKEND", "GATEKEEPER_FALLBACK_ENABLED",
+                "GATEKEEPER_FALLBACK_BACKEND")
+
+    def test_marcadas_e_ainda_gravaveis(self):
+        for k in self._LEGADAS:
+            self.assertEqual(reg.SETTINGS[k].deprecated, "GATEKEEPER_BACKEND_CHAIN", k)
+        # Alias vivo: gravar continua funcionando (nada foi removido).
+        rc, _ = _run(suite_cli.command_configure,
+                     _ns(set=["GATEKEEPER_BACKEND=ollama"]))
+        self.assertEqual(rc, 0)
+        _run(suite_cli.command_configure, _ns(unset=["GATEKEEPER_BACKEND"]))
+
+    def test_fora_do_list_e_all_presente_no_advanced_com_tag(self):
+        _rc, out = _run(suite_cli.command_configure, _ns(list=True, all=True))
+        for k in self._LEGADAS:
+            self.assertNotIn(k + " ", out, k)
+        _rc, out = _run(suite_cli.command_configure, _ns(list=True, advanced=True))
+        self.assertIn("GATEKEEPER_BACKEND", out)
+        self.assertIn("[DEPRECATED -> GATEKEEPER_BACKEND_CHAIN]", out)
+
+    def test_leitura_antiga_segue_derivando_a_cadeia(self):
+        import importlib.util
+        import os as _os
+        env_salvo = {k: _os.environ.pop(k, None)
+                     for k in ("GATEKEEPER_BACKEND", "GATEKEEPER_BACKEND_CHAIN",
+                               "GATEKEEPER_FALLBACK_ENABLED",
+                               "GATEKEEPER_FALLBACK_BACKEND")}
+        _os.environ["GATEKEEPER_BACKEND"] = "gemini"
+        _os.environ["GATEKEEPER_GEMINI_API_KEY"] = "k-de-teste"
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "qg_depr", str(RAIZ / "gatekeeper" / "gatekeeper.py"))
+            gk = importlib.util.module_from_spec(spec)
+            sys.modules["qg_depr"] = gk
+            spec.loader.exec_module(gk)
+            self.assertEqual(gk._build_backend_chain(), ["gemini"])
+        finally:
+            _os.environ.pop("GATEKEEPER_GEMINI_API_KEY", None)
+            for k, v in env_salvo.items():
+                if v is None:
+                    _os.environ.pop(k, None)
+                else:
+                    _os.environ[k] = v
+
+    def test_doctor_avisa_chave_deprecada_gravada(self):
+        from suite_core.health import build_health_report
+        _run(suite_cli.command_configure, _ns(set=["GATEKEEPER_BACKEND=ollama"]))
+        try:
+            itens = {i.key: i for i in build_health_report().items}
+            self.assertIn("deprecated_keys", itens)
+            self.assertIn("GATEKEEPER_BACKEND", itens["deprecated_keys"].summary)
+        finally:
+            _run(suite_cli.command_configure, _ns(unset=["GATEKEEPER_BACKEND"]))
+
+    def test_migracao_do_install_compoe_a_chain(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("inst_p", str(RAIZ / "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        sys.modules["inst_p"] = inst
+        spec.loader.exec_module(inst)
+        import json as _json
+        import tempfile
+        base_sessao = os.environ.get("CLAUDE_CONFIG_DIR")
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["CLAUDE_CONFIG_DIR"] = d
+            self.addCleanup(lambda: os.environ.update(
+                {"CLAUDE_CONFIG_DIR": base_sessao} if base_sessao else {}))
+            caminho = os.path.join(d, "settings.json")
+            with open(caminho, "w", encoding="utf-8") as f:
+                _json.dump({"env": {"GATEKEEPER_BACKEND": "gemini",
+                                    "GATEKEEPER_FALLBACK_ENABLED": "true",
+                                    "GATEKEEPER_FALLBACK_BACKEND": "ollama"}}, f)
+            hooks = os.path.join(d, "hooks")
+            os.makedirs(hooks, exist_ok=True)
+            inst.merge_settings(hooks, components=())
+            dados = _json.load(open(caminho, encoding="utf-8"))
+            self.assertEqual(dados["env"].get("GATEKEEPER_BACKEND_CHAIN"),
+                             "gemini,ollama")
+            # Nada removido: as antigas ficam (2 versões de aviso).
+            self.assertEqual(dados["env"].get("GATEKEEPER_BACKEND"), "gemini")
+
+
+class TestDescricoesEn(unittest.TestCase):
+    """Fase 4 do plano 2026-08-20: descrições e help em {pt,en}, pt canônico."""
+
+    def test_descricao_en_para_toda_chave(self):
+        from suite_core.config_registry_en import DESCRIPTIONS_EN
+        self.assertEqual(set(DESCRIPTIONS_EN), set(reg.SETTINGS))
+        vazias = [k for k, v in DESCRIPTIONS_EN.items() if not str(v).strip()]
+        self.assertEqual(vazias, [])
+
+    def test_help_en_espelha_o_pt_e_e_mais_longo_que_a_descricao(self):
+        from suite_core import config_help as ch
+        from suite_core.config_help_en import HELP_EN
+        from suite_core.config_registry_en import DESCRIPTIONS_EN
+        self.assertEqual(set(HELP_EN), set(ch.HELP))
+        for k, texto in HELP_EN.items():
+            self.assertGreater(len(texto), len(DESCRIPTIONS_EN[k]), k)
+
+    def test_describe_resolve_por_idioma_e_cai_no_pt(self):
+        pt = reg.describe("GATEKEEPER_MODEL", "pt")
+        en = reg.describe("GATEKEEPER_MODEL", "en")
+        self.assertEqual(pt, reg.SETTINGS["GATEKEEPER_MODEL"].description)
+        self.assertNotEqual(en, pt)
+        self.assertIn("Ollama", en)
+        self.assertEqual(reg.describe("NAO_EXISTE", "en"), "")
+
+    def test_help_for_com_lang_en(self):
+        from suite_core.config_help import help_for
+        en = help_for("GATEKEEPER_REMOTE_TIMEOUT", lang="en")
+        pt = help_for("GATEKEEPER_REMOTE_TIMEOUT")
+        self.assertNotEqual(en, pt)
+        self.assertIn("terminal", en)
+
+    def test_search_casa_descricao_en(self):
+        chaves = {s.key for s in reg.search("mirror")}  # so existe no texto en do live
+        self.assertIn("GATEKEEPER_LIVE", chaves)
 
 
 class TestParidadeDocs(unittest.TestCase):

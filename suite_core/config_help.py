@@ -454,12 +454,22 @@ for _bloco in (_GUARDIAO, _BACKENDS, _HTTP, _GOVERNOR, _OUTROS):
     HELP.update(_bloco)
 
 
-def help_for(key: str, *, fallback: str = "") -> str:
+def help_for(key: str, *, fallback: str = "", lang: str = "pt") -> str:
     """Ajuda da chave, ou o `fallback` (normalmente a `description` do registro).
 
     Nunca levanta e nunca devolve vazio quando há `fallback`: uma tela sem explicação é pior que uma
     explicação curta, e foi a falta dela que motivou este catálogo.
+
+    `lang="en"` (fase 4 do plano 2026-08-20) resolve pelo espelho HELP_EN; tradução
+    ausente cai no pt — ajuda faltando é pior que ajuda no idioma errado.
     """
+    if str(lang).lower() == "en":
+        try:
+            from .config_help_en import HELP_EN
+            texto = HELP_EN.get(str(key), "") or HELP.get(str(key), "")
+            return texto or fallback
+        except Exception:
+            pass
     texto = HELP.get(str(key), "")
     return texto or fallback
 

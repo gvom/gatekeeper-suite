@@ -43,6 +43,9 @@ Review (cadeia + headless), análise de conteúdo (fluxo pequeno e map-reduce do
 
 ## Fora do escopo (precedente mantido / decisão anterior)
 
-- Descrições do registry + `config_help` (131 chaves): projeto próprio (schema
-  `{pt,en}`), proposto no `config-audit-20260818.md`.
+- ~~Descrições do registry + `config_help` (131 chaves): projeto próprio~~ —
+  **EXECUTADO** no plano de simplificação (2026-08-20, fase 4): mapas irmãos
+  `config_registry_en.DESCRIPTIONS_EN` e `config_help_en.HELP_EN` (133 cada, testes
+  de cobertura), `registry.describe(key, lang)`, `help_for(..., lang=)`, busca
+  bilíngue; /config e CLI resolvem pelo idioma vigente.
 - Conteúdo do modo live: é o terminal do dono, não traduzível.

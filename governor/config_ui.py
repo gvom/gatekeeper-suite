@@ -112,6 +112,7 @@ _T = {
         "invalid": "comando inválido", "unknown": "comando desconhecido",
         "nokey": "índice fora do inventário", "confirm_ask": "confirme",
         "lang_changed": "Idioma alterado.",
+        "essentials": "Essenciais",
     },
     "en": {
         "title": "Settings", "choose": "Pick an area:", "back": "Back",
@@ -125,6 +126,7 @@ _T = {
         "invalid": "invalid command", "unknown": "unknown command",
         "nokey": "index outside the inventory", "confirm_ask": "confirm",
         "lang_changed": "Language changed.",
+        "essentials": "Essentials",
     },
 }
 
@@ -350,6 +352,11 @@ class ConfigSession:
                 self.category = categorias.index(categoria)
             self.group, self.page, self.view = caminho, 0, "cat"
             return "ok"
+        if verbo == "ess":
+            # Lista curada (plano 2026-08-20): mostra as essenciais DIRETO, sem
+            # categoria/grupo no meio do caminho.
+            self.view, self.group, self.query, self.page = "ess", "", "", 0
+            return "ok"
         if verbo == "page":
             self.page = max(0, int(argumentos[0]))
             return "ok"
@@ -358,12 +365,15 @@ class ConfigSession:
             if key is None:
                 return _t("nokey")
             self._focus = key
+            # De onde a chave foi aberta: e para la que o Voltar do detalhe devolve.
+            self._origem_key = ("ess" if self.view == "ess"
+                                else "home" if self.view == "search" else "cat")
             # Sincroniza a categoria com a chave. Os indices sao globais no registry — e o que
             # impede um callback antigo de acertar outra configuracao — mas isso significa que
             # dar para abrir uma chave sem passar pela categoria dela. Sem esta linha o
             # breadcrumb nomeava a area da tela anterior e o "Voltar" devolvia para uma lista
             # que nao continha a chave visitada.
-            if self.view != "search":
+            if self.view not in ("search", "ess"):
                 categorias = registry.categories()
                 categoria = registry.SETTINGS[key].category
                 if categoria in categorias:
@@ -401,7 +411,7 @@ class ConfigSession:
         não contém a chave — exatamente o defeito que este método existe para evitar.
         """
         categoria = registry.SETTINGS[key].category
-        itens = registry.by_category(categoria)
+        itens = [s for s in registry.by_category(categoria) if not s.deprecated]
         if categoria in groups.SUBDIVIDED:
             alvo = groups.subcategory_for(key, categoria)
             itens = [s for s in itens if groups.subcategory_for(s.key, categoria) == alvo]
@@ -413,6 +423,9 @@ class ConfigSession:
     def _crumb(self, key: Optional[str] = None) -> str:
         """Breadcrumb da tela. Vindo da busca, o lugar do usuário é a busca, não a categoria."""
         lang = language()
+        if self.view == "ess" or (key is not None
+                                  and getattr(self, "_origem_key", "") == "ess"):
+            return f"⚙ <b>{_t('title', lang)}</b> › ⭐ {_t('essentials', lang)}"
         if self.view == "search" or (key is None and self.view == "search"):
             return f"⚙ <b>{_t('title', lang)}</b> › 🔍 “{self.query}”"
         categoria = (registry.SETTINGS[key].category if key
@@ -532,7 +545,7 @@ class ConfigSession:
             return self._render_result()
         if self.view == "key":
             return self._render_key()
-        if self.view in ("cat", "search"):
+        if self.view in ("cat", "search", "ess"):
             return self._render_list()
         return self._render_home()
 
@@ -542,6 +555,10 @@ class ConfigSession:
         # Uma categoria por linha. Com duas por linha o Telegram corta os nomes mais longos sem
         # aviso, e um rotulo truncado nao diz para onde o botao leva.
         rows = []
+        # Curadoria primeiro (plano 2026-08-20): as chaves que o dono realmente ajusta,
+        # um toque acima das 7 categorias. Verbo próprio — não entra em `_GROUPS` nem em
+        # `categories()`, então nenhum índice de callback existente se desloca.
+        rows.append([self._b(f"⭐  {_t('essentials', lang)}", "ess")])
         for i, categoria in enumerate(registry.categories()):
             icone, nome = _category_label(categoria, lang)
             rows.append([self._b(f"{icone}  {nome}", "cat", i)])
@@ -549,12 +566,19 @@ class ConfigSession:
         return "\n".join(linhas), {"inline_keyboard": rows}
 
     def _current_items(self) -> Tuple[str, List[registry.Setting]]:
+        if self.view == "ess":
+            # Recorte do Telegram: só o que o canal pode editar (text/critical da
+            # curadoria aparecem no CLI `configure --list`).
+            return "essentials", registry.essentials(remote_only=True)
         if self.view == "search":
-            return f"busca “{self.query}”", registry.search(self.query)
+            return (f"busca “{self.query}”",
+                    [s for s in registry.search(self.query) if not s.deprecated])
         categorias = registry.categories()
         indice = min(max(0, self.category), len(categorias) - 1)
         categoria = categorias[indice]
-        itens = registry.by_category(categoria)
+        # Fase 3 do plano 2026-08-20: deprecada sai da vitrine do Telegram (continua
+        # lida/gravavel por alias; edicao avancada e pelo CLI --advanced).
+        itens = [s for s in registry.by_category(categoria) if not s.deprecated]
         if categoria in groups.SUBDIVIDED:
             # Dentro de um grupo, so as chaves DELE. `startswith` cobre o aninhamento: estar em
             # `provedor` mostraria as chaves de todos os provedores se este fosse uma folha — e nao
@@ -573,7 +597,7 @@ class ConfigSession:
         lang = language()
         categoria = registry.categories()[min(max(0, self.category),
                                              len(registry.categories()) - 1)]
-        todas = registry.by_category(categoria)
+        todas = [s for s in registry.by_category(categoria) if not s.deprecated]
         linhas = [self._crumb(), "", f"<i>{_t('choose', lang)}</i>", ""]
         rows = []
         for caminho in caminhos:
@@ -600,7 +624,7 @@ class ConfigSession:
         Regra: a tela mostra grupos OU chaves, nunca os dois. Misturar e o que deixa a categoria
         pesada — foi o motivo de existir a subcategoria.
         """
-        if self.view == "search":
+        if self.view in ("search", "ess"):
             return []
         categorias = registry.categories()
         indice = min(max(0, self.category), len(categorias) - 1)
@@ -667,7 +691,7 @@ class ConfigSession:
         ajuda = ""
         try:
             from suite_core.config_help import help_for
-            texto_ajuda = help_for(key)
+            texto_ajuda = help_for(key, lang=lang)
             if texto_ajuda and texto_ajuda != setting.description:
                 ajuda = ("<blockquote expandable>"
                          + texto_ajuda.replace("&", "&amp;").replace("<", "&lt;")
@@ -675,7 +699,8 @@ class ConfigSession:
         except Exception:
             ajuda = ""
         linhas = [self._crumb(key), "",
-                  f"<b>{_short(key)}</b>", f"<i>{setting.description}</i>"]
+                  f"<b>{_short(key)}</b>",
+                  f"<i>{registry.describe(key, lang)}</i>"]
         if ajuda:
             linhas.append(ajuda)
         linhas += ["",
@@ -692,7 +717,8 @@ class ConfigSession:
         rows = []
         if setting.remote_editable and not sombreado:
             rows.extend(self._value_rows(setting, valor, lang))
-        rows.append(self._footer(voltar="home" if self.view == "search" else "cat"))
+        rows.append(self._footer(voltar=getattr(self, "_origem_key", None)
+                                 or ("home" if self.view == "search" else "cat")))
         return "\n".join(linhas), {"inline_keyboard": rows}
 
     def _value_rows(self, setting: registry.Setting, valor: str, lang: str) -> list:
@@ -746,7 +772,7 @@ class ConfigSession:
         linhas = [crumb, "", f"⚠ <b>{_t('confirm_title', lang)}</b>", "",
                   f"<b>{_short(key)}</b>",
                   f"<code>{atual}</code>  →  <code>{valor}</code>", "",
-                  f"<i>{registry.SETTINGS[key].description}</i>" if key in registry.SETTINGS else "",
+                  f"<i>{registry.describe(key, lang)}</i>" if key in registry.SETTINGS else "",
                   "", _t("confirm_body", lang)]
         rows = [[self._b(f"✔ {_t('confirm_btn', lang)}: {atual} → {valor}",
                          "yes", indice, valor)],

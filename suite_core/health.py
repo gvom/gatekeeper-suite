@@ -110,6 +110,22 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         None if writable else "Grant write permission or set CLAUDE_CONFIG_DIR.",
     ))
 
+    # Fase 3 do plano 2026-08-20: chave deprecada gravada merece aviso com rota de
+    # saida — ela continua LIDA (alias), mas a proxima versao para de le-la.
+    try:
+        from . import config_registry as _reg
+        _depr = sorted(k for k, v in (env or {}).items()
+                       if k in _reg.SETTINGS and _reg.SETTINGS[k].deprecated)
+        if _depr:
+            _subs = ", ".join(f"{k} -> {_reg.SETTINGS[k].deprecated}" for k in _depr)
+            items.append(HealthItem(
+                "deprecated_keys", "warning",
+                f"deprecated key(s) in settings: {', '.join(_depr)}",
+                f"Migrate and remove them ({_subs}); reading stops in a future version.",
+            ))
+    except Exception:
+        pass
+
     # P07: interruptor mestre em primeiro plano — uma suite desligada "funciona"
     # perfeitamente em silencio, e o doctor tem de dizer o porque.
     try:

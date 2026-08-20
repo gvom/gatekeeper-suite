@@ -103,6 +103,36 @@ class NavigationTests(ConfigUITestCase):
         self.assertTrue(any("Notificações" in r for r in rotulos), rotulos)
         self.assertFalse(any("notificacoes" in r for r in rotulos), rotulos)
 
+    def test_essentials_is_the_first_button_on_home(self):
+        # Plano 2026-08-20: curadoria um toque acima das 7 categorias.
+        self.sessao.open()
+        primeiro = self._botoes()[0]
+        self.assertIn("Essenciais", primeiro["text"])
+        self.assertIn(":ess", primeiro["callback_data"])
+
+    def test_essentials_view_lists_only_curated_editable_keys(self):
+        self.sessao.open()
+        self._clicar(self._botoes()[0]["callback_data"])
+        dados = self._dados()
+        indices = [d.rsplit(":", 1)[-1] for d in dados
+                   if ":key:" in d or ":tog:" in d]
+        chaves = {self.ui.key_at(i) for i in indices}
+        esperadas = {s.key for s in self.reg.essentials(remote_only=True)}
+        self.assertEqual(chaves, esperadas)
+        # Nenhum indice de grupo mudou: o botao veio por verbo proprio, nao por _GROUPS.
+        self.assertTrue(all(":grp:" not in d for d in dados))
+
+    def test_essentials_key_detail_goes_back_to_essentials(self):
+        self.sessao.open()
+        self._clicar(self._botoes()[0]["callback_data"])
+        alvo = next(d for d in self._dados() if ":key:" in d)
+        self._clicar(alvo)
+        self.assertIn("Essenciais", self._texto())  # breadcrumb da curadoria
+        voltar = next(d for d in self._dados() if ":ess" in d)
+        self._clicar(voltar)
+        # De volta a lista essencial, nao a uma categoria.
+        self.assertIn("Essenciais", self._texto())
+
     def test_no_counts_are_shown_on_the_home_screen(self):
         self.sessao.open()
         self.assertNotIn("chaves", self._texto())

@@ -754,9 +754,8 @@ def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] 
     )
     selected = [BACKENDS[index - 1][0] for index in selected_indexes]
     env: Dict[str, str] = {
-        "GATEKEEPER_BACKEND": selected[0],
+        # Fase 3 do plano 2026-08-20: só a CHAIN canonica; deprecadas nao nascem mais.
         "GATEKEEPER_BACKEND_CHAIN": ",".join(selected),
-        "GATEKEEPER_FALLBACK_ENABLED": "false",
     }
 
     for backend in selected:
@@ -1092,9 +1091,10 @@ def recommended_plan(
     env: Dict[str, str] = {}
     if COMPONENT_GATEKEEPER in selected:
         env.update({
-            "GATEKEEPER_BACKEND": chain[0],
+            # Fase 3 do plano 2026-08-20: a CHAIN e canonica; o preset deixou de
+            # emitir as chaves deprecadas (BACKEND continua lido como alias em
+            # instalacoes antigas, mas nao nasce mais em instalacao nova).
             "GATEKEEPER_BACKEND_CHAIN": ",".join(chain),
-            "GATEKEEPER_FALLBACK_ENABLED": "false",
             "GATEKEEPER_AUTO_FLOOR": "strict",
             "GATEKEEPER_FAILOPEN_MAX_RISK": "low" if mode == "private" else "medium",
             "GATEKEEPER_SMART_REVIEW": "true",

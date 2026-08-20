@@ -37,6 +37,15 @@ from suite_core.update import check_npm_latest
 ROOT = Path(__file__).resolve().parent
 
 
+def _ui_lang() -> str:
+    """Idioma da interface (fase 4 do plano 2026-08-20); pt quando incerto."""
+    try:
+        from suite_core.i18n import language
+        return language() or "pt"
+    except Exception:
+        return "pt"
+
+
 def _print_json(value: object) -> None:
     print(json.dumps(redact_object(value), ensure_ascii=False, indent=2))
 
@@ -275,13 +284,38 @@ def _configure_route(key: str, value: str, *, advanced: bool) -> tuple[bool, str
     return res.ok, res.detail
 
 
-def _configure_list(group: str, *, advanced: bool) -> int:
+def _configure_list(group: str, *, advanced: bool, show_all: bool = False,
+                    find: str = "") -> int:
+    """Listagem em camadas (plano 2026-08-20): essenciais → --all → --advanced.
+
+    Default = só a curadoria essencial (a dor era despejar ~84 linhas); `--all`
+    restaura o comportamento antigo (editáveis); `--advanced` segue mostrando tudo;
+    `--find` busca por nome/descrição sem navegar.
+    """
     from suite_core import config_registry as reg
     from suite_core.config_groups import subcategory_for
 
+    if find:
+        selecao = {s.key for s in reg.search(find)}
+        vazio_msg = f"no keys matching {find!r}"
+    elif advanced:
+        selecao = set(reg.SETTINGS)
+        vazio_msg = f"no keys in group {group!r}"
+    elif show_all:
+        selecao = {s.key for s in reg.editable()}
+        vazio_msg = f"no editable keys in group {group!r}; try --advanced"
+    else:
+        selecao = {s.key for s in reg.essentials()}
+        vazio_msg = (f"no essential keys in group {group!r}; "
+                     "try --all or --advanced")
+
     linhas = []
     for key, setting in sorted(reg.SETTINGS.items()):
-        if not advanced and not setting.remote_editable:
+        if key not in selecao:
+            continue
+        if setting.deprecated and not advanced:
+            # Fase 3 do plano: deprecada some das listas básicas; --advanced mostra
+            # com a tag. A chave continua lida e gravável (alias) — só sai da vitrine.
             continue
         if group and setting.category != group and \
                 subcategory_for(key, setting.category) != group:
@@ -289,13 +323,17 @@ def _configure_list(group: str, *, advanced: bool) -> int:
         atual, origem = reg.effective(key)
         marcado = reg.mask(key, atual)
         sub = subcategory_for(key, setting.category)
+        tag = f" [DEPRECATED -> {setting.deprecated}]" if setting.deprecated else ""
         linhas.append(f"{setting.category}/{sub:14} {key:42} "
-                      f"{marcado or '(default)':24} [{origem}] {setting.description}")
+                      f"{marcado or '(default)':24} [{origem}] "
+                      f"{reg.describe(key, _ui_lang())}{tag}")
     if not linhas:
-        print(f"no keys in group {group!r}"
-              + ("" if advanced else " within the basic set; try --advanced"))
+        print(vazio_msg)
         return 1
     print("\n".join(linhas))
+    if not (advanced or show_all or find):
+        print(f"\n({len(linhas)} essential keys; --all = editable, "
+              "--advanced = everything, --find TERM = search)")
     return 0
 
 
@@ -334,7 +372,7 @@ def _configure_interactive(*, advanced: bool) -> int:
             continue
         setting = reg.SETTINGS[chave]
         atual, origem = reg.effective(chave)
-        print(f"\n{chave}\n  {setting.description}\n  current: "
+        print(f"\n{chave}\n  {reg.describe(chave, _ui_lang())}\n  current: "
               f"{reg.mask(chave, atual) or '(default)'} [{origem}] | default: "
               f"{setting.default!r} | kind: {setting.kind}")
         novo = input("new value (empty removes / back to default): ")
@@ -342,11 +380,79 @@ def _configure_interactive(*, advanced: bool) -> int:
         print(("[ok] " if ok else "[error] ") + detalhe)
 
 
+def _configure_preset(mode: str, *, dry_run: bool) -> int:
+    """Reaplica um perfil do installer SEM o wizard (plano 2026-08-20, fase 2).
+
+    Reusa `recommended_plan` (installer_wizard) — puro, já testado — e aplica pela
+    escrita cirúrgica: público via `set_key(require_editable=False)` chave a chave
+    (lease+backup+auditoria por chave), segredo via `SecretStore.merge`. O preset só
+    toca o que menciona; valor vazio remove (contrato de 2026-08-18).
+    """
+    from installer_wizard import recommended_plan
+    from suite_core import config_registry as reg
+    from suite_core import settings_writer
+    from suite_core.secrets import SecretStore, split_secret_env
+
+    plan = recommended_plan(mode, existing_env=_settings_env(),
+                            components=_enabled_components())
+    publico, segredo = split_secret_env(plan.env)
+
+    def _gravado(key: str) -> str:
+        # Compara com o que esta GRAVADO no alvo, nao com o valor efetivo: o efetivo
+        # cai no default do registry e esconderia "ainda nao gravado" — o preset
+        # existe justamente para explicitar o perfil no disco.
+        setting = reg.SETTINGS.get(key)
+        if setting is not None and setting.target == "notification-store":
+            return settings_writer._read_target(setting)
+        if setting is not None and setting.sensitivity == "sensitive":
+            return SecretStore().read().get(key, "")
+        return str(_settings_env().get(key, ""))
+
+    mudancas = []
+    for key in sorted(plan.env):
+        novo = str(plan.env[key])
+        atual = _gravado(key)
+        if atual == novo:
+            continue
+        mudancas.append((key, atual, novo))
+    if not mudancas:
+        print(f"preset {mode!r}: nothing to change; settings already match.")
+        return 0
+    for key, de, para in mudancas:
+        seta = "->"
+        print(f"{key}: {reg.mask(key, de) or '(default)'} {seta} {reg.mask(key, para)}")
+    if dry_run:
+        print(f"\n(dry run: {len(mudancas)} change(s) NOT applied)")
+        return 0
+    rc = 0
+    if segredo:
+        SecretStore().merge(segredo)
+    alteradas = {k for k, _de, _para in mudancas}
+    for key, valor in sorted(publico.items()):
+        if key not in alteradas:
+            continue
+        if valor == "":
+            res = settings_writer.unset_key(key)
+        else:
+            res = settings_writer.set_key(key, valor, require_editable=False)
+        print(("[ok] " if res.ok else "[error] ") + f"{key}: {res.detail}")
+        rc = rc if res.ok else 1
+    print(f"\npreset {mode!r} applied ({len(mudancas)} change(s)).")
+    return rc
+
+
 def command_configure(args: argparse.Namespace) -> int:
     """Configuracao standalone (P07): muda a suite instalada sem passar pelo wizard."""
     advanced = bool(args.advanced)
-    if args.list or args.group:
-        return _configure_list(args.group or "", advanced=advanced)
+    if getattr(args, "preset", None):
+        return _configure_preset(args.preset, dry_run=bool(getattr(args, "dry_run", False)))
+    if getattr(args, "find", None):
+        return _configure_list(args.group or "", advanced=advanced,
+                               show_all=bool(getattr(args, "all", False)),
+                               find=args.find)
+    if args.list or args.group or getattr(args, "all", False):
+        return _configure_list(args.group or "", advanced=advanced,
+                               show_all=bool(getattr(args, "all", False)))
     if args.set or args.unset:
         rc = 0
         for item in (args.set or []):
@@ -1007,10 +1113,18 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--unset", action="append", metavar="KEY",
                            help="remove the key from settings; back to the registry default")
     configure.add_argument("--list", action="store_true",
-                           help="print current x default x description")
+                           help="print current x default x description (essentials only)")
+    configure.add_argument("--all", action="store_true",
+                           help="with --list: every editable key, not just essentials")
+    configure.add_argument("--find", metavar="TERM",
+                           help="search keys by name or description")
     configure.add_argument("--group", help="restrict to a category or subgroup")
     configure.add_argument("--advanced", action="store_true",
                            help="expose EVERY registry key, with warnings on critical ones")
+    configure.add_argument("--preset", choices=("recommended", "private"),
+                           help="re-apply an installer profile without the wizard")
+    configure.add_argument("--dry-run", action="store_true",
+                           help="with --preset: show the diff without writing")
     configure.set_defaults(func=command_configure)
 
     disable = sub.add_parser("disable", help="turn the whole suite into an immediate passthrough")

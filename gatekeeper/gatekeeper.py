@@ -5164,7 +5164,7 @@ def _failopen_count_inc() -> None:
         data["count"] = int(data.get("count", 0)) + 1
         if data["count"] == FAILOPEN_ALARM_PER_HOUR:
             log(f"[FAIL-OPEN][ALARME] {data['count']} auto-allows na ultima hora — "
-                "verifique a saude dos backends LLM (GATEKEEPER_BACKEND/keys/ollama).")
+                "verifique a saude dos backends LLM (GATEKEEPER_BACKEND_CHAIN/keys/ollama).")
         with open(_FAILOPEN_STATE, "w", encoding="utf-8") as f:
             json.dump(data, f)
     except Exception:
@@ -5965,7 +5965,7 @@ def _validate_config() -> List[str]:
     chain = _build_backend_chain()
     if not chain:
         warnings.append(
-            "Nenhum backend LLM utilizavel. Defina GATEKEEPER_BACKEND e a chave "
+            "Nenhum backend LLM utilizavel. Defina GATEKEEPER_BACKEND_CHAIN e a chave "
             "correspondente (ex.: OPENROUTER_API_KEY) ou rode Ollama local."
         )
     for backend in chain:
