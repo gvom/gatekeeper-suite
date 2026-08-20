@@ -197,6 +197,21 @@ class BotMenuTests(TriggerTestCase):
         metodo, params, _t = next(c for c in self.chamadas if c[0] == "setMyCommands")
         self.assertEqual(params["commands"][0]["command"], "config")
 
+    def test_registering_covers_every_scope_that_decides_a_private_menu(self):
+        # Medido 2026-08-20: um `all_private_chats` fantasma (uso antigo do token)
+        # VENCIA o default e o /config sumia do menu do dono. A suite publica nos
+        # tres escopos que a Bot API resolve para um chat privado.
+        self.assertTrue(self.gatilho.register_commands(self.transporte))
+        escopos = [c[1].get("scope") for c in self.chamadas if c[0] == "setMyCommands"]
+        tipos = {e.get("type") for e in escopos if isinstance(e, dict)}
+        self.assertEqual(tipos, {"default", "all_private_chats", "chat"})
+        chat = next(e for e in escopos if isinstance(e, dict) and e.get("type") == "chat")
+        self.assertEqual(str(chat.get("chat_id")),
+                         os.environ["GATEKEEPER_REMOTE_CHAT_ID"])
+        # Toda publicacao leva o MESMO menu (config primeiro).
+        for _m, params, _t in (c for c in self.chamadas if c[0] == "setMyCommands"):
+            self.assertEqual(params["commands"][0]["command"], "config")
+
     def test_registering_does_nothing_when_remote_is_disabled(self):
         os.environ["GATEKEEPER_REMOTE"] = ""
         self.assertFalse(self.gatilho.register_commands(self.transporte))

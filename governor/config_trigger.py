@@ -69,7 +69,14 @@ def command_payload(lang: str = "pt") -> dict:
 
 
 def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -> bool:
-    """Publica o menu de comandos do bot. Idempotente: reenviar o mesmo conteudo e inofensivo."""
+    """Publica o menu de comandos do bot. Idempotente: reenviar o mesmo conteudo e inofensivo.
+
+    Publica nos TRES escopos que decidem o menu de um chat privado — `chat` (o
+    autorizado), `all_private_chats` e `default` — porque a Bot API resolve pelo mais
+    especifico. Medido em 2026-08-20: um `all_private_chats` fantasma (start/help de um
+    uso antigo do token) VENCIA o default e o /config sumia do menu do dono, mesmo com
+    o `setMyCommands` default retornando ok. A suite e dona do menu deste bot.
+    """
     if not _enabled():
         return False
     if transport is None:
@@ -83,11 +90,20 @@ def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -
             lang = language()
         except Exception:
             lang = "pt"
-    try:
-        resposta = transport("setMyCommands", command_payload(lang), 15)
-    except Exception:
-        return False
-    return bool(isinstance(resposta, dict) and resposta.get("ok"))
+    escopos = [{"type": "default"}, {"type": "all_private_chats"}]
+    chat = _authorized_chat()
+    if chat:
+        escopos.append({"type": "chat", "chat_id": chat})
+    ok = True
+    for escopo in escopos:
+        corpo = command_payload(lang)
+        corpo["scope"] = escopo
+        try:
+            resposta = transport("setMyCommands", corpo, 15)
+        except Exception:
+            return False
+        ok = ok and bool(isinstance(resposta, dict) and resposta.get("ok"))
+    return ok
 
 
 def _offset_path():
