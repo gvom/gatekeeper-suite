@@ -207,12 +207,12 @@ class Monitor:
 
     @staticmethod
     def _ui_lang() -> str:
-        """Idioma da interface. Falha de resolucao cai em `pt`, que e o padrao da suite."""
+        """Idioma da interface. Falha de resolucao cai em `en`, que e o padrao da suite."""
         try:
             from suite_core.i18n import language
             return language()
         except Exception:
-            return "pt"
+            return "en"
 
     @classmethod
     def _clock_text(cls, iso: Optional[str]) -> str:
@@ -234,6 +234,26 @@ class Monitor:
             except (TypeError, ValueError):
                 return str(iso)
 
+    _WINDOW_LABELS = {
+        "five_hour": {"pt": "5 horas", "en": "5 hours"},
+        "seven_day": {"pt": "7 dias", "en": "7 days"},
+    }
+
+    @classmethod
+    def _window_label(cls, window: Optional[str]) -> str:
+        """Nome humano da janela, no idioma da interface.
+
+        `five_hour`/`seven_day` sao chaves internas do provider, nao texto de
+        interface — vazavam cruas na notificacao de pausa/retomada. Janela fora do
+        mapa mantem o nome cru: melhor que inventar rotulo.
+        """
+        if not window:
+            return "desconhecida"
+        rotulos = cls._WINDOW_LABELS.get(str(window))
+        if not rotulos:
+            return str(window)
+        return rotulos.get(cls._ui_lang(), rotulos["pt"])
+
     def _pause_text(self, *, reason: str, window: Optional[str], utilization: float,
                     reset_at: Optional[str]) -> str:
         """Conteúdo da notificação de pausa.
@@ -245,7 +265,7 @@ class Monitor:
         linhas = [
             "⏸ Governor: pausa preventiva.",
             f"Motivo: {reason or 'nao informado'}",
-            f"Recurso: janela {window or 'desconhecida'} em {utilization:.0f}%",
+            f"Recurso: janela {self._window_label(window)} em {utilization:.0f}%",
             f"Reset previsto: {self._clock_text(reset_at)}",
             "Abrangência: agente principal e subagentes — a barreira retém qualquer chamada "
             "de ferramenta.",
@@ -269,7 +289,7 @@ class Monitor:
                    else "capacidade disponivel novamente")
         linhas = [
             "▶ Governor: execução retomada.",
-            f"Condição satisfeita: {gatilho} (janela {window or 'desconhecida'}, "
+            f"Condição satisfeita: {gatilho} (janela {self._window_label(window)}, "
             f"uso {utilization:.0f}%)",
             f"Chamadas retidas liberadas: {released}",
         ]
@@ -728,7 +748,7 @@ class Monitor:
             _uso = f"{window.utilization:.0f}%" if window else "indisponível"
             self._notify(
                 f"⏳ Governor: ainda pausado.\n"
-                f"Recurso: janela {pressure or 'desconhecida'} em {_uso}\n"
+                f"Recurso: janela {self._window_label(pressure)} em {_uso}\n"
                 f"Reset previsto: {self._clock_text(_reset)}",
                 "heartbeat",
             )

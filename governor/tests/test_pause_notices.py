@@ -94,8 +94,11 @@ class PauseNoticeTests(GovernorTestCase):
         self.assertIn("não representa conclusão", texto)
 
     def test_the_message_names_the_reason_and_the_resource(self):
+        # `five_hour` é chave interna do provider, não texto de interface — a mensagem
+        # deve mostrar o rótulo humano ("5 horas"/"5 hours"), nunca a chave crua.
         texto = self._pausa(util=99.0)[0]["texto"]
-        self.assertIn("five_hour", texto)
+        self.assertNotIn("five_hour", texto)
+        self.assertIn("5 h", texto)
         self.assertIn("99", texto)
 
     def test_the_message_says_what_was_preserved(self):
