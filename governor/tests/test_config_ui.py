@@ -40,6 +40,12 @@ class ConfigUITestCase(GovernorTestCase):
         self.restaurar = {chave: os.environ.pop(chave)
                           for chave in list(os.environ)
                           if chave in self.reg.SETTINGS}
+        # O default do PRODUTO virou en (2026-08-20). Estes testes assertam os textos
+        # pt da tela; o cenario fixa o idioma — o proprio default tem teste dedicado
+        # (test_the_default_screen_is_english, que remove esta variavel).
+        if "GATEKEEPER_UI_LANGUAGE" not in self.restaurar:
+            self.addCleanup(lambda: os.environ.pop("GATEKEEPER_UI_LANGUAGE", None))
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
         self.enviadas = []
         self.editadas = []
         self.respostas = []
@@ -383,10 +389,22 @@ class BreadcrumbTests(ConfigUITestCase):
 
 class LanguageTests(ConfigUITestCase):
     def test_the_screen_starts_in_portuguese(self):
+        # pt aqui vem do cenario (base fixa o idioma); o DEFAULT do produto e en.
         self.sessao.open()
         self.assertIn("Escolha", self._texto())
 
+    def test_the_default_screen_is_english(self):
+        # Sem idioma configurado em lugar nenhum, o produto fala ingles (2026-08-20).
+        os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)
+        self.sessao.open()
+        self.assertIn("Pick an area", self._texto())
+        rotulos = [b["text"] for b in self._botoes()]
+        self.assertTrue(any("Essentials" in r for r in rotulos), rotulos)
+
     def test_switching_to_english_redraws_the_screen_in_english(self):
+        # O sujeito e a troca GRAVADA pela UI; a env pt do setUp sombrearia o
+        # valor gravado (env vence settings), entao sai de cena aqui.
+        os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)
         self.sessao.open()
         idx = self._idx("GATEKEEPER_UI_LANGUAGE")
         self._clicar(f"c:{self.sessao.nonce}:set:{idx}:en")

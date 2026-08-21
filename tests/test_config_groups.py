@@ -176,6 +176,9 @@ class TestAjuda(unittest.TestCase):
         import tempfile
         anterior = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="cfg-help-")
+        # Default do produto virou en (2026-08-20); o assert e sobre o texto pt.
+        lang_anterior = os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
         try:
             from governor.config_ui import ConfigSession, index_of
             sessao = ConfigSession(chat_id="1",
@@ -186,6 +189,10 @@ class TestAjuda(unittest.TestCase):
             self.assertIn("<blockquote expandable>", texto)
             self.assertIn("Baixar faz backend lento ser pulado", texto)
         finally:
+            if lang_anterior is None:
+                os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)
+            else:
+                os.environ["GATEKEEPER_UI_LANGUAGE"] = lang_anterior
             if anterior is None:
                 os.environ.pop("CLAUDE_CONFIG_DIR", None)
             else:

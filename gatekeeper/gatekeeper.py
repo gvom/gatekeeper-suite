@@ -6717,7 +6717,12 @@ _FALLBACK_PT = {
 
 
 def _ui_lang() -> str:
-    """Idioma em vigor, com o MESMO cache e fallback do `_t` (pt quando incerto)."""
+    """Idioma em vigor, com o MESMO cache e fallback do `_t` (pt quando incerto).
+
+    O degradado (sem suite_core no path) fica em pt DE PROPÓSITO mesmo com o padrão
+    do produto em en: o arquivo único só carrega o espelho `_FALLBACK_PT` — anunciar
+    en aqui faria os prompts pedirem inglês com catálogo local em português.
+    """
     global _UI_LANG
     try:
         from suite_core.i18n import language

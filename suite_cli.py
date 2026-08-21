@@ -38,12 +38,12 @@ ROOT = Path(__file__).resolve().parent
 
 
 def _ui_lang() -> str:
-    """Idioma da interface (fase 4 do plano 2026-08-20); pt quando incerto."""
+    """Idioma da interface (fase 4 do plano 2026-08-20); padrão do produto quando incerto."""
     try:
-        from suite_core.i18n import language
-        return language() or "pt"
+        from suite_core.i18n import DEFAULT, language
+        return language() or DEFAULT
     except Exception:
-        return "pt"
+        return "en"
 
 
 def _print_json(value: object) -> None:

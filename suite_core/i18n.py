@@ -23,7 +23,15 @@ from __future__ import annotations
 import os
 from typing import Callable, Dict, Optional
 
-DEFAULT = "pt"
+# Idioma-PADRÃO do produto (pedido do dono, 2026-08-20): instalação sem
+# GATEKEEPER_UI_LANGUAGE gravada fala inglês. Quem configurou continua respeitado —
+# `language()` consulta o valor efetivo antes de cair aqui.
+DEFAULT = "en"
+# Língua-FONTE dos catálogos: papel separado do DEFAULT de propósito. Toda chave nasce
+# em pt (os testes "pt idêntico" prendem isso), então tradução ausente cai no pt — o
+# fallback de tradução não pode seguir o idioma do produto, senão chave sem `en`
+# devolveria a chave crua.
+SOURCE = "pt"
 SUPPORTED = ("pt", "en")
 
 
@@ -31,8 +39,8 @@ def language(*, cwd: str = "", override: Optional[str] = None) -> str:
     """Idioma em vigor.
 
     A ordem é a do resto da suíte: registro (que já considera `settings.json`, projeto e sessão),
-    depois ambiente, depois o padrão. Idioma desconhecido vira `pt` em silêncio — recusar aqui
-    deixaria a interface sem texto por causa de um valor de configuração.
+    depois ambiente, depois o padrão do produto (`en`). Idioma desconhecido cai no padrão em
+    silêncio — recusar aqui deixaria a interface sem texto por causa de um valor de configuração.
     """
     if override:
         candidato = str(override).strip().lower()
@@ -52,7 +60,7 @@ def language(*, cwd: str = "", override: Optional[str] = None) -> str:
 
 def translate(catalog: Dict[str, Dict[str, str]], key: str, *, lang: str = DEFAULT,
               **formato) -> str:
-    """Uma entrada do catálogo, no idioma pedido, com fallback para `pt` e depois para a chave.
+    """Uma entrada do catálogo, no idioma pedido, com fallback para a FONTE (pt) e depois a chave.
 
     Chave inexistente devolve a própria chave em vez de levantar: um rótulo estranho na tela é
     recuperável, uma exceção no caminho de decisão do guardião não é.
@@ -60,7 +68,9 @@ def translate(catalog: Dict[str, Dict[str, str]], key: str, *, lang: str = DEFAU
     entrada = catalog.get(key)
     if not isinstance(entrada, dict):
         return key
-    texto = entrada.get(lang) or entrada.get(DEFAULT) or key
+    # Fallback pela FONTE (pt), não pelo padrão do produto: com DEFAULT=en, uma chave
+    # ainda sem tradução devolveria a chave crua na tela.
+    texto = entrada.get(lang) or entrada.get(SOURCE) or key
     if not formato:
         return texto
     try:

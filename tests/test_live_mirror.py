@@ -196,6 +196,15 @@ class TestGanchoGatekeeper(unittest.TestCase):
 
     def setUp(self):
         self.qg = type(self).qg
+        # Default do produto virou en (2026-08-20); os asserts sao literais pt.
+        self._lang_anterior = os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
+        self.qg._UI_LANG = None
+        self.addCleanup(lambda: (os.environ.update(
+            {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
+            if self._lang_anterior else
+            os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
+        self.addCleanup(lambda: setattr(self.qg, "_UI_LANG", None))
         self.salvo = (self.qg.LIVE_ENV, self.qg.REMOTE_ENABLED, self.qg.REMOTE_TOKEN,
                       self.qg.REMOTE_CHAT_ID, self.qg._tg_api)
         self.chamadas = []

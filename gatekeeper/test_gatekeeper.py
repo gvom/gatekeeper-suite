@@ -25,6 +25,9 @@ for _name in [
 # 27/07, quando o historico caiu de 3337 para 1081 linhas no meio de uma investigacao.
 import tempfile as _tempfile_iso
 os.environ["CLAUDE_CONFIG_DIR"] = _tempfile_iso.mkdtemp(prefix="gk-harness-")
+# O default do produto virou `en` (2026-08-20), mas este harness E o guardiao do
+# contrato "pt identico, caractere por caractere" — os cheques de conteudo sao pt.
+os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
 
 # ── Importar gatekeeper como módulo ──────────────────────────────────────
 spec = importlib.util.spec_from_file_location(

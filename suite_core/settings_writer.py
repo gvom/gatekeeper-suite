@@ -37,7 +37,7 @@ def _cw(key: str, **fmt) -> str:
     try:
         lang = _i18n.language()
     except Exception:
-        lang = "pt"
+        lang = _i18n.DEFAULT  # padrão do produto, não a língua-fonte
     return _i18n.translate(_i18n.CONFIG_WRITER, key, lang=lang, **fmt)
 
 AUDIT_NAME = "config-audit.jsonl"

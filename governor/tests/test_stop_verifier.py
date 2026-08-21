@@ -47,6 +47,15 @@ class StopVerifierTestCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="sv-"))
         self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        # Default do produto virou en (2026-08-20); os asserts destas classes sao
+        # literais pt, entao o idioma e FIXADO aqui (o teste dedicado ao en seta
+        # a variavel por conta propria e sobrescreve este valor).
+        self._lang_anterior = os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
+        self.addCleanup(lambda: (os.environ.update(
+            {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
+            if self._lang_anterior else
+            os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
         self.store = rm.ManifestStore()
         self.notificador = Enviadas()
 

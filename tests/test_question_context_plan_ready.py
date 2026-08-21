@@ -158,6 +158,17 @@ class TestPlanoPronto(BaseP09):
     def setUp(self):
         super().setUp()
         qg = self.qg
+        # Default do produto virou en (2026-08-20); estes testes assertam
+        # literais pt — idioma FIXADO, com cache do modulo resetado.
+        import os as _os
+        self._lang_anterior = _os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        _os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
+        self.qg._UI_LANG = None
+        self.addCleanup(lambda: (_os.environ.update(
+            {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
+            if self._lang_anterior else
+            _os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
+        self.addCleanup(lambda: setattr(self.qg, "_UI_LANG", None))
         self.salvo = (qg.REMOTE_ENABLED, qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID,
                       qg.NOTIFY_PLAN_READY, qg.PLAN_NOTIFY_FILE, qg._tg_api)
         self.enviados = []

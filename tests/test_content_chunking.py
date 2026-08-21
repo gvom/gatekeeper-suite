@@ -9,6 +9,7 @@ Guardas do plano (docs/plans/programa-20260818/P10-analise-conteudo-grande-map-r
     aparece inteiro em pelo menos uma janela (overlap cobrindo).
 """
 import importlib.util
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -208,6 +209,15 @@ class TestIntegracaoGuardiao(unittest.TestCase):
 
     def setUp(self):
         self.qg = type(self).qg
+        # Default do produto virou en (2026-08-20); os asserts sao literais pt.
+        self._lang_anterior = os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
+        self.qg._UI_LANG = None
+        self.addCleanup(lambda: (os.environ.update(
+            {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
+            if self._lang_anterior else
+            os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
+        self.addCleanup(lambda: setattr(self.qg, "_UI_LANG", None))
         self.salvo = (self.qg._dispatch_backend, self.qg._build_backend_chain,
                       self.qg._backend_circuit_is_open, self.qg.CONTENT_CHUNKING)
         self.qg._build_backend_chain = lambda: ["ollama"]

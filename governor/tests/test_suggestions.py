@@ -66,6 +66,13 @@ class SuggestionTestCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="sug-"))
         self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        # Default do produto virou en (2026-08-20); os asserts sao literais pt.
+        self._lang_anterior = os.environ.get("GATEKEEPER_UI_LANGUAGE")
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
+        self.addCleanup(lambda: (os.environ.update(
+            {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
+            if self._lang_anterior else
+            os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
         self.tg = Telegram()
         self.store = rm.ManifestStore()
         self.store.open_run(session_id="s1", goal="entregar a coisa", plan_path="/p/plan.md",

@@ -43,6 +43,12 @@ class WriterTestCase(unittest.TestCase):
                       "GATEKEEPER_REMOTE_TIMEOUT"):
             if chave in os.environ:
                 self.restaurar[chave] = os.environ.pop(chave)
+        # Estes testes assertam os literais pt dos `detail`; o default do produto
+        # virou en (2026-08-20), então o idioma é FIXADO — o sujeito aqui é o writer,
+        # não o idioma (test_i18n cobre o default).
+        self.restaurar.setdefault("GATEKEEPER_UI_LANGUAGE",
+                                  os.environ.get("GATEKEEPER_UI_LANGUAGE", ""))
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
 
     def tearDown(self):
         os.environ.update(self.restaurar)

@@ -92,7 +92,9 @@ _INTERVAL_LADDER = ("15000", "30000", "60000", "120000")
 
 _INVENTORY: Tuple[Setting, ...] = (
     # ─── interface ───────────────────────────────────────────────────────────────
-    _s("GATEKEEPER_UI_LANGUAGE", "interface", "enum", "pt",
+    # Default do PRODUTO = en (pedido do dono, 2026-08-20). pt segue sendo a lingua-
+    # FONTE dos catalogos (i18n.SOURCE); quem gravou um idioma continua respeitado.
+    _s("GATEKEEPER_UI_LANGUAGE", "interface", "enum", "en",
        "Idioma da tela de configuracao no Telegram.",
        choices=("pt", "en"), remote_editable=True, essential=True),
     # P07: interruptor mestre. NUNCA remote_editable — desligar o guardiao pelo canal
