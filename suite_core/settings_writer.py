@@ -147,6 +147,25 @@ def _backup(caminho: Path) -> Optional[Path]:
     return destino
 
 
+def _resync_hook_budget(key: str, dados: dict) -> None:
+    """Ressincroniza o timeout externo dos hooks quando `key` altera o orçamento.
+
+    Muta `dados` in-place ANTES da escrita atômica — mesma gravação, mesmo lease,
+    nenhum I/O extra. Best-effort deliberado: falha aqui não pode bloquear a
+    escrita da chave (o pior caso é o timeout antigo permanecer até o próximo
+    `install.py`, que também sincroniza).
+    """
+    try:
+        from .hook_budget import affects_hook_budget, compute_hook_timeout, sync_hook_timeouts
+        if not affects_hook_budget(key):
+            return
+        env = dados.get("env")
+        env = {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+        sync_hook_timeouts(dados, compute_hook_timeout(env))
+    except Exception:
+        pass
+
+
 def _write_settings_env(key: str, valor: str, writer: Callable) -> None:
     caminho = settings_path()
     dados = load_json(caminho, {})
@@ -155,6 +174,7 @@ def _write_settings_env(key: str, valor: str, writer: Callable) -> None:
     bloco = dados.get("env")
     dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
     dados["env"][key] = valor
+    _resync_hook_budget(key, dados)
     writer(caminho, dados, mode=0o600)
 
 
@@ -356,6 +376,7 @@ def unset_key(key: str, *, lease_timeout: float = 5.0,
         dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
         existia = key in dados["env"]
         dados["env"].pop(key, None)
+        _resync_hook_budget(key, dados)
         writer(caminho, dados, mode=0o600)
     except Exception as erro:
         detalhe = _cw("cw_remove_fail", err=f"{type(erro).__name__}: {erro}")

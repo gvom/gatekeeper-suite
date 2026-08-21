@@ -389,7 +389,23 @@ def _cmd(hooks_dir: str, script: str) -> str:
     return f'"{PY}" "{os.path.join(hooks_dir, script)}"'
 
 
-def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
+def _gatekeeper_hook_timeout() -> int:
+    """Timeout externo dos hooks gatekeeper: dinamico, funcao dos backends.
+
+    Cadeia maior => timeout maior; backends removidos => menor. Sempre com
+    margem de seguranca sobre o orcamento interno (suite_core.hook_budget).
+    420 e o fallback historico se o calculo falhar.
+    """
+    try:
+        from suite_core.hook_budget import compute_hook_timeout, settings_env
+        return compute_hook_timeout(settings_env())
+    except Exception:
+        return 420
+
+
+def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
+                gatekeeper_timeout: Optional[int] = None):
+    gk_timeout = gatekeeper_timeout if gatekeeper_timeout is not None else _gatekeeper_hook_timeout()
     selected = set(components)
     specs = []
     if COMPONENT_GOVERNOR in selected:
@@ -475,7 +491,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 "gatekeeper.py::Bash",
                 {
                     "matcher": "Bash",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -484,7 +500,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 "gatekeeper.py::Edit",
                 {
                     "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -495,7 +511,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 "gatekeeper.py::Question",
                 {
                     "matcher": "AskUserQuestion",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -505,7 +521,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 "gatekeeper.py::Elicitation",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -565,7 +581,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS):
                 "gatekeeper.py",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 420}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
                 },
                 False,
             ),

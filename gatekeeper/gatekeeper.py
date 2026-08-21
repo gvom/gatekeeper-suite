@@ -4300,7 +4300,22 @@ CHAIN_MIN_ATTEMPT = int(os.getenv("GATEKEEPER_CHAIN_MIN_ATTEMPT", "8"))
 # Ancorado no modulo, e nao propagado por parametro, de proposito: passar o deadline por
 # `make_decision -> _smart_review -> query_llm -> _resolver_llm_call -> remote_ask` mudaria
 # cinco assinaturas e quebraria os dubles de teste que as substituem.
-HOOK_BUDGET = int(os.getenv("GATEKEEPER_HOOK_BUDGET", "380"))  # 420 do hook menos margem
+def _default_hook_budget() -> int:
+    """Orcamento derivado da configuracao real (cadeia + headless + remoto).
+
+    O timeout externo em settings.json vem da MESMA formula (mais a margem), via
+    suite_core.hook_budget — instalador e settings_writer mantem os dois em
+    sincronia quando a cadeia muda. 380 e o fallback historico (420 - 40) para
+    quando o modulo nao esta disponivel ao lado do hook.
+    """
+    try:
+        from suite_core.hook_budget import compute_hook_budget
+        return compute_hook_budget(os.environ)
+    except Exception:
+        return 380
+
+
+HOOK_BUDGET = int(os.getenv("GATEKEEPER_HOOK_BUDGET") or _default_hook_budget())
 _PROCESS_START = time.monotonic()
 
 

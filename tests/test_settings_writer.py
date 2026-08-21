@@ -230,5 +230,65 @@ class AuditTests(WriterTestCase):
         self.assertIn("nao aplicada", resultado.detail)
 
 
+class HookBudgetResyncTests(WriterTestCase):
+    """Escrever chave de orçamento ressincroniza o timeout externo do hook.
+
+    O hook dinâmico só funciona se QUEM grava a chave também regrava o teto:
+    cadastrar backend aumenta, remover diminui — na MESMA escrita atômica.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from suite_core import hook_budget as hb
+        self.hb = hb
+        dados = self._lido()
+        dados["hooks"] = {
+            "PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"command": "python gatekeeper.py", "timeout": 420},
+                {"command": "python outro_script.py", "timeout": 420},
+            ]}],
+            "UserPromptSubmit": [
+                {"hooks": [{"command": "python gatekeeper.py --prompt", "timeout": 10}]},
+            ],
+        }
+        self.settings.write_text(json.dumps(dados, indent=2), encoding="utf-8")
+
+    def _hook_timeout(self) -> int:
+        return self._lido()["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+
+    def test_setting_the_chain_retimes_the_managed_hook(self):
+        resultado = sw.set_key("GATEKEEPER_BACKEND_CHAIN", "ollama,gemini,cerebras",
+                               require_editable=False)
+        self.assertTrue(resultado.ok, resultado.detail)
+        dados = self._lido()
+        esperado = self.hb.compute_hook_timeout(dados["env"])
+        self.assertEqual(self._hook_timeout(), esperado)
+        self.assertNotEqual(esperado, 420, "fixture deve exercitar uma mudanca real")
+
+    def test_unsetting_the_chain_shrinks_the_hook_back(self):
+        sw.set_key("GATEKEEPER_BACKEND_CHAIN", "ollama,gemini,cerebras",
+                   require_editable=False)
+        maior = self._hook_timeout()
+        resultado = sw.unset_key("GATEKEEPER_BACKEND_CHAIN")
+        self.assertTrue(resultado.ok, resultado.detail)
+        menor = self._hook_timeout()
+        self.assertLess(menor, maior, "remover backends deve reduzir o teto")
+        self.assertEqual(menor, self.hb.compute_hook_timeout(self._lido()["env"]))
+
+    def test_a_non_budget_key_leaves_hook_timeouts_alone(self):
+        resultado = sw.set_key("GATEKEEPER_TIMEOUT", "240", chat_id="42")
+        self.assertTrue(resultado.ok, resultado.detail)
+        self.assertEqual(self._hook_timeout(), 420)
+
+    def test_third_party_and_cheap_hooks_stay_intact(self):
+        sw.set_key("GATEKEEPER_BACKEND_CHAIN", "ollama,gemini,cerebras",
+                   require_editable=False)
+        dados = self._lido()
+        pre = dados["hooks"]["PreToolUse"][0]["hooks"]
+        self.assertEqual(pre[1]["timeout"], 420, "script de terceiros fica intacto")
+        barato = dados["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        self.assertEqual(barato["timeout"], 10, "hook barato fica intacto")
+
+
 if __name__ == "__main__":
     unittest.main()
