@@ -6728,7 +6728,8 @@ def _ui_lang() -> str:
         from suite_core.i18n import language
         if _UI_LANG is None:
             _UI_LANG = language()
-        return _UI_LANG or "pt"
+        # Com suite_core no path os dois catalogos existem: padrao do produto (en).
+        return _UI_LANG or "en"
     except Exception:
         return _UI_LANG or "pt"
 

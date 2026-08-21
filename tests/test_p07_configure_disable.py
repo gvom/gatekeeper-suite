@@ -375,7 +375,8 @@ class TestDescricoesEn(unittest.TestCase):
     def test_help_for_com_lang_en(self):
         from suite_core.config_help import help_for
         en = help_for("GATEKEEPER_REMOTE_TIMEOUT", lang="en")
-        pt = help_for("GATEKEEPER_REMOTE_TIMEOUT")
+        pt = help_for("GATEKEEPER_REMOTE_TIMEOUT", lang="pt")
+        self.assertEqual(en, help_for("GATEKEEPER_REMOTE_TIMEOUT"))  # default en
         self.assertNotEqual(en, pt)
         self.assertIn("terminal", en)
 

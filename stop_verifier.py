@@ -136,9 +136,9 @@ def _language() -> str:
     try:
         from suite_core.config_registry import effective
         valor, _ = effective("GATEKEEPER_UI_LANGUAGE")
-        return valor if valor in ("pt", "en") else "pt"
+        return valor if valor in ("pt", "en") else "en"
     except Exception:
-        return "pt"
+        return "en"
 
 
 def _t(chave: str, lang: str) -> str:

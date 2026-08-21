@@ -39,7 +39,7 @@ class TestEstado(unittest.TestCase):
         estado = ss.collect.__wrapped__ if hasattr(ss.collect, "__wrapped__") else None
         self.assertIsNone(estado)  # sanidade: `collect` não é decorado
         s = self.st(state=ss.PAUSED, inflight_tools=1, governor_paused=True)
-        self.assertIn("Pausado", ss.render(s, escape=esc))
+        self.assertIn("Paused", ss.render(s, escape=esc))
 
     def test_titulos_dos_seis_estados(self):
         for chave in (ss.RUNNING, ss.IDLE, ss.WAITING_USER, ss.PAUSED, ss.STALE, ss.UNKNOWN):
@@ -52,7 +52,7 @@ class TestEstado(unittest.TestCase):
         self.assertIn("Executando", ss.render(self.st(state=ss.RUNNING), lang="pt", escape=esc))
 
     def test_idioma_desconhecido_cai_no_padrao(self):
-        self.assertIn("Executando", ss.render(self.st(state=ss.RUNNING), lang="xx", escape=esc))
+        self.assertIn("Running", ss.render(self.st(state=ss.RUNNING), lang="xx", escape=esc))
 
 
 class TestHonestidade(unittest.TestCase):
@@ -60,12 +60,12 @@ class TestHonestidade(unittest.TestCase):
         texto = ss.render(ss.SessionStatus(state=ss.RUNNING, subagents=3,
                                            subagents_reliable=False), escape=esc)
         self.assertIn("3", texto)
-        self.assertIn("indicativo", texto)
+        self.assertIn("indicative", texto)
 
     def test_subagente_confirmado_nao_leva_rotulo(self):
         texto = ss.render(ss.SessionStatus(state=ss.RUNNING, subagents=2,
                                            subagents_reliable=True), escape=esc)
-        self.assertNotIn("indicativo", texto)
+        self.assertNotIn("indicative", texto)
 
     def test_ressalva_de_deteccao_aparece_nas_notas(self):
         s = ss.SessionStatus(state=ss.RUNNING, subagents=1, subagents_reliable=False,
@@ -73,7 +73,7 @@ class TestHonestidade(unittest.TestCase):
         self.assertIn("⚠️", ss.render(s, escape=esc))
 
     def test_zero_subagente_diz_nenhum(self):
-        self.assertIn("nenhum", ss.render(ss.SessionStatus(state=ss.IDLE), escape=esc))
+        self.assertIn("none", ss.render(ss.SessionStatus(state=ss.IDLE), escape=esc))
 
     def test_atividade_e_chamada_de_atividade_nao_de_pensamento(self):
         # Nao ha acesso a raciocinio; apresentar a ultima mensagem como pensamento corrente seria
@@ -81,13 +81,13 @@ class TestHonestidade(unittest.TestCase):
         s = ss.SessionStatus(state=ss.RUNNING, last_activity="rodando pytest",
                              last_activity_age_s=12.0)
         texto = ss.render(s, escape=esc)
-        self.assertIn("Ultima atividade", texto)
-        self.assertNotIn("pensando", texto.lower())
-        self.assertNotIn("pensamento", texto.lower())
+        self.assertIn("Last activity", texto)
+        self.assertNotIn("thinking", texto.lower())
+        self.assertNotIn("thought", texto.lower())
 
     def test_falha_de_leitura_e_declarada(self):
         s = ss.SessionStatus(state=ss.UNKNOWN, failures=("estado do governor indisponivel",))
-        self.assertIn("Nao foi possivel ler", ss.render(s, escape=esc))
+        self.assertIn("Could not read", ss.render(s, escape=esc))
 
 
 class TestFormatacao(unittest.TestCase):

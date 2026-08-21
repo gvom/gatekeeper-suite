@@ -84,18 +84,18 @@ class TestFuso(unittest.TestCase):
 class TestRobustez(unittest.TestCase):
     def test_valor_ilegivel_nao_devolve_iso_cru(self):
         # Se o texto existe para ser lido por uma pessoa, carimbo de maquina e ruido.
-        self.assertEqual(df.humanize("nao e data"), "desconhecido")
-        self.assertEqual(df.humanize("nao e data", lang="en"), "unknown")
+        self.assertEqual(df.humanize("nao e data"), "unknown")
+        self.assertEqual(df.humanize("nao e data", lang="pt"), "desconhecido")
 
     def test_vazio_e_none(self):
         for valor in ("", None, 0, []):
-            self.assertEqual(df.humanize(valor), "desconhecido")
+            self.assertEqual(df.humanize(valor), "unknown")
 
     def test_rotulo_de_desconhecido_customizavel(self):
         self.assertEqual(df.humanize(None, unknown="sem data"), "sem data")
 
-    def test_idioma_desconhecido_cai_no_pt(self):
-        self.assertIn("de", df.humanize("2026-07-31T16:45:00+00:00", lang="klingon"))
+    def test_idioma_desconhecido_cai_no_en(self):
+        self.assertIn("July", df.humanize("2026-07-31T16:45:00+00:00", lang="klingon"))
 
     def test_forma_curta(self):
         curto = df.short("2026-07-31T16:45:00+00:00", lang="pt")

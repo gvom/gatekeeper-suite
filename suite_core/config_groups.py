@@ -168,7 +168,7 @@ def subcategory_for(key: str, category: str) -> str:
 SUBDIVIDED = ("guardiao", "backends", "governor", "http", "remoto")
 
 
-def label(group: str, *, lang: str = "pt") -> str:
+def label(group: str, *, lang: str = "en") -> str:
     """Rótulo do grupo. Segmento sem rótulo usa o próprio identificador, capitalizado."""
     entrada = LABELS.get(group)
     if entrada:
@@ -177,7 +177,7 @@ def label(group: str, *, lang: str = "pt") -> str:
     return provedor or group.replace("-", " ").replace("_", " ").capitalize()
 
 
-def path_label(path: str, *, lang: str = "pt") -> str:
+def path_label(path: str, *, lang: str = "en") -> str:
     """Rótulo de um caminho completo, para o título da tela: `Por provedor › Ollama`."""
     return " › ".join(label(seg, lang=lang) for seg in path.split("/") if seg)
 

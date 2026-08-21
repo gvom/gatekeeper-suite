@@ -480,7 +480,7 @@ def by_category(category: str) -> List[Setting]:
     return [s for s in _INVENTORY if s.category == category]
 
 
-def describe(key: str, lang: str = "pt") -> str:
+def describe(key: str, lang: str = "en") -> str:
     """Descrição no idioma pedido (fase 4 do plano 2026-08-20).
 
     O `en` mora num mapa irmão (config_registry_en) para o inventário não inchar;

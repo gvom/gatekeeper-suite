@@ -237,9 +237,9 @@ def _idade(segundos: Optional[float]) -> str:
     return f"{segundos / 3600:.1f}h"
 
 
-def render(status: SessionStatus, *, lang: str = "pt", escape=None) -> str:
+def render(status: SessionStatus, *, lang: str = "en", escape=None) -> str:
     """Texto para o Telegram. `escape` recebe o escapador de HTML de quem envia."""
-    t = _TITULOS.get(lang, _TITULOS["pt"])
+    t = _TITULOS.get(lang, _TITULOS["en"])
     esc = escape if escape is not None else (lambda x: str(x))
     linhas = [f"<b>{t.get(status.state, t[UNKNOWN])}</b>", ""]
 

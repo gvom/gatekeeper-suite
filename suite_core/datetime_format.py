@@ -23,7 +23,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-DEFAULT = "pt"
+DEFAULT = "en"
 
 MONTHS = {
     "pt": ("janeiro", "fevereiro", "março", "abril", "maio", "junho",

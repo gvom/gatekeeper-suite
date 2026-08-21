@@ -143,7 +143,7 @@ _CATEGORY_META = {
 
 def language() -> str:
     valor, _ = registry.effective("GATEKEEPER_UI_LANGUAGE")
-    return valor if valor in ("pt", "en") else "pt"
+    return valor if valor in ("pt", "en") else "en"
 
 
 def _t(chave: str, lang: str = "") -> str:

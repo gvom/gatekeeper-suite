@@ -53,7 +53,7 @@ BOT_COMMANDS = (
 )
 
 
-def command_payload(lang: str = "pt") -> dict:
+def command_payload(lang: str = "en") -> dict:
     """Corpo de `setMyCommands`, validado contra as regras de sintaxe do Telegram."""
     comandos = []
     for nome, descricoes in BOT_COMMANDS:
@@ -89,7 +89,7 @@ def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -
             from .config_ui import language
             lang = language()
         except Exception:
-            lang = "pt"
+            lang = "en"
     escopos = [{"type": "default"}, {"type": "all_private_chats"}]
     chat = _authorized_chat()
     if chat:

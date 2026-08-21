@@ -454,7 +454,7 @@ for _bloco in (_GUARDIAO, _BACKENDS, _HTTP, _GOVERNOR, _OUTROS):
     HELP.update(_bloco)
 
 
-def help_for(key: str, *, fallback: str = "", lang: str = "pt") -> str:
+def help_for(key: str, *, fallback: str = "", lang: str = "en") -> str:
     """Ajuda da chave, ou o `fallback` (normalmente a `description` do registro).
 
     Nunca levanta e nunca devolve vazio quando há `fallback`: uma tela sem explicação é pior que uma
