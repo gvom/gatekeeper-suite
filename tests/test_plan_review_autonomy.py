@@ -239,5 +239,44 @@ class CascadeTests(unittest.TestCase):
             self.assertIsInstance(nome, str)
 
 
+class StalematePolicyTests(unittest.TestCase):
+    """Matriz modo×piso do impasse: quem decide quando o painel nao e unanime."""
+
+    def test_non_autonomous_always_asks_regardless_of_floor(self):
+        for piso in ("strict", "balanced", "open"):
+            with self.subTest(piso=piso):
+                poder = au.panel_authority("s", floor=piso, autonomous=False)
+                self.assertEqual(au.stalemate_policy(poder), au.ASK)
+
+    def test_autonomous_strict_asks(self):
+        poder = au.panel_authority("s", floor="strict", autonomous=True)
+        self.assertEqual(au.stalemate_policy(poder), au.ASK)
+
+    def test_autonomous_balanced_fixes_then_asks(self):
+        poder = au.panel_authority("s", floor="balanced", autonomous=True)
+        self.assertEqual(au.stalemate_policy(poder), au.FIX_THEN_ASK)
+
+    def test_autonomous_open_fixes_then_decides(self):
+        poder = au.panel_authority("s", floor="open", autonomous=True)
+        self.assertEqual(au.stalemate_policy(poder), au.FIX_THEN_DECIDE)
+
+    def test_floor_aliases_flow_through_authority(self):
+        for alias, esperado in (("rigido", au.ASK), ("1", au.ASK),
+                                ("2", au.FIX_THEN_ASK), ("3", au.FIX_THEN_DECIDE),
+                                ("yolo", au.FIX_THEN_DECIDE)):
+            with self.subTest(alias=alias):
+                poder = au.panel_authority("s", floor=alias, autonomous=True)
+                self.assertEqual(au.stalemate_policy(poder), esperado)
+
+    def test_unreadable_floor_already_lands_on_strict_and_asks(self):
+        # `read_floor` ilegivel devolve strict; a politica herda o lado restritivo.
+        poder = au.Authority(may_auto_approve=False, floor="strict", autonomous=True,
+                             reason="indisponivel (OSError)")
+        self.assertEqual(au.stalemate_policy(poder), au.ASK)
+
+    def test_the_three_policies_are_distinct_strings(self):
+        self.assertEqual(len({au.ASK, au.FIX_THEN_ASK, au.FIX_THEN_DECIDE}), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

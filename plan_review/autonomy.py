@@ -109,3 +109,29 @@ def panel_authority(session_id: str, *, cwd: str = "",
                                 "de plano: painel consultivo")
     return Authority(may_auto_approve=True, floor=piso, autonomous=True,
                      reason=f"piso '{piso}' com modo autonomo ativo")
+
+
+# ── política de impasse ──────────────────────────────────────────────────────
+# O que fazer quando o painel NÃO é unânime. A matriz modo×piso:
+#   não-autônomo → ASK (a decisão é sua no Telegram, sempre);
+#   strict       → ASK (consultivo até no impasse — coerente com nunca auto-aprovar);
+#   balanced     → FIX_THEN_ASK (corrige e re-valida sozinho; pergunta só ao esgotar rodadas);
+#   open         → FIX_THEN_DECIDE (mesmo laço; esgotou, decide sozinho — nunca pergunta).
+ASK = "ask"
+FIX_THEN_ASK = "fix_then_ask"
+FIX_THEN_DECIDE = "fix_then_decide"
+
+
+def stalemate_policy(authority: Authority) -> str:
+    """Política de impasse derivada do mesmo `Authority` que governa a aprovação.
+
+    Função pura: toda a leitura falível (piso, `gk auto`) já aconteceu em `panel_authority`,
+    e falha lá cai em strict/desligado — que aqui vira `ASK`, o lado restritivo.
+    """
+    if not authority.autonomous:
+        return ASK
+    if authority.floor == "balanced":
+        return FIX_THEN_ASK
+    if authority.floor == "open":
+        return FIX_THEN_DECIDE
+    return ASK
