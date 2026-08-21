@@ -126,10 +126,19 @@ class Budget:
         self.cost_usd += custo
 
     def start_round(self) -> int:
+        """Abre uma rodada nova. O cap por revisor vale DENTRO de uma rodada.
+
+        Ele existe para conter retry/fallback repetido na mesma rodada — não para
+        impedir que o mesmo revisor participe de rodadas de correção legítimas.
+        Sem o reset, `max_calls_per_reviewer` < `max_rounds` transformaria o teto
+        de rodadas em BLOCKED_INFRA antes da hora. O teto global (`max_calls`)
+        continua acumulando entre rodadas.
+        """
         self.check()
         if self.rounds + 1 > self.limits.max_rounds:
             raise BudgetExceeded(f"teto de {self.limits.max_rounds} rodadas atingido")
         self.rounds += 1
+        self.per_reviewer = {}
         return self.rounds
 
     def can_afford(self, reviewer: str, *, headless: bool = False) -> bool:
