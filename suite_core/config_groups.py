@@ -43,6 +43,8 @@ _PROVIDER_LABELS = {
 # Chaves de backend que não trazem o provedor no nome.
 _PROVIDER_ALIASES = {
     "GATEKEEPER_MODEL": "ollama",
+    # Nome historico sem o prefixo `GATEKEEPER_` (compartilhado com outras ferramentas).
+    "OPENROUTER_API_KEY": "openrouter",
 }
 
 # Chaves de cadeia e de circuito: pertencem a `backends` mas não a um provedor.

@@ -103,20 +103,20 @@ class TestConfigureList(unittest.TestCase):
     def test_advanced_list_cobre_100_por_cento_do_registry(self):
         rc, out = _run(suite_cli.command_configure, _ns(list=True, advanced=True))
         self.assertEqual(rc, 0)
-        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", out))
+        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR|OPENROUTER)_[A-Z0-9_]+)\b", out))
         faltando = set(reg.SETTINGS) - vistas
         self.assertEqual(faltando, set(), f"fora do --advanced --list: {sorted(faltando)}")
 
     def test_list_default_mostra_so_essenciais(self):
         # Plano 2026-08-20: o default deixou de despejar ~84 linhas.
         _rc, out = _run(suite_cli.command_configure, _ns(list=True))
-        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", out))
+        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR|OPENROUTER)_[A-Z0-9_]+)\b", out))
         essenciais = {s.key for s in reg.essentials()}
         self.assertEqual(vistas & set(reg.SETTINGS), essenciais)
 
     def test_list_all_e_o_comportamento_antigo(self):
         _rc, out = _run(suite_cli.command_configure, _ns(list=True, all=True))
-        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", out))
+        vistas = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR|OPENROUTER)_[A-Z0-9_]+)\b", out))
         nao_editaveis = {k for k, s in reg.SETTINGS.items() if not s.remote_editable}
         self.assertEqual(vistas & nao_editaveis, set())
         self.assertGreater(len(vistas & set(reg.SETTINGS)), len(reg.essentials()))
@@ -395,14 +395,14 @@ class TestParidadeDocs(unittest.TestCase):
 
     def test_env_example_so_cita_chaves_do_registry(self):
         texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
-        chaves = set(re.findall(r"^#?\s*((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)=",
+        chaves = set(re.findall(r"^#?\s*((?:GATEKEEPER|GOVERNOR|OPENROUTER)_[A-Z0-9_]+)=",
                                 texto, re.M))
         fantasmas = {c for c in chaves if not self._conhecida(c)}
         self.assertEqual(fantasmas, set(), f"fantasmas no .env.example: {sorted(fantasmas)}")
 
     def test_configuration_md_so_cita_chaves_do_registry(self):
         texto = (RAIZ / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
-        chaves = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR)_[A-Z0-9_]+)\b", texto))
+        chaves = set(re.findall(r"\b((?:GATEKEEPER|GOVERNOR|OPENROUTER)_[A-Z0-9_]+)\b", texto))
         fantasmas = {c for c in chaves if not self._conhecida(c)}
         self.assertEqual(fantasmas, set(),
                          f"fantasmas no CONFIGURATION.md: {sorted(fantasmas)}")

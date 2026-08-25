@@ -83,9 +83,19 @@ class SchemaTests(unittest.TestCase):
         # Trocar chat id ou token pelo Telegram e o caminho para se trancar fora do canal.
         for key in ("GATEKEEPER_REMOTE_TOKEN", "GATEKEEPER_REMOTE_CHAT_ID",
                     "GATEKEEPER_REMOTE", "GATEKEEPER_CEREBRAS_API_KEY",
-                    "GATEKEEPER_GEMINI_API_KEY", "GATEKEEPER_CUSTOM_API_KEY"):
+                    "GATEKEEPER_GEMINI_API_KEY", "GATEKEEPER_CUSTOM_API_KEY",
+                    "OPENROUTER_API_KEY"):
             self.assertIn(key, reg.SETTINGS, key)
             self.assertFalse(reg.SETTINGS[key].remote_editable, f"{key} nao pode ser editavel")
+
+    def test_openrouter_key_is_registered_under_its_provider(self):
+        # `OPENROUTER_API_KEY` nao segue o prefixo `GATEKEEPER_`; sem alias cairia em "outros"
+        # e `configure --set` a recusaria como chave desconhecida.
+        from suite_core.config_groups import subcategory_for
+        setting = reg.SETTINGS["OPENROUTER_API_KEY"]
+        self.assertEqual(setting.category, "backends")
+        self.assertEqual(setting.sensitivity, "sensitive")
+        self.assertEqual(subcategory_for("OPENROUTER_API_KEY", "backends"), "provedor/openrouter")
 
     def test_every_secret_is_marked_sensitive(self):
         for key, setting in reg.SETTINGS.items():

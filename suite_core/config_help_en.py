@@ -290,6 +290,9 @@ HELP_EN: Dict[str, str] = {
         "OpenAI endpoint. Change for a proxy or a compatible service.",
     "GATEKEEPER_OPENAI_MODEL":
         "OpenAI model. Changes per-decision cost and analysis quality.",
+    "OPENROUTER_API_KEY":
+        "OpenRouter credential. Kept in the vault, never transmitted and never editable "
+        "from Telegram.",
     "GATEKEEPER_OPENROUTER_MODEL":
         "Model on OpenRouter, in `provider/model` format. It is the route to trying "
         "different models without creating an account at each provider.",

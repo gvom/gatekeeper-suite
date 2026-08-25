@@ -323,6 +323,8 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_OPENAI_BASE_URL", "backends", "text", "https://api.openai.com/v1",
        "Endpoint da OpenAI."),
     _s("GATEKEEPER_OPENAI_MODEL", "backends", "text", "gpt-4o-mini", "Modelo da OpenAI."),
+    _s("OPENROUTER_API_KEY", "backends", "text", "", "Credencial do OpenRouter.",
+       sensitivity="sensitive"),
     _s("GATEKEEPER_OPENROUTER_MODEL", "backends", "text", "openai/gpt-4o-mini",
        "Modelo do OpenRouter."),
     _s("GATEKEEPER_HF_URL", "backends", "text", "", "Endpoint do HuggingFace."),

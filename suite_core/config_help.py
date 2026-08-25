@@ -185,6 +185,8 @@ _BACKENDS = {
         "Endpoint da OpenAI. Altere para proxy ou para um servico compativel.",
     "GATEKEEPER_OPENAI_MODEL":
         "Modelo da OpenAI. Muda custo por decisao e qualidade da analise.",
+    "OPENROUTER_API_KEY":
+        "Credencial do OpenRouter. Guardada no cofre, nunca transmitida e nunca editavel pelo Telegram.",
     "GATEKEEPER_OPENROUTER_MODEL":
         "Modelo no OpenRouter, no formato `provedor/modelo`. E a via para testar modelos diferentes "
         "sem criar conta em cada provedor.",

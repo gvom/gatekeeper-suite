@@ -91,6 +91,7 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_OLLAMA_URL": "Ollama endpoint.",
     "GATEKEEPER_OPENAI_BASE_URL": "OpenAI endpoint.",
     "GATEKEEPER_OPENAI_MODEL": "OpenAI model.",
+    "OPENROUTER_API_KEY": "OpenRouter credential.",
     "GATEKEEPER_OPENROUTER_MODEL": "OpenRouter model.",
     "GATEKEEPER_PARANOID": "Paranoid mode: raises classification strictness.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT": "Per-backend ceiling in the chain.",
