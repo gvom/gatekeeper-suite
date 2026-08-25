@@ -27,6 +27,8 @@ const required = [
   'suite_core/remote/broker_server.py',
   'suite_core/remote/broker_client.py',
   'suite_core/remote/broker_process.py',
+  'suite_core/miniapp/__init__.py',
+  'suite_core/miniapp/flags.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',
