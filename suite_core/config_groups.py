@@ -87,6 +87,9 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     # ── remoto ──────────────────────────────────────────────────────────────
     # `remoto` era a categoria pequena que nao valia subdividir: quatro chaves. Com o modo e os
     # cinco ajustes do hibrido sao dez, e dez nao cabe em `PAGE_SIZE = 8`.
+    # Arco C: a Mini App e Telegram, entao mora dentro de `remoto`; regra ANTES das demais do
+    # bloco por seguranca de ordem (nao colide com HYBRID/REMOTE/LIVE, mas primeira que casa vence).
+    ("remoto", r"^GATEKEEPER_MINIAPP_", "miniapp"),
     ("remoto", r"^GATEKEEPER_HYBRID_", "hibrido"),
     ("remoto", r"^GATEKEEPER_REMOTE_(TOKEN|CHAT_ID)$", "credenciais"),
     ("remoto", r"^GATEKEEPER_REMOTE(_MODE|_TIMEOUT)?$", "canal"),
@@ -120,6 +123,7 @@ LABELS: Dict[str, Dict[str, str]] = {
     "metricas": {"pt": "Metricas e daemon", "en": "Metrics and daemon"},
     "arquivos": {"pt": "Arquivos de estado", "en": "State files"},
     "canal": {"pt": "Canal e modo", "en": "Channel and mode"},
+    "miniapp": {"pt": "Mini App", "en": "Mini App"},
     "credenciais": {"pt": "Credenciais", "en": "Credentials"},
     "hibrido": {"pt": "Modo hibrido", "en": "Hybrid mode"},
     OTHERS: {"pt": "Outros", "en": "Other"},

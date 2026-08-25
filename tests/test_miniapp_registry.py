@@ -57,5 +57,24 @@ class MiniAppKeysTests(unittest.TestCase):
                 self.assertFalse(s.essential, s.key)
 
 
+class MiniAppGroupTests(unittest.TestCase):
+    def test_toda_chave_miniapp_cai_no_subgrupo_miniapp(self):
+        from suite_core import config_groups as cg
+        for s in reg._INVENTORY:
+            if s.key.startswith("GATEKEEPER_MINIAPP_"):
+                self.assertEqual(cg.subcategory_for(s.key, s.category), "miniapp", s.key)
+
+    def test_rotulo_do_grupo(self):
+        from suite_core import config_groups as cg
+        self.assertEqual(cg.label("miniapp", lang="pt"), "Mini App")
+        self.assertEqual(cg.label("miniapp", lang="en"), "Mini App")
+
+    def test_nenhuma_chave_miniapp_em_outros(self):
+        from suite_core import config_groups as cg
+        for s in reg._INVENTORY:
+            if s.key.startswith("GATEKEEPER_MINIAPP_"):
+                self.assertNotEqual(cg.subcategory_for(s.key, s.category), cg.OTHERS, s.key)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
