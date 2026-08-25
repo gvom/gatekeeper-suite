@@ -449,6 +449,41 @@ _OUTROS = {
     "GATEKEEPER_UI_LANGUAGE":
         "Idioma da interface: a tela de configuracao, os pedidos de permissao, os avisos do governor "
         "e o relatorio de status. Vale imediatamente.",
+    "GATEKEEPER_MINIAPP_ENABLED":
+        "Liga a Mini App do Telegram como SEGUNDA forma de usar a suite. Nao remove nada do chat: "
+        "os botoes, comandos e mensagens continuam iguais, e a Mini App so acrescenta um botao "
+        "'Abrir na Mini App' onde a superficie preferida for miniapp. Sem GATEKEEPER_MINIAPP_STATIC_URL "
+        "gravada, ligar aqui nao muda nada. Exige reiniciar o daemon do governor.",
+    "GATEKEEPER_MINIAPP_STATIC_URL":
+        "Endereco HTTPS da pagina da Mini App (hospedagem estatica). E o destino de todo botao "
+        "web_app; por isso so pode ser gravada pelo CLI local — trocar pelo celular seria o vetor "
+        "mais barato de phishing. Vazia, a Mini App fica desligada mesmo com o interruptor ligado.",
+    "GATEKEEPER_MINIAPP_SURFACE":
+        "Preferencia global de superficie. `chat` e o de hoje; `miniapp` acrescenta o botao web_app "
+        "nas mensagens dos fluxos habilitados; `auto` usa miniapp so quando a API da Mini App esta "
+        "respondendo (ate a Fase 7 do arco, auto equivale a chat). Nenhum valor tira botao do chat.",
+    "GATEKEEPER_MINIAPP_FLOW_NOTIFY":
+        "Superficie das notificacoes do governor (pausa, retomada, heartbeat, conclusao) e do aviso "
+        "de plano pronto. `inherit` segue GATEKEEPER_MINIAPP_SURFACE; os outros valores sobrepoem "
+        "so para este fluxo. O texto da notificacao nao muda; muda se ha um botao web_app abaixo.",
+    "GATEKEEPER_MINIAPP_FLOW_STATUS":
+        "Superficie do /status. Com miniapp, a resposta do chat ganha um botao para abrir a tela "
+        "de status na Mini App; o texto do chat continua completo. `inherit` segue a global.",
+    "GATEKEEPER_MINIAPP_FLOW_CONFIG":
+        "Superficie do /config. Com miniapp, a tela paginada do chat continua e ganha um botao "
+        "'Abrir no app'; a Mini App mostra as mesmas chaves editaveis. `inherit` segue a global.",
+    "GATEKEEPER_MINIAPP_FLOW_PLAN":
+        "Superficie do plano: leitura integral (o chat corta em 3000 caracteres) e, a partir da "
+        "Fase 6 do arco, decisao. Os botoes Executar/Modificar do chat continuam; quem responder "
+        "primeiro vence. `inherit` segue a global.",
+    "GATEKEEPER_MINIAPP_FLOW_QUESTION":
+        "Superficie do formulario de pergunta (AskUserQuestion). Com miniapp, a primeira pergunta "
+        "ganha um botao para abrir o formulario completo; responder pelo chat continua possivel. "
+        "`inherit` segue a global.",
+    "GATEKEEPER_MINIAPP_FLOW_PERMISSION":
+        "Superficie do pedido de permissao remota. Com miniapp, a mensagem ganha um botao para ver "
+        "detalhes e decidir no app; Allow/Deny/Local do chat continuam e a primeira decisao vence. "
+        "Timeout continua caindo no terminal, nunca em negar. `inherit` segue a global.",
 }
 
 HELP: Dict[str, str] = {}

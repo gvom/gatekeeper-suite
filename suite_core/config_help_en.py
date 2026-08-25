@@ -233,6 +233,44 @@ HELP_EN: Dict[str, str] = {
         "Minimum interval between edits of one session's live message. Lower = fresher "
         "mirror and more Bot API calls; the Telegram rate is shared with remote "
         "permissions.",
+    "GATEKEEPER_MINIAPP_ENABLED":
+        "Turns on the Telegram Mini App as a SECOND way to use the suite. Removes nothing from "
+        "chat: buttons, commands and messages stay the same; the Mini App only adds an 'Open in "
+        "Mini App' button where the preferred surface is miniapp. Without "
+        "GATEKEEPER_MINIAPP_STATIC_URL set, enabling this changes nothing. Requires a governor "
+        "daemon restart.",
+    "GATEKEEPER_MINIAPP_STATIC_URL":
+        "HTTPS address of the Mini App page (static hosting). It is the target of every web_app "
+        "button, which is why only the local CLI can set it — changing it from the phone would be "
+        "the cheapest phishing vector. Empty keeps the Mini App off even with the switch on.",
+    "GATEKEEPER_MINIAPP_SURFACE":
+        "Global surface preference. `chat` is today's behaviour; `miniapp` adds the web_app button "
+        "to the enabled flows; `auto` uses miniapp only while the Mini App API is answering (until "
+        "Phase 7 of the arc, auto equals chat). No value removes a chat button.",
+    "GATEKEEPER_MINIAPP_FLOW_NOTIFY":
+        "Surface for governor notifications (pause, resume, heartbeat, completion) and the "
+        "plan-ready notice. `inherit` follows GATEKEEPER_MINIAPP_SURFACE; other values override "
+        "this flow only. The notification text does not change; only whether a web_app button "
+        "appears below it.",
+    "GATEKEEPER_MINIAPP_FLOW_STATUS":
+        "Surface for /status. With miniapp the chat reply gains a button opening the status "
+        "screen in the Mini App; the chat text stays complete. `inherit` follows the global.",
+    "GATEKEEPER_MINIAPP_FLOW_CONFIG":
+        "Surface for /config. With miniapp the paged chat screen stays and gains an 'Open in app' "
+        "button; the Mini App shows the same editable keys. `inherit` follows the global.",
+    "GATEKEEPER_MINIAPP_FLOW_PLAN":
+        "Surface for the plan: full reading (chat truncates at 3000 chars) and, from Phase 6 of "
+        "the arc, the decision. Chat's Execute/Modify buttons stay; first answer wins. `inherit` "
+        "follows the global.",
+    "GATEKEEPER_MINIAPP_FLOW_QUESTION":
+        "Surface for the question form (AskUserQuestion). With miniapp the first question gains a "
+        "button opening the full form; answering in chat remains possible. `inherit` follows the "
+        "global.",
+    "GATEKEEPER_MINIAPP_FLOW_PERMISSION":
+        "Surface for the remote permission request. With miniapp the message gains a button to "
+        "see details and decide in the app; chat's Allow/Deny/Local stay and the first decision "
+        "wins. Timeout still falls back to the terminal, never to deny. `inherit` follows the "
+        "global.",
     "GATEKEEPER_LOG_ENABLED":
         "Writes the guardian's log. Disabling saves disk and removes the only trail for "
         "diagnosing why a decision came out the way it did.",

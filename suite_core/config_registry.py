@@ -90,6 +90,10 @@ _CONTEXT_TTL_LADDER = ("60", "120", "300", "600", "900")
 _RETENTION_LADDER = ("300", "600", "1200", "1800", "3600")
 _INTERVAL_LADDER = ("15000", "30000", "60000", "120000")
 
+# Arco C (Mini App). `inherit` so existe nas flags por fluxo: a global nao tem de quem herdar.
+_SURFACES = ("chat", "miniapp", "auto")
+_FLOW_SURFACES = ("inherit",) + _SURFACES
+
 _INVENTORY: Tuple[Setting, ...] = (
     # ─── interface ───────────────────────────────────────────────────────────────
     # Default do PRODUTO = en (pedido do dono, 2026-08-20). pt segue sendo a lingua-
@@ -447,6 +451,38 @@ _INVENTORY: Tuple[Setting, ...] = (
        "Diretorio dos marcadores de chamada em voo."),
     _s("GOVERNOR_RECOVERY_DIR_PATH", "governor", "path", "recovery",
        "Diretorio do journal de recuperacao."),
+
+    # ─── Mini App (Arco C) ──────────────────────────────────────────────────────
+    # Contrato do arco: com TODAS estas chaves no default, o payload enviado ao Telegram e
+    # identico ao de antes do arco. Nenhum valor aqui remove botao, comando ou mensagem do
+    # chat — a Mini App so ACRESCENTA uma linha de teclado. Bloco no FIM do inventario porque
+    # `config_ui.index_of` usa a posicao da chave como callback_data.
+    _s("GATEKEEPER_MINIAPP_ENABLED", "remoto", "bool", "false",
+       "Liga a Mini App do Telegram como segunda superficie (o chat continua integral).",
+       remote_editable=True, needs_restart=True),
+    # Critica pelo mesmo motivo de GATEKEEPER_REMOTE: apontar o botao para outra pagina pelo
+    # celular e o vetor de phishing mais barato. So CLI.
+    _s("GATEKEEPER_MINIAPP_STATIC_URL", "remoto", "text", "",
+       "URL HTTPS da pagina da Mini App. Vazia, tudo segue no chat.",
+       sensitivity="critical", needs_restart=True),
+    _s("GATEKEEPER_MINIAPP_SURFACE", "remoto", "enum", "chat",
+       "Superficie preferida: chat, miniapp ou auto (miniapp quando disponivel).",
+       choices=_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_NOTIFY", "remoto", "enum", "inherit",
+       "Superficie das notificacoes do governor e do aviso de plano pronto.",
+       choices=_FLOW_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_STATUS", "remoto", "enum", "inherit",
+       "Superficie do /status.", choices=_FLOW_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_CONFIG", "remoto", "enum", "inherit",
+       "Superficie do /config.", choices=_FLOW_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_PLAN", "remoto", "enum", "inherit",
+       "Superficie da leitura e decisao do plano.", choices=_FLOW_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_QUESTION", "remoto", "enum", "inherit",
+       "Superficie do formulario de pergunta de multipla escolha.",
+       choices=_FLOW_SURFACES, remote_editable=True),
+    _s("GATEKEEPER_MINIAPP_FLOW_PERMISSION", "remoto", "enum", "inherit",
+       "Superficie do pedido de permissao remota (decisao do dono, Arco C).",
+       choices=_FLOW_SURFACES, remote_editable=True),
 )
 
 SETTINGS: Dict[str, Setting] = {s.key: s for s in _INVENTORY}
