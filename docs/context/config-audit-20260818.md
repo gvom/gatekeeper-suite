@@ -55,3 +55,7 @@ breaking; cada proposta abaixo fica aguardando aprovação do dono para virar pl
 - O P05 NÃO criou `GATEKEEPER_DEBUG` (decisão do dono 2026-08-18: gravação sempre-on,
   exibição gateada pelo `GATEKEEPER_TRACE` já existente) — a previsão de conflito do P07
   ficou sem objeto.
+
+---
+
+**Nota 2026-08-25 (Arco C, Fase 1):** +9 chaves `GATEKEEPER_MINIAPP_*` (categoria `remoto`, subgrupo `miniapp`), 8 editáveis remotamente, 1 crítica (`STATIC_URL`). Razão editáveis/total preservada. Ver `telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` §3.

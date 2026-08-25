@@ -178,6 +178,23 @@ the two channels are sequential, not simultaneous:
 Raising `GATEKEEPER_REMOTE_TIMEOUT` widens the window for answering from the phone and
 delays the terminal prompt by the same amount; lowering it does the opposite.
 
+### Telegram Mini App (Arc C)
+
+The Mini App is a **second** surface. With every key below at its default, the chat bot sends
+exactly the same messages and keyboards it sent before; enabling the Mini App only adds one
+`web_app` button row where the preferred surface is `miniapp`. Chat remains the permanent fallback.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GATEKEEPER_MINIAPP_ENABLED` | `false` | Master switch. Editable from `/config`. Requires a governor daemon restart (publishes/removes the Menu Button). |
+| `GATEKEEPER_MINIAPP_STATIC_URL` | — | HTTPS URL of the static page. **CLI only** (critical): the button target must not be changeable from the phone. Empty keeps the Mini App off. |
+| `GATEKEEPER_MINIAPP_SURFACE` | `chat` | Global preference: `chat`, `miniapp`, `auto` (miniapp only while the API is reachable). |
+| `GATEKEEPER_MINIAPP_FLOW_NOTIFY` / `_STATUS` / `_CONFIG` / `_PLAN` / `_QUESTION` / `_PERMISSION` | `inherit` | Per-flow override of the global preference. |
+
+Resolution order (`suite_core.miniapp.surface_for`): unknown flow → chat; switch off → chat;
+URL empty or not `https://` → chat; per-flow value (or global when `inherit`); `auto` → miniapp
+only when the health probe says available (Phase 7; before that `auto` = chat). Any error → chat.
+
 ## Governor
 
 | Variable | Default | Description |
