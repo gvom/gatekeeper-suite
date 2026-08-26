@@ -2005,7 +2005,7 @@ git commit -m "feat: ciclo de vida do processo da API da Mini App"
   def start_cloudflared(port: int, base_dir=None) -> Optional[int]   # Popen detached `cloudflared tunnel --url http://127.0.0.1:<port>`; thread le stdout e chama record_public_url no primeiro match
   ```
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_tunnel.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_tunnel.py`:
 ```python
 from __future__ import annotations
 
@@ -2085,9 +2085,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL.
+- [x] **Step 2: Rodar** — FAIL.
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/tunnel.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/tunnel.py`:
 ```python
 """Tunel da API da Mini App: de onde vem a URL publica e quem sobe o cliente.
 
@@ -2208,9 +2208,9 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/tunnel.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_tunnel.py -q` → 8 passed.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_tunnel.py -q` → 8 passed.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/tunnel.py scripts/verify-npm-package.js tests/test_miniapp_tunnel.py
