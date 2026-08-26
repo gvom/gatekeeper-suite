@@ -870,7 +870,7 @@ git commit -m "feat: chaves de hospedagem e seguranca da Mini App"
   def sign_init_data(fields: dict, *, bot_token: str) -> str   # SO para testes/ferramentas: monta initData valido
   ```
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_initdata.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_initdata.py`:
 ```python
 """HMAC do initData (Bot API 'Validating data received via the Mini App')."""
 from __future__ import annotations
@@ -977,9 +977,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_initdata.py -q` → `ModuleNotFoundError`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_initdata.py -q` → `ModuleNotFoundError`.
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/initdata.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/initdata.py`:
 ```python
 """Validacao do `initData` da Mini App: HMAC-SHA256 com chave derivada do token do bot.
 
@@ -1080,9 +1080,9 @@ def verify_init_data(raw: str, *, bot_token: str, now: float, max_age_s: float,
 ```
 Em `verify-npm-package.js`, após `'suite_core/miniapp/flags.py',` inserir `'suite_core/miniapp/initdata.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_initdata.py -q` → 12 passed.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_initdata.py -q` → 12 passed.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/initdata.py scripts/verify-npm-package.js tests/test_miniapp_initdata.py
