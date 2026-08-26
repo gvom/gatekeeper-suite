@@ -2227,7 +2227,7 @@ git commit -m "feat: descoberta de URL publica e wrapper cloudflared para a Mini
 - Modify: `suite_cli.py` — nova função `command_miniapp` após `command_broker` (~linha 830); parser após bloco `broker` (~linha 1232)
 - Test: `tests/test_cli_miniapp.py`; `tests/test_governor_hardening.py` (novo teste na classe existente ou classe nova)
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 Criar `tests/test_cli_miniapp.py`:
 ```python
@@ -2313,9 +2313,9 @@ class MiniAppEnsureTests(unittest.TestCase):
 ```
 (Se `tests/test_governor_hardening.py` não importar `mock`/`unittest` no topo, adicionar `from unittest import mock` — verificar. Se a classe do daemon não se chamar `Monitor`, ver `grep -n "^class " governor/monitor.py` e usar o nome real; divergência de nome não é E2, mas se `run_once` não existir → E2.)
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_cli_miniapp.py tests/test_governor_hardening.py -q` → falhas `AttributeError: command_miniapp` / `_ensure_miniapp_if_enabled`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_cli_miniapp.py tests/test_governor_hardening.py -q` → falhas `AttributeError: command_miniapp` / `_ensure_miniapp_if_enabled`.
 
-- [ ] **Step 3: monitor.py** — logo após o método `_ensure_broker_if_hybrid` (antes de `def _serve_config_ui`), inserir:
+- [x] **Step 3: monitor.py** — logo após o método `_ensure_broker_if_hybrid` (antes de `def _serve_config_ui`), inserir:
 ```python
     _MINIAPP_SPAWN_COOLDOWN_S = 120.0
 
@@ -2360,7 +2360,7 @@ class MiniAppEnsureTests(unittest.TestCase):
 ```
 Em `run_once`, logo após `self._ensure_broker_if_hybrid()`, adicionar linha `self._ensure_miniapp_if_enabled()`.
 
-- [ ] **Step 4: health.py** — após a função `_remote_mode_items`, adicionar:
+- [x] **Step 4: health.py** — após a função `_remote_mode_items`, adicionar:
 ```python
 def _miniapp_items(env) -> list:
     """Arco C: estado da Mini App. Desligada: um item `ok` dizendo isso — omitir faria o dono
@@ -2398,7 +2398,7 @@ def _miniapp_items(env) -> list:
 ```
 Em `build_health_report`, localizar a linha onde `_remote_mode_items(env)` é adicionado à lista de itens (ex.: `items.extend(_remote_mode_items(env))` ou equivalente) e, logo abaixo, adicionar a mesma forma com `_miniapp_items(env)`. Se a lista for montada por concatenação, seguir o mesmo padrão.
 
-- [ ] **Step 5: suite_cli.py** — após `command_broker`, adicionar:
+- [x] **Step 5: suite_cli.py** — após `command_broker`, adicionar:
 ```python
 def command_miniapp(args: argparse.Namespace) -> int:
     """`miniapp status|stop` — Arco C. Sem --hold: o daemon ressuscita a API no ciclo seguinte
@@ -2442,9 +2442,9 @@ No `build_parser`, após `broker.set_defaults(func=command_broker, ...)`, adicio
     miniapp.set_defaults(func=command_miniapp, miniapp_command="status", yes=False)
 ```
 
-- [ ] **Step 6: Rodar** — `python -m pytest tests/test_cli_miniapp.py tests/test_governor_hardening.py tests/test_cli_diagnostics.py -q` → passa. Depois suíte inteira.
+- [x] **Step 6: Rodar** — `python -m pytest tests/test_cli_miniapp.py tests/test_governor_hardening.py tests/test_cli_diagnostics.py -q` → passa. Depois suíte inteira.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/monitor.py suite_core/health.py suite_cli.py tests/test_cli_miniapp.py tests/test_governor_hardening.py

@@ -474,6 +474,47 @@ class Monitor:
             _log(self._config,
                  f"[REMOTE] broker: {'ok' if ok else 'INDISPONIVEL'} — {motivo}")
 
+    _MINIAPP_SPAWN_COOLDOWN_S = 120.0
+
+    def _ensure_miniapp_if_enabled(self) -> None:
+        """Arco C: o daemon e o unico ponto que sobe a API da Mini App e o cliente de tunel.
+
+        Mesmo desenho de `_ensure_broker_if_hybrid`: adota orfao saudavel, so sobe sob lease, loga
+        quando o resultado MUDA, e entra em cooldown apos partida falhada. Desligada: nao toca em
+        nada — nenhum processo, nenhum arquivo.
+        """
+        try:
+            from suite_core.miniapp import flags
+            if not flags.miniapp_enabled():
+                return
+        except Exception:
+            return
+        agora = time.monotonic()
+        if agora < getattr(self, "_miniapp_spawn_cooldown_ate", 0.0):
+            return
+        try:
+            from suite_core.miniapp.api_process import ensure_miniapp
+            resultado = ensure_miniapp()
+        except Exception as erro:
+            resultado = {"ok": False, "code": "error", "reason": f"ensure_miniapp falhou: {type(erro).__name__}"}
+        if not resultado.get("ok") and str(resultado.get("code") or "") in ("spawn_failed", "spawn_unhealthy"):
+            self._miniapp_spawn_cooldown_ate = agora + self._MINIAPP_SPAWN_COOLDOWN_S
+        tunel = {"ok": True, "code": "skipped", "reason": ""}
+        if resultado.get("ok"):
+            try:
+                from suite_core.config_registry import effective
+                from suite_core.miniapp.tunnel import ensure_tunnel
+                porta = int(effective("GATEKEEPER_MINIAPP_API_PORT")[0])
+                tunel = ensure_tunnel(port=porta)
+            except Exception as erro:
+                tunel = {"ok": False, "code": "error", "reason": f"ensure_tunnel falhou: {type(erro).__name__}"}
+        atual = (bool(resultado.get("ok")), re.sub(r"\d+", "N", str(resultado.get("reason") or "")),
+                 str(tunel.get("code") or ""))
+        if atual != getattr(self, "_miniapp_last_reason", None):
+            self._miniapp_last_reason = atual
+            _log(self._config, f"[MINIAPP] api: {'ok' if atual[0] else 'INDISPONIVEL'} — "
+                               f"{resultado.get('reason')}; tunel: {tunel.get('code')} — {tunel.get('reason')}")
+
     def _serve_config_ui(self) -> None:
         """Atende `/config` e os cliques da tela de configuração.
 
@@ -616,6 +657,7 @@ class Monitor:
 
     def run_once(self) -> None:
         self._ensure_broker_if_hybrid()
+        self._ensure_miniapp_if_enabled()
         self._serve_config_ui()
         self._sweep_abandoned_runs()
         self._notice_idle_runs()

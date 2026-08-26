@@ -828,6 +828,39 @@ def command_broker(args: argparse.Namespace) -> int:
     return 1
 
 
+def command_miniapp(args: argparse.Namespace) -> int:
+    """`miniapp status|stop` — Arco C. Sem --hold: o daemon ressuscita a API no ciclo seguinte
+    enquanto GATEKEEPER_MINIAPP_ENABLED=true; para parar de verdade, desligue a chave."""
+    from suite_core.miniapp import api_process as ap
+    from suite_core.miniapp import tunnel as tn
+
+    if args.miniapp_command == "status":
+        estado = ap.miniapp_status()
+        print("\n".join([
+            f"anunciada:   {'sim' if estado['announced'] else 'nao'}",
+            f"pid:         {estado['pid'] or '-'} ({'vivo' if estado['pid_alive'] else 'morto/ausente'})",
+            f"porta:       {estado['port'] or '-'}",
+            f"health:      {'OK' if estado['healthy'] else 'sem resposta'}",
+            f"url publica: {tn.public_url() or '-'}",
+        ]))
+        return 0
+    print("A API da Mini App sera encerrada. Com GATEKEEPER_MINIAPP_ENABLED=true o daemon a "
+          "ressuscita no proximo ciclo; desligue a chave para parar de verdade.")
+    if not getattr(args, "yes", False):
+        try:
+            resposta = input("Continuar? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return 130
+        if resposta not in {"y", "yes", "s", "sim"}:
+            print("Cancelado.")
+            return 0
+    if ap.stop_miniapp():
+        print("API da Mini App encerrada.")
+        return 0
+    print("Encerramento NAO confirmado.", file=sys.stderr)
+    return 1
+
+
 def command_governor(args: argparse.Namespace) -> int:
     from governor.config import load_config
     from governor.metrics import MetricsUnavailable, UsageMetricsProvider
@@ -1230,6 +1263,13 @@ def build_parser() -> argparse.ArgumentParser:
     brstop.add_argument("-y", "--yes", action="store_true", help="nao pedir confirmacao")
     brsub.add_parser("resume", help="remove the pause so the daemon can bring the broker back")
     broker.set_defaults(func=command_broker, broker_command="status", hold=None, yes=False)
+
+    miniapp = sub.add_parser("miniapp", help="inspect and stop the Telegram Mini App API")
+    masub = miniapp.add_subparsers(dest="miniapp_command")
+    masub.add_parser("status", help="announced/alive/health, port, public url")
+    mastop = masub.add_parser("stop", help="terminate the Mini App API process")
+    mastop.add_argument("-y", "--yes", action="store_true")
+    miniapp.set_defaults(func=command_miniapp, miniapp_command="status", yes=False)
 
     manifest = sub.add_parser("manifest", help="inspect and prune run manifests")
     mansub = manifest.add_subparsers(dest="manifest_command")

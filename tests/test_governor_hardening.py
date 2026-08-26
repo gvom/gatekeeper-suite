@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from governor.config import load_config
 from governor.metrics import MetricsUnavailable, UsageSnapshot, UsageWindow
@@ -157,6 +158,31 @@ class GovernorHardeningTest(unittest.TestCase):
         self.assertEqual(payload["sessionId"], "legacy-session")
         self.assertEqual(payload["pauseReason"], "usage_limit")
         self.assertEqual(payload["blockedExecutions"][0]["tool"], "Edit")
+
+class MiniAppEnsureTests(unittest.TestCase):
+    def test_desligada_nao_chama_ensure(self):
+        from governor import monitor as mon
+        m = mon.Monitor.__new__(mon.Monitor)
+        m._config = mock.MagicMock()
+        with mock.patch("suite_core.miniapp.flags.miniapp_enabled", return_value=False), \
+                mock.patch("suite_core.miniapp.api_process.ensure_miniapp") as ens:
+            m._ensure_miniapp_if_enabled()
+        ens.assert_not_called()
+
+    def test_ligada_chama_ensure_e_tunel(self):
+        from governor import monitor as mon
+        m = mon.Monitor.__new__(mon.Monitor)
+        m._config = mock.MagicMock()
+        with mock.patch("suite_core.miniapp.flags.miniapp_enabled", return_value=True), \
+                mock.patch("suite_core.miniapp.api_process.ensure_miniapp",
+                           return_value={"ok": True, "code": "adopted", "reason": "x"}) as ens, \
+                mock.patch("suite_core.miniapp.tunnel.ensure_tunnel",
+                           return_value={"ok": True, "code": "external", "reason": "y"}) as tun, \
+                mock.patch.object(mon, "_log"):
+            m._ensure_miniapp_if_enabled()
+        ens.assert_called_once()
+        tun.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

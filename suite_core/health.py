@@ -310,6 +310,7 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
     # pergunta de qualquer diagnostico remoto passa a ser "em que modo isto esta?".
     if remote:
         items.extend(_remote_mode_items(env))
+        items.extend(_miniapp_items(env))
 
     items.extend(_manifest_items())
     items.extend(_observability_items())
@@ -424,6 +425,41 @@ def _remote_mode_items(env) -> list:
                     "hybrid_daemon_mode", "warning",
                     f"daemon subiu em '{modo_daemon}', configuracao pede '{modo_config}'",
                     "Reinicie o daemon do governor para o modo novo valer."))
+    return itens
+
+
+def _miniapp_items(env) -> list:
+    """Arco C: estado da Mini App. Desligada: um item `ok` dizendo isso — omitir faria o dono
+    procurar por que a Mini App nao aparece; `error` diria que algo quebrou, e nao quebrou."""
+    try:
+        from suite_core.miniapp import flags
+        from suite_core.miniapp.api_process import miniapp_status
+        from suite_core.miniapp.tunnel import public_url
+    except Exception:
+        return []
+    if not flags.miniapp_enabled():
+        return [HealthItem("miniapp", "ok", "Mini App desligada (GATEKEEPER_MINIAPP_ENABLED=false)")]
+    itens = []
+    if not flags.static_url():
+        itens.append(HealthItem("miniapp_static_url", "warning",
+                                "GATEKEEPER_MINIAPP_STATIC_URL ausente ou sem https",
+                                "Grave a URL da pagina estatica pelo CLI: configure --set GATEKEEPER_MINIAPP_STATIC_URL=https://..."))
+    try:
+        estado = miniapp_status()
+    except Exception as erro:
+        estado = {"healthy": False, "announced": False, "pid": None, "erro": type(erro).__name__}
+    if estado.get("healthy"):
+        itens.append(HealthItem("miniapp_api", "ok", f"api saudavel (pid {estado.get('pid')}, porta {estado.get('port')})"))
+    else:
+        itens.append(HealthItem("miniapp_api", "warning",
+                                "api fora do ar" + (" (anunciada)" if estado.get("announced") else ""),
+                                "O daemon do governor sobe a API a cada ciclo; confira governor.log e miniapp.log."))
+    url = public_url()
+    if url:
+        itens.append(HealthItem("miniapp_tunnel", "ok", f"url publica: {url}"))
+    else:
+        itens.append(HealthItem("miniapp_tunnel", "warning", "sem url publica",
+                                "Grave GATEKEEPER_MINIAPP_API_URL (named tunnel) ou GATEKEEPER_MINIAPP_TUNNEL=cloudflared."))
     return itens
 
 
