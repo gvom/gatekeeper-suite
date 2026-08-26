@@ -484,6 +484,23 @@ _OUTROS = {
         "Superficie do pedido de permissao remota. Com miniapp, a mensagem ganha um botao para ver "
         "detalhes e decidir no app; Allow/Deny/Local do chat continuam e a primeira decisao vence. "
         "Timeout continua caindo no terminal, nunca em negar. `inherit` segue a global.",
+    "GATEKEEPER_MINIAPP_API_PORT":
+        "Porta em 127.0.0.1 onde a API da Mini App escuta. Fixa porque o cliente de tunel precisa "
+        "de um destino estavel. Mudar exige reiniciar o daemon do governor e reconfigurar o tunel.",
+    "GATEKEEPER_MINIAPP_API_URL":
+        "Endereco publico da API quando o tunel tem hostname estavel (cloudflared named tunnel). "
+        "Vazia, o daemon usa a URL que o cliente de tunel anunciar — que muda a cada subida em "
+        "quick tunnel e mata botoes de mensagens antigas.",
+    "GATEKEEPER_MINIAPP_TUNNEL":
+        "Qual cliente de tunel o daemon do governor sobe junto com a API. `none` significa que voce "
+        "gerencia o tunel por fora (ou usa named tunnel como servico). Reinicio do daemon.",
+    "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE":
+        "Por quanto tempo um initData assinado pelo Telegram continua aceito. Curto obriga a reabrir "
+        "o app com mais frequencia; longo alarga a janela de replay de um initData vazado. So CLI.",
+    "GATEKEEPER_MINIAPP_POLL_CAP_S":
+        "Enquanto existe um card da Mini App aguardando resposta, o laco do hook consulta o Telegram "
+        "neste intervalo (em vez de ~25s) para honrar a decisao vinda do app mais rapido. Menor = "
+        "mais responsivo e mais chamadas a Bot API durante a espera.",
 }
 
 HELP: Dict[str, str] = {}

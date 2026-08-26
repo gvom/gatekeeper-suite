@@ -66,7 +66,7 @@ Pilares (cada um rastreável ao anexo que o originou):
 
 ## 3. Inventário unificado de chaves `GATEKEEPER_MINIAPP_*`
 
-Categoria `remoto`, subgrupo `miniapp` (regex em `config_groups._RULES`), bloco no fim de `_INVENTORY`.
+Categoria `remoto`, subgrupo `miniapp` (regex em `config_groups._RULES`), bloco no fim de `_INVENTORY`. Sub-subgrupos geral/fluxos/hospedagem (ESC-20260826-01).
 
 | Chave | kind | default | sens. | remote_editable | needs_restart | Fase | Dono |
 |---|---|---|---|---|---|---|---|

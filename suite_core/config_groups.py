@@ -89,7 +89,12 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     # cinco ajustes do hibrido sao dez, e dez nao cabe em `PAGE_SIZE = 8`.
     # Arco C: a Mini App e Telegram, entao mora dentro de `remoto`; regra ANTES das demais do
     # bloco por seguranca de ordem (nao colide com HYBRID/REMOTE/LIVE, mas primeira que casa vence).
-    ("remoto", r"^GATEKEEPER_MINIAPP_", "miniapp"),
+    # ESC-20260826-01: 14 chaves nao cabem num grupo so (teto de 12). Mesmo padrao de aninhamento
+    # de `provedor/<x>`: o topo de `remoto` continua com um unico botao Mini App.
+    ("remoto", r"^GATEKEEPER_MINIAPP_FLOW_", "miniapp/fluxos"),
+    ("remoto", r"^GATEKEEPER_MINIAPP_(API_PORT|API_URL|TUNNEL|INITDATA_MAX_AGE|POLL_CAP_S)$",
+     "miniapp/hospedagem"),
+    ("remoto", r"^GATEKEEPER_MINIAPP_", "miniapp/geral"),
     ("remoto", r"^GATEKEEPER_HYBRID_", "hibrido"),
     ("remoto", r"^GATEKEEPER_REMOTE_(TOKEN|CHAT_ID)$", "credenciais"),
     ("remoto", r"^GATEKEEPER_REMOTE(_MODE|_TIMEOUT)?$", "canal"),
@@ -124,6 +129,9 @@ LABELS: Dict[str, Dict[str, str]] = {
     "arquivos": {"pt": "Arquivos de estado", "en": "State files"},
     "canal": {"pt": "Canal e modo", "en": "Channel and mode"},
     "miniapp": {"pt": "Mini App", "en": "Mini App"},
+    "geral": {"pt": "Geral", "en": "General"},
+    "fluxos": {"pt": "Fluxos", "en": "Flows"},
+    "hospedagem": {"pt": "Hospedagem e seguranca", "en": "Hosting and security"},
     "credenciais": {"pt": "Credenciais", "en": "Credentials"},
     "hibrido": {"pt": "Modo hibrido", "en": "Hybrid mode"},
     OTHERS: {"pt": "Outros", "en": "Other"},

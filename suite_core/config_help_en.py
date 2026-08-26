@@ -271,6 +271,23 @@ HELP_EN: Dict[str, str] = {
         "see details and decide in the app; chat's Allow/Deny/Local stay and the first decision "
         "wins. Timeout still falls back to the terminal, never to deny. `inherit` follows the "
         "global.",
+    "GATEKEEPER_MINIAPP_API_PORT":
+        "Port on 127.0.0.1 where the Mini App API listens. Fixed because the tunnel client needs "
+        "a stable target. Changing it requires a governor daemon restart and tunnel reconfiguration.",
+    "GATEKEEPER_MINIAPP_API_URL":
+        "Public address of the API when the tunnel has a stable hostname (cloudflared named "
+        "tunnel). Empty makes the daemon use whatever URL the tunnel client announces — which "
+        "changes on every quick-tunnel start and kills buttons in old messages.",
+    "GATEKEEPER_MINIAPP_TUNNEL":
+        "Which tunnel client the governor daemon starts alongside the API. `none` means you manage "
+        "the tunnel yourself (or run a named tunnel as a service). Daemon restart.",
+    "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE":
+        "How long a Telegram-signed initData stays accepted. Shorter forces reopening the app more "
+        "often; longer widens the replay window of a leaked initData. CLI only.",
+    "GATEKEEPER_MINIAPP_POLL_CAP_S":
+        "While a Mini App card is waiting for an answer, the hook loop polls Telegram at this "
+        "interval (instead of ~25s) to honour the app's decision sooner. Lower = more responsive "
+        "and more Bot API calls during the wait.",
     "GATEKEEPER_LOG_ENABLED":
         "Writes the guardian's log. Disabling saves disk and removes the only trail for "
         "diagnosing why a decision came out the way it did.",

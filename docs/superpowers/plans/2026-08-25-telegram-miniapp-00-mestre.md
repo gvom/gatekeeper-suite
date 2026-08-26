@@ -718,7 +718,7 @@ git commit -m "docs: fase 1 do arco Mini App concluida"
 **Interfaces:**
 - Produces: `SETTINGS["GATEKEEPER_MINIAPP_API_PORT"]` (int, `"47831"`, critical, needs_restart, min 1024 max 65535), `["GATEKEEPER_MINIAPP_API_URL"]` (text, `""`, critical), `["GATEKEEPER_MINIAPP_TUNNEL"]` (enum `("none","cloudflared")`, `"none"`, critical, needs_restart), `["GATEKEEPER_MINIAPP_INITDATA_MAX_AGE"]` (duration_s, `"3600"`, min 60, max 86400, critical), `["GATEKEEPER_MINIAPP_POLL_CAP_S"]` (int, `"5"`, min 2, max 25, critical).
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_miniapp_registry.py`:
+- [x] **Step 1: Teste** — anexar em `tests/test_miniapp_registry.py`:
 ```python
 class MiniAppPhase2KeysTests(unittest.TestCase):
     def test_porta_fixa_critica(self):
@@ -750,9 +750,9 @@ class MiniAppPhase2KeysTests(unittest.TestCase):
         self.assertEqual((s.minimum, s.maximum), (2, 25))
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_registry.py -q` → 5 `KeyError`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_registry.py -q` → 5 `KeyError`.
 
-- [ ] **Step 3: Registry** — após `_FLOW_SURFACES = ...` adicionar `_TUNNELS = ("none", "cloudflared")`. No fim do bloco Mini App (após `GATEKEEPER_MINIAPP_FLOW_PERMISSION`):
+- [x] **Step 3: Registry** — após `_FLOW_SURFACES = ...` adicionar `_TUNNELS = ("none", "cloudflared")`. No fim do bloco Mini App (após `GATEKEEPER_MINIAPP_FLOW_PERMISSION`):
 ```python
     # Hospedagem/seguranca (frente 2). Todas criticas: nenhuma e ajustavel pelo celular.
     _s("GATEKEEPER_MINIAPP_API_PORT", "remoto", "int", "47831",
@@ -774,7 +774,7 @@ class MiniAppPhase2KeysTests(unittest.TestCase):
        minimum=2, maximum=25, sensitivity="critical"),
 ```
 
-- [ ] **Step 4: EN + HELP** — `DESCRIPTIONS_EN`:
+- [x] **Step 4: EN + HELP** — `DESCRIPTIONS_EN`:
 ```python
     "GATEKEEPER_MINIAPP_API_PORT": "Loopback port of the Mini App API (fixed tunnel target).",
     "GATEKEEPER_MINIAPP_API_URL": "Public HTTPS URL of the API (stable tunnel hostname). Empty uses the discovered tunnel URL.",
@@ -823,10 +823,30 @@ class MiniAppPhase2KeysTests(unittest.TestCase):
         "and more Bot API calls during the wait.",
 ```
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 4b: Sub-subgrupos do miniapp (decisão ESC-20260826-01, opção A)** — com 14 chaves, o subgrupo flat `miniapp` estoura o teto de 12 do teste pré-existente `test_config_groups.py::TestTamanhoDaTela::test_nenhum_grupo_e_grande_como_a_categoria_era`. Corrigir DENTRO desta task (ajuste documentado da Task 2), usando o aninhamento que `backends` já usa (`provedor/ollama`):
+  1. Em `suite_core/config_groups.py::_RULES`, substituir a regra única `("remoto", r"^GATEKEEPER_MINIAPP_", "miniapp")` por (nesta ordem — primeira que casa vence; catch-all por último para chave futura não cair em `outros`):
+  ```python
+      # Arco C (ESC-20260826-01): 14 chaves nao cabem num grupo so (teto de 12). Mesmo padrao de
+      # aninhamento de `provedor/<x>`: o topo de `remoto` continua com um unico botao Mini App.
+      ("remoto", r"^GATEKEEPER_MINIAPP_FLOW_", "miniapp/fluxos"),
+      ("remoto", r"^GATEKEEPER_MINIAPP_(API_PORT|API_URL|TUNNEL|INITDATA_MAX_AGE|POLL_CAP_S)$",
+       "miniapp/hospedagem"),
+      ("remoto", r"^GATEKEEPER_MINIAPP_", "miniapp/geral"),
+  ```
+  2. Em `LABELS`, após a entrada `"miniapp"` (que fica — rotula o segmento pai), adicionar:
+  ```python
+      "geral": {"pt": "Geral", "en": "General"},
+      "fluxos": {"pt": "Fluxos", "en": "Flows"},
+      "hospedagem": {"pt": "Hospedagem e seguranca", "en": "Hosting and security"},
+  ```
+  3. Em `tests/test_miniapp_registry.py::MiniAppGroupTests`, ajustar `test_toda_chave_miniapp_cai_no_subgrupo_miniapp` para afirmar que `cg.subcategory_for(s.key, s.category)` **começa com** `"miniapp/"` (guarda-chuva preservado) e acrescentar asserções do agrupamento exato: as 6 `FLOW_*` em `miniapp/fluxos`; `API_PORT`, `API_URL`, `TUNNEL`, `INITDATA_MAX_AGE`, `POLL_CAP_S` em `miniapp/hospedagem`; `ENABLED`, `STATIC_URL`, `SURFACE` em `miniapp/geral`. `test_rotulo_do_grupo` e `test_nenhuma_chave_miniapp_em_outros` ficam como estão.
+  4. Em `docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` §3, na linha "Categoria `remoto`, subgrupo `miniapp`...", anexar: `Sub-subgrupos geral/fluxos/hospedagem (ESC-20260826-01).`
+  5. Rodar: `python -m pytest tests/test_miniapp_registry.py tests/test_config_groups.py -q` → tudo verde.
+
+- [x] **Step 5: Suíte + commit** — (desbloqueado pelo Step 4b; decisão em ESC-20260826-01)
 ```bash
 python -m pytest tests/ -q
-git add suite_core/config_registry.py suite_core/config_registry_en.py suite_core/config_help.py suite_core/config_help_en.py tests/test_miniapp_registry.py
+git add suite_core/config_registry.py suite_core/config_registry_en.py suite_core/config_help.py suite_core/config_help_en.py suite_core/config_groups.py tests/test_miniapp_registry.py docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md docs/superpowers/plans/escalations.md docs/superpowers/plans/2026-08-25-telegram-miniapp-00-mestre.md
 git commit -m "feat: chaves de hospedagem e seguranca da Mini App"
 ```
 

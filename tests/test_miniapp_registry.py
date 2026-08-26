@@ -59,10 +59,27 @@ class MiniAppKeysTests(unittest.TestCase):
 
 class MiniAppGroupTests(unittest.TestCase):
     def test_toda_chave_miniapp_cai_no_subgrupo_miniapp(self):
+        # ESC-20260826-01: guarda-chuva "miniapp" preservado; aninhamento em sub-subgrupos.
         from suite_core import config_groups as cg
         for s in reg._INVENTORY:
             if s.key.startswith("GATEKEEPER_MINIAPP_"):
-                self.assertEqual(cg.subcategory_for(s.key, s.category), "miniapp", s.key)
+                self.assertTrue(cg.subcategory_for(s.key, s.category).startswith("miniapp/"), s.key)
+
+    def test_agrupamento_exato_dos_sub_subgrupos(self):
+        from suite_core import config_groups as cg
+        fluxos = ("FLOW_NOTIFY", "FLOW_STATUS", "FLOW_CONFIG", "FLOW_PLAN", "FLOW_QUESTION",
+                  "FLOW_PERMISSION")
+        hospedagem = ("API_PORT", "API_URL", "TUNNEL", "INITDATA_MAX_AGE", "POLL_CAP_S")
+        geral = ("ENABLED", "STATIC_URL", "SURFACE")
+        for sufixo in fluxos:
+            chave = f"GATEKEEPER_MINIAPP_{sufixo}"
+            self.assertEqual(cg.subcategory_for(chave, "remoto"), "miniapp/fluxos", chave)
+        for sufixo in hospedagem:
+            chave = f"GATEKEEPER_MINIAPP_{sufixo}"
+            self.assertEqual(cg.subcategory_for(chave, "remoto"), "miniapp/hospedagem", chave)
+        for sufixo in geral:
+            chave = f"GATEKEEPER_MINIAPP_{sufixo}"
+            self.assertEqual(cg.subcategory_for(chave, "remoto"), "miniapp/geral", chave)
 
     def test_rotulo_do_grupo(self):
         from suite_core import config_groups as cg
@@ -74,6 +91,36 @@ class MiniAppGroupTests(unittest.TestCase):
         for s in reg._INVENTORY:
             if s.key.startswith("GATEKEEPER_MINIAPP_"):
                 self.assertNotEqual(cg.subcategory_for(s.key, s.category), cg.OTHERS, s.key)
+
+
+class MiniAppPhase2KeysTests(unittest.TestCase):
+    def test_porta_fixa_critica(self):
+        s = reg.SETTINGS["GATEKEEPER_MINIAPP_API_PORT"]
+        self.assertEqual((s.kind, s.default, s.sensitivity), ("int", "47831", "critical"))
+        self.assertEqual((s.minimum, s.maximum), (1024, 65535))
+        self.assertTrue(s.needs_restart)
+        self.assertFalse(s.remote_editable)
+
+    def test_url_publica_da_api(self):
+        s = reg.SETTINGS["GATEKEEPER_MINIAPP_API_URL"]
+        self.assertEqual((s.kind, s.default, s.sensitivity), ("text", "", "critical"))
+
+    def test_tunel(self):
+        s = reg.SETTINGS["GATEKEEPER_MINIAPP_TUNNEL"]
+        self.assertEqual(s.choices, ("none", "cloudflared"))
+        self.assertEqual((s.default, s.sensitivity), ("none", "critical"))
+        self.assertTrue(s.needs_restart)
+
+    def test_janela_de_auth_date(self):
+        s = reg.SETTINGS["GATEKEEPER_MINIAPP_INITDATA_MAX_AGE"]
+        self.assertEqual((s.kind, s.default, s.sensitivity), ("duration_s", "3600", "critical"))
+        self.assertEqual((s.minimum, s.maximum), (60, 86400))
+        self.assertFalse(s.remote_editable)
+
+    def test_poll_cap(self):
+        s = reg.SETTINGS["GATEKEEPER_MINIAPP_POLL_CAP_S"]
+        self.assertEqual((s.kind, s.default, s.sensitivity), ("int", "5", "critical"))
+        self.assertEqual((s.minimum, s.maximum), (2, 25))
 
 
 if __name__ == "__main__":

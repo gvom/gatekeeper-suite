@@ -93,6 +93,7 @@ _INTERVAL_LADDER = ("15000", "30000", "60000", "120000")
 # Arco C (Mini App). `inherit` so existe nas flags por fluxo: a global nao tem de quem herdar.
 _SURFACES = ("chat", "miniapp", "auto")
 _FLOW_SURFACES = ("inherit",) + _SURFACES
+_TUNNELS = ("none", "cloudflared")
 
 _INVENTORY: Tuple[Setting, ...] = (
     # ─── interface ───────────────────────────────────────────────────────────────
@@ -483,6 +484,24 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_MINIAPP_FLOW_PERMISSION", "remoto", "enum", "inherit",
        "Superficie do pedido de permissao remota (decisao do dono, Arco C).",
        choices=_FLOW_SURFACES, remote_editable=True),
+    # Hospedagem/seguranca (frente 2). Todas criticas: nenhuma e ajustavel pelo celular.
+    _s("GATEKEEPER_MINIAPP_API_PORT", "remoto", "int", "47831",
+       "Porta loopback da API da Mini App (destino fixo do tunel).",
+       minimum=1024, maximum=65535, sensitivity="critical", needs_restart=True),
+    _s("GATEKEEPER_MINIAPP_API_URL", "remoto", "text", "",
+       "URL HTTPS publica da API (hostname estavel do tunel). Vazia, usa a URL descoberta do tunel.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_MINIAPP_TUNNEL", "remoto", "enum", "none",
+       "Cliente de tunel que o daemon sobe: none ou cloudflared.",
+       choices=_TUNNELS, sensitivity="critical", needs_restart=True),
+    # Mesma classe de GATEKEEPER_HYBRID_CONTEXT_TTL: esticar a janela de autenticacao pelo celular
+    # e afrouxar a autenticacao.
+    _s("GATEKEEPER_MINIAPP_INITDATA_MAX_AGE", "remoto", "duration_s", "3600",
+       "Idade maxima do initData aceito pela API.",
+       minimum=60, maximum=86400, sensitivity="critical"),
+    _s("GATEKEEPER_MINIAPP_POLL_CAP_S", "remoto", "int", "5",
+       "Intervalo do getUpdates enquanto ha um card da Mini App aberto (decisao do dono, C2).",
+       minimum=2, maximum=25, sensitivity="critical"),
 )
 
 SETTINGS: Dict[str, Setting] = {s.key: s for s in _INVENTORY}
