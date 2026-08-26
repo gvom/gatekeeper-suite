@@ -1694,7 +1694,7 @@ git commit -m "feat: servidor loopback da Mini App com pipeline de autorizacao"
   ```
   Códigos de `ensure_miniapp`: `disabled`, `adopted`, `spawned`, `spawn_failed`, `spawn_unhealthy`, `start_lease_busy`, `announced_unhealthy`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_api_process.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_api_process.py`:
 ```python
 """Ciclo de vida do processo da API da Mini App — sem processo real, com starter/prober fakes."""
 from __future__ import annotations
@@ -1799,9 +1799,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
+- [x] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/api_process.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/api_process.py`:
 ```python
 """Ciclo de vida do processo da API da Mini App: `ensure/start/stop/status`.
 
@@ -1976,9 +1976,9 @@ def miniapp_status(base_dir=None, *, prober: Callable[[], bool] = None) -> dict:
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/api_process.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_process.py -q` → 9 passed. Se `FileLease.acquire(timeout=...)` não existir com essa assinatura (conferir `suite_core/locks.py` ~linha 136+), usar a assinatura real — se divergir do plano em nome/parâmetro → E2.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_process.py -q` → 9 passed. `FileLease.acquire(timeout=...)` bate com a assinatura real (`suite_core/locks.py:156`), sem divergência.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/api_process.py scripts/verify-npm-package.js tests/test_miniapp_api_process.py
