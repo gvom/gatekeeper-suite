@@ -441,6 +441,57 @@ class PidLivenessTests(unittest.TestCase):
             self.assertFalse(lease.acquire())
 
 
+class SingleInstanceLockAtomicityTests(unittest.TestCase):
+    """Regression: `acquire()` checked ``is_another_instance_running()`` and only afterwards
+    wrote the pid file, a non-atomic check-then-write. Concurrent restarts (a needs-restart
+    config key toggled while another restart was already in flight) could all pass the check
+    and each overwrite the file, leaving more than one monitor believing it holds the lock.
+    """
+
+    def test_acquire_of_a_dead_owner_is_reclaimed(self):
+        from governor.monitor import SingleInstanceLock
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "orphan.lock")
+            Path(path).write_text(str(_dead_pid()), encoding="utf-8")
+            lock = SingleInstanceLock(path)
+            self.assertTrue(lock.acquire())
+            self.assertEqual(Path(path).read_text(encoding="utf-8"), str(os.getpid()))
+
+    def test_acquire_of_a_live_owner_is_refused(self):
+        from governor.monitor import SingleInstanceLock
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "held.lock")
+            live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+            try:
+                Path(path).write_text(str(live.pid), encoding="utf-8")
+                lock = SingleInstanceLock(path)
+                self.assertFalse(lock.acquire())
+                # A recusa nao pode ter apagado nem sobrescrito o dono legitimo.
+                self.assertEqual(Path(path).read_text(encoding="utf-8"), str(live.pid))
+            finally:
+                live.terminate()
+                live.wait()
+
+    def test_creation_is_exclusive_even_without_a_prior_file(self):
+        # O antigo "checa depois escreve" deixava, entre as duas etapas, uma janela onde um
+        # segundo `acquire()` (de outro processo) tambem via "ninguem detem o lock" e escrevia
+        # por cima. `O_EXCL` fecha essa janela: a criacao do arquivo e a unica fonte de verdade.
+        from governor.monitor import SingleInstanceLock
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "fresh.lock")
+            lock = SingleInstanceLock(path)
+            self.assertTrue(lock.acquire())
+            fd = None
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                self.fail("O_EXCL deveria recusar um arquivo ja existente")
+            except FileExistsError:
+                pass
+            finally:
+                if fd is not None:
+                    os.close(fd)
+
+
 class FileLeaseTests(unittest.TestCase):
     def test_lease_serializes_and_recovers_stale_file(self):
         from pathlib import Path

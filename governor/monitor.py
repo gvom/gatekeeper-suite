@@ -124,13 +124,25 @@ class SingleInstanceLock:
         return pid is not None and pid != os.getpid() and _pid_alive(pid)
 
     def acquire(self) -> bool:
-        if self.is_another_instance_running():
-            return False
+        # O_CREAT|O_EXCL torna a criacao atomica: o antigo "checa depois escreve" deixava uma
+        # janela onde varios spawns concorrentes (ex.: restarts disparados em sequencia rapida)
+        # passavam pelo check achando que ninguem detinha o lock e todos escreviam por cima,
+        # produzindo multiplos daemons vivos ao mesmo tempo.
         os.makedirs(os.path.dirname(self._path), exist_ok=True)
-        temp = f"{self._path}.{os.getpid()}.tmp"
-        with open(temp, "w", encoding="utf-8") as handle:
-            handle.write(str(os.getpid()))
-        os.replace(temp, self._path)
+        try:
+            fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            if self.is_another_instance_running():
+                return False
+            try:
+                os.unlink(self._path)
+            except OSError:
+                return False
+            return self.acquire()
+        try:
+            os.write(fd, str(os.getpid()).encode("utf-8"))
+        finally:
+            os.close(fd)
         self._acquired = True
         return True
 
