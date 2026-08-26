@@ -1097,7 +1097,7 @@ git commit -m "feat: validacao HMAC do initData da Mini App"
 - Modify: `suite_core/remote/broker_protocol.py:37-44` (frozenset `BOT_API_METHODS`)
 - Test: `tests/test_broker_state.py` (classe que já testa `BOT_API_METHODS`, ~linha 213)
 
-- [ ] **Step 1: Teste** — em `tests/test_broker_state.py`, na mesma classe do método que contém `self.assertNotIn("getUpdates", BOT_API_METHODS)`, adicionar:
+- [x] **Step 1: Teste** — em `tests/test_broker_state.py`, na mesma classe do método que contém `self.assertNotIn("getUpdates", BOT_API_METHODS)`, adicionar:
 ```python
     def test_menu_button_da_miniapp_esta_na_allowlist(self):
         # Arco C: o daemon publica o Menu Button via broker no hibrido.
@@ -1105,16 +1105,16 @@ git commit -m "feat: validacao HMAC do initData da Mini App"
         self.assertNotIn("answerWebAppQuery", BOT_API_METHODS, "nao usado pelo desenho")
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_broker_state.py -q -k menu_button` → FAIL.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_broker_state.py -q -k menu_button` → FAIL.
 
-- [ ] **Step 3: Implementar** — em `BOT_API_METHODS`, após `"setMyCommands",` inserir:
+- [x] **Step 3: Implementar** — em `BOT_API_METHODS`, após `"setMyCommands",` inserir:
 ```python
     # Arco C (Mini App): Menu Button apontando para a pagina estatica. `answerWebAppQuery` NAO
     # entra — a resposta da Mini App vai pela API propria, nunca "em nome do usuario".
     "setChatMenuButton",
 ```
 
-- [ ] **Step 4: Rodar + suíte + commit**
+- [x] **Step 4: Rodar + suíte + commit**
 ```bash
 python -m pytest tests/test_broker_state.py tests/test_broker_server.py -q
 python -m pytest tests/ -q

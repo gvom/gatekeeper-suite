@@ -212,6 +212,11 @@ class TestFiltroNaLeitura(unittest.TestCase):
             validate_bot_api_method("getUpdates")
         self.assertNotIn("getUpdates", BOT_API_METHODS)
 
+    def test_menu_button_da_miniapp_esta_na_allowlist(self):
+        # Arco C: o daemon publica o Menu Button via broker no hibrido.
+        self.assertIn("setChatMenuButton", BOT_API_METHODS)
+        self.assertNotIn("answerWebAppQuery", BOT_API_METHODS, "nao usado pelo desenho")
+
     def test_leitura_devolve_copia_e_nao_o_buffer(self):
         estado = _primado()
         estado.read("permission:aa44")      # nasce na cabeca ANTES do update chegar

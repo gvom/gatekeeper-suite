@@ -41,6 +41,9 @@ BOT_API_METHODS = frozenset({
     "answerCallbackQuery",
     "deleteMessage",
     "setMyCommands",
+    # Arco C (Mini App): Menu Button apontando para a pagina estatica. `answerWebAppQuery` NAO
+    # entra — a resposta da Mini App vai pela API propria, nunca "em nome do usuario".
+    "setChatMenuButton",
 })
 
 # Tetos de sanidade do /v1/updates/read. O long-poll de verdade continua sendo o do broker contra
