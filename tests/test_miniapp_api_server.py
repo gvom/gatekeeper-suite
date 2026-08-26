@@ -1,0 +1,160 @@
+"""Servidor da Mini App: pipeline de autorizacao, CORS e rotas minimas — sem rede externa."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from suite_core.miniapp import api_server as srv  # noqa: E402
+from suite_core.miniapp import initdata as idm  # noqa: E402
+
+TOKEN = "123456789:AAExampleTokenForTests_abcdefghijklmnop"
+CHAT = "987654321"
+ORIGIN = "https://exemplo.github.io"
+NOW = 1_800_000_000.0
+
+
+def _init(user_id=987654321, auth_date=None):
+    return idm.sign_init_data({"query_id": "Q", "auth_date": str(int(auth_date or NOW) - 5),
+                               "user": json.dumps({"id": user_id})}, bot_token=TOKEN)
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="miniapp-srv-"))
+        self.logs = []
+        self.server = srv.MiniAppServer(bot_token=TOKEN, chat_id=CHAT, static_origin=ORIGIN,
+                                        port=0, base_dir=self.base, log=self.logs.append,
+                                        clock=lambda: NOW, max_age_s=3600,
+                                        public_url_provider=lambda: "https://api.exemplo.test")
+        self.port = self.server.start()
+        import threading
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.stop()
+
+    def _req(self, method, path, *, headers=None, body=None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        dados = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=dados, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                corpo = resp.read()
+                return resp.status, dict(resp.headers), (json.loads(corpo) if corpo else None)
+        except urllib.error.HTTPError as erro:
+            corpo = erro.read()
+            return erro.code, dict(erro.headers), (json.loads(corpo) if corpo else None)
+
+    def _auth(self, init=None):
+        return {"Origin": ORIGIN, srv.HEADER_INIT_DATA: init or _init()}
+
+    def test_health_sem_auth(self):
+        status, _h, corpo = self._req("GET", srv.ROUTE_HEALTH)
+        self.assertEqual((status, corpo), (200, {"ok": True}))
+
+    def test_anuncio_da_porta(self):
+        dados = json.loads((self.base / srv.PORT_FILE).read_text())
+        self.assertEqual(dados["port"], self.port)
+        self.assertEqual(dados["pid"], os.getpid())
+        self.assertEqual(dados["protocol_version"], srv.PROTOCOL_VERSION)
+
+    def test_whoami_autenticado(self):
+        status, headers, corpo = self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())
+        self.assertEqual(status, 200)
+        self.assertEqual(corpo["ok"], True)
+        self.assertEqual(corpo["api_url"], "https://api.exemplo.test")
+        self.assertEqual(corpo["protocol_version"], srv.PROTOCOL_VERSION)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), ORIGIN)
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertNotIn("Server", headers)
+
+    def test_sem_origin_e_403_sem_corpo(self):
+        status, _h, corpo = self._req("GET", srv.ROUTE_WHOAMI,
+                                      headers={srv.HEADER_INIT_DATA: _init()})
+        self.assertEqual((status, corpo), (403, None))
+
+    def test_origin_errada_e_403(self):
+        status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI,
+                                   headers={"Origin": "https://mal.example", srv.HEADER_INIT_DATA: _init()})
+        self.assertEqual(status, 403)
+
+    def test_initdata_ausente_e_404_sem_corpo(self):
+        status, _h, corpo = self._req("GET", srv.ROUTE_WHOAMI, headers={"Origin": ORIGIN})
+        self.assertEqual((status, corpo), (404, None))
+
+    def test_initdata_forjado_e_404(self):
+        forjado = _init().replace(CHAT, "111")
+        status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(forjado))
+        self.assertEqual(status, 404)
+
+    def test_outro_usuario_e_404(self):
+        status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(_init(user_id=42)))
+        self.assertEqual(status, 404)
+
+    def test_initdata_velho_e_404(self):
+        status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI,
+                                   headers=self._auth(_init(auth_date=NOW - 7200)))
+        self.assertEqual(status, 404)
+
+    def test_rota_desconhecida_autenticada_e_404(self):
+        status, _h, _c = self._req("GET", "/v1/miniapp/nada", headers=self._auth())
+        self.assertEqual(status, 404)
+
+    def test_preflight_cors(self):
+        status, headers, _c = self._req("OPTIONS", srv.ROUTE_WHOAMI, headers={"Origin": ORIGIN})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), ORIGIN)
+        self.assertIn("X-Telegram-Init-Data", headers.get("Access-Control-Allow-Headers", ""))
+        self.assertNotIn("Access-Control-Allow-Credentials", headers)
+
+    def test_rota_registrada_recebe_verified_e_corpo(self):
+        visto = {}
+
+        def handler(verified, corpo):
+            visto["uid"] = verified.user_id
+            visto["corpo"] = corpo
+            return 200, {"ok": True, "eco": corpo.get("x")}
+        self.server.add_route("POST", "/v1/miniapp/eco", handler)
+        status, _h, corpo = self._req("POST", "/v1/miniapp/eco", headers=self._auth(), body={"x": 1})
+        self.assertEqual((status, corpo), (200, {"ok": True, "eco": 1}))
+        self.assertEqual(visto["uid"], int(CHAT))
+
+    def test_handler_que_explode_e_500_generico(self):
+        def handler(verified, corpo):
+            raise RuntimeError("segredo: 987654321")
+        self.server.add_route("GET", "/v1/miniapp/boom", handler)
+        status, _h, corpo = self._req("GET", "/v1/miniapp/boom", headers=self._auth())
+        self.assertEqual((status, corpo), (500, {"ok": False}))
+
+    def test_log_nunca_contem_initdata_nem_token(self):
+        self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())
+        self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(_init(user_id=42)))
+        texto = "\n".join(self.logs)
+        self.assertNotIn("hash=", texto)
+        self.assertNotIn(TOKEN, texto)
+        self.assertNotIn(CHAT, texto)
+        self.assertIn("uid_mismatch", texto)
+
+    def test_rate_limit_nao_autenticado(self):
+        for _ in range(35):
+            status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI, headers={"Origin": ORIGIN})
+        self.assertEqual(status, 429)
+
+    def test_corpo_grande_e_413(self):
+        self.server.add_route("POST", "/v1/miniapp/eco2", lambda v, c: (200, {"ok": True}))
+        status, _h, _c = self._req("POST", "/v1/miniapp/eco2", headers=self._auth(),
+                                   body={"x": "y" * 70_000})
+        self.assertEqual(status, 413)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

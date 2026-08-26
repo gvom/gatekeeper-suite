@@ -30,6 +30,7 @@ const required = [
   'suite_core/miniapp/__init__.py',
   'suite_core/miniapp/flags.py',
   'suite_core/miniapp/initdata.py',
+  'suite_core/miniapp/api_server.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',

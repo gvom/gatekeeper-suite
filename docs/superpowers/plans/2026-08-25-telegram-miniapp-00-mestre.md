@@ -1150,7 +1150,7 @@ git commit -m "feat: setChatMenuButton na allowlist do broker"
   Handlers registrados via `add_route` recebem `(verified, body_dict)` e devolvem `(status, corpo)`; o servidor já validou Origin, rate limit, initData e `user_id == chat_id`.
 - Consumes: `initdata.verify_init_data`, `paths.atomic_write_json`, `paths.suite_dir`, `redaction.redact_value`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_api_server.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_api_server.py`:
 ```python
 """Servidor da Mini App: pipeline de autorizacao, CORS e rotas minimas — sem rede externa."""
 from __future__ import annotations
@@ -1314,9 +1314,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → `ModuleNotFoundError`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → `ModuleNotFoundError`.
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/api_server.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/api_server.py`: (divergência: `version_string()` sozinho não remove o header `Server` de `BaseHTTPRequestHandler.send_response`; corrigido com override de `send_response` que pula direto para `send_response_only` — causa óbvia, não é E2.)
 ```python
 """Servidor HTTP da Mini App: um processo, bind 127.0.0.1, porta fixa, sem Bearer.
 
@@ -1663,9 +1663,9 @@ if __name__ == "__main__":
 
 > Nota para o executor: `main()` importa `.tunnel.public_url`, criado na Task 11. Até lá, o **teste** não chama `main()`, então a suíte passa; mas `python -m suite_core.miniapp.api_server` só funciona após a Task 11. Não reordenar tasks.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → 17 passed. Se `test_rate_limit_nao_autenticado` demorar > 20s, é o tarpit (0.5s × 5) — esperado.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → 16 passed (contagem real dos testes do Step 1; texto do plano dizia 17). Se `test_rate_limit_nao_autenticado` demorar > 20s, é o tarpit (0.5s × 5) — esperado.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/api_server.py scripts/verify-npm-package.js tests/test_miniapp_api_server.py
