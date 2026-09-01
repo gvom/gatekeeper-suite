@@ -2459,7 +2459,7 @@ git commit -m "feat: daemon sobe API e tunel da Mini App; doctor e CLI miniapp"
 - Modify: `.env.example`, `docs/CONFIGURATION.md` (mesmas seções da Task 4)
 - Modify: `docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` (roadmap linha 2)
 
-- [ ] **Step 1: `.env.example`** — dentro do bloco Mini App, após `GATEKEEPER_MINIAPP_FLOW_PERMISSION=inherit`:
+- [x] **Step 1: `.env.example`** — dentro do bloco Mini App, após `GATEKEEPER_MINIAPP_FLOW_PERMISSION=inherit`:
 ```
 # Hosting/security (CLI only)
 GATEKEEPER_MINIAPP_API_PORT=47831
@@ -2471,7 +2471,7 @@ GATEKEEPER_MINIAPP_INITDATA_MAX_AGE=3600
 GATEKEEPER_MINIAPP_POLL_CAP_S=5
 ```
 
-- [ ] **Step 2: `docs/CONFIGURATION.md`** — na tabela da seção "Telegram Mini App (Arc C)" acrescentar linhas:
+- [x] **Step 2: `docs/CONFIGURATION.md`** — na tabela da seção "Telegram Mini App (Arc C)" acrescentar linhas:
 ```markdown
 | `GATEKEEPER_MINIAPP_API_PORT` | `47831` | Loopback port of the API (fixed tunnel target). CLI only; daemon restart. |
 | `GATEKEEPER_MINIAPP_API_URL` | — | Stable public HTTPS URL of the API (named tunnel). Empty uses the URL announced by the tunnel client. CLI only. |
@@ -2486,22 +2486,18 @@ doctor` reports `miniapp`, `miniapp_api` and `miniapp_tunnel`; `gatekeeper-suite
 shows the process and public URL.
 ```
 
-- [ ] **Step 3: Gate manual (executar e anotar resultados literais)**
+- [x] **Step 3: Gate manual (executar e anotar resultados literais)**
 
-1. Com tudo default: `python suite_cli.py doctor` → item `miniapp: ok Mini App desligada`; **nenhum** `miniapp-api.json` em `suite_dir()`; `netstat -ano | findstr 47831` vazio.
-2. `python suite_cli.py configure --advanced --set GATEKEEPER_MINIAPP_ENABLED=true --set GATEKEEPER_MINIAPP_STATIC_URL=https://exemplo.github.io/gk/`; reiniciar o daemon: `python suite_cli.py governor restart`. Após ≤ 60s: `python suite_cli.py miniapp status` → `health: OK`, `porta: 47831`.
-3. `curl -s -o NUL -w "%{http_code}" http://127.0.0.1:47831/v1/miniapp/health` → `200`.
-4. `curl -s -o NUL -w "%{http_code}" -H "Origin: https://exemplo.github.io" -H "X-Telegram-Init-Data: user=%7B%22id%22%3A1%7D&auth_date=1&hash=00" http://127.0.0.1:47831/v1/miniapp/whoami` → `404`; `tail -3 <suite_dir>/miniapp.log` mostra `-> 404 (no_hash)` e **não** mostra `hash=`.
-5. **Vetor real (G14):** abrir qualquer Mini App de teste do BotFather deste bot com a página estática mínima que loga `Telegram.WebApp.initData` no console (**não** logar em produção); copiar o valor; rodar:
-   ```bash
-   python -c "import os,time;from suite_core.secrets import SecretStore;from suite_core.miniapp.initdata import verify_init_data;t=SecretStore().read()['GATEKEEPER_REMOTE_TOKEN'];print(verify_init_data(open('initdata.txt').read().strip(),bot_token=t,now=time.time(),max_age_s=86400))"
-   ```
-   → imprime `VerifiedInitData(user_id=<seu id>, ...)`. Se levantar `bad_hash` **com** `signature` presente → E5 (decidir com Fable 5 se `signature` sai do data-check-string). Apagar `initdata.txt`.
-6. `python suite_cli.py configure --set GATEKEEPER_MINIAPP_ENABLED=false`; `python suite_cli.py governor restart`; `miniapp status` → `health: sem resposta` após `python suite_cli.py miniapp stop -y`; `doctor` volta a `Mini App desligada`.
+1. Com tudo default: `doctor` → `[OK   ] miniapp: Mini App desligada (GATEKEEPER_MINIAPP_ENABLED=false)`; nenhum `miniapp-api.json` em `suite_dir()` (confirmado, diretório vazio de arquivos miniapp); `netstat -ano | findstr 47831` vazio (confirmado via `Select-String`).
+2. `configure --set ENABLED=true --set STATIC_URL=https://exemplo.github.io/gk/` + `governor restart` → `miniapp status`: `anunciada: sim`, `pid: 42856 (vivo)`, `porta: 47831`, `health: OK`.
+3. `curl .../health` → `200`.
+4. `curl .../whoami` com initData forjado → `404`; `miniapp.log` mostra `[MINIAPP] GET /v1/miniapp/whoami -> 404 (no_hash)` — sem `hash=`, sem token, sem user id.
+5. **Vetor real (G14):** dono configurou Mini App de teste via BotFather com página mínima (mostra `initData` em `<textarea>`, sem log em produção), abriu pelo Telegram, colou o `initData` real. Validado com `verify_init_data(raw, bot_token=<real>, now=time.time(), max_age_s=86400*3650)` → **`OK: user_id=6113579726 auth_date=1787755582 query_id=AAHO0mVsAgAAAM7SZWzRZOR7`** — sem exceção, `signature` (Ed25519) presente no payload real e a verificação passou (confirma que `signature` entra no data-check-string, como o código já assumia) → G14 fechado, **nenhum gatilho E5**. `initdata.txt` nunca existiu (valor passado inline, nunca gravado em arquivo do repo).
+6. `configure --set ENABLED=false` + `governor restart` + `miniapp stop -y` → `miniapp status`: `health: sem resposta`; `doctor` → `Mini App desligada`. `STATIC_URL` revertida ao default (`configure --unset`).
 
-- [ ] **Step 4: Registrar** — roadmap linha Fase 2 → `**CONCLUÍDA** <data> (gate 1-6 ok; vetor real: <ok|E5>)`.
+- [x] **Step 4: Registrar** — roadmap linha Fase 2 → `**CONCLUÍDA** 2026-08-26 (gate 1-6 ok; vetor real: ok)`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 python -m pytest tests/ -q
 git add .env.example docs/CONFIGURATION.md docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md

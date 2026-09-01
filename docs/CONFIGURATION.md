@@ -190,6 +190,17 @@ exactly the same messages and keyboards it sent before; enabling the Mini App on
 | `GATEKEEPER_MINIAPP_STATIC_URL` | — | HTTPS URL of the static page. **CLI only** (critical): the button target must not be changeable from the phone. Empty keeps the Mini App off. |
 | `GATEKEEPER_MINIAPP_SURFACE` | `chat` | Global preference: `chat`, `miniapp`, `auto` (miniapp only while the API is reachable). |
 | `GATEKEEPER_MINIAPP_FLOW_NOTIFY` / `_STATUS` / `_CONFIG` / `_PLAN` / `_QUESTION` / `_PERMISSION` | `inherit` | Per-flow override of the global preference. |
+| `GATEKEEPER_MINIAPP_API_PORT` | `47831` | Loopback port of the API (fixed tunnel target). CLI only; daemon restart. |
+| `GATEKEEPER_MINIAPP_API_URL` | — | Stable public HTTPS URL of the API (named tunnel). Empty uses the URL announced by the tunnel client. CLI only. |
+| `GATEKEEPER_MINIAPP_TUNNEL` | `none` | `cloudflared` makes the governor daemon start `cloudflared tunnel --url http://127.0.0.1:<port>`; `none` means you run the tunnel yourself. |
+| `GATEKEEPER_MINIAPP_INITDATA_MAX_AGE` | `3600` | Max age (s) of an accepted `initData`. CLI only. |
+| `GATEKEEPER_MINIAPP_POLL_CAP_S` | `5` | `getUpdates` interval while a Mini App card is open (Phase 6). CLI only. |
+
+The API process (`python -m suite_core.miniapp.api_server`) binds `127.0.0.1` only, never
+talks to the Bot API, and authenticates every request with the Telegram `initData` HMAC
+(`X-Telegram-Init-Data` header). Any authentication failure is an empty `404`. `gatekeeper-suite
+doctor` reports `miniapp`, `miniapp_api` and `miniapp_tunnel`; `gatekeeper-suite miniapp status`
+shows the process and public URL.
 
 Resolution order (`suite_core.miniapp.surface_for`): unknown flow → chat; switch off → chat;
 URL empty or not `https://` → chat; per-flow value (or global when `inherit`); `auto` → miniapp
