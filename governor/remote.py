@@ -82,6 +82,21 @@ def _lazy_transport() -> Optional[Transport]:
     return None
 
 
+def miniapp_notify_row(screen: str = "status") -> Optional[dict]:
+    """Teclado com a linha `web_app` da Mini App para notificacoes, ou None.
+
+    Arco C. `flow="notify"` porque a flag que governa o botao nas notificacoes e
+    GATEKEEPER_MINIAPP_FLOW_NOTIFY, independente da tela de destino. Import atrasado e engolido:
+    o Governor e instalavel sem `suite_core.miniapp`, e None e o comportamento de antes.
+    """
+    try:
+        from suite_core.miniapp.deeplink import web_app_row
+        linha = web_app_row(screen, flow="notify")
+    except Exception:
+        return None
+    return {"inline_keyboard": [linha]} if linha else None
+
+
 class RemoteInteractionBridge:
     def __init__(self, config: Optional[GovernorConfig] = None, *, enabled: Optional[bool] = None, transport: Optional[Transport] = None, chat_id: Optional[str] = None, timeout: Optional[int] = None):
         self._config = config or load_config()
@@ -103,7 +118,8 @@ class RemoteInteractionBridge:
             self._transport = _lazy_transport()
         return self._transport
 
-    def notify(self, text: str, event: str = "pause", critical: bool = False) -> bool:
+    def notify(self, text: str, event: str = "pause", critical: bool = False,
+               reply_markup: Optional[dict] = None) -> bool:
         # Falha de entrega COM TRAÇO (SUB-ETAPA-B-20260814-01-09): a investigação do SUB-03
         # mediu 6 de 24 conclusões entregues e zero telemetria — o `except Exception: False`
         # apagava a diferença entre "desligado por escolha" (as duas primeiras saídas, sem
@@ -115,7 +131,11 @@ class RemoteInteractionBridge:
             _trace_notify_failure(event, "no_transport")
             return False
         try:
-            response = transport("sendMessage", {"chat_id": self._chat_id, "text": text}, 15)
+            params = {"chat_id": self._chat_id, "text": text}
+            # Arco C: aditivo. Sem reply_markup o payload e o mesmo de sempre.
+            if reply_markup:
+                params["reply_markup"] = reply_markup
+            response = transport("sendMessage", params, 15)
             ok = bool(response.get("ok"))
             if not ok:
                 _trace_notify_failure(event, "api_not_ok")
@@ -195,5 +215,5 @@ def combined_notifier(bridge: RemoteInteractionBridge):
             _default_notifier(config, message)
         except Exception:
             pass
-        bridge.notify(message, event="recovery", critical=True)
+        bridge.notify(message, event="recovery", critical=True, reply_markup=miniapp_notify_row("status"))
     return notify

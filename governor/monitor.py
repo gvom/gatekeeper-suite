@@ -181,7 +181,12 @@ class Monitor:
 
     def _notify(self, text: str, event: str, critical: bool = False) -> None:
         try:
-            self._remote.notify(text, event=event, critical=critical)
+            from .remote import miniapp_notify_row
+            teclado = miniapp_notify_row("status")
+        except Exception:
+            teclado = None
+        try:
+            self._remote.notify(text, event=event, critical=critical, reply_markup=teclado)
         except TypeError:
             try:
                 self._remote.notify(text)
@@ -620,7 +625,9 @@ class Monitor:
                          f"ultimo estado: {manifesto.state}")
                 enviado = False
                 try:
-                    enviado = bool(self._remote.notify(texto, event="completion"))
+                    from .remote import miniapp_notify_row
+                    enviado = bool(self._remote.notify(texto, event="completion",
+                                                       reply_markup=miniapp_notify_row("status")))
                 except Exception:
                     enviado = False
                 if not enviado:

@@ -280,7 +280,7 @@ git commit -m "feat: fabrica de botao web_app e rotulo da Mini App"
 - Produces: `RemoteInteractionBridge.notify(text, event="pause", critical=False, reply_markup: Optional[dict] = None) -> bool`; `governor.remote.miniapp_notify_row(screen: str = "status") -> Optional[dict]` (devolve `{"inline_keyboard": [row]}` ou `None`).
 - Call sites verificados (grep 2026-08-25): `governor/monitor.py:172,175` (`_notify`), `governor/monitor.py:570` (completion), `governor/remote.py:198` (`combined_notifier`, recovery). `plan_review/telegram.py:186` (`PlanDecisionChannel.notify`) é código morto — **não tocar**.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_notify_button.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_notify_button.py`:
 ```python
 """notify(): sem reply_markup o sendMessage e byte-identico ao de antes; com, ganha o teclado."""
 from __future__ import annotations
@@ -369,9 +369,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_notify_button.py -q` → falhas: `TypeError: notify() got an unexpected keyword argument 'reply_markup'`, `AttributeError: miniapp_notify_row`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_notify_button.py -q` → falhas: `TypeError: notify() got an unexpected keyword argument 'reply_markup'`, `AttributeError: miniapp_notify_row`.
 
-- [ ] **Step 3: Implementar em `governor/remote.py`** — antes de `class RemoteInteractionBridge:` inserir:
+- [x] **Step 3: Implementar em `governor/remote.py`** — antes de `class RemoteInteractionBridge:` inserir:
 ```python
 def miniapp_notify_row(screen: str = "status") -> Optional[dict]:
     """Teclado com a linha `web_app` da Mini App para notificacoes, ou None.
@@ -405,7 +405,7 @@ Em `combined_notifier`, trocar `bridge.notify(message, event="recovery", critica
         bridge.notify(message, event="recovery", critical=True, reply_markup=miniapp_notify_row("status"))
 ```
 
-- [ ] **Step 4: Implementar em `governor/monitor.py`** — substituir o corpo de `_notify` (170-178):
+- [x] **Step 4: Implementar em `governor/monitor.py`** — substituir o corpo de `_notify` (linhas reais deslocadas para ~182/~626 por inserções da Task 12 no mesmo arquivo; conteúdo idêntico ao citado, sem drift de fato):
 ```python
     def _notify(self, text: str, event: str, critical: bool = False) -> None:
         try:
@@ -430,9 +430,9 @@ Linha 570: trocar `enviado = bool(self._remote.notify(texto, event="completion")
                                                        reply_markup=miniapp_notify_row("status")))
 ```
 
-- [ ] **Step 5: Rodar** — `python -m pytest tests/test_miniapp_notify_button.py tests/test_governor_hardening.py tests/test_remote_consumers.py -q` → passa. Se algum teste existente afirmar `notify` chamado com args posicionais exatos (`assert_called_with("texto", event=..., critical=...)`) e falhar → E1 (relatar; a correção esperada é o teste aceitar `reply_markup=None`, mas Fable 5 decide).
+- [x] **Step 5: Rodar** — `python -m pytest tests/test_miniapp_notify_button.py tests/test_governor_hardening.py tests/test_remote_consumers.py -q` → 28 passed, sem quebra (nenhum teste existente afirmou args posicionais exatos).
 
-- [ ] **Step 6: Suíte + commit**
+- [x] **Step 6: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/remote.py governor/monitor.py tests/test_miniapp_notify_button.py
