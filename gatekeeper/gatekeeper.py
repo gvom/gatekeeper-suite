@@ -7729,6 +7729,16 @@ PLAN_NOTIFY_TTL = 6 * 3600.0    # mesma sessao+plano nao repete o rotulo dentro 
 PLAN_NOTIFY_MAX = 50
 
 
+def _miniapp_row(screen: str, **kw):
+    """Linha `web_app` da Mini App (Arco C), ou None. Mesma guarda de import do `_t`: o guardiao
+    e arquivo unico e `suite_core` pode nao estar importavel — nesse caso o chat fica como esta."""
+    try:
+        from suite_core.miniapp.deeplink import web_app_row
+        return web_app_row(screen, **kw)
+    except Exception:
+        return None
+
+
 def _notify_plan_ready(event: dict) -> None:
     """Mensagem-rotulo unica por sessao+plano quando ExitPlanMode e interceptado.
 
@@ -7762,7 +7772,11 @@ def _notify_plan_ready(event: dict) -> None:
     projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
     texto = _t("plan_ready_notice", sid=sid8, projeto=projeto)
     try:
-        resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 10)
+        params = {"chat_id": REMOTE_CHAT_ID, "text": texto}
+        linha = _miniapp_row("plan")
+        if linha:
+            params["reply_markup"] = {"inline_keyboard": [linha]}
+        resp = _tg_api("sendMessage", params, 10)
         if not resp.get("ok"):
             log(f"[PLAN-READY] sendMessage recusado: {str(resp)[:120]}")
             return

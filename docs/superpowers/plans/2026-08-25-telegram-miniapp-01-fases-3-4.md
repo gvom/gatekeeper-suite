@@ -450,7 +450,7 @@ git commit -m "feat: notificacoes do governor aceitam teclado web_app aditivo"
 **Interfaces:**
 - Produces: `gatekeeper._miniapp_row(screen: str, **kw) -> Optional[list]` (guarda de import, padrão `_t`).
 
-- [ ] **Step 1: Teste** — na classe de `tests/test_question_context_plan_ready.py` que contém `test_um_rotulo_por_sessao_plano`, adicionar:
+- [x] **Step 1: Teste** — na classe de `tests/test_question_context_plan_ready.py` que contém `test_um_rotulo_por_sessao_plano`, adicionar:
 ```python
     def test_snapshot_sem_miniapp_nao_tem_reply_markup(self):
         self.qg._notify_plan_ready(self._ev())
@@ -469,9 +469,9 @@ git commit -m "feat: notificacoes do governor aceitam teclado web_app aditivo"
 ```
 (Confirmar que `self.enviados` guarda o dict `params` do `sendMessage` — ver `_tg` no `setUp` da classe, ~linha 175-180. Se guardar outra coisa, adaptar o acesso; não é E2.)
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_question_context_plan_ready.py -q` → `AttributeError: module has no attribute '_miniapp_row'`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_question_context_plan_ready.py -q` → `AttributeError: module has no attribute '_miniapp_row'`.
 
-- [ ] **Step 3: Implementar** — em `gatekeeper/gatekeeper.py`, imediatamente antes de `def _notify_plan_ready(event: dict) -> None:` inserir:
+- [x] **Step 3: Implementar** — em `gatekeeper/gatekeeper.py`, imediatamente antes de `def _notify_plan_ready(event: dict) -> None:` inserir:
 ```python
 def _miniapp_row(screen: str, **kw):
     """Linha `web_app` da Mini App (Arco C), ou None. Mesma guarda de import do `_t`: o guardiao
@@ -491,9 +491,9 @@ Dentro de `_notify_plan_ready`, substituir a linha `resp = _tg_api("sendMessage"
         resp = _tg_api("sendMessage", params, 10)
 ```
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_question_context_plan_ready.py tests/test_i18n.py tests/test_no_undefined_globals.py -q` → passa.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_question_context_plan_ready.py tests/test_i18n.py tests/test_no_undefined_globals.py -q` → passa (163 passed).
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add gatekeeper/gatekeeper.py tests/test_question_context_plan_ready.py

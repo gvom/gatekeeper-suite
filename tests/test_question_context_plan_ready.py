@@ -201,6 +201,21 @@ class TestPlanoPronto(BaseP09):
         self.assertEqual(len(self.enviados), 1)
         self.assertIn("plano pronto", self.enviados[0]["text"])
 
+    def test_snapshot_sem_miniapp_nao_tem_reply_markup(self):
+        self.qg._notify_plan_ready(self._ev())
+        self.assertEqual(set(self.enviados[0]), {"chat_id", "text"})
+
+    def test_com_miniapp_ganha_uma_linha_web_app(self):
+        linha = [{"text": "📱 Abrir na Mini App", "web_app": {"url": "https://a/#screen=plan&card=&api="}}]
+        original = self.qg._miniapp_row
+        self.qg._miniapp_row = lambda screen, **kw: linha if screen == "plan" else None
+        try:
+            self.qg._notify_plan_ready(self._ev())
+        finally:
+            self.qg._miniapp_row = original
+        self.assertEqual(self.enviados[0]["reply_markup"], {"inline_keyboard": [linha]})
+        self.assertIn("plano pronto", self.enviados[0]["text"])
+
     def test_plano_diferente_avisa_de_novo(self):
         self.qg._notify_plan_ready(self._ev(plan="# A"))
         self.qg._notify_plan_ready(self._ev(plan="# B"))
