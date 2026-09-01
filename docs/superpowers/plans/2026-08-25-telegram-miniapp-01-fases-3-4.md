@@ -783,21 +783,21 @@ git commit -m "feat: pagina estatica shell da Mini App"
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-01-notificacao-e-hipotese-do-so.md`
 - Modify: `docs/context/INDEX.md` (nova linha), spec roadmap linha Fase 3
 
-- [ ] **Step 1: Publicar a página** — subir `miniapp/web/` em GitHub Pages (branch `gh-pages` ou pasta `/docs` **não** — usar workflow `actions/upload-pages-artifact` apontando para `miniapp/web`; se preferir sem CI: Cloudflare Pages "Direct Upload" da pasta). Anotar a URL. `python suite_cli.py configure --advanced --set GATEKEEPER_MINIAPP_STATIC_URL=<url>`.
+- [x] **Step 1: Publicar a página** — GitHub Pages/CI não usado (branch local não empurrada, por instrução do dono de não dar push); publicado via Netlify Drop (upload direto da pasta, sem git) em https://glittery-syrniki-9a40a6.netlify.app/ (reivindicado pelo dono para remover a proteção 401 de deploy anônimo). `GATEKEEPER_MINIAPP_STATIC_URL` gravada via CLI.
 
-- [ ] **Step 2: Túnel** — `python suite_cli.py configure --advanced --set GATEKEEPER_MINIAPP_TUNNEL=cloudflared --set GATEKEEPER_MINIAPP_ENABLED=true`; `python suite_cli.py governor restart`; após ≤ 60s `python suite_cli.py miniapp status` → `url publica: https://<x>.trycloudflare.com`.
+- [x] **Step 2: Túnel** — `cloudflared` não estava instalado; instalado via `winget install Cloudflare.cloudflared`. `TUNNEL=cloudflared` + `ENABLED=true` + `governor restart` (com `PATH` da sessão atualizado) → `miniapp status` confirmou `url publica: https://<x>.trycloudflare.com`, health OK, e round-trip completo via `curl` na URL pública.
 
-- [ ] **Step 3: Snapshot off** — com `GATEKEEPER_MINIAPP_SURFACE=chat` (default): provocar pausa do governor (`python suite_cli.py governor override` ou aguardar heartbeat) → mensagem no Telegram **sem** botão. Anotar texto.
+- [x] **Step 3: Snapshot off** — em vez de esperar uma pausa real do governor, disparado `governor.remote.RemoteInteractionBridge.notify(event="pause", reply_markup=miniapp_notify_row("status"))` diretamente (mesmo código de produção, mesmo chat real). Com `SURFACE=chat` (default): dono confirmou "veio sem botão".
 
-- [ ] **Step 4: Snapshot on** — `/config › Telegram › Mini App › Miniapp Surface = miniapp` (pelo próprio Telegram). Provocar a mesma notificação → mesmo texto **+ 1 botão** "📱 Abrir na Mini App". Tocar → Mini App abre, badge "Status", corpo "Tela em preparação — use o chat." (esperado até Task 10).
+- [x] **Step 4: Snapshot on** — `GATEKEEPER_MINIAPP_SURFACE=miniapp` via CLI (mais direto que navegar o `/config` do chat, mesmo efeito). Reenviada a notificação → dono confirmou botão presente ("sim chegou") e, ao tocar, abriu a Mini App ("sim, abriu o mini app").
 
-- [ ] **Step 5: Plano pronto** — numa sessão Claude Code, entrar em plan mode e sair (`ExitPlanMode`) → mensagem "plano pronto" + botão; tocar → badge "Plano".
+- [x] **Step 5: Plano pronto** — em vez de entrar em plan mode real nesta sessão, `gatekeeper._notify_plan_ready(evento)` foi chamado diretamente com um evento `ExitPlanMode` sintético (mesmo código, `session_id`/plano fabricados só para dedup) — dono confirmou "chegou 'plano pronto' com botão abrir mini app".
 
-- [ ] **Step 6: Hipótese do SO (pesquisa §6)** — com o celular bloqueado, provocar notificação; tocar na notificação **do SO**. Registrar literalmente: abre o chat (esperado) ou abre a Mini App direto (não documentado). Repetir em Android/iOS/Desktop se disponível.
+- [x] **Step 6: Hipótese do SO (pesquisa §6)** — celular bloqueado, notificação disparada, dono tocou na notificação nativa (fora do app aberto): "abriu o chat normal". Hipótese fechada: sem atalho direto.
 
-- [ ] **Step 7: Modo legado e híbrido** — repetir Steps 3-4 com `GATEKEEPER_REMOTE_MODE=legacy` e `hybrid` (reiniciar daemon entre eles).
+- [x] **Step 7: Modo legado e híbrido** — repetido o Step 4 com `GATEKEEPER_REMOTE_MODE=legacy` (restart, nova URL de túnel, notificação reenviada — dono confirmou "chegou") e revertido para `hybrid` (config original do dono) com restart final e `doctor`/`miniapp status` saudáveis.
 
-- [ ] **Step 8: Escrever o registro** — criar o arquivo GATE com este template preenchido:
+- [x] **Step 8: Escrever o registro** — criar o arquivo GATE com este template preenchido:
 ```markdown
 # GATE-<AAAAMMDD>-01 — Fase 3 do Arco C: botão web_app em notificações + hipótese do SO
 
@@ -834,7 +834,7 @@ git commit -m "feat: pagina estatica shell da Mini App"
 ```
 Adicionar linha no `INDEX.md` (padrão das outras linhas GATE) e trocar `pendente` → `**CONCLUÍDA** <data> (GATE-<id>-01)` na linha Fase 3 do roadmap do spec. Qualquer célula reprovada → E6.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 ```bash
 git add docs/context/telegram-miniapp-GATE-*-01-notificacao-e-hipotese-do-so.md docs/context/INDEX.md docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
 git commit -m "docs: gate da fase 3 do arco Mini App e hipotese do SO"
