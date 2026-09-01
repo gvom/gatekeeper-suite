@@ -33,6 +33,7 @@ const required = [
   'suite_core/miniapp/api_server.py',
   'suite_core/miniapp/api_process.py',
   'suite_core/miniapp/tunnel.py',
+  'suite_core/miniapp/deeplink.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',

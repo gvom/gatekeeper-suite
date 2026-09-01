@@ -119,6 +119,8 @@ GATEKEEPER = {
     "btn_terminal_short": {"pt": "✖ Terminal", "en": "✖ Terminal"},
     "btn_accept": {"pt": "✔ Aceitar", "en": "✔ Accept"},
     "btn_decline": {"pt": "✖ Recusar", "en": "✖ Decline"},
+    # Arco C: unico rotulo novo da Mini App no chat (a linha aditiva de teclado).
+    "btn_open_miniapp": {"pt": "📱 Abrir na Mini App", "en": "📱 Open in Mini App"},
 
     # Botões do modo autônomo (P06): ações de ESTADO, sem "Allow +" — mudar autônomo/piso
     # não decide mais a permissão; a decisão terminal fica só com Allow/Deny/Local.

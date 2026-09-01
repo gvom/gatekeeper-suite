@@ -6609,6 +6609,7 @@ _FALLBACK_PT = {
     "btn_terminal_short": "✖ Terminal",
     "btn_accept": "✔ Aceitar",
     "btn_decline": "✖ Recusar",
+    "btn_open_miniapp": "📱 Abrir na Mini App",
     # P06: rótulos de estado sem "Allow +" — mudar autônomo/piso não decide a permissão.
     "btn_auto_on": "🤖  Autônomo",
     "btn_auto_off": "🚫  Sair do autônomo",
