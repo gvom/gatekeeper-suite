@@ -332,6 +332,8 @@ def main() -> int:
     # Rotas por fase (Arco C). Cada modulo registra as suas; o servidor so conhece o pipeline.
     from .routes_read import register as _register_read
     _register_read(servidor)
+    from .routes import register_all as _register_all
+    _register_all(servidor, authorized_chat_id=chat)
     try:
         servidor.start()
     except OSError as erro:

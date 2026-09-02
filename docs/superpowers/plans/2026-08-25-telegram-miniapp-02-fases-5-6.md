@@ -286,7 +286,7 @@ git commit -m "feat: leitura do plano atual conferida pelo hash para a Mini App"
   def register_all(server, *, authorized_chat_id: str) -> None  # registra TODAS as rotas deste plano (cresce por task)
   ```
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_routes.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_routes.py`:
 ```python
 """Handlers HTTP da Mini App, testados como funcoes puras (sem socket)."""
 from __future__ import annotations
@@ -359,9 +359,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
+- [x] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/routes.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/routes.py`:
 ```python
 """Handlers da API da Mini App — funcoes puras `(verified, body) -> (status, corpo)`.
 
@@ -400,9 +400,9 @@ Em `api_server.py::main()`, entre `servidor = MiniAppServer(...)` e `try: servid
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/routes.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes.py tests/test_miniapp_api_server.py -q` → passa.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes.py tests/test_miniapp_api_server.py -q` → passa (19 passed).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/routes.py suite_core/miniapp/api_server.py scripts/verify-npm-package.js tests/test_miniapp_routes.py
