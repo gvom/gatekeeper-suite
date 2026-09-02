@@ -982,7 +982,7 @@ git commit -m "refactor: default_payload do status vive em session_status"
   Cada item de `settings`: campos do `config_registry.snapshot()` **exceto** `description` (substituída por `describe(key, lang)`) mais `group` (`config_groups.subcategory_for(key, category)`), `groupLabel`, `help` (`config_help.help_for(key, fallback=description, lang=lang)`), `essential`, `deprecated`. Chaves com `deprecated` não vazio são **omitidas** (mesma vitrine do Telegram).
 - Consumes: `config_registry.snapshot/categories/essentials/describe/SETTINGS`, `config_groups.subcategory_for(key, category)/label(group, lang=)`, `config_help.help_for`, `session_status.collect/default_payload`, `i18n.language`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_routes_read.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_routes_read.py`: (ajustado vs texto literal do plano: `group`/`groupLabel` esperados como `"miniapp/geral"`/`"Mini App › General"` — não `"miniapp"`/`"Mini App"` — por causa da divisão em sub-subgrupos decidida em ESC-20260826-01, posterior à autoria deste plano; idioma efetivo do processo é `en`, não `pt`.)
 ```python
 """Rotas read-only da Mini App: mesmos dados do /status e do /config do chat, mascarados."""
 from __future__ import annotations
@@ -1074,9 +1074,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
+- [x] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/routes_read.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/routes_read.py`: (ajuste: `groupLabel` usa `config_groups.path_label` em vez de `label`, para exibir a trilha completa em grupos aninhados tipo `miniapp/geral` — `label()` sozinho não resolve caminhos com `/`; mesma correção mecânica de convenção já usada por `provedor/<x>`.)
 ```python
 """Rotas GET read-only da Mini App: `/status` e `/config`.
 
@@ -1149,9 +1149,9 @@ Em `suite_core/miniapp/api_server.py::main()`, logo após a linha que cria `serv
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/routes_read.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes_read.py tests/test_miniapp_api_server.py -q` → passa.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes_read.py tests/test_miniapp_api_server.py -q` → passa (21 passed).
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/routes_read.py suite_core/miniapp/api_server.py scripts/verify-npm-package.js tests/test_miniapp_routes_read.py

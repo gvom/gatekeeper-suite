@@ -329,6 +329,9 @@ def main() -> int:
     log = _log_para_arquivo(suite_dir() / LOG_FILE)
     servidor = MiniAppServer(bot_token=token, chat_id=chat, static_origin=origem_exata, port=porta,
                              log=log, max_age_s=max_age, public_url_provider=public_url)
+    # Rotas por fase (Arco C). Cada modulo registra as suas; o servidor so conhece o pipeline.
+    from .routes_read import register as _register_read
+    _register_read(servidor)
     try:
         servidor.start()
     except OSError as erro:
