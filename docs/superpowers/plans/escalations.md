@@ -63,3 +63,52 @@ Consequências autorizadas (correção de task anterior dentro da Task 6, docume
 - `tests/test_miniapp_registry.py::MiniAppGroupTests.test_toda_chave_miniapp_cai_no_subgrupo_miniapp` passa a afirmar `subcategory_for(...).startswith("miniapp/")` — não é enfraquecimento: a garantia (toda chave Mini App mora sob o guarda-chuva `miniapp`, nunca em `outros`) fica igual ou mais forte com o agrupamento exato testado.
 - Spec §3 (linha "Categoria `remoto`, subgrupo `miniapp`") ganha a nota dos sub-subgrupos.
 - Task 6 do plano 00 ganhou o Step 4b com o passo a passo (ver plano mestre).
+
+## ESC-20260902-01 — Plano 02, verificação pré-Task-1 (interfaces do plano 01)
+**Gatilho:** E2 (interface assumida do plano 01 ausente — o próprio plano 02 manda escalar: "Interfaces consumidas dos planos 00 e 01 (assumidas existentes — verificar com `grep` antes da Task 1; ausência → E2)").
+
+**O que vi:**
+```bash
+$ grep -n "apiFetch\|function renderScreen\|id=\"app\"\|id='app'" miniapp/web/app.js miniapp/web/index.html
+miniapp/web/app.js:90:  function renderScreen(ctx) {
+```
+Nem `apiFetch` nem `id="app"` existem em lugar nenhum. `renderScreen` existe, mas com assinatura `renderScreen(ctx)` — não `renderScreen(screen, params)`.
+
+O que existe de fato (plano 01, Tasks 1 e 10, já commitado e gateado — GATE-20260901-01/02):
+- `miniapp/web/index.html`: `<main id="screen" aria-live="polite">`, não `<main id="app">`.
+- `miniapp/web/app.js`: função interna `api(ctx, method, path, body)` (não `apiFetch(path, {method, body})` — ordem de argumentos e assinatura diferentes); roteador `renderScreen(ctx)` que despacha por `window.GK_SCREENS[ctx.screen]`, não por um `case` dentro da própria função nem por `renderScreen(screen, params)`.
+- `miniapp/web/screens_read.js`: telas se registram como `window.GK_SCREENS.status = function (ctx, root, h) {...}` e `window.GK_SCREENS.config = function (ctx, root, h) {...}`, com `h = {el, clear, api, L, fallback}` — nunca usam `document.createElement`/`textContent` direto sem o helper `h.el`, nem `innerHTML`.
+- Handoff do plano 01 (linha final do arquivo `2026-08-25-telegram-miniapp-01-fases-3-4.md`) documenta EXPLICITAMENTE esta interface como o que o plano 02 deveria consumir: `"window.GK_SCREENS[<screen>] = function (ctx, root, h) com h = {el, clear, api, L, fallback} e ctx = {screen, card, api, who}"`.
+
+**O que o plano 02 pedia:** §"Interfaces consumidas dos planos 00 e 01" (linha 36) e as Tasks 4, 7, 11, 13, 15 (todas as tasks que tocam `miniapp/web/app.js`) assumem `apiFetch(path, {method, body})`, `renderScreen(screen, params)` com `case` interno, e `document.getElementById("app")`. Nenhuma dessas três coisas existe. A divergência não é uma linha isolada — é a MESMA suposição errada repetida em 5 tasks (grep completo: linhas 36, 621, 624, 654, 671, 1030-1040, 1079, 1086, 1913-1959, 2229-2276, 2517-2543). Task 7 (linha 1033) já antecipa e autoriza divergência de NOMES DE CAMPO em `renderConfig` ("não é E2 — é JS do próprio arco"), mas não cobre esta divergência estrutural (roteador inteiro, helper de fetch, elemento raiz).
+
+**Opções que enxergo:**
+A) Adaptar todas as Tasks 4/7/11/13/15 para o padrão real já entregue e gateado: registrar cada tela nova em `window.GK_SCREENS.<nome> = function (ctx, root, h) {...}`, usar `h.api(ctx, method, path, body)` no lugar de `apiFetch`, usar `h.el`/`h.clear` no lugar de `document.createElement`/`textContent` solto, e nunca referenciar `#app` (a raiz é sempre o `root` que `renderScreen` já passa, que é `#screen` limpo). Nenhum código do plano 01 muda; cresce só `screens_read.js` (ou um novo arquivo de telas de escrita) com mais entradas em `GK_SCREENS`. Consistente com o próprio Handoff do plano 01 (citado acima) e com o padrão `routes_read.register` → `routes.register_all` já usado no lado Python deste mesmo plano 02.
+B) Reescrever a base de `app.js` (roteador, fetch, elemento raiz) para bater com a suposição do plano 02 (`apiFetch`, `renderScreen(screen, params)`, `#app`) — reabriria o commit `ff8e792` (Task 4 do plano 01) e potencialmente invalidaria o gate GATE-20260901-01/02 (testado ao vivo com a página publicada), sem nenhum ganho funcional visível — troca nomes por nomes.
+
+**Estado do worktree:**
+```
+ M CHANGELOG.md
+ M docs/superpowers/plans/escalations.md
+```
+(`CHANGELOG.md` já vinha modificado de sessões/commits anteriores, não relacionado a este plano; `escalations.md` é este próprio bloco. Nenhuma mudança de código deste plano 02 foi feita — a checagem rodou antes da Task 1, como o próprio plano instrui.)
+
+**Decisão (dono, 2026-09-02 — Fable 5 indisponível: erro 429, sem crédito de uso; Sonnet 5 aplicou a análise já registrada acima com autorização explícita do dono para decidir sem o Fable 5 desta vez):** **A** — adaptar as Tasks 4/7/11/13/15 do plano 02 ao padrão real (`GK_SCREENS`/`h.api`/`root` por parâmetro), sem tocar em nada do plano 01 (commits e gates GATE-20260901-01/02 já aprovados ao vivo, reabrir custaria retrabalho e risco de regressão sem ganho nenhum — B rejeitada).
+
+Confirmado lendo `miniapp/web/app.js` linha a linha (não só o relato do achado): o padrão `GK_SCREENS` é genérico o bastante pro que o plano 02 precisa (nenhuma tela futura — plano/config-escrita/pergunta/permissão — exige algo que `ctx`/`root`/`h` não expressem).
+
+Tabela de tradução (usar em toda task que citar a sintaxe antiga):
+
+| Suposição do plano 02 (não existe) | Real (`miniapp/web/app.js`, já commitado) | Nota |
+|---|---|---|
+| `renderScreen(screen, params)` com `case` interno por tela | `window.GK_SCREENS.<tela> = function (ctx, root, h) { ... }` | Nenhum `case`: cada tela é uma entrada nova no objeto `GK_SCREENS` (mesmo padrão que `screens_read.js` já usa para `status`/`config`). `renderScreen(ctx)` já existe e já despacha por `ctx.screen` — não precisa mudar. |
+| `document.getElementById("app")` | o parâmetro `root` que a própria função recebe | `root` já chega **limpo** (`clear()` já rodou); nunca buscar `#app` nem `#screen` direto de dentro da tela. |
+| `params` (2º argumento de `renderScreen`, ex. `params.card`) | `ctx.card` | `ctx` é montado por `parseHash()` (`{screen, card, api}`) mais `ctx.who` (resposta do `whoami`) depois do boot. Toda tela já recebe `ctx` inteiro como 1º argumento — não precisa de um `params` separado. |
+| `apiFetch(path, {method, body})` retornando `Promise<{status, json}>` | `h.api(ctx, method, path, body)` retornando `Promise<json>` (resolve com o corpo já parseado; **rejeita** — não resolve com status — em qualquer resposta não-2xx, com `Error.message === 'http_' + status`) | Duas mudanças, não uma: (1) `path` é o sufixo **sem** `/v1/miniapp/` e **sem** barra inicial (ex.: `'plan/current'`, não `'/v1/miniapp/plan/current'` — o prefixo é acrescentado dentro de `api()`); (2) tratamento de erro precisa de `try/catch` (ou `.then/.catch`) em vez de checar `status !== 200` — para distinguir 404 de outros erros (ex.: `plan_current`'s `no_cycle`), extrair o número de `/http_(\d+)/.exec(erro.message)`. Onde o corpo de erro JSON importar (ex.: `{ok:false, code:"no_cycle"}` de uma rota que devolve 404 com corpo), `h.api` **não** entrega esse corpo no reject (só a mensagem `'http_404'`) — se uma task precisar do `code` exato do erro, isso é trabalho novo do Sonnet nesta task (não é um "adaptar nomes", é implementar o parse; sinalizar se aparecer, não é um E2 novo, é escopo normal de implementação). |
+| `<main id="app"></main>` em `index.html` | `<main id="screen" aria-live="polite">` (já existe, plano 01 Task 4) | Não precisa mexer em `index.html` por causa disso. |
+
+Consequências autorizadas (aplicam-se a toda task futura deste plano que citar a sintaxe antiga, sem precisar de nova escalação por task):
+- Onde o plano 02 disser "em `renderScreen(screen, params)`, adicionar `case "X": ..."`, ler como "adicionar `window.GK_SCREENS.X = function (ctx, root, h) {...}`".
+- Onde disser `apiFetch(FULL_PATH, {method, body})`, ler como `h.api(ctx, method, SUFFIX_PATH, body)` com `SUFFIX_PATH` = `FULL_PATH` sem o prefixo `/v1/miniapp/` e sem barra inicial, e reescrever o tratamento de status/erro em `try/catch`.
+- Onde disser `document.getElementById("app")`, ler como o `root` recebido por parâmetro.
+- Task 7 (linha 1033) já havia autorizado adaptar nomes de campo de `renderConfig`/`GET /v1/miniapp/config` sem escalar — essa autorização soma-se a esta, não a substitui.
