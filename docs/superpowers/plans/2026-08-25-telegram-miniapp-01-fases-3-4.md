@@ -1322,7 +1322,7 @@ git commit -m "feat: menu button da Mini App publicado pelo daemon"
 - Modify: `governor/config_trigger.py::_send_status` (195-217) — `params` do `sendMessage`
 - Test: `tests/test_miniapp_chat_buttons.py`
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_chat_buttons.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_chat_buttons.py`:
 ```python
 from __future__ import annotations
 
@@ -1396,9 +1396,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `test_com_miniapp*` falham (sem `reply_markup`/linha a mais).
+- [x] **Step 2: Rodar** — `test_com_miniapp*` falham (sem `reply_markup`/linha a mais).
 
-- [ ] **Step 3: `governor/config_ui.py::_render_home`** — após a linha `rows.append([self._b(f"⭐  {_t('essentials', lang)}", "ess")])` inserir:
+- [x] **Step 3: `governor/config_ui.py::_render_home`** — após a linha `rows.append([self._b(f"⭐  {_t('essentials', lang)}", "ess")])` inserir:
 ```python
         # Arco C: aditivo. Uma linha web_app logo abaixo de Essenciais quando a Mini App e a
         # superficie preferida do /config; None (flags default) deixa o teclado como sempre foi.
@@ -1427,9 +1427,9 @@ if __name__ == "__main__":
         pass
 ```
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_chat_buttons.py tests/test_config_groups.py tests/test_remote_consumers.py -q` → passa. Se `tests/test_config_groups.py::test_ajuda_aparece_na_tela_de_detalhe` ou outro teste de `config_ui` comparar o teclado da home literalmente → E1.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_chat_buttons.py tests/test_config_groups.py tests/test_remote_consumers.py -q` → 36 passed, sem quebra.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/config_ui.py governor/config_trigger.py tests/test_miniapp_chat_buttons.py

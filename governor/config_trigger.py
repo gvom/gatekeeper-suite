@@ -244,10 +244,17 @@ def _send_status(chat_id: str, transport: Callable) -> None:
         texto = render(collect(_status_payload()), lang=idioma, escape=_html_escape)
     except Exception as erro:
         texto = f"Nao foi possivel montar o status ({type(erro).__name__})."
+    params = {"chat_id": chat_id, "text": texto, "parse_mode": "HTML",
+              "disable_web_page_preview": True}
     try:
-        transport("sendMessage", {"chat_id": chat_id, "text": texto,
-                                 "parse_mode": "HTML",
-                                 "disable_web_page_preview": True}, 20)
+        from suite_core.miniapp.deeplink import web_app_row
+        linha_app = web_app_row("status")
+    except Exception:
+        linha_app = None
+    if linha_app:
+        params["reply_markup"] = {"inline_keyboard": [linha_app]}
+    try:
+        transport("sendMessage", params, 20)
     except Exception:
         pass
 

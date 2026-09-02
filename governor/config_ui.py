@@ -559,6 +559,15 @@ class ConfigSession:
         # um toque acima das 7 categorias. Verbo próprio — não entra em `_GROUPS` nem em
         # `categories()`, então nenhum índice de callback existente se desloca.
         rows.append([self._b(f"⭐  {_t('essentials', lang)}", "ess")])
+        # Arco C: aditivo. Uma linha web_app logo abaixo de Essenciais quando a Mini App e a
+        # superficie preferida do /config; None (flags default) deixa o teclado como sempre foi.
+        try:
+            from suite_core.miniapp.deeplink import web_app_row
+            linha_app = web_app_row("config", lang=lang)
+        except Exception:
+            linha_app = None
+        if linha_app:
+            rows.append(linha_app)
         for i, categoria in enumerate(registry.categories()):
             icone, nome = _category_label(categoria, lang)
             rows.append([self._b(f"{icone}  {nome}", "cat", i)])
