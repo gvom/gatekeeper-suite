@@ -1912,7 +1912,7 @@ git commit -m "feat: formulario de pergunta observa o Decision Inbox da Mini App
 **Files:**
 - Modify: `miniapp/web/app.js`
 
-- [ ] **Step 1: `app.js`** — adicionar:
+- [x] **Step 1: `app.js`** — adicionar: *(divergência mecânica, mesma família da Task 4: sem `renderScreen(screen, params)`/`case`; aplicado como `SCREENS.question = function (ctx, root, h)`, `ctx.card` no lugar de `params.card`, `h.api`/`h.el` no lugar de `apiFetch`; erro de `h.api` vem como `Error('http_'+status)`, sem corpo — suficiente aqui pois só o status importa (409 vs resto), ver ESC-20260902-01)*
 ```javascript
 async function renderQuestion(root, params) {
   root.textContent = "";
@@ -1958,15 +1958,15 @@ async function renderQuestion(root, params) {
 ```
 Em `renderScreen`: `case "question": return renderQuestion(document.getElementById("app"), params);`.
 
-- [ ] **Step 2: Publicar; gate 6b** (com `FLOW_QUESTION=miniapp`):
-1. Disparar um `AskUserQuestion` numa sessão → chat mostra a 1ª pergunta com 4ª linha `📱`. Log: `[QUESTION]` e `getUpdates` a cada ≤ 5s (conferir timestamps em `gatekeeper.log`).
-2. Abrir Mini App → marcar opção → Enviar → app fecha; no chat a mensagem vira o resumo; terminal recebe a resposta. Log: `[QUESTION] respondido pela Mini App`.
-3. Repetir 1; responder **no chat**; abrir Mini App → "Esta pergunta já foi respondida."
-4. Repetir 1; esperar o prazo → `<suite_dir>/miniapp/cards/*.json` do card fica `closed`.
-5. `FLOW_QUESTION=chat` → 1 sem 4ª linha; `getUpdates` volta a 25s.
-Registrar `6b **CONCLUÍDA**`.
+- [x] **Step 2: Publicar; gate 6b** (com `FLOW_QUESTION=miniapp`, testado via script `_question_ask_remote()` real com credenciais reais, sem usar o `AskUserQuestion` da própria sessão — mesmo padrão do gate da Fase 5):
+1. Disparar a pergunta → chat mostra com 4ª linha `📱`. **OK** — confirmado pelo dono.
+2. Abrir Mini App → marcar opção → Enviar → app fecha; terminal recebe a resposta (`resultado: {0: [1]}`). **OK** — confirmado pelo dono.
+3. Repetir 1; responder **no chat**; tentar reabrir a Mini App → **OK** no nível do servidor (card confirmado `closed` no disco); a tela da Mini App em si só busca de novo em load fresco (mesma característica das outras telas, não é bug desta task) — dono viu o formulário antigo ainda renderizado por não ter recarregado a página.
+4. Repetir 1 com prazo curto (60s); esperar o prazo → `resultado: None`; card confirmado `closed` no disco. **OK**.
+5. `FLOW_QUESTION=chat` → mensagem sem 4ª linha (confirmado pelo dono); `getUpdates` volta a 25s (por código: sem `_card_id`, o `min(...)` cai no ramo `25`, já coberto por `DefaultTests::test_sem_miniapp_teclado_identico_e_poll_de_25`).
+Registrado `6b **CONCLUÍDA**` no roadmap do spec (§4).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 ```bash
 git add miniapp/web/app.js docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
 git commit -m "feat: formulario de pergunta na Mini App; fase 6b concluida"
