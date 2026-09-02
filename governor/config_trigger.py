@@ -106,6 +106,41 @@ def register_commands(transport: Optional[Callable] = None, *, lang: str = "") -
     return ok
 
 
+def register_menu_button(transport: Optional[Callable] = None) -> bool:
+    """Publica (ou restaura) o Menu Button do chat autorizado — Arco C.
+
+    Com a Mini App ligada e URL gravada: `MenuButtonWebApp` apontando para a tela de config.
+    Caso contrario: `MenuButtonDefault`, para um botao antigo nao ficar apontando para uma
+    pagina que o dono desligou (e por isso GATEKEEPER_MINIAPP_ENABLED tem needs_restart).
+    Idempotente. Escopo `chat` apenas: o bot e de um dono.
+    """
+    if not _enabled():
+        return False
+    chat = _authorized_chat()
+    if not chat:
+        return False
+    if transport is None:
+        from .remote import RemoteInteractionBridge
+        transport = RemoteInteractionBridge()._get_transport()
+        if transport is None:
+            return False
+    botao: dict = {"type": "default"}
+    try:
+        from suite_core.miniapp.deeplink import build_url
+        from suite_core.miniapp.flags import miniapp_enabled, static_url
+        if miniapp_enabled() and static_url():
+            url = build_url("config")
+            if url:
+                botao = {"type": "web_app", "text": "Mini App", "web_app": {"url": url}}
+    except Exception:
+        botao = {"type": "default"}
+    try:
+        resposta = transport("setChatMenuButton", {"chat_id": chat, "menu_button": botao}, 15)
+    except Exception:
+        return False
+    return bool(isinstance(resposta, dict) and resposta.get("ok"))
+
+
 def _offset_path():
     from suite_core.remote import needs_broker
     return suite_dir() / (OFFSET_NAME_HYBRID if needs_broker() else OFFSET_NAME)

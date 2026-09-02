@@ -871,6 +871,14 @@ class Monitor:
         try:
             from .config_trigger import register_commands
             if register_commands():
+                # Arco C: Menu Button junto do menu de comandos. Falha aqui nao derruba o menu —
+                # e best-effort e re-tentado quando o menu de comandos e re-tentado.
+                try:
+                    from .config_trigger import register_menu_button
+                    if not register_menu_button():
+                        _log(self._config, "[MINIAPP] menu button nao publicado; segue no proximo ciclo")
+                except Exception as erro:
+                    _log(self._config, f"[MINIAPP] menu button falhou ({type(erro).__name__})")
                 _log(self._config, "[CONFIG] menu de comandos do bot publicado")
                 return True
             if primeira:

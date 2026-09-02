@@ -1171,7 +1171,7 @@ git commit -m "feat: rotas read-only status e config na API da Mini App"
 - Produces: `governor.config_trigger.register_menu_button(transport: Optional[Callable] = None) -> bool` — chama `setChatMenuButton` com `{"chat_id": <autorizado>, "menu_button": {"type": "web_app", "text": "Mini App", "web_app": {"url": build_url("config")}}}` quando `miniapp_enabled() and static_url()`; senão `{"chat_id": ..., "menu_button": {"type": "default"}}` (restaura). Sem chat autorizado → `False` sem chamar.
 - Consumes: `suite_core.miniapp.flags.miniapp_enabled/static_url`, `suite_core.miniapp.deeplink.build_url`, `config_trigger._enabled()`, `_authorized_chat()`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_menu_button.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_menu_button.py`:
 ```python
 from __future__ import annotations
 
@@ -1254,9 +1254,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`AttributeError: register_menu_button`).
+- [x] **Step 2: Rodar** — FAIL (`AttributeError: register_menu_button`).
 
-- [ ] **Step 3: Implementar em `governor/config_trigger.py`** — após `register_commands`, inserir:
+- [x] **Step 3: Implementar em `governor/config_trigger.py`** — após `register_commands`, inserir:
 ```python
 def register_menu_button(transport: Optional[Callable] = None) -> bool:
     """Publica (ou restaura) o Menu Button do chat autorizado — Arco C.
@@ -1304,9 +1304,9 @@ Em `governor/monitor.py::_publicar_menu_do_bot`, dentro do `try`, após `if regi
                     _log(self._config, f"[MINIAPP] menu button falhou ({type(erro).__name__})")
 ```
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_menu_button.py tests/test_remote_consumers.py -q` → passa. `tests/test_remote_consumers.py::TestNinguemFalaDireto` exercita `register_commands` com transporte fake — se ele contar chamadas exatas e agora ver `setChatMenuButton` a mais → E1 (esperado: só se o teste chamar `_publicar_menu_do_bot`; `register_commands` em si não mudou).
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_menu_button.py tests/test_remote_consumers.py -q` → 17 passed, sem quebra (`register_commands` em si não mudou).
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/config_trigger.py governor/monitor.py tests/test_miniapp_menu_button.py
