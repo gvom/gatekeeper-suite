@@ -35,8 +35,13 @@ class ConfigRouteTests(unittest.TestCase):
     def setUp(self):
         self._cfg = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="routes-cfg-")
+        # Isola do idioma real do processo (pode estar setado no ambiente da maquina que roda o
+        # teste): a forma esperada aqui e a rotulagem em ingles, nao o idioma efetivo do dono.
+        self._lang_patch = mock.patch("suite_core.i18n.language", return_value="en")
+        self._lang_patch.start()
 
     def tearDown(self):
+        self._lang_patch.stop()
         if self._cfg is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
         else:
