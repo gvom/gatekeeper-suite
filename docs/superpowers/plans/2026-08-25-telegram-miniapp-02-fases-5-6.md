@@ -1599,7 +1599,7 @@ Esperado: 7 linhas, na ordem 7286, 7398, 7415, ~7467, ~7472 (dentro de `_questio
 **Interfaces:**
 - Produces: `_question_keyboard(question, token, index, options, selected, extra_rows=())`; helpers de módulo `_miniapp_question_card(questions, context)`, `_miniapp_take_answers(card_id, questions)`, `_miniapp_close_card(card_id)`, `_miniapp_poll_cap()`; constante `MINIAPP_FLOW_QUESTION = "question"`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_question_remote.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_question_remote.py`:
 ```python
 """`_question_ask_remote` + Decision Inbox: default byte-identico; resposta da Mini App honrada."""
 from __future__ import annotations
@@ -1738,9 +1738,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_question_remote.py -q` → `DefaultTests` passa; `MiniAppTests` falham (teclado com 3 linhas; nenhum card).
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_question_remote.py -q` → `DefaultTests` passa; `MiniAppTests` falham (teclado com 3 linhas; nenhum card).
 
-- [ ] **Step 3: Helpers de módulo** — em `gatekeeper/gatekeeper.py`, **imediatamente antes** da linha `def _question_keyboard(question: dict, token: str, index: int,` (7286), inserir:
+- [x] **Step 3: Helpers de módulo** — em `gatekeeper/gatekeeper.py`, **imediatamente antes** da linha `def _question_keyboard(question: dict, token: str, index: int,` (7286), inserir:
 ```python
 MINIAPP_FLOW_QUESTION = "question"
 
@@ -1827,7 +1827,7 @@ def _miniapp_close_card(card_id: str) -> None:
 ```
 (`_question_options`, `redact`, `log`, `QUESTION_CONTEXT_CHARS`, `REMOTE_TIMEOUT`, `List`, `Optional` já existem no módulo — `tests/test_no_undefined_globals.py` confirma; se `QUESTION_CONTEXT_CHARS` não existir com esse nome, `grep -n "^QUESTION_CONTEXT_CHARS" gatekeeper/gatekeeper.py` e usar o nome real — E2 se ausente.)
 
-- [ ] **Step 4: `_question_keyboard`** — trocar a assinatura (linha 7286-7287):
+- [x] **Step 4: `_question_keyboard`** — trocar a assinatura (linha 7286-7287):
 ```python
 def _question_keyboard(question: dict, token: str, index: int,
                        options: List[dict], selected: set) -> dict:
@@ -1846,7 +1846,7 @@ e, no fim da função, localizar o `return {"inline_keyboard": rows}` (após `ro
 ```
 (se a função terminar com `rows.append(footer)` seguido de `return {"inline_keyboard": rows}`, o `for` entra entre os dois.)
 
-- [ ] **Step 5: `_question_ask_remote` — 4 pontos**
+- [x] **Step 5: `_question_ask_remote` — 4 pontos**
 
 **(1)** Após a linha `token = secrets.token_hex(3)` (7415), inserir:
 ```python
@@ -1892,13 +1892,13 @@ por
         _miniapp_close_card(_card_id)
 ```
 
-- [ ] **Step 6: Rodar**
+- [x] **Step 6: Rodar**
 ```bash
 python -m pytest tests/test_miniapp_question_remote.py tests/test_question_context_plan_ready.py tests/test_no_undefined_globals.py tests/test_gatekeeper_hardening.py tests/test_i18n.py -q
 ```
 Expected: tudo passa. `test_i18n::test_fallback_local_cobre_o_catalogo_inteiro` não é afetado (nenhuma chave i18n nova aqui — o rótulo do botão vem de `web_app_row`).
 
-- [ ] **Step 7: Suíte + commit**
+- [x] **Step 7: Suíte + commit** *(verificação prévia: linhas citadas bateram com drift uniforme de +1, sem função renomeada — não é E2. Suíte encontrou 1 falha pré-existente e não relacionada, `ConfigRouteTests::test_forma_e_mascaramento`, causada por `GATEKEEPER_UI_LANGUAGE=pt` real no ambiente desta máquina — commitada separadamente em `d98ff1a` como correção de isolamento de teste, fora do escopo desta task)*
 ```bash
 python -m pytest tests/ -q
 git add gatekeeper/gatekeeper.py tests/test_miniapp_question_remote.py

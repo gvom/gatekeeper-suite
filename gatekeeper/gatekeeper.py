@@ -7284,8 +7284,90 @@ def _question_button(label: object, selected: Optional[bool] = None) -> str:
     return ("☑ " if selected else "☐ ") + text
 
 
+MINIAPP_FLOW_QUESTION = "question"
+
+
+def _miniapp_poll_cap() -> int:
+    """Cadencia do getUpdates com card da Mini App aberto (C2). Sem suite_core: 25 (o de hoje)."""
+    try:
+        from suite_core.miniapp.poll_cap import poll_cap_s
+        return int(poll_cap_s(25))
+    except Exception:
+        return 25
+
+
+def _miniapp_question_card(questions: List[dict], context: str):
+    """(card_id, linha_web_app) quando a Mini App e a superficie do formulario; senao ("", None).
+
+    Guarda de import: o guardiao roda como arquivo unico e `suite_core.miniapp` pode nao existir —
+    nesse caso o formulario e exatamente o de antes do arco."""
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        from suite_core.miniapp.deeplink import web_app_row
+        from suite_core.miniapp.flags import surface_for
+        if surface_for(MINIAPP_FLOW_QUESTION) != "miniapp":
+            return "", None
+        opcoes = [[str(o.get("label") or "") for o in _question_options(q)] for q in questions]
+        payload = {"questions": [{"header": str(q.get("header") or ""),
+                                  "question": str(q.get("question") or ""),
+                                  "multiSelect": bool(q.get("multiSelect")),
+                                  "options": [{"label": str(o.get("label") or ""),
+                                               "description": str(o.get("description") or "")}
+                                              for o in _question_options(q)]} for q in questions],
+                   "context": redact(str(context or ""))[:QUESTION_CONTEXT_CHARS or 1500]}
+        card = inbox.post_card("question", payload, opcoes, float(REMOTE_TIMEOUT))
+        linha = web_app_row(MINIAPP_FLOW_QUESTION, card_id=card.id)
+        return card.id, linha
+    except Exception as e:
+        log(f"[QUESTION] miniapp indisponivel ({type(e).__name__}); formulario so no chat")
+        return "", None
+
+
+def _miniapp_take_answers(card_id: str, questions: List[dict]) -> Optional[dict]:
+    """Resposta do card REVALIDADA contra as perguntas: len == total, indices em range, uma
+    escolha em pergunta simples. A API ja validou; o hook valida DE NOVO porque e ele quem decide."""
+    if not card_id:
+        return None
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        carga = inbox.take(card_id)
+    except Exception:
+        return None
+    if not isinstance(carga, dict):
+        return None
+    respostas = carga.get("answers")
+    if not isinstance(respostas, dict) or len(respostas) != len(questions):
+        return None
+    saida: dict = {}
+    for indice, question in enumerate(questions):
+        options = _question_options(question)
+        escolha = respostas.get(str(indice))
+        if not isinstance(escolha, list) or not escolha:
+            return None
+        try:
+            picks = sorted({int(x) for x in escolha})
+        except (TypeError, ValueError):
+            return None
+        if any(not 0 <= p < len(options) for p in picks):
+            return None
+        if not question.get("multiSelect") and len(picks) != 1:
+            return None
+        saida[indice] = picks
+    return saida
+
+
+def _miniapp_close_card(card_id: str) -> None:
+    if not card_id:
+        return
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        inbox.close(card_id)
+    except Exception:
+        pass
+
+
 def _question_keyboard(question: dict, token: str, index: int,
-                       options: List[dict], selected: set) -> dict:
+                       options: List[dict], selected: set, extra_rows=()) -> dict:
     """Teclado da pergunta. `callback_data` cabe nos 64 bytes: 't:<tok>:<q>:<o>'."""
     multi = bool(question.get("multiSelect"))
     rows = [
@@ -7300,6 +7382,9 @@ def _question_keyboard(question: dict, token: str, index: int,
         footer.append({"text": _t("btn_confirm"), "callback_data": f"k:{token}:{index}", "style": "success"})
     footer.append({"text": _t("btn_terminal_short"), "callback_data": f"x:{token}", "style": "danger"})
     rows.append(footer)
+    for extra in extra_rows or ():
+        if extra:
+            rows.append(list(extra))
     return {"inline_keyboard": rows}
 
 
@@ -7414,6 +7499,10 @@ def _question_ask_remote(questions: List[dict], deadline: float,
         log("[QUESTION] fila do Telegram ocupada; decisao fica no terminal")
         return None
     token = secrets.token_hex(3)
+    # Arco C (6b): card da Mini App e a linha web_app. Com a flag em `chat`, ("", None) e nada
+    # abaixo muda — teclado, cadencia e desfecho identicos aos de antes.
+    _card_id, _linha_miniapp = _miniapp_question_card(questions, context)
+    _extra_rows = [_linha_miniapp] if _linha_miniapp else []
     escopo = _escopo_consumidor(f"question:{token}")
     chosen: dict = {}
     # Uma unica mensagem conduz o formulario inteiro, reescrita a cada pergunta: o chat
@@ -7439,7 +7528,8 @@ def _question_ask_remote(questions: List[dict], deadline: float,
             multi = bool(question.get("multiSelect"))
             selected: set = set()
             text = _question_message(question, index, total, options, done, context)
-            keyboard = _question_keyboard(question, token, index, options, selected)
+            keyboard = _question_keyboard(question, token, index, options, selected,
+                                          extra_rows=_extra_rows if index == 0 else ())
             try:
                 if message_id is None:
                     sent = _tg_api("sendMessage", {
@@ -7466,11 +7556,22 @@ def _question_ask_remote(questions: List[dict], deadline: float,
             answered = False
 
             while not answered:
+                # Arco C (6b): resposta depositada pela Mini App vence a espera. Revalidada aqui.
+                _da_miniapp = _miniapp_take_answers(_card_id, questions)
+                if _da_miniapp is not None:
+                    chosen.clear()
+                    chosen.update(_da_miniapp)
+                    for _i, _q in enumerate(questions):
+                        _ops = _question_options(_q)
+                        _labels = ", ".join(str(_ops[p].get("label")) for p in _da_miniapp[_i])
+                        done.append(f"{_q.get('header') or ''}: {_labels}".strip(": "))
+                    log("[QUESTION] respondido pela Mini App")
+                    return chosen
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     log("[QUESTION] prazo esgotado; decisao fica no terminal")
                     return None
-                wait = int(min(25, max(1, remaining)))
+                wait = int(min(_miniapp_poll_cap() if _card_id else 25, max(1, remaining)))
                 try:
                     updates = _tg_api("getUpdates", {
                         "offset": offset, "timeout": wait,
@@ -7552,6 +7653,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
         resolved = len(chosen) == total
         return chosen if resolved else None
     finally:
+        _miniapp_close_card(_card_id)
         if message_id is not None:
             if len(chosen) == len(questions):
                 _question_finish(message_id, _question_summary(questions, chosen), "")
