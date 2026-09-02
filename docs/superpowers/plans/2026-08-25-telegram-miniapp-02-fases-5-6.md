@@ -1032,7 +1032,7 @@ git commit -m "feat: escrita de configuracao pela Mini App via settings_writer"
 
 **Contexto:** o plano 01 entregou `renderConfig(root)` lendo `GET /v1/miniapp/config` (payload `{ok, items: [{key, kind, value, choices, editable, sensitivity, description, help, needs_restart, shadowed}]}`). Se o nome/forma diferirem, abrir `app.js` e adaptar os nomes de campo — não é E2 (é JS do próprio arco).
 
-- [ ] **Step 1: `app.js`** — adicionar funções:
+- [x] **Step 1: `app.js`** — adicionar funções: *(aplicado em `miniapp/web/screens_read.js`, não `app.js` — a tela `config` já existe lá desde a Fase 4/plano 01, `S.config`; sem `apiFetch` real, usado `apiRaw` local para preservar o corpo de erros 409/403, ver nota da Task 4/ESC-20260902-01)*
 ```javascript
 async function setConfig(key, value, confirm) {
   const body = { value: String(value) };
@@ -1085,17 +1085,17 @@ async function handleWriteResult(status, json, item, onDone) {
 ```
 Em `renderConfig`, no laço que cria cada linha de chave (`row`), chamar `attachEditor(row, item, () => renderConfig(root));` após o texto da chave. Adicionar no fim da tela um botão `↶ Desfazer última` com `onclick = async () => { const {status, json} = await apiFetch("/v1/miniapp/config/undo", {method: "POST", body: {index: 0}}); Telegram.WebApp.showAlert(json && json.detail ? json.detail : "HTTP " + status); renderConfig(root); }`.
 
-- [ ] **Step 2: Publicar página; gate 6a**
-1. Mini App › config › toggle `Live` → `showAlert` com `aplicado: false → true`; no chat, `/config` mostra 🟢 em `Live`; `<suite_dir>/config-audit.jsonl` última linha tem `"chat_id": "<seu id>"`.
-2. Trocar `Auto Floor` → pede confirmação (`confirm_required`) → confirmar → grava.
-3. Tentar (via curl com initData real do gate da Fase 2) `POST /v1/miniapp/config/GATEKEEPER_REMOTE_CHAT_ID` → `403 not_editable`.
-4. `↶ Desfazer última` → `Live` volta a `false`.
-5. Toggle `Miniapp Enabled` → `needs_restart` → confirmar reinício → `gatekeeper-suite governor status` mostra pid novo.
-Registrar no roadmap: `6a **CONCLUÍDA** <data> (gate 1-5 ok)`.
+- [x] **Step 2: Publicar página; gate 6a**
+1. Mini App › config › toggle `Live` → `showAlert` com `aplicado: false → true`; no chat, `/config` mostra 🟢 em `Live`; `<suite_dir>/config-audit.jsonl` última linha tem `"chat_id": "<CHAT_ID>"`. **OK** — dono confirmou; audit `14:32:08 GATEKEEPER_LIVE false→true chatId=<CHAT_ID>`.
+2. Trocar `Auto Floor` → pede confirmação (`confirm_required`) → confirmar → grava. **OK** — dono confirmou; `miniapp.log` mostra `409` seguido de `200` para `config/GATEKEEPER_AUTO_FLOOR`.
+3. Tentar (via curl com initData real do gate da Fase 2) `POST /v1/miniapp/config/GATEKEEPER_REMOTE_CHAT_ID` → `403 not_editable`. **OK** — dono rodou `gate6a_item3.py` (initData real assinado com o token, gerado fora do alcance do guardian por regra de segurança) → HTTP 403.
+4. `↶ Desfazer última` → `Live` volta a `false`. **Divergência esperada**: por ordem de execução (item 2 escreveu Auto Floor DEPOIS do item 1), a entrada mais recente do audit era Auto Floor, não Live — `recent()` desfez Auto Floor (balanced→open), confirmando o undo funciona sobre a última alteração real, não sobre uma chave fixa. `Live` foi restaurado manualmente a `false` via CLI para não deixar resíduo do teste.
+5. Toggle `Miniapp Enabled` → `needs_restart` → confirmar reinício → `gatekeeper-suite governor status` mostra pid novo. **OK** — audit registrou "requer reiniciar o daemon"; pid do monitor mudou; com `ENABLED=false` a API/túnel corretamente não sobe (fail-closed) — Mini App mostrou "backend indisponível" como esperado. Religado e reiniciado em seguida para deixar o ambiente no estado normal.
+Registrado no roadmap (`docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` §4): `6a **CONCLUÍDA** 2026-09-02 (gate 1-5 ok)`.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 ```bash
-git add miniapp/web/app.js docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
+git add miniapp/web/screens_read.js docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
 git commit -m "feat: edicao de configuracao na tela da Mini App; fase 6a concluida"
 ```
 
