@@ -698,7 +698,7 @@ git commit -m "feat: tela de leitura do plano na Mini App; fase 5 concluida"
 **Interfaces:**
 - Produces: `MiniAppServer.add_prefix_route(method: str, prefix: str, handler: Callable[[VerifiedInitData, dict, str], Tuple[int, dict]])` — `prefix` termina em `/`; o handler recebe o sufixo (sem barra inicial, URL-decodificado, ≤ 128 chars, só `[A-Za-z0-9_\-.]`; caso contrário 404 `bad_suffix`). Rota exata tem precedência sobre prefixo.
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_miniapp_api_server.py` (dentro de `ServerTests`):
+- [x] **Step 1: Teste** — anexar em `tests/test_miniapp_api_server.py` (dentro de `ServerTests`):
 ```python
     def test_prefix_route_recebe_sufixo(self):
         visto = {}
@@ -722,9 +722,9 @@ git commit -m "feat: tela de leitura do plano na Mini App; fase 5 concluida"
         self.assertEqual(corpo["via"], "exact")
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q -k prefix` → `AttributeError: 'MiniAppServer' object has no attribute 'add_prefix_route'`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q -k prefix` → `AttributeError: 'MiniAppServer' object has no attribute 'add_prefix_route'`.
 
-- [ ] **Step 3: Implementar** — em `api_server.py`:
+- [x] **Step 3: Implementar** — em `api_server.py`:
 
 No topo, junto aos imports, adicionar `import re` e `from urllib.parse import unquote, urlsplit` (substituindo o `from urllib.parse import urlsplit` existente). Após as constantes, adicionar:
 ```python
@@ -792,7 +792,7 @@ por:
                         status, resposta = handler(verified, corpo, sufixo)
 ```
 
-- [ ] **Step 4: Rodar + commit**
+- [x] **Step 4: Rodar + commit**
 ```bash
 python -m pytest tests/test_miniapp_api_server.py -q
 python -m pytest tests/ -q

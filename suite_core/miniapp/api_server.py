@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Deque, Dict, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from ..paths import atomic_write_json, suite_dir
 from ..redaction import redact_value
@@ -41,6 +42,8 @@ AUTH_WRITE_LIMIT_PER_MIN = 20
 _TARPIT_S = 0.5
 
 Handler = Callable[[VerifiedInitData, dict], Tuple[int, dict]]
+_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_\-.]{1,128}$")
+PrefixHandler = Callable[[VerifiedInitData, dict, str], Tuple[int, dict]]
 
 
 class _Bucket:
@@ -91,6 +94,7 @@ class MiniAppServer:
         self._max_age = float(max_age_s)
         self._public_url = public_url_provider
         self._rotas: Dict[Tuple[str, str], Handler] = {}
+        self._prefixos: Dict[Tuple[str, str], PrefixHandler] = {}
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._anon = _Bucket(ANON_LIMIT_PER_MIN, clock)
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
@@ -100,6 +104,13 @@ class MiniAppServer:
     # ── rotas ────────────────────────────────────────────────────────────────
     def add_route(self, method: str, path: str, handler: Handler) -> None:
         self._rotas[(method.upper(), path)] = handler
+
+    def add_prefix_route(self, method: str, prefix: str, handler: PrefixHandler) -> None:
+        """Rota por prefixo (`.../config/<KEY>`). Rota exata sempre vence; sufixo fora da forma
+        `[A-Za-z0-9_-.]{1,128}` e 404 — o sufixo vira nome de chave/nonce, nunca caminho."""
+        if not prefix.endswith("/"):
+            prefix += "/"
+        self._prefixos[(method.upper(), prefix)] = handler
 
     def _whoami(self, verified: VerifiedInitData, _corpo: dict) -> Tuple[int, dict]:
         return 200, {"ok": True, "api_url": str(self._public_url() or ""),
@@ -259,8 +270,20 @@ class MiniAppServer:
                     self._vazio(429, cors=True)
                     self._registrar(429, "auth_limit")
                     return
-                # 6. Rota.
-                handler = servidor._rotas.get((metodo, self._caminho()))
+                # 6. Rota: exata primeiro, prefixo depois.
+                caminho = self._caminho()
+                handler = servidor._rotas.get((metodo, caminho))
+                sufixo = None
+                if handler is None:
+                    for (m, prefixo), h in servidor._prefixos.items():
+                        if m == metodo and caminho.startswith(prefixo):
+                            bruto = unquote(caminho[len(prefixo):])
+                            if not _SUFFIX_RE.match(bruto):
+                                self._vazio(404, cors=True)
+                                self._registrar(404, "bad_suffix")
+                                return
+                            handler, sufixo = h, bruto
+                            break
                 if handler is None:
                     self._vazio(404, cors=True)
                     self._registrar(404, "no_route")
@@ -271,7 +294,10 @@ class MiniAppServer:
                     self._registrar(413, "body_too_large")
                     return
                 try:
-                    status, resposta = handler(verified, corpo)
+                    if sufixo is None:
+                        status, resposta = handler(verified, corpo)
+                    else:
+                        status, resposta = handler(verified, corpo, sufixo)
                 except Exception as erro:
                     self._json(500, {"ok": False})
                     self._registrar(500, type(erro).__name__)

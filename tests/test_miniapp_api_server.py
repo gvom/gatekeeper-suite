@@ -135,6 +135,27 @@ class ServerTests(unittest.TestCase):
         status, _h, corpo = self._req("GET", "/v1/miniapp/boom", headers=self._auth())
         self.assertEqual((status, corpo), (500, {"ok": False}))
 
+    def test_prefix_route_recebe_sufixo(self):
+        visto = {}
+        def handler(verified, corpo, sufixo):
+            visto["s"] = sufixo
+            return 200, {"ok": True}
+        self.server.add_prefix_route("POST", "/v1/miniapp/eco/", handler)
+        status, _h, _c = self._req("POST", "/v1/miniapp/eco/GATEKEEPER_LIVE", headers=self._auth(), body={})
+        self.assertEqual(status, 200)
+        self.assertEqual(visto["s"], "GATEKEEPER_LIVE")
+
+    def test_prefix_route_sufixo_invalido_e_404(self):
+        self.server.add_prefix_route("POST", "/v1/miniapp/eco/", lambda v, c, s: (200, {"ok": True}))
+        status, _h, _c = self._req("POST", "/v1/miniapp/eco/a%2Fb", headers=self._auth(), body={})
+        self.assertEqual(status, 404)
+
+    def test_rota_exata_vence_prefixo(self):
+        self.server.add_prefix_route("POST", "/v1/miniapp/eco/", lambda v, c, s: (200, {"ok": True, "via": "prefix"}))
+        self.server.add_route("POST", "/v1/miniapp/eco/undo", lambda v, c: (200, {"ok": True, "via": "exact"}))
+        status, _h, corpo = self._req("POST", "/v1/miniapp/eco/undo", headers=self._auth(), body={})
+        self.assertEqual(corpo["via"], "exact")
+
     def test_log_nunca_contem_initdata_nem_token(self):
         self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())
         self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(_init(user_id=42)))
