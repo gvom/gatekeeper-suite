@@ -145,5 +145,82 @@ class ConfigRoutesTests(unittest.TestCase):
         self.assertIn(("POST", "/v1/miniapp/daemon/restart"), s.rotas)
 
 
+class CardRoutesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-cards-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _card(self, kind="question", options=None, payload=None):
+        from suite_core.miniapp import decision_inbox as inbox
+        opts = options if options is not None else [["A", "B"]]
+        carga = payload if payload is not None else {"questions": [{"header": "H", "options": ["A", "B"]}]}
+        return inbox.post_card(kind, carga, opts, 60.0)
+
+    def test_get_card_open(self):
+        card = self._card()
+        status, corpo = routes.card_get(VERIFIED, {}, card.id)
+        self.assertEqual(status, 200)
+        self.assertEqual((corpo["id"], corpo["kind"], corpo["state"]), (card.id, "question", "open"))
+
+    def test_get_card_inexistente_e_404(self):
+        self.assertEqual(routes.card_get(VERIFIED, {}, "x" * 20)[0], 404)
+
+    def test_answer_question_valida_forma(self):
+        card = self._card()
+        self.assertEqual(routes.card_answer(VERIFIED, {"answers": {"0": [5]}}, card.id)[0], 400)
+        self.assertEqual(routes.card_answer(VERIFIED, {"answers": {}}, card.id)[0], 400)
+        status, corpo = routes.card_answer(VERIFIED, {"answers": {"0": [1]}}, card.id)
+        self.assertEqual((status, corpo["ok"]), (200, True))
+        status, corpo = routes.card_answer(VERIFIED, {"answers": {"0": [0]}}, card.id)
+        self.assertEqual((status, corpo["code"]), (409, "not_open"))
+
+    def test_answer_plan(self):
+        card = self._card(kind="plan", options=["execute", "modify"], payload={})
+        self.assertEqual(routes.card_answer(VERIFIED, {"value": "auto_review"}, card.id)[0], 400)
+        self.assertEqual(routes.card_answer(VERIFIED, {"value": "modify", "feedback": "x" * 5000}, card.id)[0], 400)
+        self.assertEqual(routes.card_answer(VERIFIED, {"value": "modify", "feedback": "trocar y"}, card.id)[0], 200)
+
+    def test_answer_permission(self):
+        card = self._card(kind="permission", options=["a", "d", "l"], payload={})
+        self.assertEqual(routes.card_answer(VERIFIED, {"decision": "A"}, card.id)[0], 400)
+        self.assertEqual(routes.card_answer(VERIFIED, {"decision": "d"}, card.id)[0], 200)
+
+    def test_get_card_answered_mostra_estado(self):
+        card = self._card(kind="plan", options=["execute"], payload={})
+        routes.card_answer(VERIFIED, {"value": "execute"}, card.id)
+        self.assertEqual(routes.card_get(VERIFIED, {}, card.id)[1]["state"], "answered")
+
+    def test_register_all_registra_cards(self):
+        class Srv:
+            def __init__(self): self.rotas = {}
+            def add_route(self, m, p, h): self.rotas[(m, p)] = h
+            def add_prefix_route(self, m, p, h): self.rotas[(m, p + "*")] = h
+        s = Srv()
+        routes.register_all(s, authorized_chat_id=str(UID))
+        self.assertIn(("GET", "/v1/miniapp/cards/*"), s.rotas)
+        self.assertIn(("POST", "/v1/miniapp/cards-answer/*"), s.rotas)
+
+
+class PollCapTests(unittest.TestCase):
+    def test_default_e_grampeado(self):
+        from suite_core.miniapp import poll_cap
+        with mock.patch("suite_core.config_registry.effective", return_value=("5", "default")):
+            self.assertEqual(poll_cap.poll_cap_s(), 5)
+        with mock.patch("suite_core.config_registry.effective", return_value=("1", "x")):
+            self.assertEqual(poll_cap.poll_cap_s(), 2)
+        with mock.patch("suite_core.config_registry.effective", return_value=("99", "x")):
+            self.assertEqual(poll_cap.poll_cap_s(), 25)
+        with mock.patch("suite_core.config_registry.effective", side_effect=RuntimeError):
+            self.assertEqual(poll_cap.poll_cap_s(), 25)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

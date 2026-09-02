@@ -38,6 +38,7 @@ const required = [
   'suite_core/miniapp/plan_reader.py',
   'suite_core/miniapp/routes.py',
   'suite_core/miniapp/decision_inbox.py',
+  'suite_core/miniapp/poll_cap.py',
   'scripts/harden_gatekeeper.py',
   'uninstall.py',
   'requirements.txt',

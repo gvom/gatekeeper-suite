@@ -83,9 +83,73 @@ def daemon_restart(verified, body: dict):
     return 200, {"ok": True, "detail": restart_daemon()}
 
 
+ROUTE_CARDS_PREFIX = ROUTE_PREFIX + "cards/"
+ROUTE_CARDS_ANSWER_PREFIX = ROUTE_PREFIX + "cards-answer/"
+FEEDBACK_MAX = 4000
+
+
+def card_get(verified, body: dict, card_id: str):
+    from . import decision_inbox as inbox
+    dados = inbox.read(card_id)
+    if dados is None:
+        return 404, {"ok": False, "code": "no_card"}
+    return 200, {"ok": True, "id": dados["id"], "kind": dados.get("kind"), "payload": dados.get("payload") or {},
+                 "options": dados.get("options") or [], "state": dados.get("state")}
+
+
+def _validate_answer(kind: str, options: list, body: dict):
+    """Devolve o payload normalizado ou None quando a forma nao bate com as opcoes do card."""
+    if kind == "question":
+        respostas = body.get("answers")
+        if not isinstance(respostas, dict) or len(respostas) != len(options):
+            return None
+        saida = {}
+        for indice_q, opcoes in enumerate(options):
+            escolha = respostas.get(str(indice_q))
+            if not isinstance(escolha, list) or not escolha:
+                return None
+            try:
+                escolhidos = sorted({int(x) for x in escolha})
+            except (TypeError, ValueError):
+                return None
+            if any(not 0 <= i < len(opcoes) for i in escolhidos):
+                return None
+            saida[str(indice_q)] = escolhidos
+        return {"answers": saida}
+    if kind == "plan":
+        valor = str(body.get("value") or "")
+        feedback = str(body.get("feedback") or "")
+        if valor not in options or len(feedback) > FEEDBACK_MAX:
+            return None
+        return {"value": valor, "feedback": feedback}
+    if kind == "permission":
+        decisao = str(body.get("decision") or "")
+        if decisao not in options:
+            return None
+        return {"decision": decisao}
+    return None
+
+
+def card_answer(verified, body: dict, card_id: str):
+    from . import decision_inbox as inbox
+    dados = inbox.read(card_id)
+    if dados is None:
+        return 404, {"ok": False, "code": "no_card"}
+    if dados.get("state") != inbox.OPEN:
+        return 409, {"ok": False, "code": "not_open"}
+    carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body)
+    if carga is None:
+        return 400, {"ok": False, "code": "bad_answer"}
+    if not inbox.answer(card_id, carga, str(verified.user_id)):
+        return 409, {"ok": False, "code": "not_open"}
+    return 200, {"ok": True}
+
+
 def register_all(server, *, authorized_chat_id: str) -> None:
     """Registra todas as rotas deste pacote no servidor. Cresce por fase; a ordem nao importa."""
     server.add_route("GET", ROUTE_PLAN_CURRENT, plan_current)
     server.add_route("POST", ROUTE_CONFIG_UNDO, make_config_undo(authorized_chat_id))
     server.add_prefix_route("POST", ROUTE_CONFIG_PREFIX, make_config_set(authorized_chat_id))
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
+    server.add_prefix_route("GET", ROUTE_CARDS_PREFIX, card_get)
+    server.add_prefix_route("POST", ROUTE_CARDS_ANSWER_PREFIX, card_answer)

@@ -1410,7 +1410,7 @@ git commit -m "feat: Decision Inbox com CAS para respostas da Mini App"
   ```
   Validação de forma em `card_answer` por `kind`: `question` → `body["answers"]` é dict `{str(indice_pergunta): [int,...]}` com **exatamente** `len(options)` chaves e cada índice em `range(len(options[q]))`; `plan` → `body["value"] in options` e `feedback` string ≤ 4000; `permission` → `body["decision"] in options`. O sufixo de `cards/<id>/answer` chega como `"<id>/answer"` — o `_SUFFIX_RE` do servidor não aceita `/`; por isso **registrar duas rotas de prefixo**: `GET cards/` (sufixo `<id>`) e `POST cards-answer/` (sufixo `<id>`). Rota final: `POST /v1/miniapp/cards-answer/<id>`.
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_miniapp_routes.py`:
+- [x] **Step 1: Teste** — anexar em `tests/test_miniapp_routes.py`:
 ```python
 class CardRoutesTests(unittest.TestCase):
     def setUp(self):
@@ -1488,9 +1488,9 @@ class PollCapTests(unittest.TestCase):
             self.assertEqual(poll_cap.poll_cap_s(), 25)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`AttributeError: card_get`).
+- [x] **Step 2: Rodar** — FAIL (`AttributeError: card_get`).
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/poll_cap.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/poll_cap.py`:
 ```python
 """Cadencia do getUpdates enquanto ha um card da Mini App aberto (decisao do dono, C2)."""
 from __future__ import annotations
@@ -1574,7 +1574,7 @@ E em `register_all`:
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/poll_cap.py',`.
 
-- [ ] **Step 4: Rodar + commit**
+- [x] **Step 4: Rodar + commit**
 ```bash
 python -m pytest tests/test_miniapp_routes.py -q
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
