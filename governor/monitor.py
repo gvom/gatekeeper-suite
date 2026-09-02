@@ -924,6 +924,18 @@ def stop_running_monitor(timeout: float = 10.0) -> Optional[int]:
     return None
 
 
+def restart_daemon() -> str:
+    """Reinicia o daemon (usado pela tela /config e pela Mini App). Nunca levanta.
+
+    Extraido de `ConfigSession._restart` (Arco C, 6a) para que a API da Mini App reaproveite o
+    MESMO gesto sem instanciar a tela de chat."""
+    try:
+        stop_running_monitor()
+        return "daemon reiniciado" if spawn_detached() else "daemon nao reiniciou"
+    except Exception as erro:
+        return f"falha ao reiniciar: {type(erro).__name__}"
+
+
 def needs_restart() -> bool:
     """True when no live monitor is stamping the state, or it runs a different build."""
     config = load_config()

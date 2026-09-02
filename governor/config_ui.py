@@ -491,9 +491,8 @@ class ConfigSession:
 
     def _restart(self) -> str:
         try:
-            from .monitor import spawn_detached, stop_running_monitor
-            stop_running_monitor()
-            return "daemon reiniciado" if spawn_detached() else "daemon nao reiniciou"
+            from .monitor import restart_daemon
+            return restart_daemon()
         except Exception as erro:
             return f"falha ao reiniciar: {type(erro).__name__}"
 

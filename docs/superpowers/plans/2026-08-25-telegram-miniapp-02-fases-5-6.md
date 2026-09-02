@@ -824,7 +824,7 @@ git commit -m "feat: rotas por prefixo no servidor da Mini App"
   ROUTE_CONFIG_PREFIX = ROUTE_PREFIX + "config/"; ROUTE_CONFIG_UNDO = ROUTE_PREFIX + "config/undo"; ROUTE_DAEMON_RESTART = ROUTE_PREFIX + "daemon/restart"
   ```
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_miniapp_routes.py`:
+- [x] **Step 1: Teste** — anexar em `tests/test_miniapp_routes.py`:
 ```python
 class ConfigRoutesTests(unittest.TestCase):
     def setUp(self):
@@ -905,9 +905,9 @@ class ConfigRoutesTests(unittest.TestCase):
         self.assertIn(("POST", "/v1/miniapp/daemon/restart"), s.rotas)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q` → `AttributeError: module 'suite_core.miniapp.routes' has no attribute 'make_config_set'`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q` → `AttributeError: module 'suite_core.miniapp.routes' has no attribute 'make_config_set'`.
 
-- [ ] **Step 3: `governor/monitor.py`** — após a função `stop_running_monitor` (fim dela), adicionar:
+- [x] **Step 3: `governor/monitor.py`** — após a função `stop_running_monitor` (fim dela), adicionar:
 ```python
 def restart_daemon() -> str:
     """Reinicia o daemon (usado pela tela /config e pela Mini App). Nunca levanta.
@@ -942,7 +942,7 @@ por
             return f"falha ao reiniciar: {type(erro).__name__}"
 ```
 
-- [ ] **Step 4: `routes.py`** — adicionar constantes e handlers (após `plan_current`, antes de `register_all`):
+- [x] **Step 4: `routes.py`** — adicionar constantes e handlers (após `plan_current`, antes de `register_all`):
 ```python
 ROUTE_CONFIG_PREFIX = ROUTE_PREFIX + "config/"
 ROUTE_CONFIG_UNDO = ROUTE_PREFIX + "config/undo"
@@ -1009,13 +1009,13 @@ E em `register_all`, após a linha do `plan_current`:
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
 ```
 
-- [ ] **Step 5: Rodar**
+- [x] **Step 5: Rodar**
 ```bash
 python -m pytest tests/test_miniapp_routes.py tests/test_config_groups.py tests/test_settings_writer.py -q
 ```
 Se `test_toggle_bool_editavel_grava` falhar por `cw_busy`/lease: o `settings-write` lease usa `directory=alvo.parent` dentro de `CLAUDE_CONFIG_DIR` temporário — não deve colidir. Se falhar por `not_persisted`, verificar que `os.environ` não tem `GATEKEEPER_LIVE` exportada (é `process-env` sombreando) — remover a variável no `setUp` com `os.environ.pop("GATEKEEPER_LIVE", None)`.
 
-- [ ] **Step 6: Suíte + commit**
+- [x] **Step 6: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/monitor.py governor/config_ui.py suite_core/miniapp/routes.py tests/test_miniapp_routes.py
