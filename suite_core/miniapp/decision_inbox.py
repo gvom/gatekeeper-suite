@@ -1,0 +1,153 @@
+"""Decision Inbox: onde a Mini App deposita respostas e o laco do hook as recolhe.
+
+Um JSON por card em `suite_dir()/miniapp/cards/<id>.json`, `0o600`, escrito com
+`atomic_write_json`; toda mutacao roda sob `FileLease("miniapp-inbox")` com read-compare-write
+no MESMO closure — e o mesmo desenho do `_remote_ask_cas` do guardiao, e pelo mesmo motivo: duas
+autoridades sobre a mesma decisao e o pior defeito possivel aqui.
+
+Estados: open -> answered (pela API, uma vez) -> consumed (pelo laco do hook, uma vez).
+open -> closed quando o fluxo termina por outro caminho (chat/prazo). Silencio nunca vira
+resposta; arquivo ilegivel vira None.
+"""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from ..locks import FileLease
+from ..paths import atomic_write_json, load_json, suite_dir
+
+OPEN, ANSWERED, CONSUMED, CLOSED = "open", "answered", "consumed", "closed"
+LEASE = "miniapp-inbox"
+GC_GRACE_S = 600.0
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+@dataclass(frozen=True)
+class Card:
+    id: str
+    kind: str
+    payload: dict
+    options: list
+    state: str
+    ts: float
+    ttl: float
+
+
+def cards_dir(base_dir=None) -> Path:
+    return (base_dir or suite_dir()) / "miniapp" / "cards"
+
+
+def _caminho(card_id: str, base_dir) -> Optional[Path]:
+    if not isinstance(card_id, str) or not _ID_RE.match(card_id):
+        return None
+    return cards_dir(base_dir) / f"{card_id}.json"
+
+
+def _ler(caminho: Path) -> Optional[dict]:
+    dados = load_json(caminho, None)
+    return dados if isinstance(dados, dict) and dados.get("id") else None
+
+
+def post_card(kind: str, payload: dict, options: list, ttl_s: float, *, base_dir=None,
+              clock: Callable[[], float] = time.time) -> Card:
+    pasta = cards_dir(base_dir)
+    pasta.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(pasta, 0o700)
+    except OSError:
+        pass
+    card_id = secrets.token_urlsafe(16)
+    agora = float(clock())
+    registro = {"id": card_id, "kind": str(kind), "payload": dict(payload or {}),
+                "options": list(options or []), "state": OPEN, "ts": agora,
+                "ttl": max(1.0, float(ttl_s)), "answer": None, "state_ts": agora}
+    atomic_write_json(pasta / f"{card_id}.json", registro, mode=0o600)
+    return Card(id=card_id, kind=registro["kind"], payload=registro["payload"],
+                options=registro["options"], state=OPEN, ts=agora, ttl=registro["ttl"])
+
+
+def read(card_id: str, *, base_dir=None) -> Optional[dict]:
+    caminho = _caminho(card_id, base_dir)
+    return _ler(caminho) if caminho is not None else None
+
+
+def _cas(card_id: str, base_dir, clock, mutate) -> Optional[dict]:
+    """Aplica `mutate(dados) -> bool` sob o lease; devolve os dados gravados ou None."""
+    caminho = _caminho(card_id, base_dir)
+    if caminho is None:
+        return None
+    lease = FileLease(LEASE, directory=cards_dir(base_dir), stale_after=10.0)
+    if not lease.acquire(timeout=3.0):
+        return None
+    try:
+        dados = _ler(caminho)
+        if dados is None or not mutate(dados):
+            return None
+        dados["state_ts"] = float(clock())
+        atomic_write_json(caminho, dados, mode=0o600)
+        return dados
+    except Exception:
+        return None
+    finally:
+        lease.release()
+
+
+def answer(card_id: str, payload: dict, actor: str, *, base_dir=None,
+           clock: Callable[[], float] = time.time) -> bool:
+    def _mut(dados: dict) -> bool:
+        if dados.get("state") != OPEN:
+            return False
+        dados["state"] = ANSWERED
+        dados["answer"] = {"payload": dict(payload or {}), "actor": str(actor), "ts": float(clock())}
+        return True
+    return _cas(card_id, base_dir, clock, _mut) is not None
+
+
+def take(card_id: str, *, base_dir=None, clock: Callable[[], float] = time.time) -> Optional[dict]:
+    def _mut(dados: dict) -> bool:
+        if dados.get("state") != ANSWERED:
+            return False
+        dados["state"] = CONSUMED
+        return True
+    gravado = _cas(card_id, base_dir, clock, _mut)
+    if gravado is None:
+        return None
+    resposta = gravado.get("answer") or {}
+    carga = resposta.get("payload")
+    return dict(carga) if isinstance(carga, dict) else {}
+
+
+def close(card_id: str, *, base_dir=None, clock: Callable[[], float] = time.time) -> None:
+    def _mut(dados: dict) -> bool:
+        if dados.get("state") != OPEN:
+            return False
+        dados["state"] = CLOSED
+        return True
+    _cas(card_id, base_dir, clock, _mut)
+
+
+def gc(*, base_dir=None, clock: Callable[[], float] = time.time) -> int:
+    pasta = cards_dir(base_dir)
+    if not pasta.is_dir():
+        return 0
+    agora = float(clock())
+    removidos = 0
+    for caminho in pasta.glob("*.json"):
+        dados = _ler(caminho)
+        try:
+            vencimento = float((dados or {}).get("ts") or 0) + float((dados or {}).get("ttl") or 0) + GC_GRACE_S
+        except (TypeError, ValueError):
+            vencimento = 0.0
+        if dados is None or agora >= vencimento:
+            try:
+                caminho.unlink()
+                removidos += 1
+            except OSError:
+                pass
+    return removidos

@@ -1,0 +1,89 @@
+"""Decision Inbox: um JSON por card, CAS open->answered->consumed, fail-closed na leitura."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from suite_core.miniapp import decision_inbox as inbox  # noqa: E402
+
+
+class Relogio:
+    def __init__(self, t=1000.0): self.t = t
+    def __call__(self): return self.t
+
+
+class InboxTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="inbox-"))
+        self.rel = Relogio()
+
+    def _post(self, **kw):
+        return inbox.post_card("question", {"q": 1}, [["a", "b"]], 60.0, base_dir=self.base, clock=self.rel, **kw)
+
+    def test_post_cria_arquivo_0600_com_estado_open(self):
+        card = self._post()
+        caminho = inbox.cards_dir(self.base) / f"{card.id}.json"
+        self.assertTrue(caminho.is_file())
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        self.assertEqual(dados["state"], "open")
+        self.assertEqual(dados["kind"], "question")
+        self.assertIsNone(dados["answer"])
+        self.assertGreaterEqual(len(card.id), 16)
+
+    def test_read_devolve_dict_e_none_para_desconhecido(self):
+        card = self._post()
+        self.assertEqual(inbox.read(card.id, base_dir=self.base)["id"], card.id)
+        self.assertIsNone(inbox.read("naoexiste", base_dir=self.base))
+        self.assertIsNone(inbox.read("../../etc/passwd", base_dir=self.base))
+
+    def test_answer_take_close(self):
+        card = self._post()
+        self.assertIsNone(inbox.take(card.id, base_dir=self.base, clock=self.rel), "sem resposta nao ha o que tomar")
+        self.assertTrue(inbox.answer(card.id, {"x": 1}, "987", base_dir=self.base, clock=self.rel))
+        self.assertFalse(inbox.answer(card.id, {"x": 2}, "987", base_dir=self.base, clock=self.rel), "segunda resposta perde")
+        self.assertEqual(inbox.take(card.id, base_dir=self.base, clock=self.rel), {"x": 1})
+        self.assertIsNone(inbox.take(card.id, base_dir=self.base, clock=self.rel), "take e uma vez so")
+        self.assertEqual(inbox.read(card.id, base_dir=self.base)["state"], "consumed")
+
+    def test_close_fecha_open_e_nao_mexe_em_answered(self):
+        a = self._post(); b = self._post()
+        inbox.answer(b.id, {"x": 1}, "987", base_dir=self.base, clock=self.rel)
+        inbox.close(a.id, base_dir=self.base, clock=self.rel)
+        inbox.close(b.id, base_dir=self.base, clock=self.rel)
+        self.assertEqual(inbox.read(a.id, base_dir=self.base)["state"], "closed")
+        self.assertEqual(inbox.read(b.id, base_dir=self.base)["state"], "answered")
+        self.assertFalse(inbox.answer(a.id, {"x": 1}, "987", base_dir=self.base, clock=self.rel))
+
+    def test_arquivo_corrompido_e_none_e_answer_false(self):
+        card = self._post()
+        (inbox.cards_dir(self.base) / f"{card.id}.json").write_text("{nao e json", encoding="utf-8")
+        self.assertIsNone(inbox.read(card.id, base_dir=self.base))
+        self.assertFalse(inbox.answer(card.id, {}, "987", base_dir=self.base, clock=self.rel))
+        self.assertIsNone(inbox.take(card.id, base_dir=self.base, clock=self.rel))
+
+    def test_gc_remove_vencidos(self):
+        card = self._post()
+        self.assertEqual(inbox.gc(base_dir=self.base, clock=self.rel), 0)
+        self.rel.t += 60.0 + 600.0 + 1
+        self.assertEqual(inbox.gc(base_dir=self.base, clock=self.rel), 1)
+        self.assertIsNone(inbox.read(card.id, base_dir=self.base))
+
+    def test_concorrencia_uma_resposta_vence(self):
+        card = self._post()
+        resultados = []
+        def tentar(i):
+            resultados.append(inbox.answer(card.id, {"i": i}, "987", base_dir=self.base, clock=self.rel))
+        threads = [threading.Thread(target=tentar, args=(i,)) for i in range(8)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(sum(1 for r in resultados if r), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1126,7 +1126,7 @@ git commit -m "feat: edicao de configuracao na tela da Mini App; fase 6a conclui
   ```
   Formato do arquivo: `{"id","kind","payload","options","state","ts","ttl","answer": {"payload","actor","ts"}|null,"state_ts"}`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_inbox.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_inbox.py`:
 ```python
 """Decision Inbox: um JSON por card, CAS open->answered->consumed, fail-closed na leitura."""
 from __future__ import annotations
@@ -1219,9 +1219,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
+- [x] **Step 2: Rodar** — FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implementar** — criar `suite_core/miniapp/decision_inbox.py`:
+- [x] **Step 3: Implementar** — criar `suite_core/miniapp/decision_inbox.py`:
 ```python
 """Decision Inbox: onde a Mini App deposita respostas e o laco do hook as recolhe.
 
@@ -1379,9 +1379,9 @@ def gc(*, base_dir=None, clock: Callable[[], float] = time.time) -> int:
 ```
 `verify-npm-package.js`: `+ 'suite_core/miniapp/decision_inbox.py',`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_inbox.py -q` → 7 passed. (Se `test_concorrencia` falhar com `FileLease` no Windows por `PermissionError` em `unlink` de lock stale: não é stale aqui; se persistir → E1.)
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_inbox.py -q` → 7 passed. (Se `test_concorrencia` falhar com `FileLease` no Windows por `PermissionError` em `unlink` de lock stale: não é stale aqui; se persistir → E1.)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 python -m pytest tests/ -q && node scripts/verify-npm-package.js
 git add suite_core/miniapp/decision_inbox.py scripts/verify-npm-package.js tests/test_miniapp_inbox.py
