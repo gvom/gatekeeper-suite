@@ -621,7 +621,7 @@ git commit -m "feat: linha web_app 'Ler plano completo' na decisao de plano"
 - Modify: `miniapp/web/app.js` — dentro de `renderScreen`, novo `case "plan"`; nova função `renderPlan(root)`
 - Modify: `docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` (roadmap Fase 5)
 
-- [ ] **Step 1: `app.js`** — adicionar a função (antes de `renderScreen`):
+- [x] **Step 1: `app.js`** — adicionar a função (antes de `renderScreen`): *(divergência mecânica: `renderScreen`/`case` não existem no app.js real — Fase 3/4 já usam `window.GK_SCREENS[screen] = function(ctx, root, h)`; aplicado como `SCREENS.plan = function (ctx, root, h) {...}` usando `h.api`/`h.el`/`h.fallback`, ver ESC-20260902-01)*
 ```javascript
 // Render de markdown MINIMO e seguro: paragrafos, titulos (#), listas (-/*) e blocos ```.
 // Tudo via textContent/createElement — nunca innerHTML: o plano e texto do dono, mas passa por
@@ -670,16 +670,16 @@ async function renderPlan(root) {
 ```
 Em `renderScreen(screen, params)`, adicionar `case "plan": return renderPlan(document.getElementById("app"));` junto aos outros `case`.
 
-- [ ] **Step 2: Publicar a página** (mesmo procedimento do plano 01 — deploy do diretório `miniapp/web/` no host estático configurado em `GATEKEEPER_MINIAPP_STATIC_URL`).
+- [x] **Step 2: Publicar a página** (mesmo procedimento do plano 01 — deploy do diretório `miniapp/web/` no host estático configurado em `GATEKEEPER_MINIAPP_STATIC_URL`). Publicado no Netlify (redeploy manual do site já existente).
 
-- [ ] **Step 3: Gate manual Fase 5** — com `GATEKEEPER_MINIAPP_ENABLED=true`, `SURFACE=miniapp`, API e túnel de pé:
-1. Em uma sessão do Claude Code, entrar em plan mode e sair com um plano > 4096 caracteres. No chat chega a mensagem "📋 Plano aguardando sua decisão" com `… plano truncado aqui.` **e** 4ª linha `📱 Ler plano completo`.
-2. Tocar → Mini App abre na tela `plan`, mostra `Rodada 1 · hash <12>` **igual** ao hash do chat, texto íntegro (contar caracteres bate com o cabeçalho do chat).
-3. Tocar `▶ Executar` **no chat** → `ALLOW` no terminal como antes.
-4. Com `SURFACE=chat` (via `/config`), repetir 1 → mensagem sem a 4ª linha (byte-idêntica).
-5. Registrar horas do log (`governor.log`/`miniapp.log`) na linha Fase 5 do roadmap: `**CONCLUÍDA** <data> (gate 1-4 ok)`. Falha → E6.
+- [x] **Step 3: Gate manual Fase 5** — com `GATEKEEPER_MINIAPP_ENABLED=true`, `SURFACE=miniapp`, API e túnel de pé:
+1. Em uma sessão do Claude Code, entrar em plan mode e sair com um plano > 4096 caracteres. No chat chega a mensagem "📋 Plano aguardando sua decisão" com `… plano truncado aqui.` **e** 4ª linha `📱 Ler plano completo`. **OK** — confirmado pelo dono (mensagem chegou com botão).
+2. Tocar → Mini App abre na tela `plan`, mostra `Rodada 1 · hash <12>` **igual** ao hash do chat, texto íntegro (contar caracteres bate com o cabeçalho do chat). **OK** — dono confirmou "abriu e exibiu o plano completo" e hash/rodada visíveis.
+3. Tocar `▶ Executar` **no chat** → `ALLOW` no terminal como antes. **OK** — script real (`plan_gate.resolve`) recebeu `decisao: allow - Plano aprovado por voce.`; `miniapp.log` 2026-09-02 13:02:12-13:03:38 mostra 3x `GET whoami -> 200` + 3x `GET plan/current -> 200`.
+4. Com `SURFACE=chat` (via `/config`), repetir 1 → mensagem sem a 4ª linha (byte-idêntica). **OK** — dono confirmou "sem botão"; `miniapp.log` sem novas entradas nesse teste (nenhuma chamada à API, consistente com ausência de botão); decisão real recebida `allow - Plano aprovado.` (variante sem "por você" do modo chat).
+5. Registrado na linha Fase 5 do roadmap (`docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` §4): `**CONCLUÍDA** 2026-09-02 (gate 1-4 ok)`.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 ```bash
 git add miniapp/web/app.js docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
 git commit -m "feat: tela de leitura do plano na Mini App; fase 5 concluida"
