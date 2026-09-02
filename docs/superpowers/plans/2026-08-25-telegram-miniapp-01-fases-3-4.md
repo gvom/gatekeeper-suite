@@ -855,7 +855,7 @@ git commit -m "docs: gate da fase 3 do arco Mini App e hipotese do SO"
 - Produces: `suite_core.session_status.default_payload() -> dict` (`{}` ou `{"session_id", "transcript_path"?}`); `suite_core.session_status.transcript_for_session(session_id: str) -> Optional[Path]`.
 - `governor/config_trigger._status_payload()` continua existindo e devolve `default_payload()` (compat).
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_session_status.py`:
+- [x] **Step 1: Teste** — anexar em `tests/test_session_status.py`:
 ```python
 class TestDefaultPayload(unittest.TestCase):
     """`default_payload` saiu de config_trigger para a API da Mini App reusar (Arco C)."""
@@ -890,9 +890,9 @@ class TestDefaultPayload(unittest.TestCase):
             self.assertEqual(ct._status_payload(), {"session_id": "x"})
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_session_status.py -q -k DefaultPayload` → `AttributeError: default_payload`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_session_status.py -q -k DefaultPayload` → `AttributeError: default_payload`.
 
-- [ ] **Step 3: Implementar em `suite_core/session_status.py`** — após o `return` final de `collect()`, inserir:
+- [x] **Step 3: Implementar em `suite_core/session_status.py`** — após o `return` final de `collect()`, inserir:
 ```python
 def transcript_for_session(session_id: str):
     """Transcript da sessao, se existir: `<config>/projects/*/<id>.jsonl`. E o unico sinal de vida
@@ -952,7 +952,7 @@ def _status_payload() -> dict:
 ```
 (`_transcript_da_sessao` não tem outro chamador — confirmar com `grep -n _transcript_da_sessao governor/ suite_core/ tests/`; se houver, manter a função como alias `_transcript_da_sessao = transcript_for_session` importado — não é E2.)
 
-- [ ] **Step 4: Rodar + suíte + commit**
+- [x] **Step 4: Rodar + suíte + commit**
 ```bash
 python -m pytest tests/test_session_status.py tests/test_remote_consumers.py -q
 python -m pytest tests/ -q

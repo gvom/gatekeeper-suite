@@ -203,6 +203,52 @@ def collect(payload: Optional[dict] = None) -> SessionStatus:
         last_activity_age_s=idade_atividade, notes=tuple(notas), failures=tuple(falhas))
 
 
+def transcript_for_session(session_id: str):
+    """Transcript da sessao, se existir: `<config>/projects/*/<id>.jsonl`. E o unico sinal de vida
+    que um processo fora da sessao alcanca — o Claude Code grava cada evento ali."""
+    if not session_id:
+        return None
+    try:
+        from .paths import config_base_dir
+        for caminho in (config_base_dir() / "projects").glob(f"*/{session_id}.jsonl"):
+            return caminho
+    except Exception:
+        pass
+    return None
+
+
+def default_payload() -> dict:
+    """Identidade da sessao para o relatorio quando quem pergunta nao esta dentro de uma.
+
+    Veio de `governor.config_trigger._status_payload` (Arco C): a API da Mini App precisa do
+    mesmo criterio. D13 (2026-08-13): entre as execucoes abertas vence a de transcript mais
+    fresco — `open_runs()[0]` escolhia manifesto de processo morto. Sem transcript, vale a ordem
+    antiga; sem execucao aberta, `{}` e o relatorio sai global.
+    """
+    try:
+        from .run_manifest import ManifestStore
+        abertas = ManifestStore().open_runs()
+        if not abertas:
+            return {}
+        melhor, melhor_mtime, melhor_transcript = abertas[0], float("-inf"), ""
+        for execucao in abertas:
+            caminho = transcript_for_session(execucao.session_id)
+            if caminho is None:
+                continue
+            try:
+                mtime = caminho.stat().st_mtime
+            except OSError:
+                continue
+            if mtime > melhor_mtime:
+                melhor, melhor_mtime, melhor_transcript = execucao, mtime, str(caminho)
+        payload = {"session_id": melhor.session_id}
+        if melhor_transcript:
+            payload["transcript_path"] = melhor_transcript
+        return payload
+    except Exception:
+        return {}
+
+
 _TITULOS = {
     "pt": {
         RUNNING: "▶️ Executando", IDLE: "⏸ Sem atividade recente",

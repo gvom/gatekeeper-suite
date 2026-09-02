@@ -205,5 +205,38 @@ class TestComandoNoTelegram(unittest.TestCase):
         self.assertEqual(self.ct._html_escape("<b>&"), "&lt;b&gt;&amp;")
 
 
+class TestDefaultPayload(unittest.TestCase):
+    """`default_payload` saiu de config_trigger para a API da Mini App reusar (Arco C)."""
+
+    def test_sem_execucao_aberta_e_vazio(self):
+        from unittest import mock
+        loja = mock.MagicMock(); loja.open_runs.return_value = []
+        with mock.patch("suite_core.run_manifest.ManifestStore", return_value=loja):
+            self.assertEqual(ss.default_payload(), {})
+
+    def test_escolhe_transcript_mais_fresco(self):
+        import os, tempfile, time
+        from unittest import mock
+        base = Path(tempfile.mkdtemp())
+        (base / "projects" / "p").mkdir(parents=True)
+        a = base / "projects" / "p" / "aaa.jsonl"; a.write_text("{}")
+        b = base / "projects" / "p" / "bbb.jsonl"; b.write_text("{}")
+        agora = time.time()
+        os.utime(a, (agora - 100, agora - 100)); os.utime(b, (agora, agora))
+        ra = mock.MagicMock(session_id="aaa"); rb = mock.MagicMock(session_id="bbb")
+        loja = mock.MagicMock(); loja.open_runs.return_value = [ra, rb]
+        with mock.patch("suite_core.run_manifest.ManifestStore", return_value=loja), \
+                mock.patch("suite_core.paths.config_base_dir", return_value=base):
+            payload = ss.default_payload()
+        self.assertEqual(payload["session_id"], "bbb")
+        self.assertTrue(payload["transcript_path"].endswith("bbb.jsonl"))
+
+    def test_config_trigger_delega(self):
+        from governor import config_trigger as ct
+        from unittest import mock
+        with mock.patch("suite_core.session_status.default_payload", return_value={"session_id": "x"}):
+            self.assertEqual(ct._status_payload(), {"session_id": "x"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

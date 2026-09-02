@@ -217,58 +217,14 @@ def _send_status(chat_id: str, transport: Callable) -> None:
         pass
 
 
-def _transcript_da_sessao(session_id: str):
-    """Transcript da sessao, se existir: `<config>/projects/*/<id>.jsonl`.
-
-    E o unico sinal de vida que o daemon alcanca sem estar dentro da sessao: o Claude Code
-    grava cada evento ali, entao o mtime datado e "a sessao mexeu ha X".
-    """
-    if not session_id:
-        return None
-    try:
-        from suite_core.paths import config_base_dir
-        for caminho in (config_base_dir() / "projects").glob(f"*/{session_id}.jsonl"):
-            return caminho
-    except Exception:
-        pass
-    return None
-
-
 def _status_payload() -> dict:
-    """Identidade da sessao para o relatorio, quando ha uma.
-
-    O daemon nao roda dentro de uma sessao, entao ele nao recebe `session_id` de payload nenhum.
-
-    D13 (medido 2026-08-13, ~21h40): `open_runs()[0]` escolhia o manifesto mais recente MESMO com
-    o processo morto — o `/status` reportou uma sessao fechada (fases `waiting_user` abertas)
-    enquanto outra rodava de verdade. Entre as execucoes abertas, vence a de transcript mais
-    fresco; o caminho segue no payload para o relatorio datar a ultima atividade e classificar
-    a sessao parada como `STALE` em vez de "indeterminado". Sem transcript nenhum, vale a ordem
-    antiga — e quando nao ha execucao aberta, o relatorio sai global e diz isso.
-    """
+    """Delegacao: a logica mora em `suite_core.session_status.default_payload` desde o Arco C,
+    para a API da Mini App usar o mesmo criterio (D13) que o `/status` do chat."""
     try:
-        from suite_core.run_manifest import ManifestStore
-        abertas = ManifestStore().open_runs()
-        if not abertas:
-            return {}
-        melhor, melhor_mtime, melhor_transcript = abertas[0], float("-inf"), ""
-        for execucao in abertas:
-            caminho = _transcript_da_sessao(execucao.session_id)
-            if caminho is None:
-                continue
-            try:
-                mtime = caminho.stat().st_mtime
-            except OSError:
-                continue
-            if mtime > melhor_mtime:
-                melhor, melhor_mtime, melhor_transcript = execucao, mtime, str(caminho)
-        payload = {"session_id": melhor.session_id}
-        if melhor_transcript:
-            payload["transcript_path"] = melhor_transcript
-        return payload
+        from suite_core.session_status import default_payload
+        return default_payload()
     except Exception:
-        pass
-    return {}
+        return {}
 
 def serve(*, config: Optional[GovernorConfig] = None,
           transport: Optional[Callable] = None,
