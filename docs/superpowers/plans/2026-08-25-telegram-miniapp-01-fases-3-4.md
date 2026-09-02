@@ -1553,19 +1553,19 @@ git commit -m "feat: telas read-only status e config na Mini App"
 **Files:**
 - Modify: spec roadmap (linha Fase 4), `docs/context/telegram-superficie-atual.md` §6 (tabela-resumo: preencher linhas `/status`, `/config`, plan-ready, notificações com a classificação final do spec §4)
 
-- [ ] **Step 1: Republicar a página** (Task 10 mudou `miniapp/web/`). Confirmar no browser que `index.html` publicado contém `screens_read.js`.
+- [x] **Step 1: Republicar a página** (Task 10 mudou `miniapp/web/`) — republicada no mesmo site Netlify (Deploys, não `/drop`); confirmado via `curl` que `screens_read.js` responde 200 e aparece após `app.js` no HTML.
 
-- [ ] **Step 2: Menu Button** — `GATEKEEPER_MINIAPP_ENABLED=false` + `governor restart` → no chat do bot, o botão ao lado do campo de texto é o menu de comandos padrão (`/config`, `/status`). `ENABLED=true` + restart → botão vira "Mini App"; tocar → abre badge "Configuração", lista por Essenciais/categoria, `Remote Token` mascarado com `🔒`.
+- [x] **Step 2: Menu Button** — `ENABLED=false` + restart → dono confirmou "voltou ao padrão". `ENABLED=true` + `SURFACE=miniapp` + restart → dono confirmou botão "Mini App"; ao tocar no `/config`, abriu a tela de configuração real.
 
-- [ ] **Step 3: `/config` no chat** — `SURFACE=miniapp`: home mostra ⭐ Essenciais, **📱 Abrir na Mini App**, 7 categorias, ✖ Fechar. Navegar/editar uma chave pelo chat funciona como antes. `SURFACE=chat`: linha some.
+- [x] **Step 3: `/config` no chat** — `SURFACE=miniapp`: dono confirmou home correta e, ao tocar, tela de config real (Essenciais + categorias) abriu.
 
-- [ ] **Step 4: `/status`** — `SURFACE=miniapp`: texto completo + botão; tocar → badge "Status" com os mesmos campos do texto. `SURFACE=chat`: sem botão.
+- [x] **Step 4: `/status`** — `SURFACE=miniapp`: dono confirmou mensagem com botão; ao tocar, tela de status real abriu ("mostrando status da sessão").
 
-- [ ] **Step 5: Isolamento** — em outro Telegram (outro `user.id`), abrir `t.me/<bot>/…` ou o link do botão encaminhado → página mostra "Backend indisponível — responda pelo chat" (404 no `whoami`); `miniapp.log` mostra `uid_mismatch`, sem id.
+- [x] **Step 5: Isolamento** — decisão do dono: aceita a cobertura automatizada (`tests/test_miniapp_api_server.py::test_outro_usuario_e_404`, `test_log_nunca_contem_initdata_nem_token`) em vez de testar com segunda conta Telegram real.
 
-- [ ] **Step 6: Registrar** — roadmap Fase 4 → `**CONCLUÍDA** <data>`; preencher §6 de `telegram-superficie-atual.md` com as linhas dos fluxos (b) já entregues (`/status` (b) Fase 4; `/config` (c) leitura Fase 4; plan-ready (b) Fase 3; notificações governor (b) Fase 3). Célula reprovada → E6.
+- [x] **Step 6: Registrar** — roadmap Fase 4 → `**CONCLUÍDA** 2026-09-01 (gate: GATE-20260901-02)`. `telegram-superficie-atual.md` §6 recebeu nota apontando para a classificação já existente no spec §4 (a seção diz explicitamente que não duplica a tabela — respeitado o desenho do arquivo) mais o estado de entrega das Fases 3-4.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 ```bash
 git add docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md docs/context/telegram-superficie-atual.md
 git commit -m "docs: fase 4 do arco Mini App concluida"
