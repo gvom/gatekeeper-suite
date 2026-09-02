@@ -1445,16 +1445,16 @@ git commit -m "feat: botao web_app aditivo na home do /config e no /status"
 - Modify: `miniapp/web/index.html` (novo `<script src="screens_read.js">` **antes** de `app.js`? — não: `app.js` define `window.GK_SCREENS`; carregar `screens_read.js` **depois** de `app.js`)
 - Modify: `tests/test_miniapp_web_static.py` (cobre o novo arquivo)
 
-- [ ] **Step 1: Teste** — em `tests/test_miniapp_web_static.py`, alterar `test_arquivos_existem` para incluir `"screens_read.js"` e `test_sem_innerhtml_nem_eval` para iterar sobre `("app.js", "screens_read.js")`. Adicionar:
+- [x] **Step 1: Teste** — em `tests/test_miniapp_web_static.py`, alterar `test_arquivos_existem` para incluir `"screens_read.js"` e `test_sem_innerhtml_nem_eval` para iterar sobre `("app.js", "screens_read.js")`. Adicionar:
 ```python
     def test_ordem_dos_scripts(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertLess(html.index('src="app.js"'), html.index('src="screens_read.js"'))
 ```
 
-- [ ] **Step 2: Rodar** — FAIL.
+- [x] **Step 2: Rodar** — FAIL.
 
-- [ ] **Step 3: `miniapp/web/screens_read.js`**
+- [x] **Step 3: `miniapp/web/screens_read.js`**
 ```js
 /* Telas read-only: status e config. Registram-se em window.GK_SCREENS (definido por app.js). */
 (function () {
@@ -1538,9 +1538,9 @@ git commit -m "feat: botao web_app aditivo na home do /config e no /status"
 ```
 Em `index.html`, após `<script src="app.js"></script>` inserir `<script src="screens_read.js"></script>`.
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_web_static.py -q` → passa.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_web_static.py -q` → passa (6 passed).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add miniapp/web/screens_read.js miniapp/web/index.html tests/test_miniapp_web_static.py
 git commit -m "feat: telas read-only status e config na Mini App"

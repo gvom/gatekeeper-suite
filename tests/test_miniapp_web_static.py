@@ -12,13 +12,18 @@ WEB = Path(__file__).resolve().parent.parent / "miniapp" / "web"
 
 class WebStaticTests(unittest.TestCase):
     def test_arquivos_existem(self):
-        for nome in ("index.html", "app.js", "app.css"):
+        for nome in ("index.html", "app.js", "app.css", "screens_read.js"):
             self.assertTrue((WEB / nome).is_file(), nome)
 
     def test_sem_innerhtml_nem_eval(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        for proibido in ("innerHTML", "outerHTML", "eval(", "document.write", "insertAdjacentHTML"):
-            self.assertNotIn(proibido, js, proibido)
+        for nome in ("app.js", "screens_read.js"):
+            js = (WEB / nome).read_text(encoding="utf-8")
+            for proibido in ("innerHTML", "outerHTML", "eval(", "document.write", "insertAdjacentHTML"):
+                self.assertNotIn(proibido, js, f"{nome}: {proibido}")
+
+    def test_ordem_dos_scripts(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertLess(html.index('src="app.js"'), html.index('src="screens_read.js"'))
 
     def test_csp_no_html(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
