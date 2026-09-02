@@ -424,7 +424,7 @@ git commit -m "feat: rota plan/current da Mini App"
 - Produces: `RemoteInteractionBridge.ask(prompt, options, *, extra_rows: Sequence[list] = ()) -> Optional[str]` — cada item de `extra_rows` é **uma linha** (lista de botões) acrescentada **após** as linhas de opções. `PlanDecisionChannel.ask_decision(prompt, *, offer_panel=False, context: Optional[dict] = None)` — `context` = `{"plan","revision_hash","round","goal_hint","plan_file_path"}`; usado nesta task só para saber que há plano (a linha `web_app` é `web_app_row("plan")`).
 - Consumes: `suite_core.miniapp.flags.surface_for`, `suite_core.miniapp.deeplink.web_app_row`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_bridge_ask.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_bridge_ask.py`:
 ```python
 """`RemoteInteractionBridge.ask`: linhas extras aditivas; default byte-identico."""
 from __future__ import annotations
@@ -499,9 +499,9 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_bridge_ask.py -q` → `TypeError: ask() got an unexpected keyword argument 'extra_rows'` (1 passa, 2 falham).
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_bridge_ask.py -q` → `TypeError: ask() got an unexpected keyword argument 'extra_rows'` (1 passa, 2 falham).
 
-- [ ] **Step 3: `governor/remote.py`** — trocar a assinatura (linha 127):
+- [x] **Step 3: `governor/remote.py`** — trocar a assinatura (linha real ~147, deslocada por edições anteriores no mesmo arquivo; conteúdo idêntico ao citado):
 ```python
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]]) -> Optional[str]:
 ```
@@ -525,7 +525,7 @@ por
             keyboard = {"inline_keyboard": linhas}
 ```
 
-- [ ] **Step 4: `plan_review/telegram.py`** — trocar a assinatura e o corpo de `ask_decision` (linhas 94-113) por:
+- [x] **Step 4: `plan_review/telegram.py`** — trocar a assinatura e o corpo de `ask_decision` (linhas 94-113) por:
 ```python
     def ask_decision(self, prompt: str, *, offer_panel: bool = False,
                      context: Optional[dict] = None) -> Answer:
@@ -577,7 +577,7 @@ por
 ```
 (Se `ask` da ponte falsa dos testes existentes não aceitar `extra_rows`, o `if extra_rows:` garante que a chamada antiga continua sendo usada quando não há linha — os testes existentes passam sem mudar `PontoFalso.ask`.)
 
-- [ ] **Step 5: `plan_review/manual.py`** — trocar (linhas 44-45):
+- [x] **Step 5: `plan_review/manual.py`** — trocar (linhas 44-45):
 ```python
     resposta = channel.ask_decision(prompt, offer_panel=panel_available)
 ```
@@ -600,13 +600,13 @@ por
 ```
 (mantendo as duas linhas seguintes `self.prompts.append(prompt)` e `self.offer_panel = offer_panel` e o `return`). Se houver outro canal falso em `tests/test_plan_gate*.py` com `ask_decision(self, prompt, *, offer_panel=False)`, aplicar a mesma mudança (`grep -rn "def ask_decision" tests/`).
 
-- [ ] **Step 6: Rodar**
+- [x] **Step 6: Rodar**
 ```bash
 python -m pytest tests/test_miniapp_bridge_ask.py tests/test_plan_review_telegram.py tests/test_plan_gate.py tests/test_plan_gate_fail_closed.py -q
 ```
-Expected: tudo passa.
+Expected: tudo passa (87 passed).
 
-- [ ] **Step 7: Suíte + commit**
+- [x] **Step 7: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/remote.py plan_review/telegram.py plan_review/manual.py tests/test_plan_review_telegram.py tests/test_miniapp_bridge_ask.py

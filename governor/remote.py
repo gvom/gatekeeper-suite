@@ -144,7 +144,8 @@ class RemoteInteractionBridge:
             _trace_notify_failure(event, type(erro).__name__)
             return False
 
-    def ask(self, prompt: str, options: Sequence[Tuple[str, str]]) -> Optional[str]:
+    def ask(self, prompt: str, options: Sequence[Tuple[str, str]], *,
+            extra_rows: Sequence[list] = ()) -> Optional[str]:
         if not self.enabled or not options:
             return None
         transport = self._get_transport()
@@ -168,7 +169,13 @@ class RemoteInteractionBridge:
                 if not lease.acquire(timeout=min(5.0, max(1.0, self._timeout / 4.0))):
                     return None
                 pilha.callback(lease.release)
-            keyboard = {"inline_keyboard": [[{"text": label, "callback_data": f"{value}:{nonce}"}] for label, value in options]}
+            linhas = [[{"text": label, "callback_data": f"{value}:{nonce}"}] for label, value in options]
+            # Arco C: linhas ADITIVAS (botao web_app da Mini App). Vazio/None ignorado — com as
+            # flags no default nada e passado e o teclado e byte-identico ao de antes.
+            for extra in extra_rows or ():
+                if extra:
+                    linhas.append(list(extra))
+            keyboard = {"inline_keyboard": linhas}
             offset = 0
             try:
                 updates = transport("getUpdates", {"timeout": 0, "allowed_updates": ["callback_query"]}, 10)

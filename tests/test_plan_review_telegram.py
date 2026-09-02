@@ -64,7 +64,8 @@ class CanalFalso:
     def available(self):
         return self.disponivel
 
-    def ask_decision(self, prompt, *, offer_panel=False):
+    def ask_decision(self, prompt, *, offer_panel=False, context=None):
+        self.context = context
         self.prompts.append(prompt)
         self.offer_panel = offer_panel
         return self.resposta

@@ -46,7 +46,11 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
     prompt = build_prompt(goal_hint=goal_hint, plan=request.plan,
                           revision_hash=revisao.revision_hash, round_number=ciclo.round,
                           plan_file_path=request.plan_file_path)
-    resposta = channel.ask_decision(prompt, offer_panel=panel_available)
+    resposta = channel.ask_decision(
+        prompt, offer_panel=panel_available,
+        context={"plan": request.plan, "revision_hash": revisao.revision_hash,
+                 "round": int(ciclo.round), "goal_hint": goal_hint,
+                 "plan_file_path": request.plan_file_path})
 
     if not resposta.answered():
         # Sem resposta no prazo. O estado fica em `WAITING_USER` — a pergunta continua de pé — e o

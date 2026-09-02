@@ -91,15 +91,24 @@ class PlanDecisionChannel:
         except Exception:
             return False
 
-    def ask_decision(self, prompt: str, *, offer_panel: bool = False) -> Answer:
-        """Mostra os botões e espera. Sem resposta no prazo devolve `Answer()` vazio."""
+    def ask_decision(self, prompt: str, *, offer_panel: bool = False,
+                     context: Optional[dict] = None) -> Answer:
+        """Mostra os botões e espera. Sem resposta no prazo devolve `Answer()` vazio.
+
+        `context` (Arco C) traz plano/hash/rodada para a Mini App; `None` = comportamento
+        anterior ao arco, byte a byte.
+        """
         opcoes = [("▶ Executar", EXECUTE), ("✏ Modificar", MODIFY)]
         if offer_panel:
             # Só é oferecido quando o painel automático existe. Um botão que responde "ainda não
             # disponível" é ruído, e pior: deixaria o ciclo parado em REVIEWING sem revisor.
             opcoes.append(("🔍 Auto revisar", AUTO_REVIEW))
+        extra_rows = self._miniapp_rows(context)
         try:
-            escolha = self._get_bridge().ask(prompt, opcoes)
+            if extra_rows:
+                escolha = self._get_bridge().ask(prompt, opcoes, extra_rows=extra_rows)
+            else:
+                escolha = self._get_bridge().ask(prompt, opcoes)
         except Exception:
             return Answer()
         if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
@@ -111,6 +120,24 @@ class PlanDecisionChannel:
         # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
         # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
         return Answer(kind=MODIFY, feedback=texto or "")
+
+    @staticmethod
+    def _miniapp_rows(context: Optional[dict]) -> list:
+        """Linha 'Ler plano completo' quando a Mini App e a superficie do fluxo `plan`.
+
+        Guarda de import: `suite_core.miniapp` ausente ou qualquer erro -> lista vazia -> o
+        teclado de sempre."""
+        if not context:
+            return []
+        try:
+            from suite_core.miniapp.deeplink import web_app_row
+            from suite_core.miniapp.flags import surface_for
+            if surface_for("plan") != "miniapp":
+                return []
+            linha = web_app_row("plan")
+            return [linha] if linha else []
+        except Exception:
+            return []
 
     def ask_text(self, prompt: str, *, timeout_s: Optional[float] = None) -> str:
         """Espera uma mensagem de texto sua. Devolve string vazia se não vier."""
