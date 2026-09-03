@@ -434,6 +434,7 @@ def _miniapp_items(env) -> list:
     try:
         from suite_core.miniapp import flags
         from suite_core.miniapp.api_process import miniapp_status
+        from suite_core.miniapp.health_probe import is_available
         from suite_core.miniapp.tunnel import public_url
     except Exception:
         return []
@@ -460,6 +461,13 @@ def _miniapp_items(env) -> list:
     else:
         itens.append(HealthItem("miniapp_tunnel", "warning", "sem url publica",
                                 "Grave GATEKEEPER_MINIAPP_API_URL (named tunnel) ou GATEKEEPER_MINIAPP_TUNNEL=cloudflared."))
+    if is_available():
+        itens.append(HealthItem("miniapp_probe", "ok", "heartbeat fresco: SURFACE=auto oferece a Mini App"))
+    else:
+        itens.append(HealthItem("miniapp_probe", "warning",
+                                "heartbeat ausente ou velho: SURFACE=auto cai para chat",
+                                "Normal por ate 90s apos subir a API. Persistindo, confira miniapp.log "
+                                "e a URL publica (GATEKEEPER_MINIAPP_API_URL / tunel)."))
     return itens
 
 

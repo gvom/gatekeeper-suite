@@ -482,7 +482,7 @@ git commit -m "feat: interruptor e preferencia da Mini App como essenciais; help
 - Modify: `suite_core/health.py` — função `_miniapp_items(env)` (criada no plano 00 Task 12; localizar com `grep -n "_miniapp_items" suite_core/health.py`)
 - Test: `tests/test_miniapp_health_items.py` (criar)
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_health_items.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_health_items.py`:
 ```python
 """Itens do doctor para a Mini App (plano 00 Task 12 + probe da Fase 7)."""
 from __future__ import annotations
@@ -532,9 +532,9 @@ if __name__ == "__main__":
 ```
 Se `HealthItem` usar outro nome de campo que não `status`/`message` (conferir `sed -n 30,52p suite_core/health.py`), ajustar o teste aos nomes reais — não é E2.
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_health_items.py -q` → 1 falha (`KeyError: 'miniapp_probe'`).
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_health_items.py -q` → 1 falha (`KeyError: 'miniapp_probe'`).
 
-- [ ] **Step 3: Implementar** — em `suite_core/health.py::_miniapp_items`, no bloco de imports tardios adicionar `from suite_core.miniapp.health_probe import is_available` e, **antes** do `return itens` final (após o bloco `miniapp_tunnel`), inserir:
+- [x] **Step 3: Implementar** — em `suite_core/health.py::_miniapp_items`, no bloco de imports tardios adicionar `from suite_core.miniapp.health_probe import is_available` e, **antes** do `return itens` final (após o bloco `miniapp_tunnel`), inserir:
 ```python
     if is_available():
         itens.append(HealthItem("miniapp_probe", "ok", "heartbeat fresco: SURFACE=auto oferece a Mini App"))
@@ -545,7 +545,7 @@ Se `HealthItem` usar outro nome de campo que não `status`/`message` (conferir `
                                 "e a URL publica (GATEKEEPER_MINIAPP_API_URL / tunel)."))
 ```
 
-- [ ] **Step 4: Rodar + suíte + commit**
+- [x] **Step 4: Rodar + suíte + commit**
 ```bash
 python -m pytest tests/test_miniapp_health_items.py tests/test_cli_diagnostics.py -q
 python -m pytest tests/ -q
