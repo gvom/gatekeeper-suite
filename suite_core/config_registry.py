@@ -460,7 +460,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # `config_ui.index_of` usa a posicao da chave como callback_data.
     _s("GATEKEEPER_MINIAPP_ENABLED", "remoto", "bool", "false",
        "Liga a Mini App do Telegram como segunda superficie (o chat continua integral).",
-       remote_editable=True, needs_restart=True),
+       remote_editable=True, needs_restart=True, essential=True),
     # Critica pelo mesmo motivo de GATEKEEPER_REMOTE: apontar o botao para outra pagina pelo
     # celular e o vetor de phishing mais barato. So CLI.
     _s("GATEKEEPER_MINIAPP_STATIC_URL", "remoto", "text", "",
@@ -468,7 +468,7 @@ _INVENTORY: Tuple[Setting, ...] = (
        sensitivity="critical", needs_restart=True),
     _s("GATEKEEPER_MINIAPP_SURFACE", "remoto", "enum", "chat",
        "Superficie preferida: chat, miniapp ou auto (miniapp quando disponivel).",
-       choices=_SURFACES, remote_editable=True),
+       choices=_SURFACES, remote_editable=True, essential=True),
     _s("GATEKEEPER_MINIAPP_FLOW_NOTIFY", "remoto", "enum", "inherit",
        "Superficie das notificacoes do governor e do aviso de plano pronto.",
        choices=_FLOW_SURFACES, remote_editable=True),

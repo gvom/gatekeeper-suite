@@ -423,7 +423,7 @@ git commit -m "feat: surface auto resolvida pelo probe de disponibilidade"
 
 **Impacto verificado em testes existentes (`grep -rn "essentials(" tests/`):** `tests/test_p07_configure_disable.py:114` (`--list` default == essenciais — segue verdadeiro), `:122` (`--all` > essenciais — segue), `:132-141` `test_curadoria_essencial_valida` exige `8 <= len(ess) <= 16`: hoje 12 (`grep -c "essential=True" suite_core/config_registry.py`), passa a 14 — dentro do teto; recorte Telegram exige `remote_editable` — as duas são editáveis. Nenhum teste fixa a lista nominal.
 
-- [ ] **Step 1: Teste** — em `tests/test_miniapp_registry.py`, substituir o método `test_nenhuma_chave_miniapp_e_essencial_ainda` por:
+- [x] **Step 1: Teste** — em `tests/test_miniapp_registry.py`, substituir o método `test_nenhuma_chave_miniapp_e_essencial_ainda` por:
 ```python
     def test_curadoria_essencial_da_miniapp(self):
         # Fase 7: so o interruptor e a preferencia global entram na primeira pagina.
@@ -432,9 +432,9 @@ git commit -m "feat: surface auto resolvida pelo probe de disponibilidade"
         self.assertTrue(8 <= len(reg.essentials()) <= 16, len(reg.essentials()))
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_registry.py -q -k curadoria` → FAIL (`set() != {...}`).
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_registry.py -q -k curadoria` → FAIL (`set() != {...}`).
 
-- [ ] **Step 3: Registry** — no bloco Mini App de `_INVENTORY`, alterar as duas entradas:
+- [x] **Step 3: Registry** — no bloco Mini App de `_INVENTORY`, alterar as duas entradas:
 ```python
     _s("GATEKEEPER_MINIAPP_ENABLED", "remoto", "bool", "false",
        "Liga a Mini App do Telegram como segunda superficie (o chat continua integral).",
@@ -446,7 +446,7 @@ git commit -m "feat: surface auto resolvida pelo probe de disponibilidade"
        choices=_SURFACES, remote_editable=True, essential=True),
 ```
 
-- [ ] **Step 4: Help PT** — em `suite_core/config_help.py::_OUTROS`, substituir a entrada `GATEKEEPER_MINIAPP_SURFACE` pela string final:
+- [x] **Step 4: Help PT** — em `suite_core/config_help.py::_OUTROS`, substituir a entrada `GATEKEEPER_MINIAPP_SURFACE` pela string final:
 ```python
     "GATEKEEPER_MINIAPP_SURFACE":
         "Preferencia global de superficie. `chat` e o de hoje; `miniapp` acrescenta o botao web_app "
@@ -456,7 +456,7 @@ git commit -m "feat: surface auto resolvida pelo probe de disponibilidade"
 ```
 As entradas `GATEKEEPER_MINIAPP_FLOW_*` em pt não contêm a ressalva — conferir com `grep -n "Fase 7" suite_core/config_help.py`; saída esperada: nenhuma linha.
 
-- [ ] **Step 5: Help EN** — em `suite_core/config_help_en.py::HELP_EN`, substituir `GATEKEEPER_MINIAPP_SURFACE`:
+- [x] **Step 5: Help EN** — em `suite_core/config_help_en.py::HELP_EN`, substituir `GATEKEEPER_MINIAPP_SURFACE`:
 ```python
     "GATEKEEPER_MINIAPP_SURFACE":
         "Global surface preference. `chat` is today's behaviour; `miniapp` adds the web_app button "
@@ -466,7 +466,7 @@ As entradas `GATEKEEPER_MINIAPP_FLOW_*` em pt não contêm a ressalva — confer
 ```
 `grep -n "Phase 7" suite_core/config_help_en.py` → nenhuma linha.
 
-- [ ] **Step 6: Rodar + suíte + commit**
+- [x] **Step 6: Rodar + suíte + commit**
 ```bash
 python -m pytest tests/test_miniapp_registry.py tests/test_p07_configure_disable.py tests/test_config_groups.py -q
 python -m pytest tests/ -q

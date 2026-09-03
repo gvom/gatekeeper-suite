@@ -50,11 +50,11 @@ class MiniAppKeysTests(unittest.TestCase):
         self.assertTrue(all(k.startswith("GATEKEEPER_MINIAPP_") for k in chaves[primeira:]),
                         "config_ui.index_of usa a posicao; chaves novas so no fim")
 
-    def test_nenhuma_chave_miniapp_e_essencial_ainda(self):
-        # Curadoria so na Fase 7, apos o gate.
-        for s in reg._INVENTORY:
-            if s.key.startswith("GATEKEEPER_MINIAPP_"):
-                self.assertFalse(s.essential, s.key)
+    def test_curadoria_essencial_da_miniapp(self):
+        # Fase 7: so o interruptor e a preferencia global entram na primeira pagina.
+        essenciais = {s.key for s in reg._INVENTORY if s.key.startswith("GATEKEEPER_MINIAPP_") and s.essential}
+        self.assertEqual(essenciais, {"GATEKEEPER_MINIAPP_ENABLED", "GATEKEEPER_MINIAPP_SURFACE"})
+        self.assertTrue(8 <= len(reg.essentials()) <= 16, len(reg.essentials()))
 
 
 class MiniAppGroupTests(unittest.TestCase):

@@ -460,8 +460,9 @@ _OUTROS = {
         "mais barato de phishing. Vazia, a Mini App fica desligada mesmo com o interruptor ligado.",
     "GATEKEEPER_MINIAPP_SURFACE":
         "Preferencia global de superficie. `chat` e o de hoje; `miniapp` acrescenta o botao web_app "
-        "nas mensagens dos fluxos habilitados; `auto` usa miniapp so quando a API da Mini App esta "
-        "respondendo (ate a Fase 7 do arco, auto equivale a chat). Nenhum valor tira botao do chat.",
+        "nas mensagens dos fluxos habilitados; `auto` usa miniapp so enquanto a API da Mini App esta "
+        "batendo (heartbeat de ate 90s) e cai para chat sozinho quando o tunel morre. Nenhum valor "
+        "tira botao do chat.",
     "GATEKEEPER_MINIAPP_FLOW_NOTIFY":
         "Superficie das notificacoes do governor (pausa, retomada, heartbeat, conclusao) e do aviso "
         "de plano pronto. `inherit` segue GATEKEEPER_MINIAPP_SURFACE; os outros valores sobrepoem "

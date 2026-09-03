@@ -245,8 +245,9 @@ HELP_EN: Dict[str, str] = {
         "the cheapest phishing vector. Empty keeps the Mini App off even with the switch on.",
     "GATEKEEPER_MINIAPP_SURFACE":
         "Global surface preference. `chat` is today's behaviour; `miniapp` adds the web_app button "
-        "to the enabled flows; `auto` uses miniapp only while the Mini App API is answering (until "
-        "Phase 7 of the arc, auto equals chat). No value removes a chat button.",
+        "to the enabled flows; `auto` uses miniapp only while the Mini App API is heartbeating "
+        "(up to 90s) and falls back to chat by itself when the tunnel dies. No value removes a "
+        "chat button.",
     "GATEKEEPER_MINIAPP_FLOW_NOTIFY":
         "Surface for governor notifications (pause, resume, heartbeat, completion) and the "
         "plan-ready notice. `inherit` follows GATEKEEPER_MINIAPP_SURFACE; other values override "
