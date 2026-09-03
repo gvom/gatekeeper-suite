@@ -67,5 +67,56 @@ class ExtraRowsTests(unittest.TestCase):
         self.assertEqual(len(t.teclado()), 1)
 
 
+class InboxTokenTests(unittest.TestCase):
+    def setUp(self):
+        import os, tempfile
+        self.tmp = tempfile.mkdtemp(prefix="bridge-inbox-")
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = self.tmp
+
+    def tearDown(self):
+        import os, shutil
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_resposta_do_card_vence_e_limpa_teclado(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = inbox.post_card("plan", {}, ["execute", "modify"], 60.0)
+
+        class T:
+            def __init__(self): self.chamadas = []
+            def __call__(self, m, p, t):
+                self.chamadas.append((m, p))
+                if m == "getUpdates":
+                    return {"ok": True, "result": []}
+                if m == "sendMessage":
+                    return {"ok": True, "result": {"message_id": 77}}
+                return {"ok": True}
+        t = T()
+        inbox.answer(card.id, {"value": "modify", "feedback": "trocar x"}, "42")
+        ponte = _ponte(t)
+        from unittest import mock
+        with mock.patch("suite_core.miniapp.poll_cap.poll_cap_s", return_value=2):
+            r = ponte.ask("p", [("E", "execute"), ("M", "modify")], inbox_token=card.id)
+        self.assertEqual(r, "modify")
+        self.assertEqual(ponte._last_inbox_answer.get("feedback"), "trocar x")
+        edits = [p for m, p in t.chamadas if m == "editMessageReplyMarkup"]
+        self.assertEqual(edits[0]["message_id"], 77)
+        self.assertEqual(edits[0]["reply_markup"], {"inline_keyboard": []})
+        polls = [p for m, p in t.chamadas if m == "getUpdates" and "offset" in p]
+        self.assertTrue(all(p["timeout"] <= 2 for p in polls))
+
+    def test_valor_fora_das_opcoes_e_ignorado(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = inbox.post_card("plan", {}, ["execute"], 60.0)
+        inbox.answer(card.id, {"value": "auto_review"}, "42")
+        t = TransporteFalso()  # responde execute pelo chat no 1o poll
+        r = _ponte(t).ask("p", [("E", "execute")], inbox_token=card.id)
+        self.assertEqual(r, "execute")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

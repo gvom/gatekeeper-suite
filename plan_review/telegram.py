@@ -95,49 +95,68 @@ class PlanDecisionChannel:
                      context: Optional[dict] = None) -> Answer:
         """Mostra os botões e espera. Sem resposta no prazo devolve `Answer()` vazio.
 
-        `context` (Arco C) traz plano/hash/rodada para a Mini App; `None` = comportamento
-        anterior ao arco, byte a byte.
+        `context` (Arco C) liga a Mini App: linha `web_app` e card no Decision Inbox. `None`, ou
+        flag em `chat`, = comportamento anterior ao arco, byte a byte.
         """
         opcoes = [("▶ Executar", EXECUTE), ("✏ Modificar", MODIFY)]
         if offer_panel:
             # Só é oferecido quando o painel automático existe. Um botão que responde "ainda não
             # disponível" é ruído, e pior: deixaria o ciclo parado em REVIEWING sem revisor.
             opcoes.append(("🔍 Auto revisar", AUTO_REVIEW))
-        extra_rows = self._miniapp_rows(context)
+        card_id, extra_rows = self._miniapp_card(context, [v for _l, v in opcoes])
         try:
-            if extra_rows:
-                escolha = self._get_bridge().ask(prompt, opcoes, extra_rows=extra_rows)
-            else:
-                escolha = self._get_bridge().ask(prompt, opcoes)
-        except Exception:
-            return Answer()
-        if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
-            return Answer()
-        if escolha != MODIFY:
-            return Answer(kind=escolha)
-        texto = self.ask_text("✏ Escreva o que deve mudar no plano. "
-                             "A execução continua bloqueada até você responder.")
-        # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
-        # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
-        return Answer(kind=MODIFY, feedback=texto or "")
+            try:
+                if card_id:
+                    escolha = self._get_bridge().ask(prompt, opcoes, extra_rows=extra_rows,
+                                                     inbox_token=card_id)
+                else:
+                    escolha = self._get_bridge().ask(prompt, opcoes)
+            except Exception:
+                return Answer()
+            if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
+                return Answer()
+            if escolha != MODIFY:
+                return Answer(kind=escolha)
+            # Vindo da Mini App, o feedback ja chegou no card; do chat, segue a captura de texto.
+            do_card = getattr(self._get_bridge(), "_last_inbox_answer", None) or {}
+            if card_id and str(do_card.get("value") or "") == MODIFY:
+                return Answer(kind=MODIFY, feedback=str(do_card.get("feedback") or ""))
+            texto = self.ask_text("✏ Escreva o que deve mudar no plano. "
+                                 "A execução continua bloqueada até você responder.")
+            # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
+            # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
+            return Answer(kind=MODIFY, feedback=texto or "")
+        finally:
+            if card_id:
+                try:
+                    from suite_core.miniapp import decision_inbox as inbox
+                    inbox.close(card_id)
+                except Exception:
+                    pass
 
-    @staticmethod
-    def _miniapp_rows(context: Optional[dict]) -> list:
-        """Linha 'Ler plano completo' quando a Mini App e a superficie do fluxo `plan`.
+    def _miniapp_card(self, context: Optional[dict], options: list):
+        """(card_id, extra_rows) quando a Mini App e a superficie do fluxo `plan`; senao ("", []).
 
-        Guarda de import: `suite_core.miniapp` ausente ou qualquer erro -> lista vazia -> o
-        teclado de sempre."""
+        O card NAO carrega o texto do plano (privacidade — a tela le `plan/current`, que confere
+        o hash). Guarda de import: sem `suite_core.miniapp`, teclado de sempre."""
         if not context:
-            return []
+            return "", []
         try:
+            from suite_core.miniapp import decision_inbox as inbox
             from suite_core.miniapp.deeplink import web_app_row
             from suite_core.miniapp.flags import surface_for
             if surface_for("plan") != "miniapp":
-                return []
-            linha = web_app_row("plan")
-            return [linha] if linha else []
+                return "", []
+            card = inbox.post_card("plan", {
+                "hash": str(context.get("revision_hash") or ""),
+                "round": int(context.get("round") or 0),
+                "goal_hint": str(context.get("goal_hint") or ""),
+                "plan_file_path": str(context.get("plan_file_path") or ""),
+            }, list(options), float(self._timeout))
+            linha = web_app_row("plan", card_id=card.id)
+            return card.id, ([linha] if linha else [])
         except Exception:
-            return []
+            return "", []
 
     def ask_text(self, prompt: str, *, timeout_s: Optional[float] = None) -> str:
         """Espera uma mensagem de texto sua. Devolve string vazia se não vier."""

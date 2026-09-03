@@ -387,5 +387,54 @@ class TextWaitTests(unittest.TestCase):
             lease.release()
 
 
+class AskDecisionCardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pr-card-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_sem_miniapp_chamada_identica(self):
+        ponte = PontoFalso(escolha=tg.EXECUTE)
+        canal = tg.PlanDecisionChannel(ponte)
+        from unittest import mock
+        with mock.patch("suite_core.miniapp.flags.surface_for", return_value="chat"):
+            r = canal.ask_decision("p", context={"revision_hash": "h", "round": 1})
+        self.assertEqual(r.kind, tg.EXECUTE)
+        self.assertEqual(list(ponte.perguntas[0].keys()), ["prompt", "options"])
+
+    def test_com_miniapp_posta_card_e_feedback_vem_do_card(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        from unittest import mock
+
+        class PonteInbox(PontoFalso):
+            def ask(self, prompt, options, *, extra_rows=(), inbox_token=""):
+                self.perguntas.append({"prompt": prompt, "options": list(options),
+                                       "extra_rows": list(extra_rows), "inbox_token": inbox_token})
+                inbox.answer(inbox_token, {"value": tg.MODIFY, "feedback": "mude y"}, "42")
+                self._last_inbox_answer = inbox.take(inbox_token)
+                return tg.MODIFY
+        ponte = PonteInbox()
+        canal = tg.PlanDecisionChannel(ponte)
+        with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"), \
+                mock.patch("suite_core.miniapp.deeplink.web_app_row",
+                           return_value=[{"text": "📱", "web_app": {"url": "https://x/"}}]):
+            r = canal.ask_decision("p", context={"revision_hash": "h", "round": 1,
+                                                 "goal_hint": "", "plan_file_path": ""})
+        self.assertEqual((r.kind, r.feedback), (tg.MODIFY, "mude y"))
+        self.assertTrue(ponte.perguntas[0]["inbox_token"])
+        self.assertEqual(len(ponte.perguntas[0]["extra_rows"]), 1)
+        card = inbox.read(ponte.perguntas[0]["inbox_token"])
+        self.assertEqual(card["kind"], "plan")
+        self.assertEqual(card["options"], [tg.EXECUTE, tg.MODIFY])
+        self.assertNotIn("plan", card["payload"], "texto do plano nao vai para o card")
+
+
 if __name__ == "__main__":
     unittest.main()

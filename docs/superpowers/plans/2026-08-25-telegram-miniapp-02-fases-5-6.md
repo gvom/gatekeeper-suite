@@ -1986,7 +1986,7 @@ git commit -m "feat: formulario de pergunta na Mini App; fase 6b concluida"
 **Interfaces:**
 - Produces: `ask(prompt, options, *, extra_rows=(), inbox_token: str = "") -> Optional[str]` — com `inbox_token`, cada iteração chama `decision_inbox.take(inbox_token)` **antes** do `getUpdates`; se vier `{"value": v, ...}` com `v` entre os `options`, limpa o teclado (`editMessageReplyMarkup` vazio na `message_id` enviada) e devolve `v`; guarda `self._last_inbox_answer = payload` para o chamador ler `feedback`. `wait = min(poll_cap, 25, ...)` só com `inbox_token`. `ask_decision` posta `card kind="plan"` com `options=[EXECUTE, MODIFY, (AUTO_REVIEW)]`, payload `{hash, round, goal_hint, plan_file_path}` (**sem** o texto do plano — a tela lê `plan/current`), passa `inbox_token=card.id`, fecha o card no `finally`; `MODIFY` vindo do card já traz `feedback`.
 
-- [ ] **Step 1: Teste** — anexar em `tests/test_miniapp_bridge_ask.py`:
+- [x] **Step 1: Teste** — anexar em `tests/test_miniapp_bridge_ask.py`:
 ```python
 class InboxTokenTests(unittest.TestCase):
     def setUp(self):
@@ -2089,9 +2089,9 @@ class AskDecisionCardTests(unittest.TestCase):
         self.assertNotIn("plan", card["payload"], "texto do plano nao vai para o card")
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_bridge_ask.py tests/test_plan_review_telegram.py -q` → falhas `unexpected keyword argument 'inbox_token'`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_bridge_ask.py tests/test_plan_review_telegram.py -q` → falhas `unexpected keyword argument 'inbox_token'`.
 
-- [ ] **Step 3: `governor/remote.py`** — assinatura:
+- [x] **Step 3: `governor/remote.py`** — assinatura:
 ```python
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]], *,
             extra_rows: Sequence[list] = (), inbox_token: str = "") -> Optional[str]:
@@ -2142,7 +2142,7 @@ por
                 wait = int(min(cap, max(1, deadline - time.time())))
 ```
 
-- [ ] **Step 4: `plan_review/telegram.py`** — substituir `ask_decision` e `_miniapp_rows` (da Task 3) por:
+- [x] **Step 4: `plan_review/telegram.py`** — substituir `ask_decision` e `_miniapp_rows` (da Task 3) por:
 ```python
     def ask_decision(self, prompt: str, *, offer_panel: bool = False,
                      context: Optional[dict] = None) -> Answer:
@@ -2212,12 +2212,12 @@ por
             return "", []
 ```
 
-- [ ] **Step 5: Rodar**
+- [x] **Step 5: Rodar**
 ```bash
 python -m pytest tests/test_miniapp_bridge_ask.py tests/test_plan_review_telegram.py tests/test_plan_gate.py tests/test_plan_gate_fail_closed.py -q
 ```
 
-- [ ] **Step 6: Suíte + commit**
+- [x] **Step 6: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add governor/remote.py plan_review/telegram.py tests/test_miniapp_bridge_ask.py tests/test_plan_review_telegram.py

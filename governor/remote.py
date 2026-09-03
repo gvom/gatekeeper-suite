@@ -145,12 +145,14 @@ class RemoteInteractionBridge:
             return False
 
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]], *,
-            extra_rows: Sequence[list] = ()) -> Optional[str]:
+            extra_rows: Sequence[list] = (), inbox_token: str = "") -> Optional[str]:
         if not self.enabled or not options:
             return None
         transport = self._get_transport()
         if not transport:
             return None
+        self._last_inbox_answer: dict = {}
+        valores = {value for _label, value in options}
         nonce = secrets.token_hex(4)
         # `getUpdates` e fila compartilhada: dois ciclos de ask concorrentes consomem o callback um
         # do outro. O lease serializa — mas so faz sentido para quem PESCA de fato. No hibrido quem
@@ -184,11 +186,36 @@ class RemoteInteractionBridge:
                 sent = transport("sendMessage", {"chat_id": self._chat_id, "text": prompt, "reply_markup": keyboard}, 15)
                 if not sent.get("ok"):
                     return None
+                _sent_result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
+                message_id_enviado = _sent_result.get("message_id")
             except Exception:
                 return None
             deadline = time.time() + self._timeout
+            cap = 25
+            if inbox_token:
+                try:
+                    from suite_core.miniapp.poll_cap import poll_cap_s
+                    cap = poll_cap_s(25)
+                except Exception:
+                    cap = 25
             while time.time() < deadline:
-                wait = int(min(25, max(1, deadline - time.time())))
+                # Arco C (6c): resposta depositada pela Mini App vence a espera. Valor fora das
+                # opcoes e descartado — a API valida, mas quem decide revalida.
+                if inbox_token:
+                    try:
+                        from suite_core.miniapp import decision_inbox as inbox
+                        carga = inbox.take(inbox_token)
+                    except Exception:
+                        carga = None
+                    if isinstance(carga, dict) and str(carga.get("value") or "") in valores:
+                        self._last_inbox_answer = dict(carga)
+                        try:
+                            if message_id_enviado:
+                                transport("editMessageReplyMarkup", {"chat_id": self._chat_id, "message_id": message_id_enviado, "reply_markup": {"inline_keyboard": []}}, 10)
+                        except Exception:
+                            pass
+                        return str(carga["value"])
+                wait = int(min(cap, max(1, deadline - time.time())))
                 try:
                     updates = transport("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["callback_query"]}, wait + 10)
                 except Exception:
