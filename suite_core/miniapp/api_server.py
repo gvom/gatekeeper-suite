@@ -25,6 +25,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..paths import atomic_write_json, suite_dir
 from ..redaction import redact_value
+from .health_probe import write_status
 from .initdata import InitDataInvalid, VerifiedInitData, verify_init_data
 
 PROTOCOL_VERSION = 1
@@ -80,10 +81,13 @@ class _ServidorSilencioso(ThreadingHTTPServer):
 
 
 class MiniAppServer:
+    HEARTBEAT_S = 30.0
+
     def __init__(self, *, bot_token: str, chat_id: str, static_origin: str, port: int,
                  base_dir=None, log: Callable[[str], None] = lambda _m: None,
                  clock: Callable[[], float] = time.time, max_age_s: float = 3600.0,
-                 public_url_provider: Callable[[], str] = lambda: "") -> None:
+                 public_url_provider: Callable[[], str] = lambda: "",
+                 heartbeat_s: float = HEARTBEAT_S) -> None:
         self._token = str(bot_token)
         self._chat_id = str(chat_id or "").strip()
         self._origin = str(static_origin or "").rstrip("/")
@@ -99,6 +103,9 @@ class MiniAppServer:
         self._anon = _Bucket(ANON_LIMIT_PER_MIN, clock)
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
         self._escrita = _Bucket(AUTH_WRITE_LIMIT_PER_MIN, clock)
+        self._heartbeat_s = max(0.01, float(heartbeat_s))
+        self._parar = threading.Event()
+        self._hb_thread: Optional[threading.Thread] = None
         self.add_route("GET", ROUTE_WHOAMI, self._whoami)
 
     # ── rotas ────────────────────────────────────────────────────────────────
@@ -125,6 +132,11 @@ class MiniAppServer:
                           {"port": porta, "pid": os.getpid(), "protocol_version": PROTOCOL_VERSION},
                           mode=0o600)
         self._log(f"[MINIAPP] escutando em 127.0.0.1:{porta}")
+        # Heartbeat para `SURFACE=auto` (Fase 7): o probe le este arquivo em vez de bater no tunel.
+        self._parar.clear()
+        self._hb_thread = threading.Thread(target=self._heartbeat_loop, name="miniapp-heartbeat",
+                                           daemon=True)
+        self._hb_thread.start()
         return porta
 
     def serve_forever(self) -> None:
@@ -132,6 +144,7 @@ class MiniAppServer:
             self._httpd.serve_forever(poll_interval=0.5)
 
     def stop(self) -> None:
+        self._parar.set()
         httpd, self._httpd = self._httpd, None
         if httpd is not None:
             try:
@@ -143,6 +156,22 @@ class MiniAppServer:
             (self._base / PORT_FILE).unlink(missing_ok=True)
         except OSError:
             pass
+        try:
+            from .health_probe import STATUS_FILE
+            (self._base / STATUS_FILE).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _heartbeat_loop(self) -> None:
+        """Escreve `miniapp-status.json` na partida e a cada `heartbeat_s`. Falha de disco vai
+        ao log classificada e NAO derruba a thread — um batimento perdido e tolerado pelo TTL."""
+        while True:
+            try:
+                write_status(self._base, public_url=str(self._public_url() or ""), clock=self._clock)
+            except Exception as erro:
+                self._log(f"[MINIAPP] heartbeat falhou: {type(erro).__name__}")
+            if self._parar.wait(self._heartbeat_s):
+                return
 
     # ── HTTP ─────────────────────────────────────────────────────────────────
     def _handler_factory(self):

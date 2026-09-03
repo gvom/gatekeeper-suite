@@ -5,6 +5,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -175,6 +177,58 @@ class ServerTests(unittest.TestCase):
         status, _h, _c = self._req("POST", "/v1/miniapp/eco2", headers=self._auth(),
                                    body={"x": "y" * 70_000})
         self.assertEqual(status, 413)
+
+
+class HeartbeatTests(unittest.TestCase):
+    def test_start_escreve_status_imediatamente_e_stop_para_a_thread(self):
+        from suite_core.miniapp import health_probe as hp
+        base = Path(tempfile.mkdtemp(prefix="miniapp-hb-"))
+        server = srv.MiniAppServer(bot_token=TOKEN, chat_id=CHAT, static_origin=ORIGIN, port=0,
+                                   base_dir=base, clock=lambda: NOW, max_age_s=3600,
+                                   public_url_provider=lambda: "https://api.exemplo.test",
+                                   heartbeat_s=0.05)
+        server.start()
+        # `httpd.shutdown()` trava para sempre sem um `serve_forever()` rodando (o Event interno
+        # so e sinalizado dentro do loop) — mesmo padrao de ServerTests.setUp.
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            prazo = time.time() + 2.0
+            while time.time() < prazo and not (base / hp.STATUS_FILE).exists():
+                time.sleep(0.01)
+            dados = json.loads((base / hp.STATUS_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(dados["public_url"], "https://api.exemplo.test")
+            self.assertEqual(dados["ts"], NOW)
+            self.assertEqual(dados["pid"], os.getpid())
+        finally:
+            server.stop()
+        self.assertTrue(server._parar.is_set())
+        vivas = [t for t in threading.enumerate() if t.name == "miniapp-heartbeat" and t.is_alive()]
+        prazo = time.time() + 1.0
+        while vivas and time.time() < prazo:
+            time.sleep(0.02)
+            vivas = [t for t in threading.enumerate() if t.name == "miniapp-heartbeat" and t.is_alive()]
+        self.assertEqual(vivas, [])
+
+    def test_heartbeat_reescreve_com_url_atual(self):
+        from suite_core.miniapp import health_probe as hp
+        base = Path(tempfile.mkdtemp(prefix="miniapp-hb2-"))
+        urls = iter(["https://a.test", "https://b.test", "https://b.test", "https://b.test"])
+        server = srv.MiniAppServer(bot_token=TOKEN, chat_id=CHAT, static_origin=ORIGIN, port=0,
+                                   base_dir=base, clock=lambda: NOW, max_age_s=3600,
+                                   public_url_provider=lambda: next(urls, "https://b.test"),
+                                   heartbeat_s=0.05)
+        server.start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            prazo = time.time() + 2.0
+            while time.time() < prazo:
+                dados = hp.read_status(base)
+                if dados.get("public_url") == "https://b.test":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(hp.read_status(base).get("public_url"), "https://b.test")
+        finally:
+            server.stop()
 
 
 if __name__ == "__main__":

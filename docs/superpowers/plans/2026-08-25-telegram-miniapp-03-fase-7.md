@@ -210,7 +210,7 @@ git commit -m "feat: probe de disponibilidade da Mini App por heartbeat em arqui
 - Produces: `MiniAppServer.HEARTBEAT_S = 30.0`; `MiniAppServer.__init__(..., heartbeat_s: float = 30.0)`; atributo `_parar: threading.Event`.
 - Consumes: `health_probe.write_status`.
 
-- [ ] **Step 1: Teste que falha** — anexar em `tests/test_miniapp_api_server.py` (antes de `if __name__`):
+- [x] **Step 1: Teste que falha** — anexar em `tests/test_miniapp_api_server.py` (antes de `if __name__`):
 ```python
 class HeartbeatTests(unittest.TestCase):
     def test_start_escreve_status_imediatamente_e_stop_para_a_thread(self):
@@ -262,9 +262,9 @@ class HeartbeatTests(unittest.TestCase):
 ```
 Conferir que o topo do arquivo de teste já importa `json, os, tempfile, time` e `Path`; se `time` faltar, adicionar `import time`.
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q -k Heartbeat` → FAIL `TypeError: __init__() got an unexpected keyword argument 'heartbeat_s'`.
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q -k Heartbeat` → FAIL `TypeError: __init__() got an unexpected keyword argument 'heartbeat_s'`.
 
-- [ ] **Step 3: Implementar** — em `suite_core/miniapp/api_server.py`:
+- [x] **Step 3: Implementar** — em `suite_core/miniapp/api_server.py`:
 
 (a) imports: junto de `from .initdata import ...` adicionar
 ```python
@@ -324,9 +324,9 @@ e, após o bloco `try: (self._base / PORT_FILE).unlink(...)`, adicionar:
                 return
 ```
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → todos passam (17 anteriores + 2).
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_api_server.py -q` → 21 passed (19 anteriores + 2). *(bug real achado nos dois testes como copiados do plano: `server.start()` sem `serve_forever()` rodando trava `stop()` para sempre em `httpd.shutdown()` — o `Event` interno do `socketserver` só é sinalizado dentro do laço de `serve_forever`. Diagnosticado com `faulthandler.dump_traceback_later`; corrigido acrescentando `threading.Thread(target=server.serve_forever, daemon=True).start()` nos dois testes, mesmo padrão já usado em `ServerTests.setUp`)*
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add suite_core/miniapp/api_server.py tests/test_miniapp_api_server.py
