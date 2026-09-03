@@ -16,7 +16,7 @@
 |---|---|---|---|
 | 00 | este arquivo — Fases 1 e 2 (registry, flags, auth, API mínima, processo, túnel, doctor, CLI) | 1-2 | pendente |
 | 01 | `2026-08-25-telegram-miniapp-01-fases-3-4.md` — notificações com botão, página shell, telas read-only `/status` e `/config`, Menu Button | 3-4 | **CONCLUÍDO** 2026-09-01 (gates GATE-20260901-01/02) |
-| 02 | `2026-08-25-telegram-miniapp-02-fases-5-6.md` — leitura do plano, Decision Inbox, escritas (6a config, 6b pergunta, 6c plano, 6d permissão) | 5-6 | pendente |
+| 02 | `2026-08-25-telegram-miniapp-02-fases-5-6.md` — leitura do plano, Decision Inbox, escritas (6a config, 6b pergunta, 6c plano, 6d permissão) | 5-6 | **CONCLUÍDA** 2026-09-03 (Tasks 1-15; gates: item 4 do gate Fase 5, gate 6a, gate 6b, gate 6c, GATE-20260903-02) |
 | 03 | `2026-08-25-telegram-miniapp-03-fase-7.md` — `auto`, health probe, essenciais, gate final | 7 | pendente |
 
 ## Global Constraints (valem para TODA task de TODOS os planos)
