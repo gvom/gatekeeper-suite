@@ -63,9 +63,27 @@ class SurfaceForTests(unittest.TestCase):
             self.assertEqual(flags.surface_for("status"), "miniapp")
 
     def test_auto_sem_disponibilidade_e_chat(self):
-        with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}):
+        with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}), \
+                mock.patch.object(flags, "_probe_available", return_value=False):
             self.assertEqual(flags.surface_for("plan"), "chat")
             self.assertEqual(flags.surface_for("plan", available=False), "chat")
+
+    def test_auto_sem_available_consulta_o_probe(self):
+        with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}), \
+                mock.patch.object(flags, "_probe_available", return_value=True) as probe:
+            self.assertEqual(flags.surface_for("plan"), "miniapp")
+        probe.assert_called_once()
+
+    def test_available_explicito_nao_consulta_o_probe(self):
+        with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}), \
+                mock.patch.object(flags, "_probe_available", side_effect=AssertionError("nao devia")):
+            self.assertEqual(flags.surface_for("plan", available=True), "miniapp")
+            self.assertEqual(flags.surface_for("plan", available=False), "chat")
+
+    def test_probe_que_explode_e_chat(self):
+        with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}), \
+                mock.patch("suite_core.miniapp.health_probe.is_available", side_effect=OSError("disco")):
+            self.assertEqual(flags.surface_for("plan"), "chat")
 
     def test_auto_com_disponibilidade_e_miniapp(self):
         with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}):

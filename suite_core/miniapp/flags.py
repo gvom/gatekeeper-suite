@@ -5,7 +5,8 @@ exigido pelo dono. A leitura passa por `config_registry.effective` (seis camadas
 SessionStart), nao por `os.getenv`: o daemon do governor e longevo e leria o valor de quando
 subiu. Custo: algumas leituras de JSON por chamada, so no caminho de ENVIO de mensagem.
 
-`available` e a unica entrada externa: ate a Fase 7 ninguem passa `True`, entao `auto == chat`.
+`available` permite ao chamador injetar a disponibilidade; ausente, `auto` consulta
+`health_probe.is_available()` (heartbeat em arquivo, sem rede).
 """
 from __future__ import annotations
 
@@ -32,6 +33,16 @@ def _effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
 def _valor(key: str, cwd: str) -> str:
     valor, _origem = _effective(key, cwd=cwd)
     return str(valor or "").strip()
+
+
+def _probe_available() -> bool:
+    """Fase 7: `auto` consulta o heartbeat da API. Import tardio (o guardiao pode rodar sem o
+    pacote inteiro) e qualquer excecao -> False."""
+    try:
+        from .health_probe import is_available
+        return bool(is_available())
+    except Exception:
+        return False
 
 
 def miniapp_enabled(*, cwd: str = "") -> bool:
@@ -66,6 +77,8 @@ def surface_for(flow: str, *, cwd: str = "", available: Optional[bool] = None) -
         if escolha == MINIAPP:
             return MINIAPP
         if escolha == AUTO:
+            if available is None:
+                available = _probe_available()
             return MINIAPP if available is True else CHAT
         return CHAT
     except Exception:

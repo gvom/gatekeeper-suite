@@ -344,7 +344,7 @@ git commit -m "feat: heartbeat da API da Mini App para o probe de disponibilidad
 **Interfaces:**
 - Produces: `flags._probe_available() -> bool` (indireção mockável). Contrato de `surface_for` inalterado para chamadores; só o caso `available is None` + `auto` muda.
 
-- [ ] **Step 1: Teste** — em `tests/test_miniapp_flags.py`, **substituir** o método `test_auto_sem_disponibilidade_e_chat` por:
+- [x] **Step 1: Teste** — em `tests/test_miniapp_flags.py`, **substituir** o método `test_auto_sem_disponibilidade_e_chat` por:
 ```python
     def test_auto_sem_disponibilidade_e_chat(self):
         with self._com({**LIGADA, "GATEKEEPER_MINIAPP_SURFACE": "auto"}), \
@@ -371,9 +371,9 @@ git commit -m "feat: heartbeat da API da Mini App para o probe de disponibilidad
 ```
 Manter `test_auto_com_disponibilidade_e_miniapp` como está.
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_flags.py -q` → 3 falhas (`AttributeError: module ... has no attribute '_probe_available'`).
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_flags.py -q` → 3 falhas (`AttributeError: module ... has no attribute '_probe_available'`).
 
-- [ ] **Step 3: Implementar** — em `suite_core/miniapp/flags.py`:
+- [x] **Step 3: Implementar** — em `suite_core/miniapp/flags.py`:
 
 (a) após a função `_valor(...)`, adicionar:
 ```python
@@ -402,9 +402,9 @@ por
 
 (c) atualizar o docstring do módulo: trocar a frase `` `available` e a unica entrada externa: ate a Fase 7 ninguem passa `True`, entao `auto == chat`. `` por `` `available` permite ao chamador injetar a disponibilidade; ausente, `auto` consulta `health_probe.is_available()` (heartbeat em arquivo, sem rede). ``
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_flags.py tests/test_miniapp_deeplink.py -q` → todos passam (`web_app_row` do plano 01 já repassa `available=None`; nenhuma mudança lá).
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_flags.py tests/test_miniapp_deeplink.py -q` → todos passam (`web_app_row` do plano 01 já repassa `available=None`; nenhuma mudança lá).
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add suite_core/miniapp/flags.py tests/test_miniapp_flags.py
