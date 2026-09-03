@@ -7981,7 +7981,57 @@ def _handle_question_event(event: dict) -> None:
         _manifest_close_interaction(sessao, interacao)
 
 
-def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
+MINIAPP_FLOW_PERMISSION = "permission"
+_MINIAPP_PERMISSION_CODES = ("a", "d", "l")
+
+
+def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, reason: str) -> str:
+    """Card da permissao na Mini App (6d, decisao do dono). '' quando a superficie e o chat.
+
+    O texto ja vem redigido (e o mesmo que vai para a store). O card NAO decide nada: o laco de
+    permissao consome a resposta e faz o MESMO CAS do callback do chat."""
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        from suite_core.miniapp.flags import surface_for
+        if surface_for(MINIAPP_FLOW_PERMISSION) != "miniapp":
+            return ""
+        card = inbox.post_card("permission", {
+            "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
+            "reason": redact(str(reason))[:300], "text": str(text)[:4000],
+        }, list(_MINIAPP_PERMISSION_CODES), float(REMOTE_TIMEOUT))
+        return card.id
+    except Exception as e:
+        log(f"[REMOTE] miniapp indisponivel ({type(e).__name__}); permissao so no chat")
+        return ""
+
+
+def _miniapp_take_permission(card_id: str) -> str:
+    """Codigo a/d/l depositado pela Mini App, ou ''. Revalidado aqui: o hook e quem decide."""
+    if not card_id:
+        return ""
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        carga = inbox.take(card_id)
+    except Exception:
+        return ""
+    codigo = str((carga or {}).get("decision") or "") if isinstance(carga, dict) else ""
+    return codigo if codigo in _MINIAPP_PERMISSION_CODES else ""
+
+
+def _miniapp_finish_keyboard(rows: list, card_id: str) -> dict:
+    """Ultima linha web_app quando ha card (6d). Sem card: o teclado de sempre."""
+    if card_id:
+        try:
+            from suite_core.miniapp.deeplink import web_app_row
+            linha = web_app_row(MINIAPP_FLOW_PERMISSION, card_id=card_id)
+            if linha:
+                rows.append(list(linha))
+        except Exception:
+            pass
+    return {"inline_keyboard": rows}
+
+
+def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") -> dict:
     """Teclado da pergunta de permissao, montado a partir do estado do modo autonomo.
 
     A primeira linha nunca muda. O resto depende do que ainda faz sentido pedir:
@@ -8022,14 +8072,14 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
         active = False
     if not active:
         rows.append([{"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}"}])
-        return {"inline_keyboard": rows}
+        return _miniapp_finish_keyboard(rows, card_id)
     # Com o modo ativo, sair dele e sempre oferecido — inclusive com o piso fixado pelo projeto,
     # porque desligar o autonomo nao e mudanca de piso e a politica do projeto nao a impede.
     sair = [{"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}"}]
     if _floor_pinned_by_project():
         log("[AUTO] piso fixado pela politica do projeto; sem botoes de piso")
         rows.append(sair)
-        return {"inline_keyboard": rows}
+        return _miniapp_finish_keyboard(rows, card_id)
     atual = _auto_floor(session_id)
     piso: list = []
     abaixo = _prev_floor(atual)
@@ -8046,7 +8096,7 @@ def _permission_keyboard(nonce: str, session_id: str = "") -> dict:
     if piso:
         rows.append(piso)
     rows.append(sair)
-    return {"inline_keyboard": rows}
+    return _miniapp_finish_keyboard(rows, card_id)
 
 
 # ╔══════════════════════════════════════════════════════════════════════════╗
@@ -8186,6 +8236,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     message_id: object = None
     nonce = ""
     _reused = False
+    _miniapp_card = ""
 
     # Definido antes dos ramos de reaproveitamento: o reuso de decisao (D12) traduz o
     # `outcome` gravado pelo CAS com o MESMO mapa que o laco de pesca usa ao vivo.
@@ -8284,7 +8335,8 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             text = "\n".join(_cabecalho) + "\n\n" + detail[:400]
             _texto_simples = text
             _usar_html = False
-        keyboard = _permission_keyboard(nonce, event.get("session_id", ""))
+        _miniapp_card = _miniapp_permission_card(nonce, text, tool_name, tier, reason)
+        keyboard = _permission_keyboard(nonce, event.get("session_id", ""), card_id=_miniapp_card)
 
         # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
         # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
@@ -8344,7 +8396,22 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             remaining = deadline - time.time()
             if remaining <= 0:
                 break
-            wait = int(min(25, max(1, remaining)))
+            # Arco C (6d): decisao depositada pela Mini App. Passa pelo MESMO CAS do callback do
+            # chat — uma autoridade so; perdedor e descartado. `decided=True` evita o `expired`
+            # do finally. Codigos de estado (A/U/B/C) nao existem no card por construcao.
+            _code_miniapp = _miniapp_take_permission(_miniapp_card)
+            if _code_miniapp:
+                if _remote_ask_cas(nonce, (ASK_PENDING,), ASK_ANSWERED, outcome=_code_miniapp,
+                                   via="miniapp"):
+                    decided = True
+                    _remote_resolve_message(message_id, _remote_stored_text(nonce),
+                                            _REMOTE_OUTCOME.get(_code_miniapp, "Resolvido"),
+                                            nonce=nonce)
+                    dec, rs = _MAP.get(_code_miniapp, ("ask", _t("reason_remote_unknown")))
+                    log(f"[REMOTE] decisao remota autenticada pela Mini App: {dec}")
+                    return dec, rs
+                log("[REMOTE] card da Mini App respondido, mas o pedido ja foi resolvido; ignorado")
+            wait = int(min(_miniapp_poll_cap() if _miniapp_card else 25, max(1, remaining)))
             try:
                 upd = _tg_api("getUpdates", {
                     "offset": offset, "timeout": wait,
@@ -8538,6 +8605,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         # Blindado por completo: uma excecao aqui descartaria o valor de retorno, e o chamador
         # (`:5803` na origem deste bug) trata excecao mantendo `ask` — um `deny` explicito do
         # dono viraria `ask` em silencio.
+        _miniapp_close_card(_miniapp_card)
         if not decided and nonce:
             try:
                 _remote_ask_expire(nonce, message_id)

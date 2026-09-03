@@ -2298,7 +2298,7 @@ Esperado: uma ocorrência de cada (exceto `decided = True`, que pode aparecer ma
 **Interfaces:**
 - Produces (helpers de módulo, antes de `_permission_keyboard`): `MINIAPP_FLOW_PERMISSION = "permission"`, `_miniapp_permission_card(nonce, text, tool_name, tier, reason) -> str` (card_id ou ""), `_miniapp_take_permission(card_id) -> str` (código `a|d|l` ou ""), `_miniapp_close_card` (já existe, Task 10). `_permission_keyboard(nonce, session_id="", card_id="")` — última linha `web_app_row("permission", card_id=card_id)` quando `card_id`.
 
-- [ ] **Step 1: Teste** — criar `tests/test_miniapp_permission_remote.py`:
+- [x] **Step 1: Teste** — criar `tests/test_miniapp_permission_remote.py`:
 ```python
 """Permissao remota + Mini App (6d): teclado aditivo, card, decisao do card passa pelo CAS."""
 from __future__ import annotations
@@ -2392,9 +2392,9 @@ if __name__ == "__main__":
 ```
 > O laço `_remote_ask_legacy` inteiro é exercitado pelo gate manual (Task 15) e pelos testes existentes de hardening; um teste unitário do laço completo exigiria montar `event`/store/lease — se `tests/test_gatekeeper_hardening.py` ou `tests/test_legado_preservado.py` já tiverem um harness para `_remote_ask_legacy`, **acrescentar** lá um caso "card respondido → `deny` autenticado" seguindo o harness existente; se não houver, registrar no gate.
 
-- [ ] **Step 2: Rodar** — FAIL (`unexpected keyword argument 'card_id'`, `AttributeError: _miniapp_permission_card`).
+- [x] **Step 2: Rodar** — FAIL (`unexpected keyword argument 'card_id'`, `AttributeError: _miniapp_permission_card`).
 
-- [ ] **Step 3: Helpers** — imediatamente **antes** de `def _permission_keyboard(nonce: str, session_id: str = "") -> dict:` (7867), inserir:
+- [x] **Step 3: Helpers** — imediatamente **antes** de `def _permission_keyboard(nonce: str, session_id: str = "") -> dict:` (7867), inserir:
 ```python
 MINIAPP_FLOW_PERMISSION = "permission"
 _MINIAPP_PERMISSION_CODES = ("a", "d", "l")
@@ -2435,7 +2435,7 @@ def _miniapp_take_permission(card_id: str) -> str:
 
 ```
 
-- [ ] **Step 4: `_permission_keyboard`** — assinatura `def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") -> dict:`. A função tem **três** `return {"inline_keyboard": rows}`. Substituir **cada um** por `return _miniapp_finish_keyboard(rows, card_id)` e adicionar, logo **antes** de `def _permission_keyboard`, o helper:
+- [x] **Step 4: `_permission_keyboard`** — assinatura `def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") -> dict:`. A função tem **três** `return {"inline_keyboard": rows}`. Substituir **cada um** por `return _miniapp_finish_keyboard(rows, card_id)` e adicionar, logo **antes** de `def _permission_keyboard`, o helper:
 ```python
 def _miniapp_finish_keyboard(rows: list, card_id: str) -> dict:
     """Ultima linha web_app quando ha card (6d). Sem card: o teclado de sempre."""
@@ -2452,7 +2452,7 @@ def _miniapp_finish_keyboard(rows: list, card_id: str) -> dict:
 
 ```
 
-- [ ] **Step 5: `_remote_ask_legacy` — pontos (b)-(e)**
+- [x] **Step 5: `_remote_ask_legacy` — pontos (b)-(e)** *(duas divergências mecânicas, não-E2: 1) a verificação prévia não achou `_remote_ask_open(cache_key, nonce` porque o call site usa a variável local `escopo` (não `cache_key` — esse é só o nome do parâmetro na definição); a função e a chamada existem intactas em `:6530`/`:8341`. 2) postar o card ANTES de montar o teclado (não depois de `_remote_ask_open`, como o texto sugeria) — necessário porque `_permission_keyboard(..., card_id=)` precisa do id do card já existente; a ordem real do código já monta o teclado antes de `_remote_ask_open`, então essa é a única sequência que funciona.)*
 
 **(b1)** Após `nonce = secrets.token_hex(4)` (~8143) inserir:
 ```python
@@ -2499,13 +2499,13 @@ por
 ```
 > `_miniapp_card` precisa existir em todo caminho que chega ao `finally`: por isso (b1) a inicializa em `""` logo após `_reused = False` (antes de qualquer `return`).
 
-- [ ] **Step 6: Rodar**
+- [x] **Step 6: Rodar**
 ```bash
 python -m pytest tests/test_miniapp_permission_remote.py tests/test_gatekeeper_hardening.py tests/test_legado_preservado.py tests/test_no_undefined_globals.py tests/test_i18n.py -q
 ```
 `test_no_undefined_globals` garante que `_miniapp_card` não é lida sem definição no `finally` — se falhar, o (b1) não foi colocado antes do primeiro `return`.
 
-- [ ] **Step 7: Suíte + commit**
+- [x] **Step 7: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add gatekeeper/gatekeeper.py tests/test_miniapp_permission_remote.py
