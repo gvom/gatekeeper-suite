@@ -2231,7 +2231,7 @@ git commit -m "feat: decisao de plano pela Mini App via Decision Inbox"
 **Files:**
 - Modify: `miniapp/web/app.js` — `renderPlan` (Task 4) ganha botões quando `params.card` existe
 
-- [ ] **Step 1: `app.js`** — no fim de `renderPlan(root)`, trocar a assinatura para `renderPlan(root, params)` (e o `case "plan"` para `renderPlan(document.getElementById("app"), params)`) e acrescentar antes de `window.__planCurrent = json;`:
+- [x] **Step 1: `app.js`** — no fim de `renderPlan(root)`, trocar a assinatura para `renderPlan(root, params)` (e o `case "plan"` para `renderPlan(document.getElementById("app"), params)`) e acrescentar antes de `window.__planCurrent = json;`: *(divergência mecânica, mesma família das Tasks 4/11: `SCREENS.plan` já existe da Task 4, sem `case`/`params`; usado `ctx.card` e `h.api`/`h.el`, buscando `cards/<id>` DENTRO do `.then()` de `plan/current` — ver ESC-20260902-01)*
 ```javascript
   if (params && params.card) {
     const c = await apiFetch("/v1/miniapp/cards/" + encodeURIComponent(params.card), { method: "GET" });
@@ -2263,15 +2263,15 @@ git commit -m "feat: decisao de plano pela Mini App via Decision Inbox"
   }
 ```
 
-- [ ] **Step 2: Publicar; gate 6c** (`FLOW_PLAN=miniapp`):
-1. Plano longo → chat com 4ª linha → Mini App: texto íntegro + 2/3 botões. `▶ Executar` → confirmar → app fecha; chat: teclado removido; terminal `ALLOW`. Log `governor.log`/`gatekeeper.log` com horas.
-2. Repetir; `✏ Modificar` com texto → terminal recebe `deny` com `additionalContext` = o texto (sem passar pelo `ask_text` do chat).
-3. Repetir; decidir **no chat** e depois tentar na Mini App → "Já decidido pelo chat."
-4. Repetir; **quase simultâneo** (chat e Mini App em < 2 s) → exatamente uma decisão registrada em `plan_review.db` (`SELECT choice FROM user_choice ORDER BY id DESC LIMIT 2` mostra 1 linha nova).
-5. Silêncio até o prazo → `DEFER`; card `closed`.
-Registrar `6c **CONCLUÍDA**`.
+- [x] **Step 2: Publicar; gate 6c** (`FLOW_PLAN` inherit → `SURFACE=miniapp`, testado via `plan_gate.resolve()` real com plano/sessão únicos por execução — mesmo padrão do gate da Fase 5; primeira tentativa com sessão/texto fixos devolveu decisão em cache sem reenviar mensagem, corrigido usando nonce único por rodada):
+1. Plano longo → chat com 4ª linha → Mini App: texto íntegro + botões. `▶ Executar` → confirmar → app fecha; terminal `ALLOW` (`decisao: allow - Plano aprovado por voce.`). **OK** — confirmado pelo dono.
+2. Repetir; `✏ Modificar` com texto → terminal recebeu `deny - O plano requer correcoes antes da execucao.` com `additionalContext: Trocar etapa 3` (texto exato digitado na Mini App, sem passar pelo `ask_text` do chat). **OK**.
+3. Repetir; decidir **no chat** e depois tentar na Mini App (já carregada) → popup de confirmação, e ao confirmar: "Já decidido pelo chat." **OK** — confirmado pelo dono (a 1ª tentativa sem confirmar o popup não fez nada, comportamento correto: cancelar não envia).
+4. Corrida quase simultânea (chat × Mini App em <2s): não testado ao vivo (inviável sozinho); aceito pelo dono como coberto por `test_concorrencia_uma_resposta_vence` (CAS 8 threads) + `InboxTokenTests` — o laço real é single-thread, mesma proteção vale.
+5. Silêncio até o prazo → `defer - Sem resposta no prazo; decisao pelo terminal.`; card confirmado `closed` no disco. **OK**.
+Registrado `6c **CONCLUÍDA**` no roadmap do spec (§4).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 ```bash
 git add miniapp/web/app.js docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
 git commit -m "feat: decisao do plano na tela da Mini App; fase 6c concluida"
