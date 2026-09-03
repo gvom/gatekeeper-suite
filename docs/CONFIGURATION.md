@@ -204,7 +204,10 @@ shows the process and public URL.
 
 Resolution order (`suite_core.miniapp.surface_for`): unknown flow → chat; switch off → chat;
 URL empty or not `https://` → chat; per-flow value (or global when `inherit`); `auto` → miniapp
-only when the health probe says available (Phase 7; before that `auto` = chat). Any error → chat.
+only while the API heartbeat (`miniapp-status.json`, written every 30s, valid for 90s) is fresh,
+carries an `https://` public URL and its writer pid is alive — otherwise chat. Any error → chat.
+When the tunnel dies, the next message goes out without the button; when it is back, the button
+returns on its own. `gatekeeper-suite doctor` shows the probe as `miniapp_probe`.
 
 ## Governor
 

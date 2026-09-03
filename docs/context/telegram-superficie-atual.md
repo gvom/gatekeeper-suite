@@ -119,9 +119,25 @@ Este documento é o inventário COMPLETO da experiência Telegram atual, pré-re
 
 ---
 
-## 6. Tabela-resumo para classificação no plano (preenchida no documento de plano, não aqui)
+## 6. Tabela-resumo — classificação final (Arco C, 2026-08-25; implementação ver plano ARCO-C-20260825-02)
 
-Esta seção intencionalmente não classifica definitivamente cada fluxo — isso é o corpo do plano estruturado (Seção 5 do pedido do dono), que cruza este inventário com a pesquisa de capacidades (`telegram-miniapp-research.md`) e as decisões de arquitetura (Seções 9-21 do pedido).
+| Fluxo | Cat. | Fase | Mudança no chat |
+|---|---|---|---|
+| Permissão remota | (c) — por decisão do dono (C1) | 6d | +1 linha `web_app` "Ver detalhes / decidir no app" abaixo das linhas de estado; CAS da store de asks compartilhado; laço em `:8406-8411` honra `ASK_ANSWERED` |
+| `AskUserQuestion` | (c) | 6b | +1 linha `web_app` na 1ª pergunta; inbox observada |
+| Elicitação MCP sem campos | (a) | — | nenhuma |
+| Elicitação MCP com campos | (d) | — | gap futuro; sonda do payload primeiro |
+| "Plano pronto" | (b) | 3 | +`reply_markup` com 1 botão |
+| Modo live | (a) | — | nenhuma |
+| Notificações do Governor | (b) | 3 | `notify(reply_markup=None)` |
+| `/config` | (c) | 4 (leitura), 6a (escrita) | +1 linha na home; Menu Button |
+| `/status` | (b) | 4 | nenhuma |
+| Sugestões | (b) | pós-arco | nenhuma |
+| `setMyCommands` | infra | 4 | irmão `register_menu_button` |
+| `gk *` | fora de escopo | — | — |
+| Decisão de plano (Arco B) | (c) | 5 (leitura), 6c (decisão) | +1 linha "Ler plano completo"; inbox via `bridge.ask` |
+
+Categorias: (a) só chat · (b) ambas em paridade · (c) preferência Mini App com fallback chat · (d) depende de recurso não confirmado. Em toda linha o chat permanece integral.
 
 **Nota 2026-09-01 (Task 11, plano 01):** a classificação final já está preenchida em
 `telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` §4 desde a fase de design

@@ -561,7 +561,7 @@ git commit -m "feat: doctor reporta o probe de disponibilidade da Mini App"
 - Modify: `docs/context/telegram-superficie-atual.md` — seção `## 6.` (linhas 122-124)
 - Modify: `docs/CONFIGURATION.md` — seção `### Telegram Mini App (Arc C)`, parágrafo "Resolution order"
 
-- [ ] **Step 1: Superfície §6** — substituir o conteúdo das linhas 122-124 (título + parágrafo) por:
+- [x] **Step 1: Superfície §6** — substituir o conteúdo das linhas 122-124 (título + parágrafo) por:
 ```markdown
 ## 6. Tabela-resumo — classificação final (Arco C, 2026-08-25; implementação ver plano ARCO-C-20260825-02)
 
@@ -584,7 +584,7 @@ git commit -m "feat: doctor reporta o probe de disponibilidade da Mini App"
 Categorias: (a) só chat · (b) ambas em paridade · (c) preferência Mini App com fallback chat · (d) depende de recurso não confirmado. Em toda linha o chat permanece integral.
 ```
 
-- [ ] **Step 2: CONFIGURATION.md** — substituir o parágrafo que começa em `Resolution order (`suite_core.miniapp.surface_for`)` por:
+- [x] **Step 2: CONFIGURATION.md** — substituir o parágrafo que começa em `Resolution order (`suite_core.miniapp.surface_for`)` por:
 ```markdown
 Resolution order (`suite_core.miniapp.surface_for`): unknown flow → chat; switch off → chat;
 URL empty or not `https://` → chat; per-flow value (or global when `inherit`); `auto` → miniapp
@@ -594,7 +594,7 @@ When the tunnel dies, the next message goes out without the button; when it is b
 returns on its own. `gatekeeper-suite doctor` shows the probe as `miniapp_probe`.
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 ```bash
 python -m pytest tests/ -q
 git add docs/context/telegram-superficie-atual.md docs/CONFIGURATION.md
