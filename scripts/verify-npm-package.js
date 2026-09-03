@@ -33,6 +33,7 @@ const required = [
   'suite_core/miniapp/api_server.py',
   'suite_core/miniapp/api_process.py',
   'suite_core/miniapp/tunnel.py',
+  'suite_core/miniapp/health_probe.py',
   'suite_core/miniapp/deeplink.py',
   'suite_core/miniapp/routes_read.py',
   'suite_core/miniapp/plan_reader.py',
