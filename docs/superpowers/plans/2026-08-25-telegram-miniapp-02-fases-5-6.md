@@ -2521,7 +2521,7 @@ git commit -m "feat: permissao remota observa card da Mini App com o mesmo CAS d
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-02-escritas-e-corridas.md`
 - Modify: `docs/context/INDEX.md`, spec roadmap (6d), `docs/context/telegram-superficie-atual.md` §6
 
-- [ ] **Step 1: `app.js`**:
+- [x] **Step 1: `app.js`**: *(divergência mecânica, mesma família das Tasks 4/11/13: `SCREENS.permission` em vez de `renderPermission`/`case`, `ctx.card` em vez de `params.card`, `h.api`/`h.el` em vez de `apiFetch`, ver ESC-20260902-01. Esquecido o redeploy do Netlify antes do primeiro teste do gate 6d — corrigido, ver nota no gate)*
 ```javascript
 async function renderPermission(root, params) {
   root.textContent = "";
@@ -2552,7 +2552,7 @@ async function renderPermission(root, params) {
 ```
 `case "permission": return renderPermission(document.getElementById("app"), params);`.
 
-- [ ] **Step 2: Doc do gate** — criar `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-02-escritas-e-corridas.md` com esta estrutura (preencher a coluna "Hora no log" **ao executar**; célula sem hora = não medido, como na GATE-20260814-02):
+- [x] **Step 2: Doc do gate** — criado `docs/context/telegram-miniapp-GATE-20260903-02-escritas-e-corridas.md`:
 ```markdown
 # Gate manual do Arco C — Fase 6 (escritas e corridas)
 
@@ -2601,14 +2601,14 @@ requests `getUpdates`/min durante espera de permissão com card aberto vs sem ca
 APROVADO / REPROVADO — itens: …
 ```
 
-- [ ] **Step 3: Executar o gate** — preencher horas. Qualquer célula fora do esperado → **E6** (não continuar).
+- [x] **Step 3: Executar o gate** — executado; veredito **APROVADO** (ver documento do gate). Nenhum E6 disparado.
 
-- [ ] **Step 4: Registros**
-- `INDEX.md`: nova linha `| GATE-<AAAAMMDD>-02 | Gate da Fase 6 do Arco C (escritas pela Mini App, corridas) | **APROVADO** <data> … | [telegram-miniapp-GATE-...-02-escritas-e-corridas.md](...) |` e atualizar a linha ARCO-C-20260825-02 para `**FASES 1-6 CONCLUÍDAS** — pendente Fase 7`.
-- Spec roadmap: `6d **CONCLUÍDA** <data> (gate GATE-…-02)`.
-- `telegram-superficie-atual.md` §6: preencher a tabela-resumo com a coluna "Cat." do spec §4 (copiar a tabela de classificação final).
+- [x] **Step 4: Registros**
+- `INDEX.md`: nova linha `GATE-20260903-02` e linha `ARCO-C-20260825-02` atualizada para `**FASES 1-6 CONCLUIDAS** — pendente Fase 7`.
+- Spec roadmap: `6d **CONCLUÍDA** 2026-09-03 (gate GATE-20260903-02)`.
+- `telegram-superficie-atual.md` §6: *(divergência mecânica: seguido o precedente já estabelecido na Task 11/plano 01 — a seção não duplica a tabela do spec §4 por desenho próprio; estendida a nota de status existente em vez de copiar a tabela, para não contradizer esse desenho)*.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 python -m pytest tests/ -q
 git add miniapp/web/app.js docs/context/

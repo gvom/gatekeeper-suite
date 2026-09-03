@@ -128,3 +128,9 @@ Esta seção intencionalmente não classifica definitivamente cada fluxo — iss
 — não duplicada aqui por desenho desta seção. Estado de entrega (Fases 3-4 concluídas): plano
 pronto (b, Fase 3) e notificações do governor (b, Fase 3) com botão aditivo; `/status` (b, Fase 4)
 e `/config` (c, leitura, Fase 4) com botão aditivo e tela read-only na Mini App. Gate: GATE-20260901-02.
+
+**Nota 2026-09-03 (Task 15, plano 02):** Fases 5-6 concluídas — `/config` ganhou escrita (c, Fase
+6a); `AskUserQuestion` (c, Fase 6b) e Decisão de plano (c, Fases 5 leitura/6c decisão) com Decision
+Inbox e tela própria; Permissão remota (c, Fase 6d, decisão do dono C1) com card `permission`,
+laço de permissão consumindo o CAS e tela allow/deny/local na Mini App. Gate: GATE-20260903-02.
+Arco C (ARCO-C-20260825-02) com Fases 1-6 concluídas — pendente só a Fase 7 (plano 03).
