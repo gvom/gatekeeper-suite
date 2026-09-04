@@ -145,6 +145,18 @@ def card_answer(verified, body: dict, card_id: str):
     return 200, {"ok": True}
 
 
+ROUTE_PENDING = ROUTE_PREFIX + "pending"
+
+
+def pending(verified, body: dict) -> Tuple[int, dict]:
+    from . import decision_inbox as inbox
+    abertos = inbox.list_open()
+    if not abertos:
+        return 200, {"ok": True, "card": None}
+    primeiro = abertos[0]
+    return 200, {"ok": True, "card": {"id": primeiro["id"], "kind": primeiro["kind"]}}
+
+
 def register_all(server, *, authorized_chat_id: str) -> None:
     """Registra todas as rotas deste pacote no servidor. Cresce por fase; a ordem nao importa."""
     server.add_route("GET", ROUTE_PLAN_CURRENT, plan_current)
@@ -153,3 +165,4 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
     server.add_prefix_route("GET", ROUTE_CARDS_PREFIX, card_get)
     server.add_prefix_route("POST", ROUTE_CARDS_ANSWER_PREFIX, card_answer)
+    server.add_route("GET", ROUTE_PENDING, pending)

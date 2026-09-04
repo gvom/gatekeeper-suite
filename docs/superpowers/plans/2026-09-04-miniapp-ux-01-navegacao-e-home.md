@@ -139,7 +139,7 @@ git commit -m "feat: lista cards abertos do Decision Inbox"
 - Produces: `ROUTE_PENDING = ROUTE_PREFIX + "pending"`; `pending(verified, body) -> Tuple[int, dict]`
   — `200 {"ok": True, "card": {"id","kind"} | None}`. Registrado em `register_all`.
 
-- [ ] **Step 1: Teste que falha** — anexar em `tests/test_miniapp_routes.py`:
+- [x] **Step 1: Teste que falha** — anexar em `tests/test_miniapp_routes.py`:
 ```python
 class PendingRouteTests(unittest.TestCase):
     def setUp(self):
@@ -175,10 +175,10 @@ class PendingRouteTests(unittest.TestCase):
         self.assertIn(("GET", "/v1/miniapp/pending"), s.rotas)
 ```
 
-- [ ] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q -k Pending` → FAIL
+- [x] **Step 2: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q -k Pending` → FAIL
 (`AttributeError: module 'suite_core.miniapp.routes' has no attribute 'pending'`).
 
-- [ ] **Step 3: Implementar** — em `suite_core/miniapp/routes.py`, após `card_answer` e antes de
+- [x] **Step 3: Implementar** — em `suite_core/miniapp/routes.py`, após `card_answer` e antes de
 `register_all`:
 ```python
 ROUTE_PENDING = ROUTE_PREFIX + "pending"
@@ -197,9 +197,9 @@ E em `register_all`, após a linha de `card_answer`:
     server.add_route("GET", ROUTE_PENDING, pending)
 ```
 
-- [ ] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q` → todos passam.
+- [x] **Step 4: Rodar** — `python -m pytest tests/test_miniapp_routes.py -q` → todos passam.
 
-- [ ] **Step 5: Suíte + commit**
+- [x] **Step 5: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add suite_core/miniapp/routes.py tests/test_miniapp_routes.py

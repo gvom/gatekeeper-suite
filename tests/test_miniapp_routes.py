@@ -222,5 +222,39 @@ class PollCapTests(unittest.TestCase):
             self.assertEqual(poll_cap.poll_cap_s(), 25)
 
 
+class PendingRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-pending-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_sem_card_e_null(self):
+        status, corpo = routes.pending(VERIFIED, {})
+        self.assertEqual((status, corpo), (200, {"ok": True, "card": None}))
+
+    def test_com_card_aberto_devolve_id_e_kind(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = inbox.post_card("permission", {}, ["a", "d", "l"], 300.0)
+        status, corpo = routes.pending(VERIFIED, {})
+        self.assertEqual(status, 200)
+        self.assertEqual(corpo["card"], {"id": card.id, "kind": "permission"})
+
+    def test_register_all_registra_pending(self):
+        class Srv:
+            def __init__(self): self.rotas = {}
+            def add_route(self, m, p, h): self.rotas[(m, p)] = h
+            def add_prefix_route(self, m, p, h): self.rotas[(m, p + "*")] = h
+        s = Srv()
+        routes.register_all(s, authorized_chat_id=str(UID))
+        self.assertIn(("GET", "/v1/miniapp/pending"), s.rotas)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
