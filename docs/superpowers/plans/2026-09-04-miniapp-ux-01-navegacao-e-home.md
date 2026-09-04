@@ -248,27 +248,27 @@ git commit -m "feat: shell de navegacao com abas na Mini App"
 - Modify: `miniapp/web/app.js` (`SCREENS.home`, `renderScreen` default, botão Voltar em
   `plan`/`question`/`permission`)
 
-- [ ] **Step 1: `app.js`** — `SCREENS.home = function (ctx, root, h) { ... }`: busca `GET status` e
+- [x] **Step 1: `app.js`** — `SCREENS.home = function (ctx, root, h) { ... }`: busca `GET status` e
 `GET pending` em paralelo (`Promise.all`); mostra um resumo curto do status (reaproveitando o
 mesmo formato de `S.status`, sem duplicar toda a lógica — extrair um helper compartilhado se o
 resumo precisar ser idêntico) e, se `pending.card` não for `null`, um botão "Continuar decisão
 pendente" que chama `renderScreen({...ctx, screen: pending.card.kind, card: pending.card.id})` —
 navegação em memória, sem reabrir a página nem trocar a URL.
 
-- [ ] **Step 2:** trocar o destino default de `renderScreen` (hoje: texto "Mini App conectada."
+- [x] **Step 2:** trocar o destino default de `renderScreen` (hoje: texto "Mini App conectada."
 quando `ctx.screen` está vazio) para `home`.
 
-- [ ] **Step 3:** em `SCREENS.plan`, `SCREENS.question`, `SCREENS.permission`, acrescentar um botão
+- [x] **Step 3:** em `SCREENS.plan`, `SCREENS.question`, `SCREENS.permission`, acrescentar um botão
 "Voltar" (ou link) que chama `renderScreen({...ctx, screen: 'home'})` sem fechar o app — mantém o
 `tg.close()` só para quando uma decisão é de fato enviada (comportamento atual intocado).
 
-- [ ] **Step 4: Rodar guardas estáticas + suíte**
+- [x] **Step 4: Rodar guardas estáticas + suíte**
 ```bash
 python -m pytest tests/test_miniapp_web_static.py -q
 python -m pytest tests/ -q
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add miniapp/web/app.js
 git commit -m "feat: tela home e navegacao de volta nas telas contextuais"
