@@ -85,5 +85,34 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(sum(1 for r in resultados if r), 1)
 
 
+class ListOpenTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="miniapp-listopen-"))
+        self.rel = Relogio()
+
+    def _post(self, ts_offset=0.0, **kw):
+        self.rel.t += ts_offset
+        return inbox.post_card("permission", {}, ["a", "d", "l"], 300.0,
+                               base_dir=self.base, clock=self.rel, **kw)
+
+    def test_sem_cards_e_lista_vazia(self):
+        self.assertEqual(inbox.list_open(self.base), [])
+
+    def test_so_lista_os_open_mais_recente_primeiro(self):
+        a = self._post()
+        b = self._post(ts_offset=1.0)
+        inbox.close(a.id, base_dir=self.base, clock=self.rel)
+        abertos = inbox.list_open(self.base)
+        self.assertEqual([c["id"] for c in abertos], [b.id])
+
+    def test_pasta_ausente_e_lista_vazia(self):
+        self.assertEqual(inbox.list_open(self.base / "nao" / "existe"), [])
+
+    def test_arquivo_corrompido_e_ignorado(self):
+        card = self._post()
+        (inbox.cards_dir(self.base) / f"{card.id}.json").write_text("{nao e json", encoding="utf-8")
+        self.assertEqual(inbox.list_open(self.base), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

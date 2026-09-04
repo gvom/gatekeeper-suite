@@ -77,6 +77,21 @@ def read(card_id: str, *, base_dir=None) -> Optional[dict]:
     return _ler(caminho) if caminho is not None else None
 
 
+def list_open(base_dir=None) -> list:
+    """Cards `open`, mais recente primeiro. So leitura — nunca decide, nunca consome nada."""
+    pasta = cards_dir(base_dir)
+    if not pasta.is_dir():
+        return []
+    achados = []
+    for caminho in pasta.glob("*.json"):
+        dados = _ler(caminho)
+        if dados is not None and dados.get("state") == OPEN:
+            achados.append({"id": dados["id"], "kind": dados.get("kind"),
+                            "ts": float(dados.get("ts") or 0.0)})
+    achados.sort(key=lambda c: c["ts"], reverse=True)
+    return achados
+
+
 def _cas(card_id: str, base_dir, clock, mutate) -> Optional[dict]:
     """Aplica `mutate(dados) -> bool` sob o lease; devolve os dados gravados ou None."""
     caminho = _caminho(card_id, base_dir)
