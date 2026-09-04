@@ -165,7 +165,7 @@ Fases de F3 §3, com ajustes de C1-C9. Aceitação comum: `python -m pytest test
 | **6b** | Decision Inbox; `_question_ask_remote` com card + `take()` + `POLL_CAP_S`; `POST cards/{id}/answer` | G4, G6 | células de corrida (molde GATE-20260814-02) em `telegram-miniapp-GATE-<data>-02-*.md` | **CONCLUÍDA** 2026-09-02 (gate 1-5 do plano 02/Task 11 ok, testado ao vivo: pergunta com botão, resposta pela Mini App honrada, "já respondida" ao tentar de novo após responder no chat, card fecha ao vencer prazo, `FLOW_QUESTION=chat` sem botão; corrida CAS coberta por `test_concorrencia_uma_resposta_vence` automatizado) |
 | **6c** | `bridge.ask(extra_rows, inbox_token)`; `ask_decision` com card; `MODIFY` com `feedback` | G5, G7 | idem; `DEFER` por silêncio intocado | **CONCLUÍDA** 2026-09-02 (gate 1,2,3,5 ok ao vivo: Executar/Modificar com feedback exato pela Mini App, "já decidido pelo chat" ao tentar depois de decidir no chat, DEFER com card `closed` ao vencer prazo; item 4 — corrida chat×Mini App <2s — coberto por `test_concorrencia_uma_resposta_vence` automatizado, aceito pelo dono) |
 | **6d** | Permissão remota pela Mini App (C1, Opção A): `FLOW_PERMISSION` consumida; card `permission` no inbox; laço de permissão consome card e faz o CAS; linha `web_app` em `_permission_keyboard`; `_remote_resolve_message` após CAS | G15 | células: chat×Mini App simultâneos ⇒ 1 decisão; nonce reusado ⇒ 409; `initData` alheio ⇒ 404; timeout ⇒ `ask` local nunca `deny`; toggle A/C/U/B não consome nonce | **CONCLUÍDA** 2026-09-03 (gate GATE-20260903-02: allow/deny/local pela Mini App confirmados ao vivo — card `consumed` com `decision` real; timeout sem toque → `ask`, nunca `deny`, card `closed`; corridas e casos curl cobertos por automação equivalente) |
-| **7** | `miniapp_health.is_available()` (arquivo com TTL); `auto` real; `ENABLED`/`SURFACE` → `essential`; `superficie-atual.md` §6 preenchido; gate final | — | derrubar túnel com `auto` ⇒ sem botão; regressão dos 5 fluxos do GATE-20260814-02 com off/on; `telegram-miniapp-GATE-<data>-03-*.md` | pendente |
+| **7** | `miniapp_health.is_available()` (arquivo com TTL); `auto` real; `ENABLED`/`SURFACE` → `essential`; `superficie-atual.md` §6 preenchido; gate final | — | derrubar túnel com `auto` ⇒ sem botão; regressão dos 5 fluxos do GATE-20260814-02 com off/on; `telegram-miniapp-GATE-<data>-03-*.md` | **CONCLUÍDA** 2026-09-03 (GATE-20260903-03 aprovado) |
 
 Estimativa total: ~55h de implementação + gates.
 
@@ -190,6 +190,10 @@ Estimativa total: ~55h de implementação + gates.
 5. Divergência de timeout 60s/200s (§5.1).
 6. Elicitação MCP com campos — gap próprio, pré-requisito: sonda do payload `requestedSchema`.
 7. Sugestão de F2: nonce de permissão `token_hex(4)` → `token_hex(8)` (cabe em `ID_MAX=16`, `consumer.py:53`).
+
+Todas as dívidas acima permanecem abertas ao fim do arco e são candidatas a gaps próprios
+(`GAP-<data>-NN`), na ordem sugerida: 6 (elicitação com campos), 2 (i18n do plan_review),
+7 (`token_hex(8)` no nonce de permissão), 1, 3, 4, 5.
 
 ## 6. Próximo passo — planos executáveis (para Sonnet 5, com escalonamento a Fable 5)
 

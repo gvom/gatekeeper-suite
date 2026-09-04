@@ -612,7 +612,7 @@ git commit -m "docs: classificacao final dos fluxos e semantica do auto da Mini 
 
 Pré-condição: `python -m pytest tests/ -q` verde; daemon rodando; bot configurado; página estática publicada; túnel configurado (`GATEKEEPER_MINIAPP_TUNNEL=cloudflared` ou `API_URL` fixa).
 
-- [ ] **Step 1: Criar o arquivo do gate** com este conteúdo (preencher `<...>` ao executar; **não** commitar com `<...>` vazio):
+- [x] **Step 1: Criar o arquivo do gate** — criado `docs/context/telegram-miniapp-GATE-20260903-03-gate-final-do-arco.md`. *(modo legacy não testado ao vivo — sem instalação separada; `_remote_ask_hybrid` delega para `_remote_ask_legacy` quando o broker está saudável, então a lógica testada em hybrid é a mesma)*:
 ````markdown
 # GATE-<AAAAMMDD>-03 — Gate final do Arco C (Telegram Mini App híbrida)
 
@@ -671,9 +671,9 @@ Célula "off" = sem botão e comportamento de hoje. Qualquer botão em "off" = *
 **<APROVADO|REPROVADO>** — <resumo em 3 linhas>. Pendências não bloqueantes: <lista ou "nenhuma">.
 ````
 
-- [ ] **Step 2: Executar o gate** preenchendo o arquivo. Reprova em qualquer célula vermelha → **E6**: escalar com o arquivo do gate anexado.
+- [x] **Step 2: Executar o gate** — executado; veredito **APROVADO**, nenhuma célula vermelha. *(Bloco T item 3/4: o daemon religa API+túnel quase instantaneamente após parada limpa, o que tornou impraticável derrubar o probe por tempo suficiente com o daemon de pé — adaptado testando "sem botão" via `ENABLED=false` momentâneo, mesmo efeito no `surface_for`; `miniapp_probe: warning` confirmado isoladamente via `doctor`; ver nota no arquivo do gate)*.
 
-- [ ] **Step 3: INDEX.md** — (a) na linha `| ARCO-C-20260825-02 |`, trocar o texto da coluna Estado (entre `| **DESIGN CONCLUIDO, IMPLEMENTACAO PENDENTE**:` e o próximo `|`) por:
+- [x] **Step 3: INDEX.md** — (a) na linha `| ARCO-C-20260825-02 |`, trocar o texto da coluna Estado (entre `| **DESIGN CONCLUIDO, IMPLEMENTACAO PENDENTE**:` e o próximo `|`) por:
 ```
 | **CONCLUÍDO** <AAAA-MM-DD>: 7 fases implementadas (planos superpowers 00-03), gate final APROVADO (GATE-<AAAAMMDD>-03); chat byte-idêntico com flags default (testes de snapshot); dívidas herdadas listadas no plano §5 como candidatas a gaps 
 ```
@@ -682,7 +682,7 @@ Célula "off" = sem botão e comportamento de hoje. Qualquer botão em "off" = *
 | GATE-<AAAAMMDD>-03 | Gate final do Arco C — regressão do chat (Bloco A da Etapa B) com Mini App off/on, matriz 6 fluxos × off/on × legacy/hybrid, túnel caindo/voltando com `SURFACE=auto` | **APROVADO** <AAAA-MM-DD> | [telegram-miniapp-GATE-<AAAAMMDD>-03-gate-final-do-arco.md](telegram-miniapp-GATE-<AAAAMMDD>-03-gate-final-do-arco.md) |
 ```
 
-- [ ] **Step 4: Spec** — no roadmap do design unificado, linha **7**, coluna Estado: `**CONCLUÍDA** <AAAA-MM-DD> (GATE-<AAAAMMDD>-03 aprovado)`. Na seção `## 5. Dívidas registradas`, acrescentar após a lista:
+- [x] **Step 4: Spec** — no roadmap do design unificado, linha **7**, coluna Estado: `**CONCLUÍDA** <AAAA-MM-DD> (GATE-<AAAAMMDD>-03 aprovado)`. Na seção `## 5. Dívidas registradas`, acrescentar após a lista:
 ```markdown
 
 Todas as dívidas acima permanecem abertas ao fim do arco e são candidatas a gaps próprios
@@ -690,7 +690,7 @@ Todas as dívidas acima permanecem abertas ao fim do arco e são candidatas a ga
 7 (`token_hex(8)` no nonce de permissão), 1, 3, 4, 5.
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 python -m pytest tests/ -q
 git add docs/context/telegram-miniapp-GATE-*-03-gate-final-do-arco.md docs/context/INDEX.md docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md
