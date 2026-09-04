@@ -703,11 +703,11 @@ git commit -m "docs: gate final do arco Mini App aprovado; arco concluido"
 
 Sem arquivos novos. Executar e colar as saídas no relatório final ao dono.
 
-- [ ] **Step 1: Gaps resolvidos** — abrir o spec §3 (catálogo G1-G15) e, para cada gap, apontar o commit que o fecha (`git log --oneline feat/remote-modes | head -60`). Todos os 15 devem ter commit; se algum não tiver → E3 (o plano tinha lacuna).
-- [ ] **Step 2: Documentação raiz→folha** — conferir: `docs/context/INDEX.md` (raiz) → design unificado → anexos frente-1/2/3 → gates 01/02/03; `docs/CONFIGURATION.md`; `.env.example`; `telegram-superficie-atual.md` §6. `grep -rn "pendente" docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` → nenhuma linha na tabela do roadmap.
-- [ ] **Step 3: Testes** — `python -m pytest tests/ -q` → verde; `node scripts/verify-npm-package.js` → passed; `git status --short` → limpo.
-- [ ] **Step 4: Padrões** — `grep -rn "print(" suite_core/miniapp/*.py | grep -v "api_server.py.*main\|def main" ` → nenhuma linha fora de `main()`; `grep -rn "innerHTML" miniapp/web/` → nenhuma linha; `grep -rn "initData" miniapp/web/app.js | grep -i "console\|log"` → nenhuma linha.
-- [ ] **Step 5: Relatório ao dono** — 5 linhas: fases concluídas, gate, commits (intervalo `git log --oneline <primeiro>..<último>`), dívidas abertas, pergunta final obrigatória: "Há próximos passos ou posso considerar esta tarefa concluída?"
+- [x] **Step 1: Gaps resolvidos** — abrir o spec §3 (catálogo G1-G15) e, para cada gap, apontar o commit que o fecha (`git log --oneline feat/remote-modes | head -60`). Todos os 15 devem ter commit; se algum não tiver → E3 (o plano tinha lacuna).
+- [x] **Step 2: Documentação raiz→folha** — conferir: `docs/context/INDEX.md` (raiz) → design unificado → anexos frente-1/2/3 → gates 01/02/03; `docs/CONFIGURATION.md`; `.env.example`; `telegram-superficie-atual.md` §6. `grep -rn "pendente" docs/context/telegram-miniapp-ARCO-C-20260825-02-plano-hibrido-design-unificado.md` → nenhuma linha na tabela do roadmap.
+- [x] **Step 3: Testes** — `python -m pytest tests/ -q` → verde; `node scripts/verify-npm-package.js` → passed; `git status --short` → limpo.
+- [x] **Step 4: Padrões** — `grep -rn "print(" suite_core/miniapp/*.py | grep -v "api_server.py.*main\|def main" ` → nenhuma linha fora de `main()`; `grep -rn "innerHTML" miniapp/web/` → nenhuma linha; `grep -rn "initData" miniapp/web/app.js | grep -i "console\|log"` → nenhuma linha.
+- [x] **Step 5: Relatório ao dono** — 5 linhas: fases concluídas, gate, commits (intervalo `git log --oneline <primeiro>..<último>`), dívidas abertas, pergunta final obrigatória: "Há próximos passos ou posso considerar esta tarefa concluída?"
 
 ---
 
