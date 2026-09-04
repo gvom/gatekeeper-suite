@@ -219,21 +219,21 @@ Sem teste automatizado de DOM nesta task (a suíte Python não cobre renderizaç
 fica nas guardas estáticas já existentes (`tests/test_miniapp_web_static.py`, que continuam rodando
 a cada task) e no gate manual ao vivo no fim da fase (Task 5).
 
-- [ ] **Step 1: `app.css`** — acrescentar estilos do shell (header fixo, barra de abas, estado
+- [x] **Step 1: `app.css`** — acrescentar estilos do shell (header fixo, barra de abas, estado
 ativo da aba), sem `<style>`/`style=""` inline (tudo em `app.css`, já é o único stylesheet
 permitido pela CSP).
 
-- [ ] **Step 2: `app.js`** — introduzir `TABS = ['status', 'config']` e uma função
+- [x] **Step 2: `app.js`** — introduzir `TABS = ['status', 'config']` e uma função
 `renderTabs(activeScreen)` que desenha a barra de abas no `#topbar` (ou um novo container fixo),
 cada botão chamando `renderScreen({...ctx, screen: tabName})` sem refazer `whoami`. `renderScreen`
 passa a chamar `renderTabs(ctx.screen)` sempre que o destino for `status`/`config`/`home` (telas
 "de navegação"); telas contextuais (`plan`/`question`/`permission`) escondem a barra de abas — são
 acessadas só pelo card específico, não fazem parte da navegação livre.
 
-- [ ] **Step 3: Rodar guardas estáticas** — `python -m pytest tests/test_miniapp_web_static.py -q`
+- [x] **Step 3: Rodar guardas estáticas** — `python -m pytest tests/test_miniapp_web_static.py -q`
 → verde (sem `innerHTML`/`eval`, sem host hardcoded, `initDataUnsafe` só para tema).
 
-- [ ] **Step 4: Suíte + commit**
+- [x] **Step 4: Suíte + commit**
 ```bash
 python -m pytest tests/ -q
 git add miniapp/web/app.js miniapp/web/app.css miniapp/web/index.html
