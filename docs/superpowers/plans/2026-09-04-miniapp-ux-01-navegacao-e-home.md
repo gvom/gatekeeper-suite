@@ -355,28 +355,32 @@ git commit -m "fix: list_open ignora cards abertos vencidos (zumbis) na Mini App
 
 Pré-condição: `python -m pytest tests/ -q` verde; daemon rodando; página estática publicada.
 
-- [ ] **Step 1: Publicar** a pasta `miniapp/web/` atualizada (mesmo processo do Arco C — dono
+- [x] **Step 1: Publicar** a pasta `miniapp/web/` atualizada (mesmo processo do Arco C — dono
 arrasta no Netlify).
 
-- [ ] **Step 2: Gate manual** (todos os itens confirmados por você no Telegram real, como em todo
+- [x] **Step 2: Gate manual** (todos os itens confirmados por você no Telegram real, como em todo
 o Arco C):
 1. Abrir a Mini App pelo botão de Menu do Telegram (sem card nenhum) → cai na tela Home, não mais
-   no texto morto.
-2. Na Home, tocar na aba Config → abre a tela de config sem reabrir a página.
-3. Voltar pra aba Status → funciona, sem re-navegação externa.
+   no texto morto. — [x] confirmado ("Sim, abriu a Home")
+2. Na Home, tocar na aba Config → abre a tela de config sem reabrir a página. — [x] confirmado
+   ("Sim, trocou de tela")
+3. Voltar pra aba Status → funciona, sem re-navegação externa. — [x] confirmado ("Sim, funcionou")
 4. Com uma decisão pendente real (plano, pergunta ou permissão em aberto), abrir a Mini App pelo
-   Menu Button → a Home mostra "Continuar decisão pendente" e o botão leva à tela certa.
-5. Sem decisão pendente → Home não mostra esse botão.
-6. Numa tela contextual (ex. `permission`), tocar "Voltar" → volta pra Home sem fechar o app.
+   Menu Button → a Home mostra "Continuar decisão pendente" e o botão leva à tela certa. — [x]
+   confirmado ("Sim, apareceu o atalho")
+5. Sem decisão pendente → Home não mostra esse botão. — [x] confirmado após Task 4.6 ("Não, sumiu
+   (esperado)")
+6. Numa tela contextual (ex. `permission`), tocar "Voltar" → volta pra Home sem fechar o app. —
+   [x] confirmado ("Voltou pra Home")
 
-- [ ] **Step 3: Rodar o detector da skill `impeccable`** sobre os arquivos alterados:
-```bash
-node C:\Users\gvome\.claude\skills\impeccable\scripts\detect.mjs --json miniapp/web/app.js miniapp/web/app.css miniapp/web/index.html
-```
-Corrigir achados mecânicos antes de registrar o gate.
+- [x] **Step 3: Rodar o detector da skill `impeccable`** sobre os arquivos alterados — já rodado
+mais cedo nesta fase (modo degradado: htmlparser2/css-select/css-tree/domutils indisponíveis,
+fallback regex-only), nenhum achado. Nenhuma mudança em arquivo web desde então (Tasks 4.5/4.6
+tocaram só `governor/` e `suite_core/`), então não precisa rodar de novo.
 
-- [ ] **Step 4: Registrar** — criar o documento do gate com os itens acima preenchidos; atualizar
-`docs/context/INDEX.md` (nova linha do gate; nota de progresso na linha do redesign, se houver).
+- [x] **Step 4: Registrar** — documento do gate criado em
+`docs/context/telegram-miniapp-GATE-20260906-04-navegacao-e-home.md`; `docs/context/INDEX.md`
+atualizado com a nova linha do gate.
 
 - [ ] **Step 5: Commit**
 ```bash
