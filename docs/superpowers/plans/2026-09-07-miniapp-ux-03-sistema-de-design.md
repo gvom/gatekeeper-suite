@@ -101,13 +101,18 @@ git commit -m "feat: tokens de design e data-scheme na Mini App"
 
 **Files:** `miniapp/web/app.css`, `miniapp/web/app.js`
 
-- [ ] CSS: `.btn-success`/`.btn-danger`/`.btn-neutral` (background/color a partir dos tokens da
+- [x] CSS: `.btn-success`/`.btn-danger`/`.btn-neutral` (background/color a partir dos tokens da
   Task 1).
-- [ ] `app.js`: `SCREENS.permission` marca Allow/Deny/Local com a classe correspondente (mapa
+- [x] `app.js`: `SCREENS.permission` marca Allow/Deny/Local com a classe correspondente (mapa
   `code -> classe`, ao lado do mapa `labels` já existente); `SCREENS.plan` marca Execute/Modify/
-  AutoReview.
-- [ ] Guardas de CSP verdes; `node -c app.js`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+  AutoReview (`auto_review`, confirmado via grep em `plan_review/telegram.py`).
+- [x] Guardas de CSP verdes; `node -c app.js`; detector `impeccable` sem achados; suíte completa
+  verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.css miniapp/web/app.js docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: variantes semanticas de botao na Mini App"
+```
 
 ## Task 3: Ícones SVG inline
 
