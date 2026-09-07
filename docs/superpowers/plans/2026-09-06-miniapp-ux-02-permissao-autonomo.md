@@ -181,18 +181,28 @@ git commit -m "refactor: extrai aplicacao de acao de estado A/U/B/C e liga o can
 **Files:** `miniapp/web/app.js`, `tests/test_miniapp_web_static.py` (guardas de CSP/segurança, se
 aplicável)
 
-- [ ] `SCREENS.permission` (linha ~275) ganha uma segunda barra de ações com os equivalentes a
-  A/U/B/C (texto conforme estado atual do payload: "Ativar automático" quando `auto=false`,
-  "Desligar automático" quando `auto=true`, "Subir piso"/"Descer piso" sempre visíveis com o piso
-  atual no rótulo). Cada botão chama `POST cards-action/<id>` (sem `showConfirm` — ação reversível
-  e repetível, ao contrário da decisão final) e, ao terminar, reconsulta `GET cards/<id>` pra
-  atualizar os rótulos com o novo `auto`/`floor`, sem fechar a Mini App (`tg.close()` continua só
-  no allow/deny/local).
-- [ ] i18n pt/en para os novos rótulos.
-- [ ] `node C:\Users\gvome\.claude\skills\impeccable\scripts\detect.mjs --json miniapp/web/app.js`
-  sobre o arquivo alterado.
-- [ ] Suíte completa verde.
-- [ ] Commit.
+- [x] `SCREENS.permission` (linha ~275) ganha uma segunda barra de ações (`.state-actions`) com
+  os equivalentes a A/U/B/C: botão único de toggle ("Ativar automático"/"Desligar automático"
+  conforme `estado.auto`), mais "Subir piso"/"Descer piso" sempre visíveis, com um rótulo à parte
+  mostrando o piso atual. Cada botão chama `POST cards-action/<id>` (sem `showConfirm` — ação
+  reversível e repetível, ao contrário da decisão final) e, ao terminar, reconsulta `GET
+  cards/<id>` pra atualizar os rótulos com o novo `auto`/`floor`, sem fechar a Mini App
+  (`tg.close()` continua só no allow/deny/local). Falha de rede vira `tg.showAlert` (mesmo padrão
+  de erro honesto do chat), não um sucesso silencioso.
+- [x] i18n pt/en para os novos rótulos (`permAutoOn`/`permAutoOff`/`permFloorUp`/`permFloorDown`/
+  `permFloorNow`/`permStateFail`).
+- [x] CSS (`app.css`): `.state-actions` sem cor semântica (transparente, borda neutra) — mesma
+  regra do chat (`_permission_keyboard`: ações de estado não levam cor, reservada ao terminal).
+- [x] `node C:\Users\gvome\.claude\skills\impeccable\scripts\detect.mjs --json` sobre
+  `miniapp/web/app.js`/`app.css` — nenhum achado.
+- [x] Guardas de CSP (`tests/test_miniapp_web_static.py`) verdes; `node -c app.js` confirma
+  sintaxe.
+- [x] Suíte completa verde (1894 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js miniapp/web/app.css docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "feat: botoes de estado A/U/B/C na tela permission da Mini App"
+```
 
 ## Task 5: Gate manual da Fase 2 e registro
 
