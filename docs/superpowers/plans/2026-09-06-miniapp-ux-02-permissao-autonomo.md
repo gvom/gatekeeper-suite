@@ -143,23 +143,38 @@ git commit -m "feat: estado autonomo inicial no card de permissao e rota de acao
 
 **Files:** `gatekeeper/gatekeeper.py`
 
-**Grep de verificação IMEDIATAMENTE antes de editar** (linhas 8392-8536 no momento da escrita
-deste plano — confirmar que a estrutura não mudou; se mudou, escalonar antes de prosseguir):
+**Grep de verificação IMEDIATAMENTE antes de editar:** confirmado — estrutura do bloco
+`code in ("A","U","B","C")` intacta (linhas deslocadas por +8 desde a Task 2, mesmo conteúdo).
 
-- [ ] Extrair o corpo do bloco `code in ("A","U","B","C")` (linhas ~8481-8529, a lógica de
-  `_apply_autonomous`/`_raise_floor`/`_lower_floor` + montagem do texto de ack) para uma função
-  nomeada após o grep de verificação (ex. `_apply_remote_state_code(code, sid_estado) -> str`,
-  devolve o texto de ack), preservando byte-a-byte o comportamento atual. Teste: comportamento do
-  callback do chat continua idêntico (testes existentes de `test_governor_hardening.py`/testes de
-  `_remote_ask_legacy` que cobrem A/U/B/C, a localizar via grep antes de tocar).
-- [ ] Teste que falha: no laço principal, logo após `_miniapp_take_permission` (linha ~8402),
-  nova chamada consome `inbox.take_state_action(_miniapp_card)`; se vier `A`/`U`/`B`/`C`, chama o
-  helper extraído, grava o ack resultante e o novo estado (autônomo/piso) de volta no card via
-  `inbox.update_open_payload`, e o laço CONTINUA (não decide, não sai do `while True` — mesmo
-  espírito de "ação de estado não consome o nonce").
-- [ ] Suíte completa verde — atenção especial a qualquer teste que hoje cubra o comportamento
-  byte-idêntico do chat com Mini App desligada (não pode mudar).
-- [ ] Commit.
+Nenhum teste existente cobria o comportamento inline do bloco A/U/B/C antes desta task (grep
+confirmou: só `test_remote_health_modes.py` toca `_remote_ask_legacy`, e não nesse ramo) — TDD
+aplicado à extração em si, com testes novos por código (A/C/U/B) mockando
+`_apply_autonomous`/`_raise_floor`/`_lower_floor`/`_is_autonomous`.
+
+- [x] Extraído o corpo do bloco `code in ("A","U","B","C")` para `_apply_remote_state_code(code,
+  sid_estado) -> str`, colocada logo após `_remote_ask_mark_state_click` — preserva byte a byte
+  o comportamento original (mensagens de log, textos de ack, tratamento de exceção). O bloco
+  inline no callback do chat vira uma chamada única a esse helper.
+- [x] Teste que falha primeiro, em `tests/test_miniapp_permission_remote.py`
+  (`ApplyRemoteStateCodeTests`, 7 casos: A liga com TTL, A com erro, C desliga, C ainda ligado
+  após falha, U sobe piso, B desce piso preso, U com exceção não propaga).
+- [x] Novos helpers `_miniapp_take_state_action(card_id)` e `_miniapp_reflect_state(card_id,
+  session_id)` (mesmo padrão de `_miniapp_take_permission`), com testes próprios
+  (`MiniappStateChannelTests`, 4 casos).
+- [x] Laço principal: logo após o bloco de `_miniapp_take_permission` (antes do cálculo de
+  `wait`), nova chamada consome `_miniapp_take_state_action(_miniapp_card)`; se vier
+  `A`/`U`/`B`/`C`, aplica via `_apply_remote_state_code`, reflete o estado no card via
+  `_miniapp_reflect_state`, e reedita o MESMO teclado do chat (`_permission_keyboard` +
+  `_remote_edit_keyboard`) com a mesma releitura TOCTOU (`_remote_ask_by_nonce`) já usada pelo
+  caminho do chat — chat e Mini App ficam sincronizados no mesmo teclado. O laço não decide nada
+  e não sai do `while True`.
+- [x] Suíte completa verde (1894 passed, 6 skipped) — nenhum teste de comportamento byte-idêntico
+  do chat quebrou.
+- [x] Commit:
+```bash
+git add gatekeeper/gatekeeper.py tests/test_miniapp_permission_remote.py docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "refactor: extrai aplicacao de acao de estado A/U/B/C e liga o canal da Mini App"
+```
 
 ## Task 4: Botões de estado na tela `permission`
 

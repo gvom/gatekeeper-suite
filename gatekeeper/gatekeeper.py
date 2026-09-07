@@ -7047,6 +7047,62 @@ def _remote_ask_mark_state_click(nonce: str, cq_id: str) -> bool:
     return resultado["r"] if resultado["r"] != "aplicar" else "indisponivel"
 
 
+def _apply_remote_state_code(code: str, sid_estado: str) -> str:
+    """Aplica uma acao de ESTADO (A/U/B/C) e devolve o texto de ack.
+
+    Extraido do bloco que so existia inline no callback do Telegram (fase 2 do redesign de UX da
+    Mini App) para virar o MESMO caminho usado pelo canal de estado da Mini App — uma autoridade
+    so sobre `_apply_autonomous`/`_raise_floor`/`_lower_floor`, chamada nunca duplicada em dois
+    lugares. Comportamento preservado byte a byte do bloco original."""
+    _ack = _t("ack_received")
+    if code == "A":
+        try:
+            _amsg = _apply_autonomous(sid_estado, "on")
+            log(f"[REMOTE] {_amsg}")
+            # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava
+            # numa sessao e estranhava outra pedir de novo.
+            _sid8 = str(sid_estado)[:8] or "?"
+            if _amsg.startswith("[ERRO"):
+                _ack = _t("ack_auto_on_fail", msg=_amsg[:120])
+            elif AUTONOMOUS_TTL:
+                _ack = _t("ack_auto_on", sid=_sid8, min=AUTONOMOUS_TTL // 60)
+            else:
+                _ack = _t("ack_auto_on_noexp", sid=_sid8)
+        except Exception as e:
+            log(f"[REMOTE] falha ao ativar autonomo: {e}")
+            _ack = _t("ack_auto_on_error", err=type(e).__name__)
+    elif code == "C":
+        # Diferente de "A", a falha aqui PRECISA aparecer: se o
+        # desligamento nao gravou, a sessao segue resolvendo sozinha e o
+        # dono acabou de ser informado do contrario.
+        try:
+            _amsg = _apply_autonomous(sid_estado, "off")
+            log(f"[REMOTE] {_amsg}")
+            if _is_autonomous(sid_estado):
+                _ack = _t("ack_auto_still_on")
+            else:
+                _ack = _t("ack_auto_off")
+        except Exception as e:
+            log(f"[REMOTE] falha ao desligar autonomo: {e}")
+            _ack = _t("ack_auto_off_error", err=type(e).__name__)
+    else:  # "U"/"B": mover exatamente um piso, a partir do piso RELIDO
+        _subindo = code == "U"
+        _mover = _raise_floor if _subindo else _lower_floor
+        try:
+            _floor_result = _mover(sid_estado)
+        except Exception as e:
+            log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
+            _floor_result = (False, _auto_floor(sid_estado), f"[ERRO] {type(e).__name__}")
+        _moved, _floor_now, _floor_msg = _floor_result
+        log(f"[REMOTE] {_floor_msg}")
+        if _moved:
+            _ack = _t("ack_floor_moved", icon="⬆" if _subindo else "⬇", floor=_floor_now)
+        else:
+            # Nunca um sucesso silencioso: diz por que o piso nao mudou.
+            _ack = _t("ack_floor_stuck", floor=_floor_now, motivo=_floor_msg[:120])
+    return _ack
+
+
 def _remote_stored_text(nonce: str) -> str:
     """O HTML que ENVIAMOS, guardado no store no momento do envio.
 
@@ -8025,6 +8081,36 @@ def _miniapp_take_permission(card_id: str) -> str:
     return codigo if codigo in _MINIAPP_PERMISSION_CODES else ""
 
 
+_MINIAPP_STATE_CODES = ("A", "U", "B", "C")
+
+
+def _miniapp_take_state_action(card_id: str) -> str:
+    """Acao de estado (A/U/B/C) enfileirada pela Mini App, ou ''. Canal separado do CAS de
+    decisao (`_miniapp_take_permission`) — nao fecha o card, nao decide nada."""
+    if not card_id:
+        return ""
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        acao = inbox.take_state_action(card_id)
+    except Exception:
+        return ""
+    return acao if acao in _MINIAPP_STATE_CODES else ""
+
+
+def _miniapp_reflect_state(card_id: str, session_id: str) -> None:
+    """Grava auto/piso atuais de volta no payload do card `open`, para a tela reconsultar (`GET
+    cards/<id>`) depois de aplicar uma acao de estado. Nunca decide, so reflete leitura."""
+    if not card_id:
+        return
+    try:
+        from suite_core.miniapp import decision_inbox as inbox
+        inbox.update_open_payload(card_id, {
+            "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
+        })
+    except Exception:
+        pass
+
+
 def _miniapp_finish_keyboard(rows: list, card_id: str) -> dict:
     """Ultima linha web_app quando ha card (6d). Sem card: o teclado de sempre."""
     if card_id:
@@ -8419,6 +8505,22 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     log(f"[REMOTE] decisao remota autenticada pela Mini App: {dec}")
                     return dec, rs
                 log("[REMOTE] card da Mini App respondido, mas o pedido ja foi resolvido; ignorado")
+            # Fase 2 do redesign de UX: canal de estado (A/U/B/C) enfileirado pela Mini App —
+            # MESMO helper que o callback do chat usa (`_apply_remote_state_code`), nunca decide
+            # nada, nao consome o nonce. Igual ao chat: re-edita o MESMO teclado da mensagem
+            # depois de aplicar, com a mesma releitura TOCTOU antes do edit.
+            _state_miniapp = _miniapp_take_state_action(_miniapp_card)
+            if _state_miniapp:
+                _sid_estado_miniapp = event.get("session_id", "")
+                _apply_remote_state_code(_state_miniapp, _sid_estado_miniapp)
+                _miniapp_reflect_state(_miniapp_card, _sid_estado_miniapp)
+                _entrada_pos_miniapp = _remote_ask_by_nonce(nonce)
+                if (isinstance(_entrada_pos_miniapp, dict)
+                        and str(_entrada_pos_miniapp.get("state") or ASK_PENDING) == ASK_PENDING):
+                    _remote_edit_keyboard(message_id, _permission_keyboard(nonce, _sid_estado_miniapp))
+                else:
+                    log("[REMOTE] estado aplicado pela Mini App, mas o pedido ja foi resolvido "
+                        "em outro caminho; teclado nao re-editado")
             wait = int(min(_miniapp_poll_cap() if _miniapp_card else 25, max(1, remaining)))
             try:
                 upd = _tg_api("getUpdates", {
@@ -8485,56 +8587,9 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         except Exception:
                             pass
                         continue
-                    _ack = _t("ack_received")
-                    if code == "A":
-                        try:
-                            _amsg = _apply_autonomous(_sid_estado, "on")
-                            log(f"[REMOTE] {_amsg}")
-                            # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava
-                            # numa sessao e estranhava outra pedir de novo.
-                            _sid8 = str(_sid_estado)[:8] or "?"
-                            if _amsg.startswith("[ERRO"):
-                                _ack = _t("ack_auto_on_fail", msg=_amsg[:120])
-                            elif AUTONOMOUS_TTL:
-                                _ack = _t("ack_auto_on", sid=_sid8,
-                                          min=AUTONOMOUS_TTL // 60)
-                            else:
-                                _ack = _t("ack_auto_on_noexp", sid=_sid8)
-                        except Exception as e:
-                            log(f"[REMOTE] falha ao ativar autonomo: {e}")
-                            _ack = _t("ack_auto_on_error", err=type(e).__name__)
-                    elif code == "C":
-                        # Diferente de "A", a falha aqui PRECISA aparecer: se o
-                        # desligamento nao gravou, a sessao segue resolvendo sozinha e o
-                        # dono acabou de ser informado do contrario.
-                        try:
-                            _amsg = _apply_autonomous(_sid_estado, "off")
-                            log(f"[REMOTE] {_amsg}")
-                            if _is_autonomous(_sid_estado):
-                                _ack = _t("ack_auto_still_on")
-                            else:
-                                _ack = _t("ack_auto_off")
-                        except Exception as e:
-                            log(f"[REMOTE] falha ao desligar autonomo: {e}")
-                            _ack = _t("ack_auto_off_error", err=type(e).__name__)
-                    else:  # "U"/"B": mover exatamente um piso, a partir do piso RELIDO
-                        _subindo = code == "U"
-                        _mover = _raise_floor if _subindo else _lower_floor
-                        try:
-                            _floor_result = _mover(_sid_estado)
-                        except Exception as e:
-                            log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
-                            _floor_result = (False, _auto_floor(_sid_estado),
-                                             f"[ERRO] {type(e).__name__}")
-                        _moved, _floor_now, _floor_msg = _floor_result
-                        log(f"[REMOTE] {_floor_msg}")
-                        if _moved:
-                            _ack = _t("ack_floor_moved",
-                                      icon="⬆" if _subindo else "⬇", floor=_floor_now)
-                        else:
-                            # Nunca um sucesso silencioso: diz por que o piso nao mudou.
-                            _ack = _t("ack_floor_stuck", floor=_floor_now,
-                                      motivo=_floor_msg[:120])
+                    # Fase 2 do redesign de UX: helper compartilhado com o canal de estado da
+                    # Mini App (`_apply_remote_state_code`) — mesma autoridade, um lugar so.
+                    _ack = _apply_remote_state_code(code, _sid_estado)
                     try:
                         _tg_api("answerCallbackQuery", {
                             "callback_query_id": cq.get("id"), "text": _ack,
