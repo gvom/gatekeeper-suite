@@ -102,11 +102,19 @@ class ListOpenTests(unittest.TestCase):
         a = self._post()
         b = self._post(ts_offset=1.0)
         inbox.close(a.id, base_dir=self.base, clock=self.rel)
-        abertos = inbox.list_open(self.base)
+        abertos = inbox.list_open(self.base, clock=self.rel)
         self.assertEqual([c["id"] for c in abertos], [b.id])
 
     def test_pasta_ausente_e_lista_vazia(self):
         self.assertEqual(inbox.list_open(self.base / "nao" / "existe"), [])
+
+    def test_expirado_alem_do_ttl_nao_aparece(self):
+        # Card `open` cujo prazo ja passou e "zumbi" (gc() nunca rodou nesse ciclo) — nao deve
+        # aparecer como pendente real, mesmo com state == OPEN.
+        card = inbox.post_card("permission", {}, ["a", "d", "l"], 60.0,
+                               base_dir=self.base, clock=self.rel)
+        self.rel.t += 60.0 + 1.0
+        self.assertEqual(inbox.list_open(self.base, clock=self.rel), [])
 
     def test_arquivo_corrompido_e_ignorado(self):
         card = self._post()

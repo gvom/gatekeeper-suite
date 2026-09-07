@@ -77,17 +77,24 @@ def read(card_id: str, *, base_dir=None) -> Optional[dict]:
     return _ler(caminho) if caminho is not None else None
 
 
-def list_open(base_dir=None) -> list:
-    """Cards `open`, mais recente primeiro. So leitura — nunca decide, nunca consome nada."""
+def list_open(base_dir=None, *, clock: Callable[[], float] = time.time) -> list:
+    """Cards `open` e dentro do prazo, mais recente primeiro. So leitura — nunca decide, nunca
+    consome nada. Um card `open` cujo `ts+ttl` ja passou e um zumbi (gc() ainda nao rodou nesse
+    ciclo) — nao deve aparecer como pendente real."""
     pasta = cards_dir(base_dir)
     if not pasta.is_dir():
         return []
+    agora = float(clock())
     achados = []
     for caminho in pasta.glob("*.json"):
         dados = _ler(caminho)
-        if dados is not None and dados.get("state") == OPEN:
-            achados.append({"id": dados["id"], "kind": dados.get("kind"),
-                            "ts": float(dados.get("ts") or 0.0)})
+        if dados is None or dados.get("state") != OPEN:
+            continue
+        ts = float(dados.get("ts") or 0.0)
+        ttl = float(dados.get("ttl") or 0.0)
+        if agora - ts > ttl:
+            continue
+        achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": ts})
     achados.sort(key=lambda c: c["ts"], reverse=True)
     return achados
 

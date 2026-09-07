@@ -314,6 +314,39 @@ git commit -m "fix: menu button da Mini App abre na Home, nao mais direto no con
 
 ---
 
+### Task 4.6 (achada durante o gate, fora do plano original): card zumbi (`open` vencido) aparecia como pendente
+
+**Contexto:** ao testar o item 5 do gate (sem decisão pendente → Home sem atalho), mesmo após
+resolver o card de teste, a Home continuou mostrando "Continuar decisão pendente". Causa raiz:
+`list_open()` (Task 1) lista qualquer card com `state == OPEN`, sem checar prazo — e
+`decision_inbox.gc()` (limpeza por TTL, já implementado e testado desde o Arco C original) nunca
+foi ligado a nenhum laço de produção (confirmado por grep). Um card `open` de uma sessão anterior,
+já vencido havia muito, ficou órfão no disco e reaparecia como "pendente real".
+
+**Decisão de escopo:** filtrar por vencimento diretamente em `list_open()` (mesmo arquivo já
+autorizado na Task 1), em vez de ligar `gc()` ao laço do daemon — essa segunda mudança é maior,
+mexe no ciclo de produção, e fica fora do escopo desta fase.
+
+**Files:** `suite_core/miniapp/decision_inbox.py` (`list_open`), `tests/test_miniapp_inbox.py`.
+
+- [x] Teste que falha: `test_expirado_alem_do_ttl_nao_aparece` em `ListOpenTests` — card `open`
+com `ts+ttl` no passado não deve aparecer, mesmo com `state == OPEN`. Confirmado falhando com
+`TypeError: list_open() got an unexpected keyword argument 'clock'`.
+- [x] Implementado: `list_open()` ganha parâmetro `clock: Callable[[], float] = time.time`
+(mesma convenção de `post_card`/`answer`/`take`); dentro do laço, ignora card cujo
+`agora - ts > ttl`.
+- [x] Teste pré-existente `test_so_lista_os_open_mais_recente_primeiro` ajustado para passar
+`clock=self.rel` (antes usava relógio real por omissão, e comparar contra um `ts` de relógio
+falso agora quebra o filtro de TTL — ajuste necessário do teste, não do comportamento novo).
+- [x] Suíte completa verde.
+- [x] Commit:
+```bash
+git add suite_core/miniapp/decision_inbox.py tests/test_miniapp_inbox.py docs/superpowers/plans/2026-09-04-miniapp-ux-01-navegacao-e-home.md
+git commit -m "fix: list_open ignora cards abertos vencidos (zumbis) na Mini App"
+```
+
+---
+
 ### Task 5: Gate manual da Fase 1 e registro
 
 **Files:**
