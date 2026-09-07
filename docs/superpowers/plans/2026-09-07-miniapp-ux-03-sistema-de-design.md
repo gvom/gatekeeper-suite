@@ -1,0 +1,183 @@
+# Fase 3 do redesign de UX da Mini App — sistema de design
+
+**Plano estratégico:** `C:\Users\gvome\.claude\plans\pure-hatching-cloud.md` (Fase 3)
+**Fases anteriores:** Fase 1 (`GATE-20260906-04`), Fase 2 (`GATE-20260907-05`), ambas aprovadas.
+
+## Goal
+
+Dar à Mini App uma linguagem visual consistente e mais moderna dentro da CSP existente (sem CDN,
+sem framework, sem `innerHTML`): tokens de espaçamento/tipografia/raio, papéis de cor semânticos
+nos botões (a mesma linguagem que o chat já usa via `style` da Bot API — sucesso/perigo/neutro),
+ícones como SVG inline no lugar dos emojis atuais, estado de carregamento (skeleton) em vez de tela
+em branco, fallback de erro com "tentar de novo", container de largura máxima para o Telegram
+Desktop, e transições sutis via CSS. Dono confirmou: trocar os emojis por SVG entra no escopo desta
+fase (decisão explícita — é o item de maior esforço do pacote).
+
+## Architecture
+
+**Estado atual (verificado em `miniapp/web/app.css`, `app.js`, `screens_read.js`, `index.html`):**
+- `app.css` tem 41 linhas: variáveis de tema (`--bg`/`--fg`/`--hint`/`--link`/`--btn`/`--btn-fg`/
+  `--card`, todas derivadas de `--tg-theme-*`), sem tokens de espaçamento/raio/tipografia, sem
+  papel de cor semântico (todo botão usa a mesma cor `--btn`), sem transições.
+- Nenhuma tela mostra esqueleto de carregamento — fica em branco até o `h.api(...)` resolver
+  (`SCREENS.status`, `.config`, `.plan`, `.question`, `.permission`, `.home`, todas em
+  `app.js`/`screens_read.js`).
+- `showFallback` (`app.js`) mostra só a mensagem de erro + botão Fechar — sem "tentar de novo".
+- Ícones hoje são todos emoji dentro de string de texto (`permTitle: '🛡 ...'`, `permAllow: '✅
+  Allow'`, `permDeny: '❌ Deny'`, `permLocal: '🤔 Local'`, `planExecute: '▶ Executar'`,
+  `planModify: '✏ Modificar'`, `planAutoReview: '🔍 Auto revisar'`, `essentials: '⭐ ...'`,
+  `readonly: '🔒 ...'`, `undo: '↶ ...'`, `permFloorUp: '⬆ ...'`, `permFloorDown: '⬇ ...'`,
+  `back: '← Voltar'`, `notes`/`shadowed`: `'⚠️'`/`' ⚠'`, config bool toggle `'🟢 on'`/`'🔴 off'`).
+- Sem largura máxima: a página estica até a largura da janela no Telegram Desktop.
+- CSP (`index.html`): `img-src 'self' data:`, `style-src 'self'` — zero CDN de ícone/fonte,
+  zero `<style>`/`style=""` inline (guardado por `tests/test_miniapp_web_static.py`). SVG inline
+  via DOM (`document.createElementNS`) não viola nada disso — é markup, não estilo nem imagem
+  externa.
+
+**Desenho:**
+1. **Tokens** (`app.css`): escala de espaçamento (`--space-1..4`), raio (`--radius-sm/md/lg`),
+   tipografia (`--font-sm/lg`), transição (`--transition-fast`), papéis de cor semânticos
+   (`--success`/`--danger`/`--warning`, mais os `-fg` de contraste). `--danger` deriva de
+   `--tg-theme-destructive-text-color` (existe nativamente na Bot API/WebApp recente) com
+   fallback estático; `--success`/`--warning` não têm equivalente nativo no Telegram — usam
+   valores estáticos com uma variante escura, selecionada via `[data-scheme="dark"]` (novo
+   atributo em `<html>`, escrito em `boot()` a partir de `tg.colorScheme`, já que o tema do
+   Telegram não é `prefers-color-scheme`). Nunca substituir `--bg`/`--fg`/`--btn`/etc. — só somar
+   papéis novos por cima.
+2. **Variantes semânticas de botão**: classes `.btn-success`/`.btn-danger`/`.btn-neutral`
+   aplicadas via `className` nos botões já existentes (sem mudar `onclick`/lógica) — Allow=success,
+   Deny=danger, Local=neutral (mesma linguagem que `style` da Bot API do chat já usa); plan
+   Execute=success, Modify/AutoReview=neutral; botões de estado (Fase 2) continuam sem cor (regra
+   já documentada: ações reversíveis não levam cor terminal).
+3. **Ícones SVG inline**: uma função `icon(nome)` em `app.js` que devolve um `<svg>` montado via
+   `document.createElementNS` (nunca string/`innerHTML` — guardado pelo teste estático existente),
+   com um dicionário pequeno de paths (formas geométricas simples, estilo outline 24×24,
+   `stroke="currentColor"`, autorais — sem baixar de nenhum CDN). Substitui o emoji nos pontos já
+   listados acima, mantendo o texto do rótulo (ícone + texto, não ícone sozinho, pra não perder
+   acessibilidade). `--fg`/cor semântica do botão controla a cor do ícone via `currentColor`.
+4. **Skeleton de carregamento**: helper `h.skeleton(root)` que insere um placeholder simples
+   (algumas `div`s com classe `.skeleton-line`, animação CSS `@keyframes` de pulso) antes de cada
+   `h.api(...)`, removido no primeiro `.then`/`.catch`. Aplicado às 6 telas que fazem fetch.
+5. **Fallback com retry**: `showFallback(msg, retry)` ganha um segundo botão "Tentar de novo" que
+   chama `retry` (por padrão, `boot`) — mesma tela, sem precisar fechar/reabrir a Mini App.
+6. **Largura máxima + transições**: `body { max-width: 480px; margin: 0 auto; }` (não afeta
+   telefone, só limita o Desktop); `#screen` ganha uma transição de opacidade simples ao trocar de
+   tela (classe temporária, `transition`/`@keyframes`, sem lib externa); botões ganham
+   `transition: transform var(--transition-fast)` e leve `:active` para feedback de toque.
+
+## Global Constraints
+
+- CSP inalterada — sem CDN, sem `<style>`/`style=""` inline, sem `innerHTML`/`eval`
+  (`tests/test_miniapp_web_static.py` continua verde a cada task).
+- Ícone é SEMPRE elemento DOM via `createElementNS`, nunca string HTML nem `<img src="data:...">`
+  gerado a partir de string não confiável — path data é literal no código, autoral.
+- `--tg-theme-*` continuam a base — nenhuma task substitui essas variáveis, só adiciona papéis
+  novos por cima.
+- Nenhuma mudança de comportamento funcional (onclick, fetch, validação) — só apresentação. Testes
+  Python (rotas/decision_inbox) não deveriam precisar mudar nesta fase.
+- `python -m pytest tests/ -q` verde antes e depois de cada task; `node -c app.js` a cada edição;
+  detector `impeccable` (`detect.mjs --json`) sobre os arquivos web alterados a cada task de UI.
+- Gate manual ao vivo com o dono ao final (mesmo processo das Fases 1/2).
+
+## Task 1: Tokens de design + `data-scheme`
+
+**Files:** `miniapp/web/app.css`, `miniapp/web/app.js` (`boot`)
+
+- [x] Adicionado tokens de espaçamento/raio/tipografia/transição e papéis de cor semânticos em
+  `:root`, mais o bloco `:root[data-scheme="dark"]` para as variantes escuras de
+  `--success`/`--warning` (`--danger` deriva de `--tg-theme-destructive-text-color`, já
+  theme-aware).
+- [x] `boot()`: `document.documentElement.setAttribute('data-scheme', tg.colorScheme === 'dark' ? 'dark' : 'light')`
+  logo após `tg.ready()`.
+- [x] `node -c app.js`; guardas de CSP verdes; detector `impeccable` sem achados; suíte completa
+  verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.css miniapp/web/app.js docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: tokens de design e data-scheme na Mini App"
+```
+
+## Task 2: Variantes semânticas de botão
+
+**Files:** `miniapp/web/app.css`, `miniapp/web/app.js`
+
+- [ ] CSS: `.btn-success`/`.btn-danger`/`.btn-neutral` (background/color a partir dos tokens da
+  Task 1).
+- [ ] `app.js`: `SCREENS.permission` marca Allow/Deny/Local com a classe correspondente (mapa
+  `code -> classe`, ao lado do mapa `labels` já existente); `SCREENS.plan` marca Execute/Modify/
+  AutoReview.
+- [ ] Guardas de CSP verdes; `node -c app.js`; detector `impeccable`; suíte completa verde.
+- [ ] Commit.
+
+## Task 3: Ícones SVG inline
+
+**Files:** `miniapp/web/app.js`
+
+- [ ] Função `icon(nome)` com dicionário de paths (shield, check, x, help-circle, play, edit,
+  search, star, lock, alert-triangle, undo, arrow-up, arrow-down, arrow-left, circle-dot — a
+  confirmar lista final contra os pontos de uso), via `createElementNS`.
+- [ ] Substituir o emoji nos pontos listados na Architecture por `icon(...)` + texto (ícone
+  primeiro, depois `document.createTextNode(' ' + rótulo)`), preservando os textos de i18n sem o
+  caractere de emoji embutido (separar emoji do texto nas chaves `T.pt`/`T.en` onde necessário).
+- [ ] Guarda de CSP: `tests/test_miniapp_web_static.py` continua aceitando (SVG via
+  `createElementNS` não é `innerHTML`); rodar suíte para confirmar.
+- [ ] `node -c app.js`; detector `impeccable --json` sobre `app.js`.
+- [ ] Suíte completa verde.
+- [ ] Commit.
+
+## Task 4: Skeleton de carregamento
+
+**Files:** `miniapp/web/app.css`, `miniapp/web/app.js`
+
+- [ ] CSS: `.skeleton-line` (barra cinza com `@keyframes pulse` de opacidade).
+- [ ] `h.skeleton(root)` (novo método no objeto `h` passado às telas) — insere 2-3 `.skeleton-line`
+  e devolve uma função `limpar()` para remover antes de render real.
+- [ ] Aplicar nas 6 telas com fetch (`status`, `config`, `plan`, `question`, `permission`, `home`).
+- [ ] Guardas de CSP verdes; `node -c app.js`; suíte completa verde.
+- [ ] Commit.
+
+## Task 5: Fallback com "tentar de novo"
+
+**Files:** `miniapp/web/app.js`
+
+- [ ] `showFallback(msg, retry)`: botão extra "Tentar de novo" (i18n novo) chamando `retry ||
+  boot`. Call sites atualizados onde uma tela específica tem uma ação de retry mais precisa que
+  recarregar tudo (ex. `h.fallback` de cada tela chama a própria função da tela de novo).
+- [ ] Guardas de CSP verdes; `node -c app.js`; suíte completa verde.
+- [ ] Commit.
+
+## Task 6: Largura máxima + transições
+
+**Files:** `miniapp/web/app.css`, `miniapp/web/app.js` (`renderScreen`)
+
+- [ ] `body { max-width: 480px; margin: 0 auto; }`.
+- [ ] Transição de opacidade ao trocar de tela (classe temporária em `#screen`, removida via
+  `requestAnimationFrame`/`transitionend`); `button:active { transform: scale(.97); }`.
+- [ ] Guardas de CSP verdes (sem `style=""` inline); `node -c app.js`; suíte completa verde.
+- [ ] Commit.
+
+## Task 7: Gate manual da Fase 3 e registro
+
+**Files:**
+- Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-06-sistema-de-design.md`
+- Modify: `docs/context/INDEX.md`
+
+- [ ] Publicar `miniapp/web/` atualizado (Netlify).
+- [ ] Gate manual com o dono no Telegram real:
+  1. Botões Allow/Deny/Local aparecem com cor (verde/vermelho/neutro).
+  2. Ícones SVG aparecem no lugar dos emojis nos pontos principais (permissão, plano, config).
+  3. Tela mostra esqueleto breve em vez de branco ao abrir (status/config/permissão).
+  4. Forçar erro (ex. API indisponível) → aparece "Tentar de novo" e funciona.
+  5. No Telegram Desktop (janela larga), o conteúdo não estica além de ~480px.
+  6. Nenhuma regressão nos fluxos já aprovados (Fases 1/2 continuam funcionando).
+- [ ] Rodar detector `impeccable` uma última vez sobre todos os arquivos web alterados.
+- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
+- [ ] Suíte completa verde; commit final.
+
+---
+
+## Próximo passo
+
+Com a Fase 3 fechada: escrever `docs/superpowers/plans/2026-09-0X-miniapp-ux-04-componentes-e-fluxo.md`
+(Fase 4 do plano estratégico — categorias expansíveis em `config`, ajuda tocável em vez de
+`title`/tooltip, feedback de validação inline em `question`, atalho de decisão em `plan`).
