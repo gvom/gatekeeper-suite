@@ -24,12 +24,14 @@ class MenuButtonTests(unittest.TestCase):
                 mock.patch.object(ct, "_authorized_chat", return_value="123"), \
                 mock.patch("suite_core.miniapp.flags.miniapp_enabled", return_value=True), \
                 mock.patch("suite_core.miniapp.flags.static_url", return_value="https://p/"), \
-                mock.patch("suite_core.miniapp.deeplink.build_url", return_value="https://p/#screen=config&card=&api="):
+                mock.patch("suite_core.miniapp.deeplink.build_url",
+                           return_value="https://p/#screen=home&card=&api=") as bu:
             self.assertTrue(ct.register_menu_button(t))
+        bu.assert_called_once_with("home")
         self.assertEqual(chamadas, [("setChatMenuButton", {
             "chat_id": "123",
             "menu_button": {"type": "web_app", "text": "Mini App",
-                            "web_app": {"url": "https://p/#screen=config&card=&api="}}})])
+                            "web_app": {"url": "https://p/#screen=home&card=&api="}}})])
 
     def test_desligada_restaura_default(self):
         t, chamadas = self._t()

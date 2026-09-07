@@ -301,6 +301,17 @@ git add governor/monitor.py tests/test_governor_hardening.py
 git commit -m "fix: reregistra o Menu Button da Mini App quando a URL do tunel muda"
 ```
 
+**Segunda causa raiz achada no mesmo gate:** com a URL corrigida, a Mini App abriu — mas direto na
+tela `config`, não na Home nova. `register_menu_button()` sempre chamou
+`build_url("config")` (desenho original da Fase 4, antes de existir Home) — hardcoded, não "sem
+tela" como o plano desta Fase 1 assumiu. Corrigido para `build_url("home")`, com o teste
+`test_ligada_publica_web_app` (`tests/test_miniapp_menu_button.py`) atualizado para conferir o
+argumento. Suíte completa verde de novo (1868 passed). Commit:
+```bash
+git add governor/config_trigger.py tests/test_miniapp_menu_button.py
+git commit -m "fix: menu button da Mini App abre na Home, nao mais direto no config"
+```
+
 ---
 
 ### Task 5: Gate manual da Fase 1 e registro

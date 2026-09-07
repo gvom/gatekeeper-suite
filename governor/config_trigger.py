@@ -129,7 +129,7 @@ def register_menu_button(transport: Optional[Callable] = None) -> bool:
         from suite_core.miniapp.deeplink import build_url
         from suite_core.miniapp.flags import miniapp_enabled, static_url
         if miniapp_enabled() and static_url():
-            url = build_url("config")
+            url = build_url("home")
             if url:
                 botao = {"type": "web_app", "text": "Mini App", "web_app": {"url": url}}
     except Exception:
