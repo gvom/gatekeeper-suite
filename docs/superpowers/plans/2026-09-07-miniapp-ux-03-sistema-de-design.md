@@ -118,17 +118,30 @@ git commit -m "feat: variantes semanticas de botao na Mini App"
 
 **Files:** `miniapp/web/app.js`
 
-- [ ] Função `icon(nome)` com dicionário de paths (shield, check, x, help-circle, play, edit,
-  search, star, lock, alert-triangle, undo, arrow-up, arrow-down, arrow-left, circle-dot — a
-  confirmar lista final contra os pontos de uso), via `createElementNS`.
-- [ ] Substituir o emoji nos pontos listados na Architecture por `icon(...)` + texto (ícone
-  primeiro, depois `document.createTextNode(' ' + rótulo)`), preservando os textos de i18n sem o
-  caractere de emoji embutido (separar emoji do texto nas chaves `T.pt`/`T.en` onde necessário).
-- [ ] Guarda de CSP: `tests/test_miniapp_web_static.py` continua aceitando (SVG via
-  `createElementNS` não é `innerHTML`); rodar suíte para confirmar.
-- [ ] `node -c app.js`; detector `impeccable --json` sobre `app.js`.
-- [ ] Suíte completa verde.
-- [ ] Commit.
+- [x] Função `icon(nome)` + `iconLabel(tag, nome, texto)` em `app.js`, com dicionário
+  `ICON_SHAPES` de 14 ícones (back, play, edit, search, shield, check, x, help-circle, arrow-up,
+  arrow-down, lock, alert-triangle, star, undo) — só formas primitivas (`line`/`polyline`/
+  `polygon`/`circle`/`rect`, mais dois `path` com um único comando de arco cada, para
+  lock/undo), via `createElementNS`. `icon`/`iconLabel` expostos também ao objeto `h` passado às
+  telas de `screens_read.js` (IIFE separada).
+- [x] Emoji removido de todas as chaves `T.pt`/`T.en` que os continham; substituído por
+  `icon(...)` nos pontos de uso: `backLink`, botões Execute/Modify/AutoReview (`SCREENS.plan`),
+  título e botões Allow/Deny/Local/estado (`SCREENS.permission`), notas/essenciais/undo/marcadores
+  de linha bloqueada-ou-sombreada (`screens_read.js`). Botão liga/desliga de config (`🟢`/`🔴`)
+  virou `.btn-success`/`.btn-danger` (reaproveita Task 2) em vez de ícone — mesma cor, sem duplicar
+  linguagem visual.
+- [x] Verificação de lógica sem DOM real (stub de `createElementNS`/`setAttribute`, script
+  isolado): os 14 ícones e `iconLabel` constroem sem exceção.
+- [x] Guarda de CSP: achado e corrigido — um COMENTÁRIO (não código) continha a substring
+  `innerHTML` dentro de crases, disparando o guard textual de `test_sem_innerhtml_nem_eval`;
+  reescrito sem a substring literal.
+- [x] `node -c app.js`; detector `impeccable --json` sem achados; suíte completa verde (1895
+  passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js miniapp/web/screens_read.js miniapp/web/app.css docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: icones SVG inline no lugar dos emojis na Mini App"
+```
 
 ## Task 4: Skeleton de carregamento
 
