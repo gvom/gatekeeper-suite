@@ -115,24 +115,27 @@ git commit -m "feat: canal de estado nao-terminal no Decision Inbox da Mini App"
 ## Task 2: Estado inicial no card + rota HTTP de ação
 
 **Files:** `gatekeeper/gatekeeper.py` (`_miniapp_permission_card`), `suite_core/miniapp/routes.py`,
-`tests/test_miniapp_routes.py`
+`tests/test_miniapp_routes.py`, `tests/test_miniapp_permission_remote.py`
 
-**Grep de verificação antes de editar `gatekeeper.py`** (linhas podem ter mudado desde a escrita
-deste plano): confirmar assinatura atual de `_miniapp_permission_card` e do payload que ela monta
-(`gatekeeper.py:7988-8005` no momento da escrita).
+**Grep de verificação antes de editar `gatekeeper.py`:** confirmado — linhas 7988/8338 inalteradas
+desde a escrita deste plano.
 
-- [ ] Teste que falha: `_miniapp_permission_card` passa a incluir `auto` (bool) e `floor` (str) no
+- [x] Teste que falha: `_miniapp_permission_card` passa a incluir `auto` (bool) e `floor` (str) no
   payload do card, lidos via `_is_autonomous(session_id)`/`_auto_floor(session_id)` no momento da
-  criação — sessão vem do mesmo `event`/contexto já disponível onde a função é chamada
-  (`gatekeeper.py:8338`, a confirmar via grep).
-- [ ] Teste que falha (`tests/test_miniapp_routes.py`): `POST cards-action/<id>` com
+  criação — `session_id` novo parâmetro opcional (`""` por default, testes existentes intactos),
+  passado pelo call site com `event.get("session_id", "")` (linha 8338).
+- [x] Teste que falha (`tests/test_miniapp_routes.py`): `POST cards-action/<id>` com
   `{"action": "A"}` (ou U/B/C) num card `permission` aberto devolve `200 {"ok": true}` e chama
   `inbox.post_state_action`; ação fora de `("A","U","B","C")` devolve `400`; card não `permission`
-  ou não `open` devolve `404`/`409` (mesmo padrão de erro de `card_answer`).
-- [ ] Implementado: `ROUTE_CARDS_ACTION_PREFIX` + handler em `routes.py`, registrado em
+  ou inexistente devolve `404`; card não `open` devolve `409`.
+- [x] Implementado: `ROUTE_CARDS_ACTION_PREFIX`/`card_action` em `routes.py`, registrado em
   `register_all`; ajuste do payload em `_miniapp_permission_card`.
-- [ ] Suíte completa verde.
-- [ ] Commit.
+- [x] Suíte completa verde (1883 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add gatekeeper/gatekeeper.py suite_core/miniapp/routes.py tests/test_miniapp_permission_remote.py tests/test_miniapp_routes.py docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "feat: estado autonomo inicial no card de permissao e rota de acao da Mini App"
+```
 
 ## Task 3: Consumir a ação de estado no laço de `_remote_ask_legacy`
 

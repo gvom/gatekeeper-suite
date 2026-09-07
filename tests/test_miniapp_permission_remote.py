@@ -75,6 +75,23 @@ class CardHelpersTests(unittest.TestCase):
         self.assertEqual(card["payload"]["nonce"], "n0nce")
         self.assertEqual(card["payload"]["tool"], "Bash")
 
+    def test_payload_inclui_estado_autonomo_atual(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"), \
+             mock.patch.object(self.qg, "_is_autonomous", return_value=True), \
+             mock.patch.object(self.qg, "_auto_floor", return_value="balanced"):
+            cid = self.qg._miniapp_permission_card("n", "t", "Bash", "high", "r", session_id="sid1")
+        card = inbox.read(cid)
+        self.assertEqual(card["payload"]["auto"], True)
+        self.assertEqual(card["payload"]["floor"], "balanced")
+
+    def test_payload_sem_session_id_usa_estado_padrao(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"):
+            cid = self.qg._miniapp_permission_card("n", "t", "Bash", "high", "r")
+        card = inbox.read(cid)
+        self.assertEqual(card["payload"]["auto"], False)
+
     def test_take_devolve_so_codigos_validos(self):
         from suite_core.miniapp import decision_inbox as inbox
         with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"):

@@ -145,6 +145,27 @@ def card_answer(verified, body: dict, card_id: str):
     return 200, {"ok": True}
 
 
+ROUTE_CARDS_ACTION_PREFIX = ROUTE_PREFIX + "cards-action/"
+_STATE_ACTION_CODES = ("A", "U", "B", "C")
+
+
+def card_action(verified, body: dict, card_id: str):
+    """Fase 2 do redesign de UX: canal de estado (A/U/B/C) do card `permission` — NAO decide nada,
+    so enfileira; quem aplica e o mesmo laco que ja consome a decisao (`_remote_ask_legacy`)."""
+    from . import decision_inbox as inbox
+    dados = inbox.read(card_id)
+    if dados is None or dados.get("kind") != "permission":
+        return 404, {"ok": False, "code": "no_card"}
+    if dados.get("state") != inbox.OPEN:
+        return 409, {"ok": False, "code": "not_open"}
+    acao = str(body.get("action") or "")
+    if acao not in _STATE_ACTION_CODES:
+        return 400, {"ok": False, "code": "bad_action"}
+    if not inbox.post_state_action(card_id, acao):
+        return 409, {"ok": False, "code": "not_open"}
+    return 200, {"ok": True}
+
+
 ROUTE_PENDING = ROUTE_PREFIX + "pending"
 
 
@@ -165,4 +186,5 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
     server.add_prefix_route("GET", ROUTE_CARDS_PREFIX, card_get)
     server.add_prefix_route("POST", ROUTE_CARDS_ANSWER_PREFIX, card_answer)
+    server.add_prefix_route("POST", ROUTE_CARDS_ACTION_PREFIX, card_action)
     server.add_route("GET", ROUTE_PENDING, pending)

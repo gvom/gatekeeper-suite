@@ -7985,11 +7985,17 @@ MINIAPP_FLOW_PERMISSION = "permission"
 _MINIAPP_PERMISSION_CODES = ("a", "d", "l")
 
 
-def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, reason: str) -> str:
+def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, reason: str,
+                              session_id: str = "") -> str:
     """Card da permissao na Mini App (6d, decisao do dono). '' quando a superficie e o chat.
 
     O texto ja vem redigido (e o mesmo que vai para a store). O card NAO decide nada: o laco de
-    permissao consome a resposta e faz o MESMO CAS do callback do chat."""
+    permissao consome a resposta e faz o MESMO CAS do callback do chat.
+
+    `payload.auto`/`.floor` (fase 2 do redesign de UX): estado autonomo/piso da sessao NO
+    MOMENTO da criacao do card, para a tela renderizar os botoes de estado (A/U/B/C) com o rotulo
+    certo. Atualizado depois pelo laco de `_remote_ask_legacy` a cada acao aplicada — o card nao
+    decide nada aqui tambem, so reflete leitura."""
     try:
         from suite_core.miniapp import decision_inbox as inbox
         from suite_core.miniapp.flags import surface_for
@@ -7998,6 +8004,7 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
         card = inbox.post_card("permission", {
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
             "reason": redact(str(reason))[:300], "text": str(text)[:4000],
+            "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
         }, list(_MINIAPP_PERMISSION_CODES), float(REMOTE_TIMEOUT))
         return card.id
     except Exception as e:
@@ -8335,7 +8342,8 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             text = "\n".join(_cabecalho) + "\n\n" + detail[:400]
             _texto_simples = text
             _usar_html = False
-        _miniapp_card = _miniapp_permission_card(nonce, text, tool_name, tier, reason)
+        _miniapp_card = _miniapp_permission_card(nonce, text, tool_name, tier, reason,
+                                                  session_id=event.get("session_id", ""))
         keyboard = _permission_keyboard(nonce, event.get("session_id", ""), card_id=_miniapp_card)
 
         # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP

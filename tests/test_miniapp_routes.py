@@ -207,6 +207,54 @@ class CardRoutesTests(unittest.TestCase):
         routes.register_all(s, authorized_chat_id=str(UID))
         self.assertIn(("GET", "/v1/miniapp/cards/*"), s.rotas)
         self.assertIn(("POST", "/v1/miniapp/cards-answer/*"), s.rotas)
+        self.assertIn(("POST", "/v1/miniapp/cards-action/*"), s.rotas)
+
+
+class CardActionRouteTests(unittest.TestCase):
+    """Fase 2 do redesign de UX: canal de estado (A/U/B/C) — nao decide, so enfileira."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-cardaction-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _card(self, kind="permission", options=None, payload=None):
+        from suite_core.miniapp import decision_inbox as inbox
+        opts = options if options is not None else ["a", "d", "l"]
+        carga = payload if payload is not None else {"auto": False, "floor": "strict"}
+        return inbox.post_card(kind, carga, opts, 60.0)
+
+    def test_acao_valida_em_card_permission_open_e_200(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = self._card()
+        status, corpo = routes.card_action(VERIFIED, {"action": "A"}, card.id)
+        self.assertEqual((status, corpo["ok"]), (200, True))
+        self.assertEqual(inbox.take_state_action(card.id), "A")
+
+    def test_acao_fora_do_conjunto_e_400(self):
+        card = self._card()
+        self.assertEqual(routes.card_action(VERIFIED, {"action": "X"}, card.id)[0], 400)
+        self.assertEqual(routes.card_action(VERIFIED, {}, card.id)[0], 400)
+
+    def test_card_inexistente_e_404(self):
+        self.assertEqual(routes.card_action(VERIFIED, {"action": "A"}, "x" * 20)[0], 404)
+
+    def test_card_nao_permission_e_404(self):
+        card = self._card(kind="question", options=[["A", "B"]], payload={})
+        self.assertEqual(routes.card_action(VERIFIED, {"action": "A"}, card.id)[0], 404)
+
+    def test_card_fechado_e_409(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = self._card()
+        inbox.answer(card.id, {"decision": "a"}, str(UID))
+        self.assertEqual(routes.card_action(VERIFIED, {"action": "A"}, card.id)[0], 409)
 
 
 class PollCapTests(unittest.TestCase):
