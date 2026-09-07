@@ -245,6 +245,35 @@ git add suite_core/miniapp/routes.py tests/test_miniapp_routes.py miniapp/web/ap
 git commit -m "fix: tela de permissao espera o daemon aplicar a acao de estado antes de exibir"
 ```
 
+### Task 4.6 (achada durante o gate, fora do plano original): botão de abrir a Mini App sumia do chat após ação de estado
+
+**Contexto:** ao retestar o item 3 (Desligar automático), o dono relatou que o botão de abrir a
+Mini App sumiu da mensagem do pedido no chat depois de interagir. Causa raiz: `_permission_keyboard`
+só anexa a linha `web_app` quando recebe `card_id` (via `_miniapp_finish_keyboard`), mas os DOIS
+pontos que reeditam o teclado depois de aplicar uma ação de estado — o do callback do chat
+(pré-existente, Arco C original, Task 14/15) e o novo canal da Mini App (Task 3 deste plano) —
+chamavam `_permission_keyboard(nonce, sid)` sem passar `card_id`. Bug pré-existente desde antes
+desta fase (a extração da Task 3 preservou o comportamento byte a byte, herdando o defeito), só
+evidenciado agora porque o fluxo desta fase é o primeiro a exercitar ações de estado repetidamente
+com a Mini App aberta pela mesma mensagem.
+
+**Files:** `gatekeeper/gatekeeper.py` (dois call sites de `_permission_keyboard` dentro do laço de
+`_remote_ask_legacy`).
+
+- [x] Grep de verificação imediatamente antes de editar: linhas 8520/8610 confirmadas.
+- [x] Implementado: os dois call sites passam `card_id=_miniapp_card`, preservando o botão
+  `web_app` na mensagem do chat depois de qualquer ação de estado, tanto vinda do chat quanto da
+  Mini App.
+- [x] Sem teste automatizado direto (mesma limitação da Task 3 — laço sem harness de teste,
+  `_permission_keyboard` já testada isoladamente em `KeyboardTests`); verificação por suíte
+  completa + reteste ao vivo do gate.
+- [x] Suíte completa verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add gatekeeper/gatekeeper.py docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "fix: preserva o botao web_app no teclado apos acao de estado A/U/B/C"
+```
+
 ---
 
 ## Task 5: Gate manual da Fase 2 e registro

@@ -8517,7 +8517,8 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 _entrada_pos_miniapp = _remote_ask_by_nonce(nonce)
                 if (isinstance(_entrada_pos_miniapp, dict)
                         and str(_entrada_pos_miniapp.get("state") or ASK_PENDING) == ASK_PENDING):
-                    _remote_edit_keyboard(message_id, _permission_keyboard(nonce, _sid_estado_miniapp))
+                    _remote_edit_keyboard(message_id,
+                                          _permission_keyboard(nonce, _sid_estado_miniapp, card_id=_miniapp_card))
                 else:
                     log("[REMOTE] estado aplicado pela Mini App, mas o pedido ja foi resolvido "
                         "em outro caminho; teclado nao re-editado")
@@ -8607,7 +8608,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         _msg_estado = cq.get("message") or {}
                         _remote_edit_keyboard(
                             _msg_estado.get("message_id") or message_id,
-                            _permission_keyboard(nonce, _sid_estado),
+                            _permission_keyboard(nonce, _sid_estado, card_id=_miniapp_card),
                         )
                     else:
                         log("[REMOTE] estado aplicado, mas o pedido ja foi resolvido "
