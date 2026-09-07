@@ -229,8 +229,13 @@ risco mais alto já fechada na Task 3).
   `pending_state_action` (`None` sem ação pendente, o código depois de `post_state_action`).
 - [x] Implementado: `card_get` inclui `"pending_state_action": dados.get("pending_state_action")`
   na resposta.
-- [x] `sendState` (app.js) ganha `pollAteAplicar` (reconsulta a cada 700ms, até 8 tentativas ≈
-  5.6s) e `setBusy` (desabilita os botões de estado e mostra "Aplicando…" durante a espera).
+- [x] `sendState` (app.js) ganha `pollAteAplicar` e `setBusy` (desabilita os botões de estado e
+  mostra "Aplicando…" durante a espera). **Refinado em seguida:** a primeira versão reconsultava
+  a cada 700ms por até 8 tentativas — no reteste ao vivo, a aplicação real levou 5-11s (várias
+  voltas do polling do daemon), e as reconsultas rápidas multiplicaram requisições a ponto de
+  bater no MESMO rate limit (`ANON_LIMIT_PER_MIN=30`) que motivou este fix, sem resolver a
+  lentidão percebida. Versão final: 3 tentativas espaçadas (6s, depois +3s, depois +3s — até 12s
+  no pior caso), cobrindo a latência real observada com poucas requisições extras.
 - [x] i18n `permApplying` pt/en.
 - [x] Guardas de CSP verdes; `node -c app.js` confirma sintaxe; detector `impeccable` sem achados.
 - [x] Suíte completa verde (1895 passed, 6 skipped).
