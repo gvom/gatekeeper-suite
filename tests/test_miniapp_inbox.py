@@ -122,5 +122,56 @@ class ListOpenTests(unittest.TestCase):
         self.assertEqual(inbox.list_open(self.base), [])
 
 
+class StateActionTests(unittest.TestCase):
+    """Canal de estado (A/U/B/C) — nao-terminal, nao mexe em `state`, sob o mesmo FileLease."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="miniapp-stateaction-"))
+        self.rel = Relogio()
+
+    def _post(self):
+        return inbox.post_card("permission", {"auto": False, "floor": "strict"}, ["a", "d", "l"],
+                               300.0, base_dir=self.base, clock=self.rel)
+
+    def test_post_grava_em_card_open_sem_mudar_state(self):
+        card = self._post()
+        self.assertTrue(inbox.post_state_action(card.id, "A", base_dir=self.base, clock=self.rel))
+        self.assertEqual(inbox.read(card.id, base_dir=self.base)["state"], "open")
+
+    def test_post_falha_em_card_nao_open(self):
+        card = self._post()
+        inbox.answer(card.id, {"decision": "a"}, "987", base_dir=self.base, clock=self.rel)
+        self.assertFalse(inbox.post_state_action(card.id, "A", base_dir=self.base, clock=self.rel))
+
+    def test_post_falha_em_card_inexistente(self):
+        self.assertFalse(inbox.post_state_action("naoexiste", "A", base_dir=self.base, clock=self.rel))
+
+    def test_take_devolve_e_limpa_uma_vez_so(self):
+        card = self._post()
+        inbox.post_state_action(card.id, "U", base_dir=self.base, clock=self.rel)
+        self.assertEqual(inbox.take_state_action(card.id, base_dir=self.base, clock=self.rel), "U")
+        self.assertIsNone(inbox.take_state_action(card.id, base_dir=self.base, clock=self.rel))
+        self.assertEqual(inbox.read(card.id, base_dir=self.base)["state"], "open")
+
+    def test_take_sem_acao_pendente_e_none(self):
+        card = self._post()
+        self.assertIsNone(inbox.take_state_action(card.id, base_dir=self.base, clock=self.rel))
+
+    def test_update_open_payload_faz_merge_raso_sem_mudar_state(self):
+        card = self._post()
+        self.assertTrue(inbox.update_open_payload(card.id, {"auto": True, "floor": "balanced"},
+                                                  base_dir=self.base, clock=self.rel))
+        dados = inbox.read(card.id, base_dir=self.base)
+        self.assertEqual(dados["state"], "open")
+        self.assertEqual(dados["payload"]["auto"], True)
+        self.assertEqual(dados["payload"]["floor"], "balanced")
+
+    def test_update_open_payload_falha_em_card_fechado(self):
+        card = self._post()
+        inbox.close(card.id, base_dir=self.base, clock=self.rel)
+        self.assertFalse(inbox.update_open_payload(card.id, {"auto": True},
+                                                    base_dir=self.base, clock=self.rel))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

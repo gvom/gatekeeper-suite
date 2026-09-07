@@ -1,0 +1,207 @@
+# Fase 2 do redesign de UX da Mini App — paridade do modo autônomo na tela `permission`
+
+**Plano estratégico:** `C:\Users\gvome\.claude\plans\pure-hatching-cloud.md` (Fase 2)
+**Fase anterior:** `docs/superpowers/plans/2026-09-04-miniapp-ux-01-navegacao-e-home.md` (Fase 1,
+gate `GATE-20260906-04` aprovado)
+
+## Goal
+
+A tela `permission` da Mini App hoje só oferece Allow/Deny/Local (`_MINIAPP_PERMISSION_CODES =
+("a","d","l")`). O chat, na mesma decisão, também oferece ações de **estado** — ativar modo
+autônomo, subir/descer piso, cancelar (códigos `A`/`U`/`B`/`C`) — que NÃO decidem a permissão,
+só mudam o comportamento de decisões futuras na sessão. Fechar essa lacuna: mesmas quatro ações
+disponíveis na Mini App, mesma autoridade única (`gatekeeper.py`), zero import cruzado.
+
+## Architecture
+
+**Verificação prévia (feita antes de escrever este plano, linhas reais confirmadas):**
+- `gatekeeper.py:8392-8536` — laço `while True` de `_remote_ask_legacy`: a cada volta,
+  `_miniapp_take_permission(_miniapp_card)` (linha 8402) é chamado ANTES do `getUpdates`; se vazio,
+  segue pro polling do Telegram. Dentro do polling, `code in ("A","U","B","C")` (linha 8457) trata
+  ação de estado: dedup via `_remote_ask_mark_state_click` (linha 6999, grava em `state_cbs` do
+  MESMO store/lease do nonce), depois `_apply_autonomous`/`_raise_floor`/`_lower_floor` (linhas
+  8483/8503/8514), depois `answerCallbackQuery` + reedição do teclado.
+- `gatekeeper.py:7988-8018` — `_miniapp_permission_card` (posta o card `kind=permission`,
+  `options=("a","d","l")` fixo) e `_miniapp_take_permission` (consome `inbox.take(card_id)`,
+  CAS terminal `answered→consumed`, só aceita a/d/l).
+- `suite_core/miniapp/decision_inbox.py` — `post_card`/`read`/`answer`/`take`/`close`/`gc` são
+  todos CAS terminal (`open→answered→consumed` ou `open→closed`) via `_cas` (linha 102) sob
+  `FileLease`. **Nenhuma função hoje escreve num card `open` sem fechá-lo** — é exatamente essa
+  peça que falta para uma ação de estado repetível.
+- `suite_core/miniapp/routes.py:133-145` — `card_answer` é a rota CAS terminal (`POST
+  cards-answer/<id>`), correta pra a decisão final, errada pra ação de estado (chamá-la de novo no
+  mesmo card falha com 409 depois da primeira resposta).
+- `miniapp/web/app.js:275-309` — `SCREENS.permission`: renderiza allow/deny/local a partir de
+  `json.options`, cada botão chama `POST cards-answer/<id>` e fecha a Mini App.
+
+**Desenho (sem import cruzado, uma autoridade só — `ESC-20260825-01`):**
+1. Canal de estado separado do CAS de decisão: uma ação de estado (`A`/`U`/`B`/`C`) escrita pela
+   API/Mini App num campo do MESMO card (`pending_state_action`), sob o MESMO `FileLease`, SEM
+   fechar o card (`state` continua `open`) e SEM tocar no CAS `answer`/`take` existente.
+2. O laço de `_remote_ask_legacy` (já dono exclusivo da decisão) passa a também consumir esse
+   campo a cada volta, chamando o MESMO helper que já aplica `_apply_autonomous`/`_raise_floor`/
+   `_lower_floor` para o clique do chat — extraído do bloco `code in ("A","U","B","C")` pra não
+   duplicar lógica de segurança em dois lugares.
+3. Depois de aplicar, o laço grava o estado resultante (autônomo ativo?, piso atual) de volta no
+   `payload` do MESMO card `open` (nova função de escrita não-terminal em `decision_inbox`), pra
+   a tela poder reconsultar via `GET cards/<id>` (rota já existente, sem mudança) e mostrar o
+   estado atualizado.
+4. A API da Mini App nunca chama `_apply_autonomous` nem importa `gatekeeper.py` — só enfileira a
+   intenção no card; quem decide e aplica continua sendo o mesmo laço de sempre.
+
+**Diferença de dedup vs. o chat:** o clique do chat chega via `getUpdates`, que pode reentregar o
+mesmo update em replay de poll (por isso o dedup por `cq_id` em `state_cbs`). O POST da Mini App é
+uma chamada HTTP direta, autenticada por HMAC do `initData`, sem esse reaproveitamento de poll —
+não precisa do mesmo dedup por id de clique. Continua existindo uma janela pequena: dois toques
+rápidos no MESMO botão antes do laço consumir o primeiro. Aceito como o pior caso é idempotente ou
+clampado (ativar duas vezes = mesmo estado; subir piso além do topo = clampado, mensagem "não
+mudou"), igual ao chat.
+
+## Tech Stack
+
+Mesma pilha da Fase 1: Python (`gatekeeper.py`, `suite_core/miniapp/`), vanilla JS/CSS
+(`miniapp/web/`), TDD com `pytest`, mesma CSP (sem CDN, sem `innerHTML`, guardada por
+`tests/test_miniapp_web_static.py`).
+
+## Global Constraints
+
+- Nenhum import de `gatekeeper.py` a partir da API da Mini App (processo separado) — `ESC-20260825-01`.
+- Uma autoridade só sobre estado autônomo: `_apply_autonomous`/`_raise_floor`/`_lower_floor`
+  continuam chamados só de dentro do laço de `_remote_ask_legacy`, nunca de `suite_core/miniapp/`.
+- Card `permission` continua CAS terminal pra decisão final (a/d/l) — o canal de estado é
+  aditivo, nunca substitui nem reabre o CAS existente.
+- Qualquer edição em `gatekeeper.py:8392-8536` (a área de segurança já tocada duas vezes no Arco C
+  — Task 10, Task 14): grep de verificação das linhas/assinaturas reais IMEDIATAMENTE ANTES de
+  editar (código muda de linha a cada commit); qualquer divergência de estrutura vs. o que este
+  plano descreve vira escalonamento ao dono, não decisão solo.
+- Com as flags `GATEKEEPER_MINIAPP_*` no default (chat puro), o payload ao chat continua
+  byte-idêntico — nenhuma task deste plano deve tocar esse caminho quando a Mini App está
+  desligada. Testes de snapshot existentes continuam a garantia.
+- `python -m pytest tests/ -q` verde antes e depois de cada task.
+
+## Gap Analysis
+
+| ID | Gap | Estado atual | Estado desejado |
+|---|---|---|---|
+| GAP-20260906-01 | Sem canal de estado não-terminal no Decision Inbox | Todo card `open` só sai do estado `open` fechando (`answer`/`close`) | Nova dupla `post_state_action`/`take_state_action`, mais `update_open_payload`, todas sob o mesmo `FileLease`, sem tocar `state` |
+| GAP-20260906-02 | Card `permission` tem `options` fixo em a/d/l, sem estado autônomo atual | Front-end não sabe se o autônomo já está ligado nem o piso | Payload do card ganha `auto`/`floor` no momento da criação, atualizados pelo laço a cada ação |
+| GAP-20260906-03 | Lógica de aplicar A/U/B/C só existe inline no bloco do callback do Telegram | Duplicar essa lógica pra Mini App reabriria risco de dessincronia entre os dois caminhos | Extrair helper único (`_apply_remote_state_action` ou nome equivalente após grep), chamado pelos dois caminhos |
+| GAP-20260906-04 | Sem rota HTTP para ação de estado | Só existe `POST cards-answer/<id>` (CAS terminal) | Nova rota `POST cards-action/<id>` (enfileira, não decide) |
+| GAP-20260906-05 | Tela `permission` da Mini App sem botões de estado | Só Allow/Deny/Local | Botões equivalentes a A/U/B/C, com texto do estado atual (ativo?/piso) |
+
+## Task 1: Canal de estado no Decision Inbox
+
+**Files:** `suite_core/miniapp/decision_inbox.py`, `tests/test_miniapp_inbox.py`
+
+- [x] Teste que falha primeiro, em nova classe `StateActionTests`:
+  - `post_state_action` grava a ação (`"A"`/`"U"`/`"B"`/`"C"`) num card `open` sem mudar `state`;
+    devolve `True`.
+  - `post_state_action` em card `answered`/`consumed`/`closed`/inexistente devolve `False`, não
+    escreve nada.
+  - `take_state_action` devolve a ação e limpa o campo (uma vez só — segunda chamada devolve
+    `None`); card continua `open`.
+  - `update_open_payload(card_id, patch)` faz merge raso no `payload` de um card `open` sem mudar
+    `state`; devolve `False` se o card não estiver mais `open`.
+- [x] Implementado: as três funções seguem o padrão de `_cas` (mesmo `FileLease`, mesmo
+  `atomic_write_json`), mas sem transição de `state` — mutação condicional a `dados.get("state")
+  == OPEN`.
+- [x] Suíte do arquivo verde (19 passed); suíte completa verde (1876 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add suite_core/miniapp/decision_inbox.py tests/test_miniapp_inbox.py docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "feat: canal de estado nao-terminal no Decision Inbox da Mini App"
+```
+
+## Task 2: Estado inicial no card + rota HTTP de ação
+
+**Files:** `gatekeeper/gatekeeper.py` (`_miniapp_permission_card`), `suite_core/miniapp/routes.py`,
+`tests/test_miniapp_routes.py`
+
+**Grep de verificação antes de editar `gatekeeper.py`** (linhas podem ter mudado desde a escrita
+deste plano): confirmar assinatura atual de `_miniapp_permission_card` e do payload que ela monta
+(`gatekeeper.py:7988-8005` no momento da escrita).
+
+- [ ] Teste que falha: `_miniapp_permission_card` passa a incluir `auto` (bool) e `floor` (str) no
+  payload do card, lidos via `_is_autonomous(session_id)`/`_auto_floor(session_id)` no momento da
+  criação — sessão vem do mesmo `event`/contexto já disponível onde a função é chamada
+  (`gatekeeper.py:8338`, a confirmar via grep).
+- [ ] Teste que falha (`tests/test_miniapp_routes.py`): `POST cards-action/<id>` com
+  `{"action": "A"}` (ou U/B/C) num card `permission` aberto devolve `200 {"ok": true}` e chama
+  `inbox.post_state_action`; ação fora de `("A","U","B","C")` devolve `400`; card não `permission`
+  ou não `open` devolve `404`/`409` (mesmo padrão de erro de `card_answer`).
+- [ ] Implementado: `ROUTE_CARDS_ACTION_PREFIX` + handler em `routes.py`, registrado em
+  `register_all`; ajuste do payload em `_miniapp_permission_card`.
+- [ ] Suíte completa verde.
+- [ ] Commit.
+
+## Task 3: Consumir a ação de estado no laço de `_remote_ask_legacy`
+
+**Risco mais alto do pacote — mesma área tocada nas Tasks 10/14 do Arco C original.**
+
+**Files:** `gatekeeper/gatekeeper.py`
+
+**Grep de verificação IMEDIATAMENTE antes de editar** (linhas 8392-8536 no momento da escrita
+deste plano — confirmar que a estrutura não mudou; se mudou, escalonar antes de prosseguir):
+
+- [ ] Extrair o corpo do bloco `code in ("A","U","B","C")` (linhas ~8481-8529, a lógica de
+  `_apply_autonomous`/`_raise_floor`/`_lower_floor` + montagem do texto de ack) para uma função
+  nomeada após o grep de verificação (ex. `_apply_remote_state_code(code, sid_estado) -> str`,
+  devolve o texto de ack), preservando byte-a-byte o comportamento atual. Teste: comportamento do
+  callback do chat continua idêntico (testes existentes de `test_governor_hardening.py`/testes de
+  `_remote_ask_legacy` que cobrem A/U/B/C, a localizar via grep antes de tocar).
+- [ ] Teste que falha: no laço principal, logo após `_miniapp_take_permission` (linha ~8402),
+  nova chamada consome `inbox.take_state_action(_miniapp_card)`; se vier `A`/`U`/`B`/`C`, chama o
+  helper extraído, grava o ack resultante e o novo estado (autônomo/piso) de volta no card via
+  `inbox.update_open_payload`, e o laço CONTINUA (não decide, não sai do `while True` — mesmo
+  espírito de "ação de estado não consome o nonce").
+- [ ] Suíte completa verde — atenção especial a qualquer teste que hoje cubra o comportamento
+  byte-idêntico do chat com Mini App desligada (não pode mudar).
+- [ ] Commit.
+
+## Task 4: Botões de estado na tela `permission`
+
+**Files:** `miniapp/web/app.js`, `tests/test_miniapp_web_static.py` (guardas de CSP/segurança, se
+aplicável)
+
+- [ ] `SCREENS.permission` (linha ~275) ganha uma segunda barra de ações com os equivalentes a
+  A/U/B/C (texto conforme estado atual do payload: "Ativar automático" quando `auto=false`,
+  "Desligar automático" quando `auto=true`, "Subir piso"/"Descer piso" sempre visíveis com o piso
+  atual no rótulo). Cada botão chama `POST cards-action/<id>` (sem `showConfirm` — ação reversível
+  e repetível, ao contrário da decisão final) e, ao terminar, reconsulta `GET cards/<id>` pra
+  atualizar os rótulos com o novo `auto`/`floor`, sem fechar a Mini App (`tg.close()` continua só
+  no allow/deny/local).
+- [ ] i18n pt/en para os novos rótulos.
+- [ ] `node C:\Users\gvome\.claude\skills\impeccable\scripts\detect.mjs --json miniapp/web/app.js`
+  sobre o arquivo alterado.
+- [ ] Suíte completa verde.
+- [ ] Commit.
+
+## Task 5: Gate manual da Fase 2 e registro
+
+**Files:**
+- Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-05-permissao-autonomo.md`
+- Modify: `docs/context/INDEX.md`
+
+Pré-condição: suíte verde; página estática publicada; daemon reiniciado.
+
+- [ ] **Gate manual** (confirmado pelo dono no Telegram real, cards sintéticos via script isolado
+  pra não interferir na sessão de trabalho):
+  1. Pedido de permissão real → abrir pela Mini App → botão "Ativar automático" → autônomo liga
+     (confirmar via chat/`gk status` que o estado bate com o que o chat mostraria pelo mesmo botão).
+  2. Com autônomo ativo, "Subir piso"/"Descer piso" na Mini App movem o piso, refletido na tela
+     sem sair dela.
+  3. "Desligar automático" desliga; rótulo volta a "Ativar automático".
+  4. Depois de qualquer ação de estado, a decisão final (Allow/Deny/Local) continua funcionando
+     normalmente no mesmo card.
+  5. Regressão: com `GATEKEEPER_MINIAPP_ENABLED=false` (chat puro), os botões A/U/B/C do chat
+     continuam funcionando exatamente como antes — nenhuma diferença de texto/comportamento.
+- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
+- [ ] Commit final.
+
+---
+
+## Próximo passo
+
+Com a Fase 2 fechada: escrever `docs/superpowers/plans/2026-09-0X-miniapp-ux-03-sistema-de-design.md`
+(Fase 3 do plano estratégico — tokens visuais, ícones SVG inline, variantes semânticas de botão,
+skeleton de carregamento, fallback com "tentar de novo").

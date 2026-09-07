@@ -120,6 +120,50 @@ def _cas(card_id: str, base_dir, clock, mutate) -> Optional[dict]:
         lease.release()
 
 
+def post_state_action(card_id: str, action: str, *, base_dir=None,
+                       clock: Callable[[], float] = time.time) -> bool:
+    """Enfileira uma acao de ESTADO (A/U/B/C) num card `open`, sem fechar nem decidir nada — canal
+    separado do CAS de decisao (answer/take). Sobrescreve uma acao pendente anterior ainda nao
+    consumida (o laco que consome roda a cada volta; perder uma acao muito antiga e aceitavel,
+    igual ao chat aceita clampar o pior caso)."""
+    def _mut(dados: dict) -> bool:
+        if dados.get("state") != OPEN:
+            return False
+        dados["pending_state_action"] = str(action)
+        return True
+    return _cas(card_id, base_dir, clock, _mut) is not None
+
+
+def take_state_action(card_id: str, *, base_dir=None,
+                       clock: Callable[[], float] = time.time) -> Optional[str]:
+    """Le e limpa a acao de estado pendente de um card `open`. Uma vez so; None se nao houver."""
+    resultado = {"acao": None}
+
+    def _mut(dados: dict) -> bool:
+        acao = dados.get("pending_state_action")
+        if not acao:
+            return False
+        resultado["acao"] = str(acao)
+        dados["pending_state_action"] = None
+        return True
+    _cas(card_id, base_dir, clock, _mut)
+    return resultado["acao"]
+
+
+def update_open_payload(card_id: str, patch: dict, *, base_dir=None,
+                         clock: Callable[[], float] = time.time) -> bool:
+    """Merge raso no `payload` de um card `open`, sem mudar `state`. Usado para refletir o estado
+    autonomo/piso resultante apos uma acao de estado aplicada."""
+    def _mut(dados: dict) -> bool:
+        if dados.get("state") != OPEN:
+            return False
+        payload = dict(dados.get("payload") or {})
+        payload.update(dict(patch or {}))
+        dados["payload"] = payload
+        return True
+    return _cas(card_id, base_dir, clock, _mut) is not None
+
+
 def answer(card_id: str, payload: dict, actor: str, *, base_dir=None,
            clock: Callable[[], float] = time.time) -> bool:
     def _mut(dados: dict) -> bool:
