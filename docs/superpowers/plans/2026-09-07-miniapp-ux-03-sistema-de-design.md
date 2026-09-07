@@ -172,13 +172,23 @@ git commit -m "feat: esqueleto de carregamento nas telas da Mini App"
 
 ## Task 5: Fallback com "tentar de novo"
 
-**Files:** `miniapp/web/app.js`
+**Files:** `miniapp/web/app.js`, `miniapp/web/screens_read.js`
 
-- [ ] `showFallback(msg, retry)`: botão extra "Tentar de novo" (i18n novo) chamando `retry ||
-  boot`. Call sites atualizados onde uma tela específica tem uma ação de retry mais precisa que
-  recarregar tudo (ex. `h.fallback` de cada tela chama a própria função da tela de novo).
-- [ ] Guardas de CSP verdes; `node -c app.js`; suíte completa verde.
-- [ ] Commit.
+- [x] `showFallback(msg, retry)`: botão extra "Tentar de novo" (`icon('undo')`, i18n `retry`) só
+  quando `retry` é uma função. Call sites: `boot()`'s catch final passa `boot` (retry = reconectar
+  do zero); `SCREENS.plan`/`SCREENS.permission` passam `function () { renderScreen(ctx); }`
+  (re-renderiza a MESMA tela); `S.status`/`S.config` (`screens_read.js`) passam a própria função
+  de novo (`S.status(ctx, root, h)`/`S.config(ctx, root, h)` — `root` é o mesmo nó que
+  `showFallback` já limpou). `SCREENS.question` mantido como está (erro inline mais específico,
+  já existente, fora do escopo desta task). Falhas sem retry sensato (`notTelegram`, `badApi`,
+  `proto`) continuam sem o botão extra.
+- [x] Guardas de CSP verdes; `node -c app.js`/`screens_read.js`; detector `impeccable` sem
+  achados; suíte completa verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js miniapp/web/screens_read.js docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: fallback com tentar de novo na Mini App"
+```
 
 ## Task 6: Largura máxima + transições
 
