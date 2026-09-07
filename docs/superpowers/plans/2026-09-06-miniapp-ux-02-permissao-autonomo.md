@@ -204,6 +204,44 @@ git add miniapp/web/app.js miniapp/web/app.css docs/superpowers/plans/2026-09-06
 git commit -m "feat: botoes de estado A/U/B/C na tela permission da Mini App"
 ```
 
+### Task 4.5 (achada durante o gate, fora do plano original): latência de polling deixava o estado parecendo travado
+
+**Contexto:** ao testar o item 2 do gate (subir/descer piso), o toque em "Subir piso" funcionou
+no laço do daemon (log confirmou: `[OK] Modo autonomo ATIVADO` / `Piso ja esta no maximo`), mas a
+tela não refletiu — o dono relatou "muito lenta a interação, desta forma não é utilizável". Causa
+raiz: `sendState` fazia UMA reconsulta (`GET cards/<id>`) imediatamente após o `POST
+cards-action/<id>`, mas o laço de `_remote_ask_legacy` só reavalia `_miniapp_take_state_action` a
+cada volta do seu próprio polling do Telegram (até `_miniapp_poll_cap()`, ~5s por padrão) — a
+reconsulta única quase sempre pegava o card ainda com a ação pendente, mostrando o estado antigo
+como se nada tivesse acontecido. Um teste paralelo com toques rápidos também bateu um rate limit
+pré-existente (`ANON_LIMIT_PER_MIN=30`, `api_server.py`) — não é bug, é proteção correta contra
+abuso, só evidenciada pelo ritmo de teste, não pelo uso normal.
+
+**Decisão de escopo:** expor `pending_state_action` na resposta de `GET cards/<id>` (campo já
+existente no card, só não retornado) e fazer a tela reconsultar em intervalos curtos até a ação
+sumir (aplicada) ou esgotar tentativas — sem tocar no laço do daemon (`gatekeeper.py`, área de
+risco mais alto já fechada na Task 3).
+
+**Files:** `suite_core/miniapp/routes.py` (`card_get`), `tests/test_miniapp_routes.py`,
+`miniapp/web/app.js`.
+
+- [x] Teste que falha: `test_get_card_expoe_acao_de_estado_pendente` — `GET cards/<id>` devolve
+  `pending_state_action` (`None` sem ação pendente, o código depois de `post_state_action`).
+- [x] Implementado: `card_get` inclui `"pending_state_action": dados.get("pending_state_action")`
+  na resposta.
+- [x] `sendState` (app.js) ganha `pollAteAplicar` (reconsulta a cada 700ms, até 8 tentativas ≈
+  5.6s) e `setBusy` (desabilita os botões de estado e mostra "Aplicando…" durante a espera).
+- [x] i18n `permApplying` pt/en.
+- [x] Guardas de CSP verdes; `node -c app.js` confirma sintaxe; detector `impeccable` sem achados.
+- [x] Suíte completa verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add suite_core/miniapp/routes.py tests/test_miniapp_routes.py miniapp/web/app.js docs/superpowers/plans/2026-09-06-miniapp-ux-02-permissao-autonomo.md
+git commit -m "fix: tela de permissao espera o daemon aplicar a acao de estado antes de exibir"
+```
+
+---
+
 ## Task 5: Gate manual da Fase 2 e registro
 
 **Files:**

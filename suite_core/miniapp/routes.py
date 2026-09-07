@@ -94,7 +94,8 @@ def card_get(verified, body: dict, card_id: str):
     if dados is None:
         return 404, {"ok": False, "code": "no_card"}
     return 200, {"ok": True, "id": dados["id"], "kind": dados.get("kind"), "payload": dados.get("payload") or {},
-                 "options": dados.get("options") or [], "state": dados.get("state")}
+                 "options": dados.get("options") or [], "state": dados.get("state"),
+                 "pending_state_action": dados.get("pending_state_action")}
 
 
 def _validate_answer(kind: str, options: list, body: dict):

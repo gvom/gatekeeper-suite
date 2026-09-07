@@ -173,6 +173,13 @@ class CardRoutesTests(unittest.TestCase):
     def test_get_card_inexistente_e_404(self):
         self.assertEqual(routes.card_get(VERIFIED, {}, "x" * 20)[0], 404)
 
+    def test_get_card_expoe_acao_de_estado_pendente(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = self._card(kind="permission", options=["a", "d", "l"], payload={"auto": False, "floor": "strict"})
+        self.assertIsNone(routes.card_get(VERIFIED, {}, card.id)[1]["pending_state_action"])
+        inbox.post_state_action(card.id, "U")
+        self.assertEqual(routes.card_get(VERIFIED, {}, card.id)[1]["pending_state_action"], "U")
+
     def test_answer_question_valida_forma(self):
         card = self._card()
         self.assertEqual(routes.card_answer(VERIFIED, {"answers": {"0": [5]}}, card.id)[0], 400)
