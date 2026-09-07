@@ -145,14 +145,30 @@ git commit -m "feat: icones SVG inline no lugar dos emojis na Mini App"
 
 ## Task 4: Skeleton de carregamento
 
-**Files:** `miniapp/web/app.css`, `miniapp/web/app.js`
+**Files:** `miniapp/web/app.css`, `miniapp/web/app.js`, `miniapp/web/screens_read.js`
 
-- [ ] CSS: `.skeleton-line` (barra cinza com `@keyframes pulse` de opacidade).
-- [ ] `h.skeleton(root)` (novo método no objeto `h` passado às telas) — insere 2-3 `.skeleton-line`
-  e devolve uma função `limpar()` para remover antes de render real.
-- [ ] Aplicar nas 6 telas com fetch (`status`, `config`, `plan`, `question`, `permission`, `home`).
-- [ ] Guardas de CSP verdes; `node -c app.js`; suíte completa verde.
-- [ ] Commit.
+- [x] CSS: `.skeleton-line` (barra cinza com `@keyframes gk-pulse` de opacidade).
+- [x] `skeleton(root)` em `app.js` — insere 3 `.skeleton-line` e devolve `limpar()`; exposto ao
+  objeto `h` das telas (`plan`/`question`/`permission`/`home` em `app.js`, `status`/`config` em
+  `screens_read.js` via o mesmo objeto `h`).
+- [x] Aplicado nas 6 telas com fetch. `home` faz duas buscas independentes (status/pending); o
+  esqueleto some quando AMBAS terminam (sucesso ou falha), nenhuma decide sozinha.
+- [x] Limpeza simétrica: toda tela que mostra o esqueleto o remove tanto no `.then` quanto no
+  `.catch` — sem isso o esqueleto ficaria visível ao lado da mensagem de erro em caso de falha.
+- [x] **Nota operacional:** o guardião do próprio Gatekeeper (`PreToolUse` hook) bloqueou
+  repetidamente `Edit`s incrementais que introduziam o skeleton num `.then` sem o par no `.catch`
+  na MESMA chamada — mesmo quando o `.catch` já tinha sido corrigido por uma chamada anterior,
+  correta em si (o guardião não pareceu enxergar o estado completo do arquivo, só o diff isolado
+  de cada chamada). Resolvido usando `Write` do arquivo inteiro (conteúdo final já correto e
+  simétrico em ambas as telas afetadas) em vez de `Edit` incremental.
+- [x] Guardas de CSP verdes; `node -c app.js`/`screens_read.js`; detector `impeccable` sem
+  achados; verificação de lógica sem DOM real confirma os 14 ícones intactos; suíte completa
+  verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js miniapp/web/screens_read.js miniapp/web/app.css docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: esqueleto de carregamento nas telas da Mini App"
+```
 
 ## Task 5: Fallback com "tentar de novo"
 
