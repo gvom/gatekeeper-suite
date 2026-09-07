@@ -519,6 +519,21 @@ class Monitor:
             self._miniapp_last_reason = atual
             _log(self._config, f"[MINIAPP] api: {'ok' if atual[0] else 'INDISPONIVEL'} — "
                                f"{resultado.get('reason')}; tunel: {tunel.get('code')} — {tunel.get('reason')}")
+        # O Menu Button e registrado uma vez no boot do daemon, ANTES deste metodo subir a API e
+        # o tunel pela primeira vez — a URL gravada nasce morta. Aqui, a cada troca real da URL
+        # publica (boot inicial ou tunel reiniciado), o botao e reregistrado com a URL atual.
+        try:
+            from suite_core.miniapp.tunnel import public_url
+            url_atual = str(public_url() or "")
+        except Exception:
+            url_atual = ""
+        if url_atual and url_atual != getattr(self, "_miniapp_menu_url", None):
+            try:
+                from .config_trigger import register_menu_button
+                if register_menu_button():
+                    self._miniapp_menu_url = url_atual
+            except Exception as erro:
+                _log(self._config, f"[MINIAPP] menu button nao reregistrado ({type(erro).__name__})")
 
     def _serve_config_ui(self) -> None:
         """Atende `/config` e os cliques da tela de configuração.

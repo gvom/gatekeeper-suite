@@ -276,6 +276,33 @@ git commit -m "feat: tela home e navegacao de volta nas telas contextuais"
 
 ---
 
+### Task 4.5 (achada durante o gate, fora do plano original): Menu Button reregistra sozinho quando a URL do túnel muda
+
+**Contexto:** ao testar o item 1 do gate (abrir pela Menu Button), veio "Backend indisponível".
+Causa raiz: `governor/monitor.py::run()` registra o Menu Button **uma vez**, antes do primeiro
+`run_once()` — ou seja, antes de `_ensure_miniapp_if_enabled()` sequer subir a API/túnel pela
+primeira vez. A URL gravada no botão nasce morta (a do túnel *anterior*, se houver) e nunca é
+atualizada de novo, mesmo com o túnel novo saudável depois — bug pré-existente do Arco C original
+(Fase 3), não introduzido pela Fase 1, mas bloqueava a verificação do próprio gate desta fase.
+Dono autorizou corrigir agora.
+
+**Files:** `governor/monitor.py` (`_ensure_miniapp_if_enabled`), `tests/test_governor_hardening.py`.
+
+- [x] Teste que falha: `test_url_do_tunel_muda_reregistra_menu_button` /
+`test_url_do_tunel_igual_nao_reregistra` em `MiniAppEnsureTests` — confirmar que
+`governor.config_trigger.register_menu_button` é chamado de novo quando `tunnel.public_url()`
+muda, e não é chamado de novo quando a URL fica igual.
+- [x] Implementado: ao fim de `_ensure_miniapp_if_enabled`, comparar `public_url()` atual com
+`self._miniapp_menu_url` (guardado só em sucesso); reregistrar quando diferente.
+- [x] Suíte completa verde (1868 passed).
+- [x] Commit:
+```bash
+git add governor/monitor.py tests/test_governor_hardening.py
+git commit -m "fix: reregistra o Menu Button da Mini App quando a URL do tunel muda"
+```
+
+---
+
 ### Task 5: Gate manual da Fase 1 e registro
 
 **Files:**

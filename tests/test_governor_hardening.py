@@ -178,10 +178,44 @@ class MiniAppEnsureTests(unittest.TestCase):
                            return_value={"ok": True, "code": "adopted", "reason": "x"}) as ens, \
                 mock.patch("suite_core.miniapp.tunnel.ensure_tunnel",
                            return_value={"ok": True, "code": "external", "reason": "y"}) as tun, \
+                mock.patch("suite_core.miniapp.tunnel.public_url", return_value=""), \
                 mock.patch.object(mon, "_log"):
             m._ensure_miniapp_if_enabled()
         ens.assert_called_once()
         tun.assert_called_once()
+
+    def test_url_do_tunel_muda_reregistra_menu_button(self):
+        from governor import monitor as mon
+        m = mon.Monitor.__new__(mon.Monitor)
+        m._config = mock.MagicMock()
+        urls = iter(["https://a.trycloudflare.com", "https://b.trycloudflare.com"])
+        with mock.patch("suite_core.miniapp.flags.miniapp_enabled", return_value=True), \
+                mock.patch("suite_core.miniapp.api_process.ensure_miniapp",
+                           return_value={"ok": True, "code": "adopted", "reason": "x"}), \
+                mock.patch("suite_core.miniapp.tunnel.ensure_tunnel",
+                           return_value={"ok": True, "code": "external", "reason": "y"}), \
+                mock.patch("suite_core.miniapp.tunnel.public_url", side_effect=lambda: next(urls)), \
+                mock.patch("governor.config_trigger.register_menu_button", return_value=True) as reg, \
+                mock.patch.object(mon, "_log"):
+            m._ensure_miniapp_if_enabled()
+            m._ensure_miniapp_if_enabled()
+        self.assertEqual(reg.call_count, 2)
+
+    def test_url_do_tunel_igual_nao_reregistra(self):
+        from governor import monitor as mon
+        m = mon.Monitor.__new__(mon.Monitor)
+        m._config = mock.MagicMock()
+        with mock.patch("suite_core.miniapp.flags.miniapp_enabled", return_value=True), \
+                mock.patch("suite_core.miniapp.api_process.ensure_miniapp",
+                           return_value={"ok": True, "code": "adopted", "reason": "x"}), \
+                mock.patch("suite_core.miniapp.tunnel.ensure_tunnel",
+                           return_value={"ok": True, "code": "external", "reason": "y"}), \
+                mock.patch("suite_core.miniapp.tunnel.public_url", return_value="https://a.trycloudflare.com"), \
+                mock.patch("governor.config_trigger.register_menu_button", return_value=True) as reg, \
+                mock.patch.object(mon, "_log"):
+            m._ensure_miniapp_if_enabled()
+            m._ensure_miniapp_if_enabled()
+        reg.assert_called_once()
 
 
 if __name__ == "__main__":
