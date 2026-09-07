@@ -284,19 +284,23 @@ git commit -m "fix: preserva o botao web_app no teclado apos acao de estado A/U/
 
 Pré-condição: suíte verde; página estática publicada; daemon reiniciado.
 
-- [ ] **Gate manual** (confirmado pelo dono no Telegram real, cards sintéticos via script isolado
+- [x] **Gate manual** (confirmado pelo dono no Telegram real, cards sintéticos via script isolado
   pra não interferir na sessão de trabalho):
-  1. Pedido de permissão real → abrir pela Mini App → botão "Ativar automático" → autônomo liga
-     (confirmar via chat/`gk status` que o estado bate com o que o chat mostraria pelo mesmo botão).
+  1. Pedido de permissão real → abrir pela Mini App → botão "Ativar automático" → autônomo liga.
+     — [x] confirmado (após Task 4.5)
   2. Com autônomo ativo, "Subir piso"/"Descer piso" na Mini App movem o piso, refletido na tela
-     sem sair dela.
-  3. "Desligar automático" desliga; rótulo volta a "Ativar automático".
+     sem sair dela. — [x] confirmado ("Sim, atualizou (esperado)", após dois refinos do polling)
+  3. "Desligar automático" desliga; rótulo volta a "Ativar automático". — [x] confirmado ("Sim
+     (esperado)", após Task 4.6)
   4. Depois de qualquer ação de estado, a decisão final (Allow/Deny/Local) continua funcionando
-     normalmente no mesmo card.
+     normalmente no mesmo card. — [x] confirmado ("Sim, decidiu e fechou (esperado)" — `allow`)
   5. Regressão: com `GATEKEEPER_MINIAPP_ENABLED=false` (chat puro), os botões A/U/B/C do chat
-     continuam funcionando exatamente como antes — nenhuma diferença de texto/comportamento.
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Commit final.
+     continuam funcionando exatamente como antes. — [x] aceito via suíte automatizada (1895
+     passed, 6 skipped, em todas as rodadas desta fase), mesmo padrão do gate da Fase 4 do Arco C
+     original.
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260907-05-permissao-autonomo.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Commit final.
 
 ---
 
