@@ -150,3 +150,14 @@ e `/config` (c, leitura, Fase 4) com botão aditivo e tela read-only na Mini App
 Inbox e tela própria; Permissão remota (c, Fase 6d, decisão do dono C1) com card `permission`,
 laço de permissão consumindo o CAS e tela allow/deny/local na Mini App. Gate: GATE-20260903-02.
 Arco C (ARCO-C-20260825-02) com Fases 1-6 concluídas — pendente só a Fase 7 (plano 03).
+
+**Nota 2026-09-08 (redesign de UX pós-arco, plano `pure-hatching-cloud`):** com o Arco C encerrado
+(GATE-20260903-03), a Mini App passou por um redesign de UX em 5 fases — não muda a classificação
+de superfície desta tabela (nenhum fluxo migrou de chat-only para Mini App ou vice-versa), só a
+qualidade da experiência dentro do que já existia: Fase 1 shell de navegação + Home
+(`GATE-20260906-04`); Fase 2 paridade do modo autônomo (A/U/B/C) na tela `permission`
+(`GATE-20260907-05`); Fase 3 sistema de design — tokens, cores semânticas, ícones SVG, skeleton,
+fallback com retry, largura máxima, transições (`GATE-20260907-06`); Fase 4 componentes de
+interação — categorias expansíveis em `config`, ajuda tocável, validação inline + progresso em
+`question`, atalho de decisão em `plan` (`GATE-20260908-07`). Sistema de design carbonizado em
+`DESIGN.md` (raiz do repo) via `/impeccable document`.
