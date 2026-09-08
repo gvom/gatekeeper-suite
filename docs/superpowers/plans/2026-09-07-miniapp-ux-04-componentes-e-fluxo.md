@@ -103,17 +103,23 @@ git commit -m "feat: ajuda tocavel no config da Mini App, no lugar do tooltip"
 
 **Files:** `miniapp/web/app.js`
 
-- [ ] Cada `<fieldset>` ganha um marcador (span vazio no início do `<legend>`) que recebe
+- [x] Cada `<fieldset>` ganha um marcador (span vazio no início do `<legend>`) que recebe
   `icon('check')` quando a pergunta correspondente tem ao menos uma opção marcada, e fica vazio
-  caso contrário — atualizado por um `change` delegado no `<form>` (não um listener por input).
-- [ ] Quando `perguntas.length > 1`: um parágrafo de progresso ("X / N") no topo da tela,
+  caso contrário — atualizado por um `change` delegado no `<form>` (`atualizaValidacao`, não um
+  listener por input), chamado uma vez também na montagem inicial.
+- [x] Quando `perguntas.length > 1`: um parágrafo de progresso ("X / N") no topo da tela,
   atualizado pelo mesmo `change` delegado.
-- [ ] Comportamento de envio (`mb.onClick`) inalterado — a validação inline é aditiva, não
+- [x] Comportamento de envio (`mb.onClick`) inalterado — a validação inline é aditiva, não
   substitui o `tg.showAlert(L.qAnswerAll)` que já existe como rede de segurança final.
-- [ ] i18n: nenhuma string nova necessária (o marcador é só o ícone; o contador usa `' / '` fixo,
+- [x] i18n: nenhuma string nova necessária (o marcador é só o ícone; o contador usa `' / '` fixo,
   sem tradução — número é universal).
-- [ ] Guardas de CSP verdes; `node -c app.js`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+- [x] Guardas de CSP verdes; `node -c app.js`; detector `impeccable` sem achados; suíte completa
+  verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js docs/superpowers/plans/2026-09-07-miniapp-ux-04-componentes-e-fluxo.md
+git commit -m "feat: validacao inline e progresso na tela question da Mini App"
+```
 
 ## Task 4: Plan — atalho de decisão + documentar regra MainButton/inline
 
