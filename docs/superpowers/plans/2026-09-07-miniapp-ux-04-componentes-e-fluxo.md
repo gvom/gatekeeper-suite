@@ -85,15 +85,19 @@ git commit -m "feat: categorias expansiveis no config da Mini App"
 
 **Files:** `miniapp/web/screens_read.js` (`lista`), `miniapp/web/app.css`
 
-- [ ] `lista()`: remove `k.title = ...`; quando `s.help || s.description` existe, a chave (`k`)
-  ganha `role="button"`, classe `k-help`, e `onclick` que alterna `hidden` de um novo `<p
-  class="muted help-desc">` inserido logo após a `.row`, com o texto da ajuda.
-  Chaves sem ajuda continuam sem nenhuma interação extra (não viram falso botão).
-- [ ] CSS: `.k-help` (sublinhado pontilhado, indicando que é tocável); `.help-desc` (recuo/espaço
+- [x] `lista()`: removido `k.title = ...`; quando `s.help || s.description` existe, a chave (`k`)
+  ganha `role="button"`, `tabindex="0"`, classe `k-help`, e `onclick` que alterna `hidden` de um
+  novo `<p class="muted help-desc">` inserido logo após a `.row`, com o texto da ajuda. Chaves
+  sem ajuda continuam sem nenhuma interação extra (não viram falso botão).
+- [x] CSS: `.k-help` (sublinhado pontilhado, indicando que é tocável); `.help-desc` (recuo/espaço
   menor que os textos normais).
-- [ ] Guardas de CSP verdes; `node -c screens_read.js`; detector `impeccable`; suíte completa
-  verde.
-- [ ] Commit.
+- [x] Guardas de CSP verdes; `node -c screens_read.js`; detector `impeccable` sem achados; suíte
+  completa verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/screens_read.js miniapp/web/app.css docs/superpowers/plans/2026-09-07-miniapp-ux-04-componentes-e-fluxo.md
+git commit -m "feat: ajuda tocavel no config da Mini App, no lugar do tooltip"
+```
 
 ## Task 3: Question — validação inline + progresso
 
