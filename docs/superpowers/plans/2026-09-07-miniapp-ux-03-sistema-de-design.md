@@ -194,11 +194,17 @@ git commit -m "feat: fallback com tentar de novo na Mini App"
 
 **Files:** `miniapp/web/app.css`, `miniapp/web/app.js` (`renderScreen`)
 
-- [ ] `body { max-width: 480px; margin: 0 auto; }`.
-- [ ] Transição de opacidade ao trocar de tela (classe temporária em `#screen`, removida via
-  `requestAnimationFrame`/`transitionend`); `button:active { transform: scale(.97); }`.
-- [ ] Guardas de CSP verdes (sem `style=""` inline); `node -c app.js`; suíte completa verde.
-- [ ] Commit.
+- [x] `body { max-width: 480px; margin: 0 auto; }`.
+- [x] Transição de opacidade ao trocar de tela: classe `.fading` em `#screen` (adicionada antes
+  de trocar o conteúdo, removida via `requestAnimationFrame` no frame seguinte, deixando a
+  transição CSS animar de volta a opacidade 1); `button:active { transform: scale(.97); }`.
+- [x] Guardas de CSP verdes (sem `style=""` inline); `node -c app.js`; detector `impeccable` sem
+  achados; suíte completa verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js miniapp/web/app.css docs/superpowers/plans/2026-09-07-miniapp-ux-03-sistema-de-design.md
+git commit -m "feat: largura maxima e transicoes na Mini App"
+```
 
 ## Task 7: Gate manual da Fase 3 e registro
 
