@@ -382,7 +382,7 @@ tocaram só `governor/` e `suite_core/`), então não precisa rodar de novo.
 `docs/context/telegram-miniapp-GATE-20260906-04-navegacao-e-home.md`; `docs/context/INDEX.md`
 atualizado com a nova linha do gate.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `520926b`
 ```bash
 python -m pytest tests/ -q
 git add docs/context/telegram-miniapp-GATE-*-04-navegacao-e-home.md docs/context/INDEX.md
