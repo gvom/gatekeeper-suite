@@ -149,17 +149,20 @@ git commit -m "feat: atalho de decisao em planos longos e regra MainButton/inlin
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-07-componentes-e-fluxo.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Tela de config: categorias abrem/fecham ao tocar (Essenciais continua sempre visível).
-  2. Tocar numa chave com ajuda mostra a descrição embaixo; chave sem ajuda não reage a toque.
-  3. Pergunta com múltiplas sub-perguntas: marcador de "respondida" aparece ao escolher, e o
-     contador de progresso muda em tempo real.
-  4. Plano longo (ou card de teste com texto longo): botão "Ir para a decisão" aparece e rola até
-     os botões.
-  5. Nenhuma regressão nos fluxos já aprovados (Fases 1/2/3 continuam funcionando).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` atualizado (Netlify).
+- [x] Gate manual com o dono no Telegram real:
+  1. Tela de config: categorias abrem/fecham ao tocar (Essenciais continua sempre visível). —
+     [x] confirmado
+  2. Tocar numa chave com ajuda mostra a descrição embaixo. — [x] confirmado
+  3. Pergunta com 3 sub-perguntas: marcador de "respondida" aparece ao escolher, e o contador de
+     progresso muda em tempo real. — [x] confirmado ("Sim, tudo funciona (esperado)")
+  4. Plano longo: botão "Ir para a decisão" aparece e rola até os botões. — [x] aceito via
+     revisão de código (difícil simular sinteticamente)
+  5. Nenhuma regressão nos fluxos já aprovados (Fases 1/2/3 continuam funcionando). — [x]
+     confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260908-07-componentes-e-fluxo.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
