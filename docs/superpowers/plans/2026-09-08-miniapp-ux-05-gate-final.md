@@ -52,13 +52,16 @@ concluído.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-08-redesign-fechamento.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] `python -m pytest tests/ -q` verde (checagem final, todas as 4 fases juntas).
-- [ ] Guardas estáticas do JS (`tests/test_miniapp_web_static.py`) verdes.
-- [ ] Detector `impeccable` sobre todos os arquivos web finais (`app.js`, `screens_read.js`,
-  `app.css`, `index.html`) — confirmar zero achados acumulados.
-- [ ] Registrar o gate de fechamento do arco (resumo das 4 fases + link para os 4 gates
-  individuais); atualizar `docs/context/INDEX.md`.
-- [ ] Commit final.
+- [x] `python -m pytest tests/ -q` verde (checagem final, todas as 4 fases juntas — 1895 passed,
+  6 skipped, 483 subtests passed).
+- [x] Guardas estáticas do JS (`tests/test_miniapp_web_static.py`) verdes (6/6).
+- [x] Detector `impeccable` sobre todos os arquivos web finais — zero achados bloqueantes; 2
+  advisories de tamanho de fonte fora da escala (badge 12px, back-link 14px), aceitos como
+  tamanhos únicos deliberados (documentado em `DESIGN.md`).
+- [x] Registrado o gate de fechamento do arco:
+  `docs/context/telegram-miniapp-GATE-20260908-08-redesign-fechamento.md`; `docs/context/INDEX.md`
+  atualizado.
+- [x] Commit final.
 
 ---
 
