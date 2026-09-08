@@ -125,18 +125,23 @@ git commit -m "feat: validacao inline e progresso na tela question da Mini App"
 
 **Files:** `miniapp/web/app.js`
 
-- [ ] Quando `json.plan.length` passa de um limiar (a definir na implementação, ex. 1500
-  caracteres) E existe um card de decisão aberto (`ctx.card`): um botão "Ir para a decisão"
-  inserido logo após os metadados (`meta`), antes do corpo do plano — `onclick` faz
-  `bar.scrollIntoView({ behavior: 'smooth', block: 'center' })` na barra de decisão (que ganha um
-  `id` só para essa finalidade interna, não é referenciado de fora).
-- [ ] i18n `planJumpToDecision` pt/en.
-- [ ] Comentário fixado perto de `var SCREENS = {}` documentando a regra: `MainButton` (área fixa
+- [x] Quando `json.plan.length` passa de 1500 caracteres E existe um card de decisão aberto
+  (`ctx.card`, dentro do branch que já confirma `c.state === 'open'`): um botão "Ir para a
+  decisão" inserido via `root.insertBefore(jump, body)` — logo após os metadados, antes do corpo
+  do plano — `onclick` faz `bar.scrollIntoView({ behavior: 'smooth', block: 'center' })` na
+  barra de decisão (`bar.id = 'plan-decision-bar'`, só uso interno).
+- [x] i18n `planJumpToDecision` pt/en.
+- [x] Comentário fixado perto de `var SCREENS = {}` documentando a regra: `MainButton` (área fixa
   nativa) só para ação ÚNICA de uma tela (hoje: `question`); botões inline (`bar.appendChild`)
   para decisões com MÚLTIPLAS opções terminais (hoje: `plan`, `permission`) — nunca os dois na
   mesma tela para o mesmo fluxo de decisão.
-- [ ] Guardas de CSP verdes; `node -c app.js`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+- [x] Guardas de CSP verdes; `node -c app.js`; detector `impeccable` sem achados; suíte completa
+  verde (1895 passed, 6 skipped).
+- [x] Commit:
+```bash
+git add miniapp/web/app.js docs/superpowers/plans/2026-09-07-miniapp-ux-04-componentes-e-fluxo.md
+git commit -m "feat: atalho de decisao em planos longos e regra MainButton/inline documentada"
+```
 
 ## Task 5: Gate manual da Fase 4 e registro
 
