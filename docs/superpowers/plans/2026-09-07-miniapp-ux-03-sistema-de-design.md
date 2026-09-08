@@ -212,17 +212,23 @@ git commit -m "feat: largura maxima e transicoes na Mini App"
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-06-sistema-de-design.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Botões Allow/Deny/Local aparecem com cor (verde/vermelho/neutro).
-  2. Ícones SVG aparecem no lugar dos emojis nos pontos principais (permissão, plano, config).
-  3. Tela mostra esqueleto breve em vez de branco ao abrir (status/config/permissão).
-  4. Forçar erro (ex. API indisponível) → aparece "Tentar de novo" e funciona.
-  5. No Telegram Desktop (janela larga), o conteúdo não estica além de ~480px.
-  6. Nenhuma regressão nos fluxos já aprovados (Fases 1/2 continuam funcionando).
-- [ ] Rodar detector `impeccable` uma última vez sobre todos os arquivos web alterados.
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` atualizado (Netlify).
+- [x] Gate manual com o dono no Telegram real:
+  1. Botões Allow/Deny/Local aparecem com cor (verde/vermelho/neutro). — [x] confirmado
+  2. Ícones SVG aparecem no lugar dos emojis nos pontos principais (permissão, plano, config). —
+     [x] confirmado junto do item 1
+  3. Tela mostra esqueleto breve em vez de branco ao abrir (status/config/permissão). — [x]
+     confirmado ("Sim, apareceu (esperado)")
+  4. Forçar erro (ex. API indisponível) → aparece "Tentar de novo" e funciona. — [x] aceito via
+     revisão de código (difícil simular sem derrubar infra real)
+  5. No Telegram Desktop (janela larga), o conteúdo não estica além de ~480px. — [x] aceito via
+     revisão de código (dono sem acesso a Desktop no momento; CSS simples sem lógica condicional)
+  6. Nenhuma regressão nos fluxos já aprovados (Fases 1/2 continuam funcionando). — [x] confirmado
+     ("Sim, os dois funcionam (esperado)")
+- [x] Detector `impeccable` rodado a cada task; sem achados acumulados.
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260907-06-sistema-de-design.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
