@@ -19,6 +19,7 @@ from suite_core.constants import SCHEMA_VERSION, SUITE_VERSION
 from suite_core.health import build_health_report, print_health, render_health
 from suite_core.manifest import ManifestStore
 from suite_core.migrations import migrate_installation
+from suite_core.run_manifest import PHASE_STATUSES
 from suite_core.paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
 from suite_core.policy import explain_command
 from suite_core.project_policy import load_project_policy, write_project_policy
@@ -1013,6 +1014,38 @@ def command_manifest(args: argparse.Namespace) -> int:
     store = ManifestStore()
     session = os.environ.get("CLAUDE_SESSION_ID", "")
 
+    if args.manifest_command == "phase":
+        # O buraco que este comando fecha: `manifest_bootstrap.py` abre o manifesto sozinho
+        # (hook em ExitPlanMode), mas nada instalado jamais chamava `record_phase()` — o Stop
+        # verifier ficava vendo toda fase como "planned" para sempre, e a unica forma de fechar
+        # uma fase era ler o codigo-fonte dos tres modulos e chamar a API Python direto. Medido
+        # em sessao real: 58 turnos de Stop bloqueando por isso.
+        sessao_alvo = args.session or session
+        if not sessao_alvo:
+            print("error: no session id — pass --session or set CLAUDE_SESSION_ID",
+                  file=sys.stderr)
+            return 2
+        try:
+            manifesto = store.record_phase(sessao_alvo, args.phase_id, args.status,
+                                           evidence=args.evidence, error=args.error)
+        except (KeyError, ValueError) as erro:
+            print(f"error: {erro}", file=sys.stderr)
+            return 2
+        fase = manifesto.phase(args.phase_id)
+        if args.json:
+            print(json.dumps(fase.to_dict(), ensure_ascii=False, indent=2))
+            return 0
+        rotulo = f"{fase.id}: {fase.status}"
+        if fase.evidence:
+            rotulo += f" (evidence: {', '.join(fase.evidence)})"
+        print(rotulo)
+        pendentes = manifesto.pending()
+        if pendentes:
+            print(f"phases still open: {', '.join(p.id for p in pendentes)}")
+        else:
+            print("phases still open: none")
+        return 0
+
     if args.manifest_command == "sweep":
         report = store.sweep_abandoned(idle_days=args.idle_days, current_session=session,
                                        dry_run=not args.apply)
@@ -1292,6 +1325,19 @@ def build_parser() -> argparse.ArgumentParser:
     manprune.add_argument("--dry-run", dest="dry_run", action="store_true",
                           help="explicit simulation (the default already simulates)")
     manprune.add_argument("--json", action="store_true")
+    manphase = mansub.add_parser(
+        "phase", help="record a phase's status in the current run's manifest "
+        "(what the Stop completion check reads)")
+    manphase.add_argument("phase_id")
+    manphase.add_argument("status", choices=PHASE_STATUSES)
+    manphase.add_argument("--session", default="",
+                          help="session id (defaults to $CLAUDE_SESSION_ID)")
+    manphase.add_argument("--evidence", action="append", default=[],
+                          help="path proving the phase is done, checked against disk "
+                          "(repeatable)")
+    manphase.add_argument("--error", default="",
+                          help="failure description, for status blocked/failed")
+    manphase.add_argument("--json", action="store_true")
     manifest.set_defaults(func=command_manifest, manifest_command="list", json=False)
 
     metrics = sub.add_parser("metrics", help="show local privacy-safe usage and reliability metrics")

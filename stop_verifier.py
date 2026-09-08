@@ -96,7 +96,8 @@ _LABELS = {
             "Continue exatamente daqui: não refaça fase já concluída, não desfaça alteração "
             "válida, não amplie o escopo com fase nova, e não execute sugestão fora do escopo "
             "sem autorização. Se o que falta exigir permissão nova, peça pelo fluxo normal. "
-            "Registre cada fase no manifesto ao concluí-la."),
+            "Registre cada fase concluída com: python suite_cli.py manifest phase <id-da-fase> "
+            "done --evidence <caminho-real-que-prova>."),
     },
     "en": {
         "COMPLETED": "✅ Completed successfully",
@@ -120,7 +121,8 @@ _LABELS = {
             "Continue exactly from here: do not redo a completed phase, do not undo valid "
             "changes, do not widen the scope with a new phase, and do not run an out-of-scope "
             "suggestion without authorisation. If what remains needs a new permission, request "
-            "it through the normal flow. Record each phase in the manifest as you finish it."),
+            "it through the normal flow. Record each finished phase with: python suite_cli.py "
+            "manifest phase <phase-id> done --evidence <real-path-that-proves-it>."),
     },
 }
 
