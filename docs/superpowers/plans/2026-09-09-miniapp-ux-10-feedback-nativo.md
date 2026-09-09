@@ -70,11 +70,17 @@ chave crítica em config — Fase 9).
 
 **Files:** `miniapp/web/app.js`, `miniapp/web/screens_read.js`
 
-- [ ] Cada um dos 10 pontos da tabela (Architecture) troca `tg.showAlert(msg)` por
-  `h.showToast(msg, kind)` (ou `showToast` direto em `app.js`, que já está no mesmo escopo de
-  módulo). `handleWriteResult` (`screens_read.js:90`) passa a decidir o `kind` a partir de
-  `json && json.ok`.
-- [ ] Guardas de CSP verdes; `node -c app.js`/`screens_read.js`; suíte completa verde; commit.
+- [x] Cada um dos 9 pontos de `app.js` (tabela Architecture, itens 1-9) troca `tg.showAlert(msg)`
+  por `showToast(msg, kind)` direto — mesmo escopo de módulo, sem precisar de `h`.
+- [x] `handleWriteResult` (`screens_read.js`, item 10) decide `kind` a partir de `json && json.ok`
+  e chama `h.showToast(msg, kind)`. Como isso exigiu passar `h` por uma cadeia de chamadas
+  (`lista()` → `attachEditor()` → `writeSetting()` → `handleWriteResult()`, todas editadas à mão),
+  mantida uma rede de segurança sugerida pelo guardião do próprio Gatekeeper: `else if (h &&
+  h.showToast) {...} else if (tg) { tg.showAlert(msg); }` — se algum chamador futuro esquecer de
+  propagar `h`, a tela não quebra silenciosamente, só volta a mostrar o alerta nativo do Telegram.
+- [x] Guardas de CSP verdes; `node -c app.js`/`screens_read.js`; detector `impeccable` (zero
+  achados novos); suíte completa verde (1904 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 10 e registro
 
