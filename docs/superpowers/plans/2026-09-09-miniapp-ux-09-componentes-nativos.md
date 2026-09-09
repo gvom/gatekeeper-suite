@@ -93,14 +93,20 @@ valor) ao lado de um controle que já demonstra o valor sozinho.
 
 **Files:** `miniapp/web/screens_read.js`
 
-- [ ] `attachEditor()`: branch `enum` troca os N `<button>` empilhados por um único `<select
+- [x] `attachEditor()`: branch `enum` troca os N `<button>` empilhados por um único `<select
   class="row-control">` com uma `<option>` por `item.choices`, `selected` na opção igual a
-  `item.value`; `onchange` chama `writeSetting(ctx, item, select.value, onDone)` (mesmo tratamento
-  de `confirm_required` do helper novo — o `tg.showConfirm` reverte a seleção visual pra o valor
-  anterior se o dono cancelar, já que `onDone` só re-renderiza a tela em caso de sucesso).
-- [ ] `lista()`: NÃO cria `.v` quando `s.kind === 'enum' && s.editable` — o `<select>` já mostra a
-  opção atual.
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+  `item.value`; `onchange` desabilita o `<select>`, chama `writeSetting(ctx, item, select.value,
+  onDone)` (mesmo tratamento de `confirm_required` do helper — `writeSetting` sempre acaba
+  chamando `onDone`, sucesso ou cancelamento, e `onDone` re-renderiza `S.config` inteiro, o que
+  reverte a seleção visual pro valor persistido real se o dono cancelar a confirmação). Base desta
+  task já veio junto do commit `cccaf81` (rotulado só como Task 2 — bool e enum foram implementados
+  na mesma sessão de edição, antes de um reinício de sessão); esta rodada só completou o que
+  faltava: removeu a variável `valorAnterior` órfã (nunca usada) e estendeu `valorRedundante`.
+- [x] `lista()`: NÃO cria texto em `.v` quando `s.kind === 'enum' && s.editable` — o `<select>` já
+  mostra a opção atual.
+- [x] Guardas de CSP verdes; detector `impeccable` (zero achados novos); suíte completa verde
+  (1904 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 4: Numéricos — range com min/max, number sem
 
