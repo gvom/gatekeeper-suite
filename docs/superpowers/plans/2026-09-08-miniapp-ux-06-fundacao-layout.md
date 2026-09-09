@@ -59,13 +59,14 @@ git commit -m "fix: corrige overflow de layout na tela config da Mini App"
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-09-fundacao-layout.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Abrir Config: nenhum botão/controle ultrapassa a borda do card, em nenhuma categoria.
-  2. Chave com nome longo: quebra de linha em vez de espremer o valor pra fora.
-  3. Nenhuma regressão nos fluxos já aprovados (Rodada 1 continua funcionando).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` atualizado (Netlify).
+- [x] Gate manual com o dono no Telegram real:
+  1. Abrir Config: nenhum botão/controle ultrapassa a borda do card. — [x] confirmado
+  2. Chave com nome longo: quebra de linha em vez de espremer o valor pra fora. — [x] confirmado
+  3. Nenhuma regressão nos fluxos já aprovados. — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260908-09-fundacao-layout.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
