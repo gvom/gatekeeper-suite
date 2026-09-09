@@ -112,19 +112,26 @@ valor) ao lado de um controle que já demonstra o valor sozinho.
 
 **Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] `attachEditor()`: branch novo pra `item.kind` em `(int, float, duration_s, duration_ms)`:
-  - Com `item.minimum !== null && item.maximum !== null` → `<input type="range" class="row-control"
-    min=... max=... step=...>` (step 1 pra `int`/`duration_s`/`duration_ms`, `0.01` pra `float`,
-    ajustável se o intervalo pedir granularidade diferente) + um `<span class="range-val">` ao
-    lado mostrando o valor ao vivo (`input` event, não redundante — é o único jeito de ver o
-    número exato durante o arraste). `change` (não `input`, pra não gravar a cada pixel arrastado)
-    chama `writeSetting`.
-  - Sem min/max → `<input type="number" class="row-control">`, `change` chama `writeSetting`.
-- [ ] `lista()`: mantém `.v` pros numéricos SEM min/max (o `<input type=number>` sozinho não deixa
+- [x] `attachEditor()`: branch novo pra `item.kind` em `(int, float, duration_s, duration_ms)`:
+  - Com `item.minimum`/`item.maximum` definidos → `<input type="range" class="row-control"
+    min=... max=... step=...>` (step `1` pra `int`/`duration_s`/`duration_ms`, `0.01` pra `float`)
+    + um `<span class="range-val">` ao lado mostrando o valor ao vivo (`oninput`, não redundante —
+    é o único jeito de ver o número exato durante o arraste). `onchange` (não `oninput`, pra não
+    gravar a cada pixel arrastado) desabilita o controle e chama `writeSetting`.
+  - Sem min/max → `<input type="number" class="row-control">`, `onchange` chama `writeSetting`.
+  - Achado fora do escopo original corrigido nesta task: `<select>`/`<input type=number|range>`
+    não eram atingidos pela regra global `button{width:100%}` (só vale pra `<button>`) e não
+    tinham NENHUM estilo próprio — renderizariam com o cromo branco padrão do navegador, destoando
+    da paleta escura fixa da Fase 7. Adicionado `select.row-control, input[type=number].row-control`
+    (fundo `--card`, borda `--border`) e `input[type=range].row-control { accent-color: var(--btn) }`
+    em `app.css`.
+- [x] `lista()`: mantém `.v` pros numéricos SEM min/max (o `<input type=number>` sozinho não deixa
   o valor tão visível quanto um range com label ao lado) — só remove quando o próprio controle já
   demonstra o valor de forma clara (`range-val` cobre isso pro range; `.v` seguindo pro number puro
   evita ambiguidade em telas pequenas).
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+- [x] Guardas de CSP verdes; detector `impeccable` (zero achados novos); suíte completa verde
+  (1904 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 5: `text`/`path` → `<dialog>` nativo
 
