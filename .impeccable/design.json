@@ -1,61 +1,62 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-09-08T04:00:00Z",
+  "generatedAt": "2026-09-08T21:00:00Z",
   "title": "Design System: Gatekeeper Suite — Telegram Mini App",
   "extensions": {
     "colorMeta": {
       "aprovacao": {
         "role": "primary",
         "displayName": "Verde Aprovação",
-        "canonical": "#2ea043",
-        "tonalRamp": ["#113b19", "#1c6329", "#288b3a", "#33b24b", "#4dcc64", "#80db91", "#b0e8ba", "#dff6e3"]
+        "canonical": "#3fb950",
+        "tonalRamp": ["#0d2e13", "#164e20", "#1f6e2d", "#288e3a", "#3fb950", "#6ecc80", "#a3deae", "#d6f0da"]
       },
       "bloqueio": {
         "role": "secondary",
         "displayName": "Vermelho Bloqueio",
-        "canonical": "#d32f2f",
-        "tonalRamp": ["#3f0d0d", "#691616", "#931f1f", "#bd2828", "#d74242", "#e37878", "#edabab", "#f8dddd"]
+        "canonical": "#f0483e",
+        "tonalRamp": ["#3d0f0c", "#671914", "#91231d", "#bb2d26", "#f0483e", "#f47a72", "#f8aca6", "#fcdedb"]
       },
       "aviso": {
         "role": "secondary",
         "displayName": "Âmbar Aviso",
-        "canonical": "#b26a00",
-        "tonalRamp": ["#4c2e00", "#804c00", "#b26a00", "#e68900", "#ffa21a", "#ffbd5c", "#ffd699", "#ffeed6"]
+        "canonical": "#d29922",
+        "tonalRamp": ["#4c3709", "#805c0e", "#b38014", "#d29922", "#e0b352", "#eccb84", "#f5e0b3", "#faf0dc"]
+      },
+      "acento": {
+        "role": "brand",
+        "displayName": "Acento de Marca (link/ação/aba ativa)",
+        "canonical": "#6d5ef8",
+        "tonalRamp": ["#211b52", "#372c89", "#4c3ec0", "#5a4dd8", "#6d5ef8", "#9188fa", "#b5adfb", "#dad6fd"]
       },
       "superficie": {
         "role": "neutral",
-        "displayName": "Superfície (tema do Telegram)",
-        "canonical": "var(--tg-theme-secondary-bg-color, #f3f4f6)"
+        "displayName": "Superfície",
+        "canonical": "#1a1d24"
       },
       "fundo": {
         "role": "neutral",
-        "displayName": "Fundo (tema do Telegram)",
-        "canonical": "var(--tg-theme-bg-color, #ffffff)"
+        "displayName": "Fundo",
+        "canonical": "#0f1115"
       },
       "texto": {
         "role": "neutral",
-        "displayName": "Texto (tema do Telegram)",
-        "canonical": "var(--tg-theme-text-color, #111111)"
+        "displayName": "Texto",
+        "canonical": "#e8eaed"
+      },
+      "dica": {
+        "role": "neutral",
+        "displayName": "Texto Secundário/Dica",
+        "canonical": "#9aa0ac"
       },
       "erro-rede": {
         "role": "neutral",
         "displayName": "Erro de Rede",
         "canonical": "#c0392b"
       },
-      "borda-fraca": {
+      "borda": {
         "role": "neutral",
-        "displayName": "Borda Fraca",
-        "canonical": "rgba(127,127,127,.15)"
-      },
-      "borda-media": {
-        "role": "neutral",
-        "displayName": "Borda Média",
-        "canonical": "rgba(127,127,127,.25)"
-      },
-      "borda-forte": {
-        "role": "neutral",
-        "displayName": "Borda Forte",
-        "canonical": "rgba(127,127,127,.35)"
+        "displayName": "Borda (tom único, substitui a gradação anterior de 3 passos)",
+        "canonical": "#2a2e37"
       }
     },
     "typographyMeta": {
@@ -78,7 +79,7 @@
       "refersTo": "button-success",
       "description": "Decisão terminal positiva (Allow, ligar modo autônomo).",
       "html": "<button class=\"ds-btn-success\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg> Allow</button>",
-      "css": ".ds-btn-success { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #2ea043; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-success:active { transform: scale(.97); } .ds-icon { vertical-align: -3px; margin-right: 4px; }"
+      "css": ".ds-btn-success { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #3fb950; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-success:active { transform: scale(.97); } .ds-icon { vertical-align: -3px; margin-right: 4px; }"
     },
     {
       "name": "Botão de Bloqueio",
@@ -86,7 +87,7 @@
       "refersTo": "button-danger",
       "description": "Decisão terminal negativa (Deny).",
       "html": "<button class=\"ds-btn-danger\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"5\" y1=\"5\" x2=\"19\" y2=\"19\"/><line x1=\"19\" y1=\"5\" x2=\"5\" y2=\"19\"/></svg> Deny</button>",
-      "css": ".ds-btn-danger { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #d32f2f; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-danger:active { transform: scale(.97); }"
+      "css": ".ds-btn-danger { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #f0483e; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-danger:active { transform: scale(.97); }"
     },
     {
       "name": "Botão Neutro",
@@ -94,7 +95,7 @@
       "refersTo": "button-neutral",
       "description": "Opção intermediária não-terminal (Local) e ações gerais.",
       "html": "<button class=\"ds-btn-neutral\">Local</button>",
-      "css": ".ds-btn-neutral { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #f3f4f6; color: #111111; font-size: 16px; transition: transform 120ms ease; } .ds-btn-neutral:active { transform: scale(.97); }"
+      "css": ".ds-btn-neutral { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #1a1d24; color: #e8eaed; font-size: 16px; transition: transform 120ms ease; } .ds-btn-neutral:active { transform: scale(.97); }"
     },
     {
       "name": "Botão de Estado",
@@ -102,7 +103,7 @@
       "refersTo": "state-action",
       "description": "Ação reversível (ativar/desligar automático, subir/descer piso) — nunca leva cor semântica.",
       "html": "<button class=\"ds-btn-state\">⬆ Subir piso</button>",
-      "css": ".ds-btn-state { width: 100%; padding: 12px; margin-top: 8px; background: transparent; border: 1px solid rgba(127,127,127,.35); color: #111111; border-radius: 10px; transition: transform 120ms ease; } .ds-btn-state:active { transform: scale(.97); }"
+      "css": ".ds-btn-state { width: 100%; padding: 12px; margin-top: 8px; background: transparent; border: 1px solid #2a2e37; color: #e8eaed; border-radius: 10px; transition: transform 120ms ease; } .ds-btn-state:active { transform: scale(.97); }"
     },
     {
       "name": "Cartão",
@@ -110,7 +111,7 @@
       "refersTo": "card",
       "description": "Superfície secundária para agrupar linhas de dados (status, config).",
       "html": "<div class=\"ds-card\"><div class=\"ds-row\"><span class=\"ds-k\">Chave</span><span class=\"ds-v\">valor</span></div></div>",
-      "css": ".ds-card { background: #f3f4f6; border-radius: 12px; padding: 12px; margin: 8px 0; } .ds-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(127,127,127,.15); } .ds-k { color: #777777; } .ds-v { text-align: right; word-break: break-word; }"
+      "css": ".ds-card { background: #1a1d24; border-radius: 12px; padding: 12px; margin: 8px 0; overflow: hidden; } .ds-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #2a2e37; } .ds-k { color: #9aa0ac; min-width: 0; overflow-wrap: break-word; flex: 1 1 160px; } .ds-v { text-align: right; word-break: break-word; min-width: 0; flex: 0 1 auto; }"
     },
     {
       "name": "Categoria Expansível",
@@ -126,33 +127,34 @@
       "refersTo": "skeleton",
       "description": "Placeholder de carregamento — três barras de largura decrescente com pulso de opacidade.",
       "html": "<div class=\"ds-skeleton\"><div class=\"ds-skeleton-line\"></div><div class=\"ds-skeleton-line\" style=\"width:80%\"></div><div class=\"ds-skeleton-line\" style=\"width:60%\"></div></div>",
-      "css": ".ds-skeleton-line { height: 14px; border-radius: 8px; background: #f3f4f6; margin: 8px 0; animation: ds-pulse 1.2s ease-in-out infinite; } @keyframes ds-pulse { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }"
+      "css": ".ds-skeleton-line { height: 14px; border-radius: 8px; background: #1a1d24; margin: 8px 0; animation: ds-pulse 1.2s ease-in-out infinite; } @keyframes ds-pulse { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }"
     }
   ],
   "narrative": {
-    "northStar": "O Painel de Confiança",
-    "overview": "A Mini App não tem identidade visual própria no sentido convencional — ela se funde deliberadamente ao tema do Telegram do dono (claro ou escuro, cores do cliente do usuário via --tg-theme-*), porque é uma extensão do chat, não um produto à parte. A única identidade autoral do sistema são os três papéis de cor semânticos (aprovação/bloqueio/aviso), reservados exclusivamente ao que decide algo — nunca à decoração. É um painel para decisões de segurança (aprovar/negar execução de comandos, ativar modo autônomo, revisar planos), então cada uso de cor própria carrega peso: aparece pouco, e quando aparece, significa algo definitivo. Superfícies são sempre planas (nenhuma sombra em todo o sistema); profundidade vem só de espaçamento e de uma cor de superfície secundária (--card). Ícones são SVG traçados à mão em formas geométricas simples (linha, círculo, polígono), nunca emoji, nunca biblioteca externa — uma exigência estrutural da CSP do host (Telegram WebView), não só de estilo.",
+    "northStar": "O Console Soberano",
+    "overview": "A Mini App parou de se fundir ao tema do Telegram (decisão do dono, Rodada 2 Fase 7) — agora tem paleta própria, fixa, independente de --tg-theme-* e do claro/escuro do cliente. Ela roda dentro do WebView do Telegram, mas não parece 'o Telegram falando com você': parece um app com identidade e propósito distintos, que só usa a infraestrutura do host (tg.ready(), tg.close(), tg.showConfirm(), HapticFeedback) porque é onde ela vive, não porque copia sua aparência. A base é escura, única, sem variante clara. A identidade autoral continua concentrada nos três papéis de cor semânticos (aprovação/bloqueio/aviso), reservados exclusivamente ao que decide algo, mas agora soma um acento de marca próprio (#6d5ef8) que marca ação primária e navegação, coisa que antes vinha emprestada do botão do Telegram. É um painel para decisões de segurança, então cada uso de cor própria ainda carrega peso: aparece pouco, e quando aparece, significa algo definitivo. Superfícies são sempre planas; profundidade vem só de espaçamento e de uma cor de superfície secundária (--card). Ícones são SVG traçados à mão, nunca emoji, nunca biblioteca externa.",
     "keyCharacteristics": [
-      "Tema 100% herdado do Telegram — nunca substitui --tg-theme-*, só soma papéis novos",
+      "Paleta 100% fixa e própria — nenhum token deriva de --tg-theme-*, nenhuma alternância clara/escura",
+      "Acento de marca próprio (#6d5ef8) em ação primária e navegação",
       "Cor própria só em decisões terminais (Allow/Deny) e nos papéis de estado (sucesso/perigo/aviso)",
       "Zero sombra — profundidade só por superfície (--card) e espaçamento",
       "Ícones SVG traçados, nunca emoji nem fonte de ícone"
     ],
     "rules": [
       { "name": "A Regra da Cor Rara", "body": "Verde e vermelho aparecem no máximo uma vez cada por tela de decisão — no botão Allow e no botão Deny. Nenhum outro elemento reaproveita essas cores fora desse contexto.", "section": "colors" },
-      { "name": "A Regra do Botão de Estado Incolor", "body": "Ações reversíveis (ativar/desligar automático, subir/descer piso) nunca levam --success/--danger/--warning — só borda neutra e fundo transparente.", "section": "colors" },
+      { "name": "A Regra do Botão de Estado Incolor", "body": "Ações reversíveis (ativar/desligar automático, subir/descer piso) nunca levam --success/--danger/--warning — só borda neutra (var(--border)) e fundo transparente.", "section": "colors" },
       { "name": "A Regra da Superfície Única", "body": "Nenhum elemento nunca recebe sombra, nem no hover, nem no toque. O único feedback de interação é transform: scale(.97) no :active dos botões.", "section": "elevation" }
     ],
     "dos": [
       "Do reservar --success/--danger exclusivamente para a decisão terminal de uma tela (Allow/Deny)",
       "Do manter todo ícone acompanhado de texto (iconLabel), nunca um botão só com glifo",
-      "Do derivar qualquer cor nova de --tg-theme-* quando o Telegram expuser um papel equivalente antes de introduzir um valor estático novo",
+      "Do manter a paleta fixa em todo token novo — nenhum papel novo deriva de --tg-theme-*",
       "Do construir todo ícone via createElementNS com formas primitivas — nunca string HTML, nunca CDN"
     ],
     "donts": [
       "Don't aplicar --success/--danger/--warning a um botão de ação reversível",
       "Don't adicionar box-shadow em nenhum elemento",
-      "Don't substituir ou sobrescrever --bg/--fg/--btn/--card",
+      "Don't reintroduzir var(--tg-theme-*, ...) em qualquer token — a paleta é fixa e própria",
       "Don't carregar fonte, ícone ou estilo de CDN externo"
     ]
   }

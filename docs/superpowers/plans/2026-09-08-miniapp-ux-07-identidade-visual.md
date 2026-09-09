@@ -66,16 +66,17 @@ Estado atual (`miniapp/web/app.css:1-28`): todo token de cor (`--bg`, `--fg`, `-
 
 **Files:** `DESIGN.md`, `.impeccable/design.json`
 
-- [ ] `DESIGN.md` frontmatter: novos valores de cor (fixos, sem `var(--tg-theme-*)`); Overview
-  reescrito — novo Norte Criativo (a decidir na hora, coerente com "app com identidade própria",
-  não mais "Painel de Confiança fundido ao Telegram"); Colors/Elevation/Shapes atualizados pros
-  novos tokens; a Regra da Cor Rara e a Regra do Botão de Estado Incolor continuam (ainda válidas
-  — são sobre ONDE cor pesa, não sobre de onde a cor vem); Do's/Don'ts: remove o "Don't substituir
-  `--tg-theme-*`" (não existe mais) e adiciona o oposto — paleta é fixa, não deve variar por tema.
-- [ ] `.impeccable/design.json`: atualizar `colorMeta` com os novos valores fixos, `narrative`
-  espelhando o novo Overview.
-- [ ] Suíte completa verde (mudança é só documentação/tokens, mas roda igual).
-- [ ] Commit.
+- [x] `DESIGN.md` frontmatter: novos valores de cor (fixos, sem `var(--tg-theme-*)`); Overview
+  reescrito — novo Norte Criativo ("O Console Soberano", coerente com "app com identidade
+  própria", não mais "Painel de Confiança fundido ao Telegram"); Colors/Elevation/Shapes
+  atualizados pros novos tokens; a Regra da Cor Rara e a Regra do Botão de Estado Incolor
+  continuam (ainda válidas — são sobre ONDE cor pesa, não sobre de onde a cor vem); Do's/Don'ts:
+  remove o "Don't substituir `--tg-theme-*`" (não existe mais) e adiciona o oposto — não
+  reintroduzir `var(--tg-theme-*, ...)`, paleta é fixa, não deve variar por tema.
+- [x] `.impeccable/design.json`: `colorMeta` atualizado com os novos valores fixos (inclui novo
+  papel `acento` pro azul-violeta de marca), `narrative` espelhando o novo Overview.
+- [x] Suíte completa verde (1903 passed, 6 skipped — mudança é só documentação/tokens).
+- [x] Commit.
 
 ## Task 4: Gate manual da Fase 7 e registro
 
