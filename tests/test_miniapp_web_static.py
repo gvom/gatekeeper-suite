@@ -22,8 +22,9 @@ class WebStaticTests(unittest.TestCase):
                 self.assertNotIn(proibido, js, f"{nome}: {proibido}")
 
     def test_ordem_dos_scripts(self):
+        # `src="app.js` (sem a aspa final) tolera o `?v=N` de cache-busting entre fases.
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertLess(html.index('src="app.js"'), html.index('src="screens_read.js"'))
+        self.assertLess(html.index('src="app.js'), html.index('src="screens_read.js'))
 
     def test_csp_no_html(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
