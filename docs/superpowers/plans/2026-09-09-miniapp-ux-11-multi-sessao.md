@@ -101,11 +101,13 @@ nenhuma, então uma lista de múltiplos cards seria indistinguível pro dono.
 
 **Files:** `miniapp/web/app.js`
 
-- [ ] `SCREENS.home` (`app.js:534-558`): troca `GET pending` de "um card ou null" pra "lista de
+- [x] `SCREENS.home` (`app.js:534-561`): troca `GET pending` de "um card ou null" pra "lista de
   cards" — um `<div class="card">` por item (mesmo padrão do card único atual), cada um com seu
   próprio botão "Continuar — <kind>" levando pra tela certa com o `card.id` daquele item
   especificamente. Lista vazia = nenhum card (comportamento atual preservado pro caso comum).
-- [ ] Guardas de CSP verdes; `node -c app.js`; suíte completa verde; commit.
+- [x] Guardas de CSP verdes; `node -c app.js`; detector `impeccable` (zero achados novos); suíte
+  completa verde (1911 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 4: Status lista todas as sessões ativas
 
