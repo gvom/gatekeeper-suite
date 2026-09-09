@@ -37,6 +37,7 @@ class Card:
     state: str
     ts: float
     ttl: float
+    session_id: str = ""
 
 
 def cards_dir(base_dir=None) -> Path:
@@ -55,7 +56,7 @@ def _ler(caminho: Path) -> Optional[dict]:
 
 
 def post_card(kind: str, payload: dict, options: list, ttl_s: float, *, base_dir=None,
-              clock: Callable[[], float] = time.time) -> Card:
+              clock: Callable[[], float] = time.time, session_id: str = "") -> Card:
     pasta = cards_dir(base_dir)
     pasta.mkdir(parents=True, exist_ok=True)
     try:
@@ -66,10 +67,12 @@ def post_card(kind: str, payload: dict, options: list, ttl_s: float, *, base_dir
     agora = float(clock())
     registro = {"id": card_id, "kind": str(kind), "payload": dict(payload or {}),
                 "options": list(options or []), "state": OPEN, "ts": agora,
-                "ttl": max(1.0, float(ttl_s)), "answer": None, "state_ts": agora}
+                "ttl": max(1.0, float(ttl_s)), "answer": None, "state_ts": agora,
+                "session_id": str(session_id or "")}
     atomic_write_json(pasta / f"{card_id}.json", registro, mode=0o600)
     return Card(id=card_id, kind=registro["kind"], payload=registro["payload"],
-                options=registro["options"], state=OPEN, ts=agora, ttl=registro["ttl"])
+                options=registro["options"], state=OPEN, ts=agora, ttl=registro["ttl"],
+                session_id=registro["session_id"])
 
 
 def read(card_id: str, *, base_dir=None) -> Optional[dict]:
@@ -94,7 +97,8 @@ def list_open(base_dir=None, *, clock: Callable[[], float] = time.time) -> list:
         ttl = float(dados.get("ttl") or 0.0)
         if agora - ts > ttl:
             continue
-        achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": ts})
+        achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": ts,
+                        "sessionId": str(dados.get("session_id") or "")})
     achados.sort(key=lambda c: c["ts"], reverse=True)
     return achados
 

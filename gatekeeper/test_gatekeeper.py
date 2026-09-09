@@ -3908,7 +3908,7 @@ def _rodar_pergunta(perguntas, escolhas):
     visto = {}
     salvo = (qg.REMOTE_ENABLED, qg._question_ask_remote)
 
-    def _falso(_qs, _deadline, _context=""):
+    def _falso(_qs, _deadline, _context="", session_id=""):
         # Enquanto o formulario esta aberto, a espera tem de estar no manifesto: e este instante
         # que o verificador de encerramento veria se o turno tentasse terminar agora.
         m = _MS().load(_SESSAO_Q)

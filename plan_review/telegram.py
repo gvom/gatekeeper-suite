@@ -18,6 +18,7 @@ pergunta, sem confirmar o acumulado que pertence a outro consumidor.
 """
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -152,7 +153,8 @@ class PlanDecisionChannel:
                 "round": int(context.get("round") or 0),
                 "goal_hint": str(context.get("goal_hint") or ""),
                 "plan_file_path": str(context.get("plan_file_path") or ""),
-            }, list(options), float(self._timeout))
+            }, list(options), float(self._timeout),
+                session_id=os.environ.get("CLAUDE_SESSION_ID", ""))
             linha = web_app_row("plan", card_id=card.id)
             return card.id, ([linha] if linha else [])
         except Exception:

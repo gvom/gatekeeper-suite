@@ -36,6 +36,17 @@ class InboxTests(unittest.TestCase):
         self.assertIsNone(dados["answer"])
         self.assertGreaterEqual(len(card.id), 16)
 
+    def test_session_id_omitido_e_vazio(self):
+        card = self._post()
+        self.assertEqual(card.session_id, "")
+
+    def test_session_id_repassado_e_persistido(self):
+        card = inbox.post_card("question", {"q": 1}, [["a", "b"]], 60.0, base_dir=self.base,
+                               clock=self.rel, session_id="sess-abc")
+        self.assertEqual(card.session_id, "sess-abc")
+        dados = inbox.read(card.id, base_dir=self.base)
+        self.assertEqual(dados["session_id"], "sess-abc")
+
     def test_read_devolve_dict_e_none_para_desconhecido(self):
         card = self._post()
         self.assertEqual(inbox.read(card.id, base_dir=self.base)["id"], card.id)
@@ -120,6 +131,15 @@ class ListOpenTests(unittest.TestCase):
         card = self._post()
         (inbox.cards_dir(self.base) / f"{card.id}.json").write_text("{nao e json", encoding="utf-8")
         self.assertEqual(inbox.list_open(self.base), [])
+
+    def test_lista_devolve_session_id_de_cada_card(self):
+        a = inbox.post_card("permission", {}, ["a", "d", "l"], 300.0, base_dir=self.base,
+                            clock=self.rel, session_id="sess-1")
+        b = self._post(ts_offset=1.0)  # sem session_id -- card de outra origem/mais antigo
+        abertos = inbox.list_open(self.base, clock=self.rel)
+        por_id = {c["id"]: c["sessionId"] for c in abertos}
+        self.assertEqual(por_id[a.id], "sess-1")
+        self.assertEqual(por_id[b.id], "")
 
 
 class StateActionTests(unittest.TestCase):

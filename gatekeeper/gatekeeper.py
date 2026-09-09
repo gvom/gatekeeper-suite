@@ -7352,7 +7352,7 @@ def _miniapp_poll_cap() -> int:
         return 25
 
 
-def _miniapp_question_card(questions: List[dict], context: str):
+def _miniapp_question_card(questions: List[dict], context: str, session_id: str = ""):
     """(card_id, linha_web_app) quando a Mini App e a superficie do formulario; senao ("", None).
 
     Guarda de import: o guardiao roda como arquivo unico e `suite_core.miniapp` pode nao existir —
@@ -7371,7 +7371,8 @@ def _miniapp_question_card(questions: List[dict], context: str):
                                                "description": str(o.get("description") or "")}
                                               for o in _question_options(q)]} for q in questions],
                    "context": redact(str(context or ""))[:QUESTION_CONTEXT_CHARS or 1500]}
-        card = inbox.post_card("question", payload, opcoes, float(REMOTE_TIMEOUT))
+        card = inbox.post_card("question", payload, opcoes, float(REMOTE_TIMEOUT),
+                               session_id=session_id)
         linha = web_app_row(MINIAPP_FLOW_QUESTION, card_id=card.id)
         return card.id, linha
     except Exception as e:
@@ -7538,7 +7539,7 @@ def _escopo_consumidor(nome: str):
 
 
 def _question_ask_remote(questions: List[dict], deadline: float,
-                         context: str = "") -> Optional[dict]:
+                         context: str = "", session_id: str = "") -> Optional[dict]:
     """Conduz o formulario no Telegram.
 
     Retorna {indice_da_pergunta: [indices_de_opcao]} quando TODAS forem respondidas, ou
@@ -7557,7 +7558,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
     token = secrets.token_hex(3)
     # Arco C (6b): card da Mini App e a linha web_app. Com a flag em `chat`, ("", None) e nada
     # abaixo muda — teclado, cadencia e desfecho identicos aos de antes.
-    _card_id, _linha_miniapp = _miniapp_question_card(questions, context)
+    _card_id, _linha_miniapp = _miniapp_question_card(questions, context, session_id=session_id)
     _extra_rows = [_linha_miniapp] if _linha_miniapp else []
     escopo = _escopo_consumidor(f"question:{token}")
     chosen: dict = {}
@@ -7989,7 +7990,8 @@ def _handle_question_event_inner(event: dict) -> None:
             log(f"[QUESTION] contexto indisponivel: {type(e).__name__}: {e}")
             contexto = ""
         try:
-            chosen = _question_ask_remote(questions, time.time() + REMOTE_TIMEOUT, contexto)
+            chosen = _question_ask_remote(questions, time.time() + REMOTE_TIMEOUT, contexto,
+                                          session_id=str(event.get("session_id") or ""))
         except Exception as e:
             log(f"[QUESTION] fluxo remoto falhou: {type(e).__name__}: {e}")
             chosen = None
@@ -8061,7 +8063,7 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
             "reason": redact(str(reason))[:300], "text": str(text)[:4000],
             "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
-        }, list(_MINIAPP_PERMISSION_CODES), float(REMOTE_TIMEOUT))
+        }, list(_MINIAPP_PERMISSION_CODES), float(REMOTE_TIMEOUT), session_id=session_id)
         return card.id
     except Exception as e:
         log(f"[REMOTE] miniapp indisponivel ({type(e).__name__}); permissao so no chat")
