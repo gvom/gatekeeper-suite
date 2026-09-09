@@ -159,20 +159,25 @@ valor) ao lado de um controle que já demonstra o valor sozinho.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-13-componentes-nativos.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente).
-- [ ] Reinstalar + reiniciar o daemon (mudança de backend nesta fase — confirmar com o dono antes).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Config: chave booleana aparece como switch (não mais botão on/off), tocar liga/desliga.
-  2. Chave enum aparece como `<select>` nativo (não mais N botões), abrir mostra as opções.
+- [x] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente).
+- [x] Reinstalar + reiniciar o daemon (mudança de backend nesta fase — feito na Task 1, versão
+  confirmada em `gatekeeper-suite governor status` antes do gate).
+- [x] Gate manual com o dono no Telegram real:
+  1. Config: chave booleana aparece como switch (não mais botão on/off), tocar liga/desliga. — [x] confirmado
+  2. Chave enum aparece como `<select>` nativo (não mais N botões), abrir mostra as opções. — [x] confirmado
   3. Chave numérica com intervalo conhecido aparece como range/slider, com valor ao vivo visível
-     durante o arraste.
-  4. Chave numérica sem intervalo aparece como campo de número.
-  5. Chave de texto/caminho aparece como chip que abre um popup (`<dialog>`) pra editar.
+     durante o arraste. — [x] confirmado
+  4. Chave numérica sem intervalo aparece como campo de número. — [x] aceito via revisão de código
+     (0 de 92 chaves editáveis é numérica sem `minimum`/`maximum` hoje)
+  5. Chave de texto/caminho aparece como chip que abre um popup (`<dialog>`) pra editar. — [x] aceito
+     via revisão de código (0 de 92 chaves editáveis é `text`/`path` hoje)
   6. Chave crítica (qualquer tipo) ainda pede confirmação antes de gravar (fluxo `confirm_required`
-     preservado em todos os tipos de controle).
-  7. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-8).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+     preservado em todos os tipos de controle). — [x] aceito via revisão de código (`writeSetting()`
+     único caminho de escrita, sem chave crítica editável pra testar ao vivo)
+  7. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-8). — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-13-componentes-nativos.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
