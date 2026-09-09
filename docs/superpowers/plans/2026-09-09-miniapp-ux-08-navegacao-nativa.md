@@ -76,18 +76,19 @@ momento a partir de Status/Config.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-12-navegacao-nativa.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente, mesmo fluxo da
+- [x] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente, mesmo fluxo da
   Fase 7).
-- [ ] Gate manual com o dono no Telegram real:
+- [x] Gate manual com o dono no Telegram real:
   1. Barra inferior fixa visível em Home/Status/Config, com ícone + rótulo (não mais texto puro no
-     topo).
+     topo). — [x] confirmado
   2. A partir de Status OU Config, tocar a aba Home navega pra Home — caminho de volta que não
-     existia antes desta fase.
-  3. Aba ativa fica visualmente destacada (cor de acento da paleta da Fase 7).
-  4. Nenhum conteúdo de tela fica escondido atrás da barra fixa ao rolar até o fim.
-  5. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-7).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+     existia antes desta fase. — [x] confirmado
+  3. Aba ativa fica visualmente destacada (cor de acento da paleta da Fase 7). — [x] confirmado
+  4. Nenhum conteúdo de tela fica escondido atrás da barra fixa ao rolar até o fim. — [x] confirmado
+  5. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-7). — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-12-navegacao-nativa.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
