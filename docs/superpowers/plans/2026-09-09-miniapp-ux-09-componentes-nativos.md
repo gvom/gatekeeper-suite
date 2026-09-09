@@ -137,17 +137,21 @@ valor) ao lado de um controle que já demonstra o valor sozinho.
 
 **Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] `attachEditor()`: branch novo pra `item.kind` em `(text, path)` — chip/botão
+- [x] `attachEditor()`: branch novo pra `item.kind` em `(text, path)` — chip/botão
   (`<button class="row-control chip">`) com o valor atual como texto (truncado se longo,
   `text-overflow: ellipsis`), abre um `<dialog class="gk-dialog">` com `<label>` + `<input
-  type="text" value=item.value>` + botões Salvar/Cancelar; Salvar chama `writeSetting` e fecha o
-  `<dialog>` (`dialog.close()`); Cancelar só fecha.
-- [ ] `lista()`: NÃO cria `.v` quando `s.kind` em `(text, path)` e `s.editable` — o chip já mostra
-  o valor como seu próprio texto.
-- [ ] `.gk-dialog` em `app.css` — fundo `--card`, borda `--border`, raio `--radius-lg`, sem
-  `::backdrop` custom além de um escurecimento simples (`::backdrop { background:
-  rgba(0,0,0,.5); }` — não é `style=""` inline, é regra de folha de estilo, permitido pela CSP).
-- [ ] Guardas de CSP verdes; `node -c`; suíte completa verde; commit.
+  type="text" value=item.value>` + botões Cancelar/Salvar; Salvar fecha o `<dialog>` e chama
+  `writeSetting`; Cancelar só fecha (`dialog.close()`, listener `close` remove o elemento do DOM).
+  `attachEditor()` ganhou parâmetro `t` (i18n) pros rótulos Salvar/Cancelar/`(vazio)`.
+- [x] `lista()`: NÃO cria texto em `.v` quando `s.kind` em `(text, path)` e `s.editable` — o chip
+  já mostra o valor como seu próprio texto.
+- [x] `.gk-dialog`/`.gk-dialog-actions`/`.chip` em `app.css` — fundo `--card`, borda `--border`,
+  raio `--radius-lg`, `::backdrop { background: rgba(0,0,0,.5) }` (regra de folha de estilo,
+  permitido pela CSP — não é `style=""` inline).
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (1 achado novo aceito — cor
+  `rgba(0,0,0,.5)` do backdrop, esmaecimento padrão fora da paleta de superfície de propósito);
+  suíte completa verde (1904 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 6: Gate manual da Fase 9 e registro
 
