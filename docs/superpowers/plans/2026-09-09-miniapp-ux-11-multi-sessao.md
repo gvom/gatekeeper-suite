@@ -113,11 +113,15 @@ nenhuma, então uma lista de múltiplos cards seria indistinguível pro dono.
 
 **Files:** `miniapp/web/screens_read.js`
 
-- [ ] `S.status` (`screens_read.js:31-59`): além do card de status "meu" (preserva o
-  comportamento atual pra sessão que abriu a Mini App, se identificável), busca a nova rota de
-  sessões (Task 2) e renderiza um `<div class="card">` por sessão ativa — `goal`, `state`,
-  `pendingInteraction` de cada uma, mesmo layout de linha (`row`/`k`/`v`) já usado.
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+- [x] `S.status` (`screens_read.js:33-76`): preserva o card de status "desta" sessão (topo,
+  inalterado) e, numa busca independente (falha aqui não invalida o card principal), acrescenta
+  uma seção "Sessões ativas" com um `<div class="card">` por item de `GET sessions` — `sessionId`,
+  `state`, `goal`, `currentPhase`, `pendingInteraction` quando presentes, mesmo layout de linha
+  (`row`/`k`/`v`) já usado. Lista vazia = seção não aparece (comportamento atual preservado pro
+  caso comum de uma sessão só).
+- [x] Guardas de CSP verdes; detector `impeccable` (zero achados novos); suíte completa verde
+  (1911 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 5: Gate manual da Fase 11 e registro
 
