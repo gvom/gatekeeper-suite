@@ -84,15 +84,16 @@ Estado atual (`miniapp/web/app.css:1-28`): todo token de cor (`--bg`, `--fg`, `-
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-10-identidade-visual.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify).
-- [ ] Gate manual com o dono no Telegram real:
+- [x] Publicar `miniapp/web/` atualizado (Netlify).
+- [x] Gate manual com o dono no Telegram real:
   1. Abrir a Mini App com o Telegram em modo claro E em modo escuro (se possível trocar) — a
-     aparência da Mini App NÃO muda (paleta fixa, independente do tema do cliente).
-  2. Cores continuam legíveis/com bom contraste (fundo escuro, texto claro).
-  3. Allow/Deny continuam com cor semântica distinta (verde/vermelho) da paleta nova.
-  4. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fase 6).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+     aparência da Mini App NÃO muda (paleta fixa, independente do tema do cliente). — [x] confirmado
+  2. Cores continuam legíveis/com bom contraste (fundo escuro, texto claro). — [x] confirmado
+  3. Allow/Deny continuam com cor semântica distinta (verde/vermelho) da paleta nova. — [x] confirmado
+  4. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fase 6). — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-11-identidade-visual.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
