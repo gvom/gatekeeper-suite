@@ -54,18 +54,21 @@ momento a partir de Status/Config.
 
 **Files:** `miniapp/web/app.css`
 
-- [ ] `#tabs` ganha `position: fixed; left: 0; right: 0; bottom: 0; background: var(--card);
+- [x] `#tabs` ganha `position: fixed; left: 0; right: 0; bottom: 0; background: var(--card);
   border-top: 1px solid var(--border); padding: 8px 16px max(8px, env(safe-area-inset-bottom));
   z-index: 10;` — mantém a posição no DOM (`index.html` não muda), só a CSS reposiciona (opção já
   prevista no plano estratégico).
-- [ ] `#tabs .tab` ganha layout de coluna (ícone em cima, rótulo embaixo) — `display:flex;
+- [x] `#tabs .tab` ganha layout de coluna (ícone em cima, rótulo embaixo) — `display:flex;
   flex-direction:column; align-items:center; gap:2px; font-size:var(--font-sm);` — troca do
   layout de botão de texto único para o padrão "ícone em cima, rótulo pequeno embaixo" de tab bar
-  nativa.
-- [ ] `#screen` ganha `padding-bottom` suficiente pra nenhum conteúdo ficar atrás da barra fixa
-  nova (altura estimada da barra + `env(safe-area-inset-bottom)` — valor exato calibrado no gate
-  visual, Task 3).
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+  nativa; aba ativa passa a se destacar por cor (`--btn`) em vez de fundo/borda sólidos (não faz
+  mais sentido "caixa" quando o layout é ícone+rótulo empilhado).
+- [x] `#screen` ganha `padding-bottom: calc(64px + env(safe-area-inset-bottom))` — estimativa de
+  altura da barra nova (ícone+gap+rótulo+padding+borda ≈ 51px, arredondado com folga pra 64px);
+  confirmado sem sobreposição no gate visual (Task 3).
+- [x] Guardas de CSP verdes; detector `impeccable` (zero achados novos, só os 2 advisory já
+  conhecidos); suíte completa verde (1903 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 8 e registro
 
