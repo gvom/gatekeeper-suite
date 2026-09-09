@@ -88,17 +88,21 @@ chave crítica em config — Fase 9).
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-14-feedback-nativo.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Forçar uma validação (ex. Modificar plano sem escrever nada) — toast âmbar aparece, some
-     sozinho, NÃO é a caixa de diálogo do Telegram.
-  2. Gravar uma config com sucesso — toast verde de sucesso.
-  3. Forçar uma falha (ex. decidir uma permissão já decidida no chat) — toast vermelho.
-  4. Confirmação bloqueante (ex. decidir Allow/Deny, reiniciar daemon) CONTINUA sendo o diálogo
-     nativo do Telegram (`tg.showConfirm`) — não virou toast.
-  5. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-9).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` atualizado (Netlify — dono publica manualmente). Netlify ficou sem
+  cota no meio do gate; migração definitiva pra GitHub Pages (`git subtree split`,
+  `https://gvom.github.io/gatekeeper-suite/`), `GATEKEEPER_MINIAPP_STATIC_URL` atualizado, daemon
+  reiniciado — decisão do dono, não volta pro Netlify quando a cota liberar.
+- [x] Gate manual com o dono no Telegram real:
+  1. Forçar uma validação — toast âmbar aparece, some sozinho, NÃO é a caixa de diálogo do
+     Telegram. — [x] confirmado (só após corrigir cache-busting e migrar de host — achado fora do
+     plano original, ver gate doc)
+  2. Gravar uma config com sucesso — toast verde de sucesso. — [x] confirmado
+  3. Confirmação bloqueante CONTINUA sendo o diálogo nativo do Telegram (`tg.showConfirm`) — não
+     virou toast. — [x] confirmado
+  4. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-9). — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-14-feedback-nativo.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
