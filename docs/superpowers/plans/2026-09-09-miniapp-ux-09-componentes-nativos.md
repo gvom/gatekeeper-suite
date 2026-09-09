@@ -70,15 +70,24 @@ valor) ao lado de um controle que já demonstra o valor sozinho.
 
 **Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] `attachEditor()`: branch `bool` troca `<button>` colorido por `<input type="checkbox"
-  class="switch row-control">`, `checked = item.value === 'true'`, `onchange` chama
-  `writeSetting(ctx, item, checkbox.checked ? 'true' : 'false', onDone)`.
-- [ ] Nova classe `.switch` em `app.css` — `appearance:none`, trilho (`--border` desmarcado,
+- [x] `attachEditor()`: branch `bool` troca `<button>` colorido por `<input type="checkbox"
+  class="switch">`, `checked = item.value === 'true'`, `onchange` chama `writeSetting(ctx, item,
+  checkbox.checked ? 'true' : 'false', onDone)` (sem `row-control` — o checkbox não é atingido
+  pela regra global `button{width:100%}`, então a classe não tinha efeito útil e só quebrava o
+  `flex` compacto do switch).
+- [x] Nova classe `.switch` em `app.css` — `appearance:none`, trilho (`--border` desmarcado,
   `--btn` marcado) + círculo deslizante via `::before` (técnica CSS pura, sem lib; suportada em
   WebView Chromium/WebKit modernos — confirmar no gate visual, Task 6).
-- [ ] `lista()`: NÃO cria `.v` quando `s.kind === 'bool' && s.editable` — o switch já demonstra o
-  estado, ligado/desligado.
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+- [x] `lista()`: NÃO cria texto em `.v` quando `s.kind === 'bool' && s.editable` (`valorRedundante`
+  — o span continua existindo vazio, hospedando os ícones de lock/shadowed quando aplicável) — o
+  switch já demonstra o estado, ligado/desligado.
+- [x] Guardas de CSP verdes; detector `impeccable` (1 achado novo aceito — `border-radius: 999px`
+  do trilho do switch, fora da escala documentada de propósito, mesmo padrão de exceção do badge
+  12px/back-link 14px); suíte completa verde (1904 passed, 6 skipped — 1 falha isolada em
+  `test_broker_server.py::PollLoopTests::test_renovacao_acontece_em_todo_ciclo` não reproduziu
+  rodada sozinha, flakiness pré-existente de contenção de lock no Windows, sem relação com esta
+  fase).
+- [x] Commit.
 
 ## Task 3: `enum` → `<select>` nativo
 
