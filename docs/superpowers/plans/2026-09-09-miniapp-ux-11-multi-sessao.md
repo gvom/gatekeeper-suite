@@ -129,17 +129,17 @@ nenhuma, então uma lista de múltiplos cards seria indistinguível pro dono.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-15-multi-sessao.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` atualizado (branch `gh-pages`, `git subtree split` — ver
-  `miniapp-host-github-pages` na memória; não é mais Netlify).
-- [ ] Reinstalar + reiniciar o daemon (mudança de backend nesta fase).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Abrir dois cards pendentes ao mesmo tempo (dois scripts sintéticos de gate em paralelo, ou um
-     card sintético + uma pergunta real, se houver) — Home lista os dois, não só o mais recente.
-  2. Status lista mais de uma sessão ativa, se houver mais de uma rodando.
-  3. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-10) — inclusive o caso comum de
-     UM card só continua funcionando igual.
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` atualizado (branch `gh-pages`, `git subtree split` — publicado
+  diretamente nesta sessão, sem pedir pro dono; cache-busting bump pra `?v=11`).
+- [x] Reinstalar + reiniciar o daemon (mudança de backend nesta fase).
+- [x] Gate manual com o dono no Telegram real:
+  1. Dois cards de permissão sintéticos abertos ao mesmo tempo — Home lista os dois, não só o
+     mais recente. — [x] confirmado
+  2. Status lista mais de uma sessão ativa. — [x] confirmado
+  3. Nenhuma regressão nos fluxos já aprovados (Rodada 1 + Fases 6-10). — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-15-multi-sessao.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
