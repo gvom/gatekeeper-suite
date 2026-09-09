@@ -792,5 +792,7 @@ def snapshot(*, cwd: str = "") -> List[dict]:
             "choices": list(setting.choices),
             "ladder": list(setting.ladder),
             "description": setting.description,
+            "minimum": setting.minimum,
+            "maximum": setting.maximum,
         })
     return linhas

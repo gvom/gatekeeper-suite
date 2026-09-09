@@ -316,8 +316,20 @@ class EffectiveSourceTests(unittest.TestCase):
         self.assertNotIn("segredointeiro", bruto)
         uma = next(l for l in linhas if l["key"] == "GATEKEEPER_TIMEOUT")
         for campo in ("key", "category", "kind", "value", "default", "source",
-                      "editable", "needsRestart", "sensitivity"):
+                      "editable", "needsRestart", "sensitivity", "minimum", "maximum"):
             self.assertIn(campo, uma)
+
+    def test_a_snapshot_expoe_minimum_e_maximum_do_setting(self):
+        linhas = reg.snapshot()
+        por_chave = {l["key"]: l for l in linhas}
+        # GATEKEEPER_TIMEOUT declara minimum=30, maximum=400 (Fase 9 do redesign de UX da Mini
+        # App precisa disso pra decidir range vs. number no front-end).
+        self.assertEqual(por_chave["GATEKEEPER_TIMEOUT"]["minimum"], 30)
+        self.assertEqual(por_chave["GATEKEEPER_TIMEOUT"]["maximum"], 400)
+        # Setting sem minimum/maximum declarado (kind bool) devolve None, nao ausencia de campo.
+        sem_intervalo = next(l for l in linhas if l["kind"] == "bool")
+        self.assertIsNone(sem_intervalo["minimum"])
+        self.assertIsNone(sem_intervalo["maximum"])
 
 
 if __name__ == "__main__":
