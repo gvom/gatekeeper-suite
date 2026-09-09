@@ -171,12 +171,37 @@ ROUTE_PENDING = ROUTE_PREFIX + "pending"
 
 
 def pending(verified, body: dict) -> Tuple[int, dict]:
+    # Fase 11 do redesign de UX (Rodada 2): Home lista TODAS as decisoes pendentes, nao so a mais
+    # recente -- list_open() ja devolve a lista completa, mais recente primeiro.
     from . import decision_inbox as inbox
     abertos = inbox.list_open()
-    if not abertos:
-        return 200, {"ok": True, "card": None}
-    primeiro = abertos[0]
-    return 200, {"ok": True, "card": {"id": primeiro["id"], "kind": primeiro["kind"]}}
+    cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", "")}
+             for c in abertos]
+    return 200, {"ok": True, "cards": cards}
+
+
+ROUTE_SESSIONS = ROUTE_PREFIX + "sessions"
+
+
+def sessions(verified, body: dict) -> Tuple[int, dict]:
+    """Fase 11 do redesign de UX (Rodada 2): todas as execucoes com trabalho aberto, nao so a
+    'melhor' entre elas (isso e o que `session_status.default_payload()` faz pro chat, que so
+    precisa de uma). `ManifestStore.open_runs()` ja e a lista completa, mais recente primeiro."""
+    from ..run_manifest import ManifestStore
+    itens = []
+    for manifesto in ManifestStore().open_runs():
+        pendentes = manifesto.pending()
+        corrente = next((f for f in pendentes if f.status == "running"), None)
+        if corrente is not None:
+            fase = f"{corrente.id}: {corrente.title}"
+        elif pendentes:
+            fase = f"{pendentes[0].id} ({pendentes[0].status})"
+        else:
+            fase = ""
+        itens.append({"sessionId": manifesto.session_id, "goal": manifesto.goal,
+                      "state": manifesto.state, "pendingInteraction": manifesto.pending_interaction,
+                      "currentPhase": fase})
+    return 200, {"ok": True, "sessions": itens}
 
 
 def register_all(server, *, authorized_chat_id: str) -> None:
@@ -189,3 +214,4 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_prefix_route("POST", ROUTE_CARDS_ANSWER_PREFIX, card_answer)
     server.add_prefix_route("POST", ROUTE_CARDS_ACTION_PREFIX, card_action)
     server.add_route("GET", ROUTE_PENDING, pending)
+    server.add_route("GET", ROUTE_SESSIONS, sessions)

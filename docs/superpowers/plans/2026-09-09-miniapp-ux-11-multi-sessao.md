@@ -83,16 +83,19 @@ nenhuma, então uma lista de múltiplos cards seria indistinguível pro dono.
 
 **Files:** `suite_core/miniapp/routes.py`
 
-- [ ] `pending()`: devolve `{"ok": True, "cards": [{"id", "kind", "sessionId"} para cada item de
-  `list_open()`]}` em vez de `{"card": <primeiro ou None>}` — MUDANÇA DE CONTRATO da resposta;
-  frontend (Task 3) atualiza junto no mesmo commit pra não quebrar a tela em produção entre
-  commits.
-- [ ] Nova rota `GET /v1/miniapp/sessions` (ou extensão de `status` — decidir no momento da
-  implementação qual fica mais simples de testar) devolvendo `ManifestStore().open_runs()`
-  mapeado pra `{"sessionId", "goal", "state", "pendingInteraction", "currentPhase"}` por item
-  (mesmos campos que `session_status` já usa individualmente, agora em lista).
-- [ ] Testes novos em `tests/test_miniapp_routes.py` cobrindo os dois formatos de resposta.
-- [ ] Suíte completa verde; commit.
+- [x] `pending()`: devolve `{"ok": True, "cards": [{"id", "kind", "sessionId"} para cada item de
+  `list_open()`]}` em vez de `{"card": <primeiro ou None>}` — MUDANÇA DE CONTRATO da resposta.
+  Frontend (Task 3) atualiza em commit separado antes do próximo publish/gate, não quebra nada em
+  produção porque backend/frontend só valem juntos depois de publicados + daemon reiniciado.
+- [x] Nova rota `GET /v1/miniapp/sessions` devolvendo `ManifestStore().open_runs()` mapeado pra
+  `{"sessionId", "goal", "state", "pendingInteraction", "currentPhase"}` por item — `currentPhase`
+  reusa a mesma lógica de seleção (fase `running`, senão a primeira pendente) já usada em
+  `session_status.py:165-169`, sem precisar importar/estender aquele módulo.
+- [x] Testes novos em `tests/test_miniapp_routes.py` (`PendingRouteTests` ampliado +
+  `SessionsRouteTests` nova) cobrindo lista vazia, um card/sessão, vários, e registro da rota —
+  TDD, RED confirmado antes da implementação.
+- [x] Suíte completa verde (1911 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Home lista várias decisões pendentes
 

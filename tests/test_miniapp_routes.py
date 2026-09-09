@@ -290,16 +290,27 @@ class PendingRouteTests(unittest.TestCase):
             os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_sem_card_e_null(self):
+    def test_sem_card_e_lista_vazia(self):
         status, corpo = routes.pending(VERIFIED, {})
-        self.assertEqual((status, corpo), (200, {"ok": True, "card": None}))
+        self.assertEqual((status, corpo), (200, {"ok": True, "cards": []}))
 
     def test_com_card_aberto_devolve_id_e_kind(self):
         from suite_core.miniapp import decision_inbox as inbox
         card = inbox.post_card("permission", {}, ["a", "d", "l"], 300.0)
         status, corpo = routes.pending(VERIFIED, {})
         self.assertEqual(status, 200)
-        self.assertEqual(corpo["card"], {"id": card.id, "kind": "permission"})
+        self.assertEqual(corpo["cards"], [{"id": card.id, "kind": "permission", "sessionId": ""}])
+
+    def test_com_varios_cards_abertos_devolve_todos(self):
+        # Fase 11 do redesign de UX (Rodada 2): Home lista TODAS as decisoes pendentes, nao so a
+        # mais recente -- pending() nao pode mais colapsar list_open() num item so.
+        from suite_core.miniapp import decision_inbox as inbox
+        a = inbox.post_card("permission", {}, ["a", "d", "l"], 300.0, session_id="sess-a")
+        b = inbox.post_card("question", {}, [["x"]], 300.0, session_id="sess-b")
+        status, corpo = routes.pending(VERIFIED, {})
+        self.assertEqual(status, 200)
+        ids = {c["id"] for c in corpo["cards"]}
+        self.assertEqual(ids, {a.id, b.id})
 
     def test_register_all_registra_pending(self):
         class Srv:
@@ -309,6 +320,51 @@ class PendingRouteTests(unittest.TestCase):
         s = Srv()
         routes.register_all(s, authorized_chat_id=str(UID))
         self.assertIn(("GET", "/v1/miniapp/pending"), s.rotas)
+
+
+class SessionsRouteTests(unittest.TestCase):
+    """Fase 11 do redesign de UX (Rodada 2): Status lista TODAS as sessoes ativas, nao so a
+    'melhor' entre elas -- ManifestStore.open_runs() ja devolve a lista completa."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-sessions-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_sem_sessao_aberta_e_lista_vazia(self):
+        status, corpo = routes.sessions(VERIFIED, {})
+        self.assertEqual((status, corpo), (200, {"ok": True, "sessions": []}))
+
+    def test_lista_sessoes_abertas_com_fase_corrente(self):
+        from suite_core.run_manifest import ManifestStore
+        loja = ManifestStore()
+        loja.open_run(session_id="sess-1", goal="objetivo um", plan_path="p",
+                      phases=[{"id": "f1", "title": "Fase 1"}], planned_tests=(), acceptance=())
+        loja.record_phase("sess-1", "f1", "running")
+        loja.open_run(session_id="sess-2", goal="objetivo dois", plan_path="p",
+                      phases=[{"id": "f1", "title": "Fase A"}], planned_tests=(), acceptance=())
+        status, corpo = routes.sessions(VERIFIED, {})
+        self.assertEqual(status, 200)
+        por_sessao = {s["sessionId"]: s for s in corpo["sessions"]}
+        self.assertEqual(set(por_sessao), {"sess-1", "sess-2"})
+        self.assertEqual(por_sessao["sess-1"]["goal"], "objetivo um")
+        self.assertIn("f1: Fase 1", por_sessao["sess-1"]["currentPhase"])
+
+    def test_register_all_registra_sessions(self):
+        class Srv:
+            def __init__(self): self.rotas = {}
+            def add_route(self, m, p, h): self.rotas[(m, p)] = h
+            def add_prefix_route(self, m, p, h): self.rotas[(m, p + "*")] = h
+        s = Srv()
+        routes.register_all(s, authorized_chat_id=str(UID))
+        self.assertIn(("GET", "/v1/miniapp/sessions"), s.rotas)
 
 
 if __name__ == "__main__":
