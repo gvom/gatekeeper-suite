@@ -66,20 +66,59 @@ funcionando nos dois tipos de input.
   completa verde (1917 passed, 6 skipped).
 - [x] Commit.
 
-## Task 3: Gate manual da Fase 14 e registro
+## Task 3: Gate manual da Fase 14 (1ª rodada)
+
+**Files:**
+- Publicado `miniapp/web/` v=16.
+
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=16).
+- [x] Reinstalar + reiniciar o daemon (mudança de backend na Task 1).
+- [x] Gate manual com o dono no Telegram real: todo campo numérico configurado hoje tem
+  `minimum`/`maximum` declarados -- na prática só existe o caso "com intervalo" (slider com
+  `−`/`+`), o caso "sem intervalo"/`number` puro não tem dado real pra testar agora (não é bug,
+  é o estado real do registry). Slider com `−`/`+` funciona; nada da Fase 13 regrediu (card
+  trava, overlay cinza com desfoque, toast no topo).
+- [x] **Achado durante o gate**: o dono pediu pra trocar "cada campo salva sozinho ao mudar" por
+  **salvamento em lote** -- editar vários campos do card, só gravar tudo ao tocar "Salvar", e um
+  botão "Cancelar" novo pra descartar as edições sem gravar nada (reverter aos valores atuais).
+  Isso substitui a decisão "Editar/Salvar = imediato por campo" tomada no planejamento da Fase 13
+  -- decisão nova do dono, dada ao vivo no gate da Fase 14, tratada como Task 4 abaixo (mesmo
+  padrão da Fase 13: achado no gate vira task na mesma fase, sem reabrir `ExitPlanMode`).
+
+## Task 4: Salvamento em lote por card + botão Cancelar
+
+**Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
+
+- [x] `attachEditor()`: cada `kind` (bool/enum/numérico/texto) passa a só acumular a edição num
+  objeto `pendencias` (novo parâmetro, escopo do card) em vez de chamar `writeSetting()` na hora --
+  controle mostra o novo valor localmente, mas nada vai pro servidor ainda.
+- [x] `salvarPendencias()` (nova função): ao tocar "Salvar", percorre `pendencias` e grava uma
+  chave de cada vez pelo MESMO caminho de sempre (`writeSetting()`, preserva o aviso de chave
+  crítica quando cabe), encadeado -- só recarrega a tela (`onDone`) depois da última gravação.
+- [x] Cabeçalho do card: travado mostra só "Editar"; destravado mostra DOIS botões, "Salvar"
+  (grava `pendencias` e re-trava) e "Cancelar" (descarta `pendencias` sem gravar nada -- como
+  nenhuma escrita foi feita ainda, um `onDone()` puro já basta pra recarregar com os valores
+  originais do servidor e re-travar).
+- [x] CSS: `.edit-toggle.cancel` (botão secundário, mesma cara do `.cancel` do diálogo de
+  texto/caminho); `.card-head` ganha `gap` pros dois botões.
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos achados advisories já
+  aceitos, nada novo); suíte completa verde.
+- [x] Commit.
+
+## Task 5: Gate manual da Fase 14 (2ª rodada, com salvamento em lote) e registro
 
 **Files:**
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-18-stepper-numerico.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting).
-- [ ] Reinstalar + reiniciar o daemon (mudança de backend na Task 1).
+- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=17).
 - [ ] Gate manual com o dono no Telegram real:
-  1. Campo numérico com intervalo (range): botões `−`/`+` incrementam/decrementam pelo passo
-     certo, valor exibido atualiza, salva sozinho.
-  2. No limite (`minimum`/`maximum`), o botão correspondente fica desabilitado.
-  3. Campo numérico sem intervalo (number): botões `−`/`+` funcionam sem travar em limite nenhum.
-  4. Digitação direta continua funcionando nos dois tipos.
+  1. Editar destrava o card; editar vários campos NÃO grava nada ainda (confirma que não fica
+     pipocando toast a cada campo).
+  2. Tocar "Salvar" grava tudo que mudou de uma vez, card volta a travar.
+  3. Tocar "Cancelar" descarta as edições (volta aos valores antigos), card volta a travar, nada
+     foi gravado no backend.
+  4. Botões `−`/`+` do stepper continuam funcionando durante a edição (sem gravar até Salvar).
   5. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 + Fase 13).
 - [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
 - [ ] Suíte completa verde; commit final.
