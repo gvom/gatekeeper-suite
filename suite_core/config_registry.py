@@ -804,5 +804,6 @@ def snapshot(*, cwd: str = "") -> List[dict]:
             "description": setting.description,
             "minimum": setting.minimum,
             "maximum": setting.maximum,
+            "steps": list(steps_for(setting)),
         })
     return linhas

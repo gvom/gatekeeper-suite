@@ -337,6 +337,18 @@ class EffectiveSourceTests(unittest.TestCase):
         self.assertIsNone(sem_intervalo["minimum"])
         self.assertIsNone(sem_intervalo["maximum"])
 
+    def test_a_snapshot_expoe_steps_do_setting(self):
+        # Fase 14 do redesign de UX da Mini App (Rodada 3): stepper -/+ precisa do mesmo
+        # incremento que o chat ja usa via steps_for().
+        linhas = reg.snapshot()
+        por_chave = {l["key"]: l for l in linhas}
+        esperado = list(reg.steps_for(reg.SETTINGS["GATEKEEPER_TIMEOUT"]))
+        self.assertTrue(esperado, "GATEKEEPER_TIMEOUT deveria ter passos nao-vazios")
+        self.assertEqual(por_chave["GATEKEEPER_TIMEOUT"]["steps"], esperado)
+        # Setting nao-numerico (bool) nao tem passos.
+        sem_passos = next(l for l in linhas if l["kind"] == "bool")
+        self.assertEqual(sem_passos["steps"], [])
+
     def test_fase_12_destrava_as_13_chaves_candidatas(self):
         # Fase 12 do redesign de UX (Rodada 2): auditoria das chaves travadas sem motivo de
         # seguranca declarado (exceto URL/caminho/segredo) -- destravadas nesta fase.
