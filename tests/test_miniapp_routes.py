@@ -200,6 +200,27 @@ class CardRoutesTests(unittest.TestCase):
         self.assertEqual(routes.card_answer(VERIFIED, {"decision": "A"}, card.id)[0], 400)
         self.assertEqual(routes.card_answer(VERIFIED, {"decision": "d"}, card.id)[0], 200)
 
+    def test_answer_permission_com_feedback_opcional(self):
+        # Fase 12 do redesign de UX (Rodada 2): permission ganha anotacao de texto livre opcional,
+        # mesmo padrao ja usado por plan -- nunca decide nada, so acompanha a decisao.
+        card = self._card(kind="permission", options=["a", "d", "l"], payload={})
+        self.assertEqual(
+            routes.card_answer(VERIFIED, {"decision": "d", "feedback": "x" * 5000}, card.id)[0],
+            400, "feedback acima do limite rejeita a resposta inteira")
+        card2 = self._card(kind="permission", options=["a", "d", "l"], payload={})
+        status, corpo = routes.card_answer(VERIFIED, {"decision": "a", "feedback": "contexto extra"}, card2.id)
+        self.assertEqual(status, 200)
+        from suite_core.miniapp import decision_inbox as inbox
+        self.assertEqual(inbox.read(card2.id)["answer"]["payload"],
+                         {"decision": "a", "feedback": "contexto extra"})
+
+    def test_answer_permission_sem_feedback_continua_funcionando(self):
+        card = self._card(kind="permission", options=["a", "d", "l"], payload={})
+        status, corpo = routes.card_answer(VERIFIED, {"decision": "l"}, card.id)
+        self.assertEqual(status, 200)
+        from suite_core.miniapp import decision_inbox as inbox
+        self.assertEqual(inbox.read(card.id)["answer"]["payload"], {"decision": "l", "feedback": ""})
+
     def test_get_card_answered_mostra_estado(self):
         card = self._card(kind="plan", options=["execute"], payload={})
         routes.card_answer(VERIFIED, {"value": "execute"}, card.id)

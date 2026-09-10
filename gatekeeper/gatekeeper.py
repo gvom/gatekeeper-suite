@@ -8070,17 +8070,23 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
         return ""
 
 
-def _miniapp_take_permission(card_id: str) -> str:
-    """Codigo a/d/l depositado pela Mini App, ou ''. Revalidado aqui: o hook e quem decide."""
+def _miniapp_take_permission(card_id: str) -> Tuple[str, str]:
+    """(codigo a/d/l, feedback opcional) depositado pela Mini App, ou ("", ""). Revalidado aqui:
+    o hook e quem decide -- o feedback (Fase 12 do redesign de UX) e so anotacao de contexto,
+    nunca influencia o codigo."""
     if not card_id:
-        return ""
+        return "", ""
     try:
         from suite_core.miniapp import decision_inbox as inbox
         carga = inbox.take(card_id)
     except Exception:
-        return ""
-    codigo = str((carga or {}).get("decision") or "") if isinstance(carga, dict) else ""
-    return codigo if codigo in _MINIAPP_PERMISSION_CODES else ""
+        return "", ""
+    if not isinstance(carga, dict):
+        return "", ""
+    codigo = str(carga.get("decision") or "")
+    if codigo not in _MINIAPP_PERMISSION_CODES:
+        return "", ""
+    return codigo, str(carga.get("feedback") or "")
 
 
 _MINIAPP_STATE_CODES = ("A", "U", "B", "C")
@@ -8495,7 +8501,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # Arco C (6d): decisao depositada pela Mini App. Passa pelo MESMO CAS do callback do
             # chat — uma autoridade so; perdedor e descartado. `decided=True` evita o `expired`
             # do finally. Codigos de estado (A/U/B/C) nao existem no card por construcao.
-            _code_miniapp = _miniapp_take_permission(_miniapp_card)
+            _code_miniapp, _feedback_miniapp = _miniapp_take_permission(_miniapp_card)
             if _code_miniapp:
                 if _remote_ask_cas(nonce, (ASK_PENDING,), ASK_ANSWERED, outcome=_code_miniapp,
                                    via="miniapp"):
@@ -8504,6 +8510,11 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                                             _REMOTE_OUTCOME.get(_code_miniapp, "Resolvido"),
                                             nonce=nonce)
                     dec, rs = _MAP.get(_code_miniapp, ("ask", _t("reason_remote_unknown")))
+                    # Fase 12 do redesign de UX (Rodada 2): anotacao de texto livre opcional --
+                    # so enriquece a razao (log/terminal), NUNCA influencia `dec` (o codigo ja
+                    # veio decidido acima, via CAS).
+                    if _feedback_miniapp:
+                        rs = f"{rs} — {_feedback_miniapp}"
                     log(f"[REMOTE] decisao remota autenticada pela Mini App: {dec}")
                     return dec, rs
                 log("[REMOTE] card da Mini App respondido, mas o pedido ja foi resolvido; ignorado")

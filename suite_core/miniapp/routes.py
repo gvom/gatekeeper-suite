@@ -125,9 +125,10 @@ def _validate_answer(kind: str, options: list, body: dict):
         return {"value": valor, "feedback": feedback}
     if kind == "permission":
         decisao = str(body.get("decision") or "")
-        if decisao not in options:
+        feedback = str(body.get("feedback") or "")
+        if decisao not in options or len(feedback) > FEEDBACK_MAX:
             return None
-        return {"decision": decisao}
+        return {"decision": decisao, "feedback": feedback}
     return None
 
 

@@ -97,12 +97,21 @@ class CardHelpersTests(unittest.TestCase):
         with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"):
             cid = self.qg._miniapp_permission_card("n", "t", "Bash", "high", "r")
         inbox.answer(cid, {"decision": "X"}, "1")
-        self.assertEqual(self.qg._miniapp_take_permission(cid), "")
+        self.assertEqual(self.qg._miniapp_take_permission(cid), ("", ""))
         with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"):
             cid2 = self.qg._miniapp_permission_card("n2", "t", "Bash", "high", "r")
         inbox.answer(cid2, {"decision": "d"}, "1")
-        self.assertEqual(self.qg._miniapp_take_permission(cid2), "d")
-        self.assertEqual(self.qg._miniapp_take_permission(""), "")
+        self.assertEqual(self.qg._miniapp_take_permission(cid2), ("d", ""))
+        self.assertEqual(self.qg._miniapp_take_permission(""), ("", ""))
+
+    def test_take_devolve_feedback_opcional_junto_do_codigo(self):
+        # Fase 12 do redesign de UX (Rodada 2): anotacao de texto livre junto da decisao -- nunca
+        # decide nada, so acompanha.
+        from suite_core.miniapp import decision_inbox as inbox
+        with mock.patch("suite_core.miniapp.flags.surface_for", return_value="miniapp"):
+            cid = self.qg._miniapp_permission_card("n", "t", "Bash", "high", "r")
+        inbox.answer(cid, {"decision": "a", "feedback": "contexto extra"}, "1")
+        self.assertEqual(self.qg._miniapp_take_permission(cid), ("a", "contexto extra"))
 
 
 class ApplyRemoteStateCodeTests(unittest.TestCase):
