@@ -45,19 +45,26 @@ funcionando nos dois tipos de input.
 
 **Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] `attachEditor()`, branch numérico: monta um par de botões `−`/`+` (ícones `arrow-down`/
-  `arrow-up`? — decidir no momento: glifo de texto simples "−"/"+" é mais compacto que ícone SVG
-  pra um controle tão pequeno; se usar ícone, `iconLabel` sempre exige rótulo de texto junto —
-  avaliar contra a Regra de Acessibilidade "nunca um botão só com glifo" já documentada).
-  Incremento = `item.steps[0]` (menor passo declarado/derivado) quando presente, senão fallback
-  fixo (`1` pra int/duration, `0.01` pra float — mesmo valor já usado em `passo`).
-- [ ] Clique em `−`/`+`: calcula o novo valor, aplica `Math.min`/`Math.max` contra
+- [x] `attachEditor()`, branch numérico: monta um par de botões `−`/`+` — glifo de texto simples
+  (não ícone SVG; `aria-label` cobre acessibilidade, mais compacto que `iconLabel` pra um controle
+  tão pequeno). Incremento = `item.steps[0]` (menor passo declarado/derivado) quando presente,
+  senão fallback fixo (`1`/`0.01`, mesmo valor de `passo`).
+- [x] Clique em `−`/`+`: calcula o novo valor, aplica `Math.min`/`Math.max` contra
   `item.minimum`/`item.maximum` quando existem (sem clamping pro `number` sem intervalo), atualiza
   o `value` do input (e o `range-val` quando for range), chama `writeSetting()` pelo MESMO caminho
-  já usado no `onchange` — sem duplicar a lógica de escrita.
-- [ ] Botão `−` desabilita quando o valor já está no `minimum`; botão `+` desabilita no `maximum`
-  (só quando `temIntervalo`; sem intervalo, nunca desabilita).
-- [ ] Guardas de CSP verdes; `node -c`; detector `impeccable`; suíte completa verde; commit.
+  já usado no `onchange`.
+- [x] Botão `−` desabilita quando o valor já está no `minimum`; botão `+` desabilita no `maximum`
+  (só quando `temIntervalo`).
+- [x] Achado durante a implementação: `attachEditor()` agora pode devolver mais de um controle
+  (os botões + o input) — `lista()` atualizada pra aceitar array além de elemento único, sem
+  quebrar os outros `kind`. Novo wrapper `.stepper-wrap` (carrega o `row-control` que antes ia
+  direto no input) mantém botões e input juntos numa linha só; CSS de `select`/`input[number]`/
+  `input[range]` deixou de depender da classe `.row-control` (selecionado por tag+type direto),
+  já que agora moram dentro do wrapper.
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (1 achado novo aceito — `font-size:
+  18px` do glifo `−`/`+`, fora da escala, intencional pra legibilidade num botão pequeno); suíte
+  completa verde (1917 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 14 e registro
 
