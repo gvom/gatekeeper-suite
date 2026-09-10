@@ -55,10 +55,14 @@ TODOS os toasts do app.
 
 **Files:** `miniapp/web/app.js`, `miniapp/web/app.css`
 
-- [ ] `showToast()`: `_toastTimer = setTimeout(function () { no.hidden = true; }, 5000)` (era 2500).
-- [ ] CSS `#toast`: reposiciona pro topo (`top: max(12px, env(safe-area-inset-top))`, remove
-  `bottom`) — abaixo do cabeçalho (`#topbar`), acima do conteúdo rolável.
-- [ ] Guardas de CSP verdes; suíte completa verde; commit.
+- [x] `showToast()`: `_toastTimer = setTimeout(function () { no.hidden = true; }, 5000)` (era 2500).
+- [x] CSS `#toast`: reposiciona pro topo (`top: max(56px, env(safe-area-inset-top) + 44px)`,
+  remove `bottom`) — abaixo do cabeçalho (`#topbar`), altura exata calibrada no gate visual
+  (Task 3). Aproveitado pra corrigir comentário desatualizado (ainda descrevia o desenho de faixa
+  lateral rejeitado na própria Fase 10, nunca implementado de fato).
+- [x] Guardas de CSP verdes; detector `impeccable` (zero achados novos); suíte completa verde
+  (1916 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 13 e registro
 
