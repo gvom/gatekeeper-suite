@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-09-08T21:00:00Z",
+  "generatedAt": "2026-09-09T21:20:00Z",
   "title": "Design System: Gatekeeper Suite — Telegram Mini App",
   "extensions": {
     "colorMeta": {
@@ -128,6 +128,54 @@
       "description": "Placeholder de carregamento — três barras de largura decrescente com pulso de opacidade.",
       "html": "<div class=\"ds-skeleton\"><div class=\"ds-skeleton-line\"></div><div class=\"ds-skeleton-line\" style=\"width:80%\"></div><div class=\"ds-skeleton-line\" style=\"width:60%\"></div></div>",
       "css": ".ds-skeleton-line { height: 14px; border-radius: 8px; background: #1a1d24; margin: 8px 0; animation: ds-pulse 1.2s ease-in-out infinite; } @keyframes ds-pulse { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }"
+    },
+    {
+      "name": "Barra de Navegação Inferior",
+      "kind": "nav",
+      "refersTo": "bottom-tab-bar",
+      "description": "Rodapé fixo com 3 abas (Home/Status/Config), ícone em cima + rótulo embaixo; aba ativa se destaca por cor, não por caixa.",
+      "html": "<nav class=\"ds-tabs\"><button class=\"ds-tab ds-tab-active\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,11 12,4 20,11\"/><rect x=\"7\" y=\"11\" width=\"10\" height=\"9\"/></svg> Home</button><button class=\"ds-tab\">Status</button><button class=\"ds-tab\">Config</button></nav>",
+      "css": ".ds-tabs { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; background: #1a1d24; border-top: 1px solid #2a2e37; padding: 8px 16px; } .ds-tab { flex: 1; width: auto; display: flex; flex-direction: column; align-items: center; gap: 2px; background: transparent; border: 0; color: #e8eaed; font-size: 13px; } .ds-tab-active { color: #6d5ef8; }"
+    },
+    {
+      "name": "Switch",
+      "kind": "input",
+      "refersTo": "switch",
+      "description": "Config booleana — trilho + círculo deslizante via CSS puro; substitui o texto do valor ao lado (o estado já demonstra o valor).",
+      "html": "<input type=\"checkbox\" class=\"ds-switch\" checked>",
+      "css": ".ds-switch { appearance: none; width: 44px; height: 24px; border-radius: 999px; background: #2a2e37; position: relative; cursor: pointer; transition: background 120ms ease; } .ds-switch:checked { background: #6d5ef8; } .ds-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 120ms ease; } .ds-switch:checked::before { transform: translateX(20px); }"
+    },
+    {
+      "name": "Select de Config",
+      "kind": "input",
+      "refersTo": "select-config",
+      "description": "Config enum — <select> nativo no lugar de N botões empilhados; substitui o texto do valor ao lado.",
+      "html": "<select class=\"ds-select\"><option>strict</option><option selected>balanced</option><option>open</option></select>",
+      "css": ".ds-select { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; }"
+    },
+    {
+      "name": "Range de Config",
+      "kind": "input",
+      "refersTo": "range-config",
+      "description": "Config numérica com intervalo conhecido — slider nativo (accent-color) + rótulo de valor ao vivo, não redundante (único jeito de ver o número durante o arraste).",
+      "html": "<div class=\"ds-row-control\"><input type=\"range\" class=\"ds-range\" min=\"30\" max=\"400\" value=\"180\"><span class=\"ds-range-val\">180</span></div>",
+      "css": ".ds-range { accent-color: #6d5ef8; width: 100%; } .ds-range-val { color: #9aa0ac; font-size: 13px; text-align: right; display: block; }"
+    },
+    {
+      "name": "Dialog de Edição",
+      "kind": "custom",
+      "refersTo": "gk-dialog",
+      "description": "Config de texto/caminho — chip mostra o valor atual e abre um <dialog> nativo com input + Cancelar/Salvar.",
+      "html": "<button class=\"ds-chip\">/usr/local/bin/claude</button><dialog class=\"ds-dialog\" open><label>GATEKEEPER_CLAUDE_CLI</label><input type=\"text\" class=\"ds-dialog-input\" value=\"claude\"><div class=\"ds-dialog-actions\"><button class=\"ds-dialog-cancel\">Cancelar</button><button class=\"ds-dialog-save\">Salvar</button></div></dialog>",
+      "css": ".ds-chip { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-dialog { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 12px; padding: 16px; max-width: 400px; } .ds-dialog::backdrop { background: rgba(0,0,0,.5); } .ds-dialog label { display: block; margin-bottom: 8px; color: #9aa0ac; font-size: 13px; } .ds-dialog-input { width: 100%; background: #0f1115; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 8px; padding: 8px 12px; font-size: 16px; } .ds-dialog-actions { display: flex; gap: 8px; margin-top: 16px; } .ds-dialog-actions button { flex: 1; } .ds-dialog-cancel { background: transparent; border: 1px solid #2a2e37; color: #e8eaed; }"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "Feedback informativo (sucesso/falha/validação) — card flutuante com ícone tingido pela cor semântica, some sozinho; nunca substitui confirmação bloqueante (tg.showConfirm continua nativo).",
+      "html": "<div class=\"ds-toast\"><svg class=\"ds-toast-icon-success\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg> Salvo com sucesso</div>",
+      "css": ".ds-toast { position: fixed; left: 16px; right: 16px; bottom: 72px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 12px; font-size: 13px; display: flex; align-items: center; gap: 8px; } .ds-toast-icon-success { color: #3fb950; flex: 0 0 auto; }"
     }
   ],
   "narrative": {
@@ -149,13 +197,17 @@
       "Do reservar --success/--danger exclusivamente para a decisão terminal de uma tela (Allow/Deny)",
       "Do manter todo ícone acompanhado de texto (iconLabel), nunca um botão só com glifo",
       "Do manter a paleta fixa em todo token novo — nenhum papel novo deriva de --tg-theme-*",
-      "Do construir todo ícone via createElementNS com formas primitivas — nunca string HTML, nunca CDN"
+      "Do construir todo ícone via createElementNS com formas primitivas — nunca string HTML, nunca CDN",
+      "Do usar o controle nativo certo por tipo de dado (switch/select/range/number/dialog) e remover o texto duplicado do valor quando o próprio controle já o demonstra",
+      "Do manter cor semântica em toast restrita ao ícone, nunca ao fundo/faixa do card inteiro"
     ],
     "donts": [
       "Don't aplicar --success/--danger/--warning a um botão de ação reversível",
       "Don't adicionar box-shadow em nenhum elemento",
       "Don't reintroduzir var(--tg-theme-*, ...) em qualquer token — a paleta é fixa e própria",
-      "Don't carregar fonte, ícone ou estilo de CDN externo"
+      "Don't carregar fonte, ícone ou estilo de CDN externo",
+      "Don't usar confirmação bloqueante pra mensagem informativa nem toast pra confirmação de decisão importante",
+      "Don't reintroduzir borda lateral grossa colorida como substituto de ícone semântico — tentado e revertido na Fase 10 por ser o tell mais óbvio de UI gerada por IA"
     ]
   }
 }

@@ -233,17 +233,67 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
 - **Estilo:** três barras (`--card`, raio pequeno), larguras decrescentes (100%/80%/60%),
   animação de pulso de opacidade (0.6↔1, 1.2s, ease-in-out infinito).
 
+### Navegação (barra inferior)
+- **Estilo:** rodapé fixo (`position: fixed; bottom: 0`), fundo `--card`, borda superior 1px
+  `--border`. Três abas (Home/Status/Config), ícone em cima + rótulo embaixo (coluna), nunca só
+  texto nem só ícone.
+- **Estado:** aba ativa se destaca por cor (`--btn`, o acento de marca) — nunca por caixa/fundo
+  sólido, diferente da tela de decisão terminal (aqui a cor marca "onde você está", não "o que
+  você decidiu").
+- **Convívio:** telas contextuais (`plan`/`question`/`permission`) escondem a barra inteira — ela
+  é só pra navegação entre seções, não compete com a decisão que está sendo pedida.
+
+### Switch (config booleana)
+- **Estilo:** trilho arredondado (`border-radius: 999px` — única exceção deliberada à escala de
+  raio de três passos; um switch precisa de pílula, não de canto suave) + círculo deslizante via
+  `::before`. Trilho `--border` desmarcado, `--btn` marcado; círculo sempre branco sólido.
+- **Regra:** o switch substitui o texto do valor ao lado (`.v`) — o próprio estado marcado/
+  desmarcado já demonstra o valor, mostrar os dois seria redundante.
+
+### Select / Range / Number (config enum e numérica)
+- **Select:** `<select>` nativo, mesmo fundo/borda dos botões neutros (`--card`/`--border`) —
+  substitui o texto do valor ao lado pela mesma razão do switch.
+- **Range:** `accent-color: var(--btn)` no `<input type=range>` nativo (sem reconstruir trilho/
+  polegar customizados) + rótulo de valor ao vivo ao lado, atualizado a cada arraste — este rótulo
+  NÃO é redundante, é o único jeito de ver o número exato durante o gesto.
+- **Number:** `<input type=number>` nativo com o mesmo fundo/borda; aqui o texto do valor ao lado
+  continua aparecendo (sem um rótulo ao vivo equivalente ao do range, esconder o valor deixaria a
+  chave ambígua).
+
+### Dialog (edição de texto/caminho)
+- **Gatilho:** chip (`<button>` com o valor atual como texto, truncado com reticências) — o
+  próprio chip demonstra o valor, sem duplicar em `.v`.
+- **Estilo:** `<dialog>` nativo, fundo `--card`, borda `--border`, raio grande (12px),
+  `::backdrop` escurecido (`rgba(0,0,0,.5)` — única cor do sistema fora da paleta nomeada,
+  esmaecimento padrão, não uma superfície).
+- **Ações:** Cancelar (incolor, borda neutra — mesma família do Botão de Estado) / Salvar (cor de
+  ação padrão), lado a lado.
+
+### Toast (feedback informativo)
+- **Estilo:** card flutuante fixo acima da barra de navegação, fundo `--card`, borda `--border`,
+  ícone (`check`/`x`/`alert-triangle`) tingido pela cor semântica (`--success`/`--danger`/
+  `--warning`) + texto — a cor mora no ícone, nunca em faixa/fundo do card inteiro (mesma
+  disciplina da Regra da Cor Rara).
+- **Comportamento:** aparece e some sozinho (~2.5s), nunca bloqueia interação. Reservado a
+  mensagens informativas (sucesso/falha/validação) — confirmação bloqueante antes de uma decisão
+  importante continua sendo o diálogo nativo do Telegram (`tg.showConfirm`), nunca um toast.
+
 ## Do's and Don'ts
 
 ### Do:
 - **Do** reservar `--success`/`--danger` exclusivamente para a decisão terminal de uma tela
-  (Allow/Deny) — nunca para indicar sucesso de uma operação secundária (isso usa
-  `tg.showAlert`/texto, não cor).
+  (Allow/Deny) — nunca para indicar sucesso de uma operação secundária (isso usa o toast próprio
+  com ícone tingido, não fundo/faixa colorida).
 - **Do** manter todo ícone acompanhado de texto (`iconLabel`), nunca um botão só com glifo.
 - **Do** manter a paleta fixa em todo token novo — nenhum papel novo deriva de `--tg-theme-*`,
   mesmo quando o Telegram expuser um equivalente nativo.
 - **Do** construir todo ícone via `createElementNS` com formas primitivas — nunca string HTML,
   nunca `<img>`/CDN.
+- **Do** usar o controle nativo certo por tipo de dado (switch/select/range/number/dialog) em vez
+  de botão genérico — e remover o texto duplicado do valor (`.v`) quando o próprio controle já o
+  demonstra (exceto number puro e range, que têm razão documentada pra manter/ganhar rótulo).
+- **Do** manter cor semântica em feedback informativo (toast) restrita ao ícone, nunca ao fundo/
+  faixa do card inteiro — faixa lateral colorida é o "tell" mais reconhecível de UI gerada por IA.
 
 ### Don't:
 - **Don't** aplicar `--success`/`--danger`/`--warning` a um botão de ação reversível (autônomo,
@@ -255,3 +305,7 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
 - **Don't** carregar fonte, ícone ou estilo de CDN externo — a CSP do host (`style-src 'self'`,
   `script-src 'self' https://telegram.org`) proíbe, e é o motivo de todo ícone ser SVG traçado à
   mão em vez de uma biblioteca.
+- **Don't** usar confirmação bloqueante (`tg.showConfirm`) pra mensagem informativa nem toast pra
+  confirmação de decisão importante — os dois papéis são deliberadamente distintos (ver Toast).
+- **Don't** reintroduzir borda lateral grossa colorida como substituto de ícone semântico — já foi
+  tentado e revertido nesta rodada (Fase 10) por ser o padrão mais óbvio de UI gerada por IA.
