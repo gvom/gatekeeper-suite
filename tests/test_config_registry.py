@@ -94,6 +94,20 @@ class SchemaTests(unittest.TestCase):
             self.assertIn(key, reg.SETTINGS, key)
             self.assertFalse(reg.SETTINGS[key].remote_editable, f"{key} nao pode ser editavel")
 
+    def test_launched_by_e_fallback_backend_viraram_enum_com_escolha_fixa(self):
+        # Fase 15 do redesign de UX (Rodada 3): eram `text` livre -- o dominio real de valores e
+        # pequeno e conhecido (confirmado por grep no codigo antes de reclassificar), entao viram
+        # `enum` e ganham `<select>` automatico na Mini App em vez de campo de texto livre.
+        lancado_por = reg.SETTINGS["GATEKEEPER_SUITE_LAUNCHED_BY"]
+        self.assertEqual(lancado_por.kind, "enum")
+        self.assertEqual(lancado_por.choices, ("python", "npm"))
+
+        fallback = reg.SETTINGS["GATEKEEPER_FALLBACK_BACKEND"]
+        self.assertEqual(fallback.kind, "enum")
+        self.assertEqual(fallback.choices,
+                          ("", "ollama", "gemini", "cerebras", "custom", "claude", "openai",
+                           "openrouter", "huggingface"))
+
     def test_openrouter_key_is_registered_under_its_provider(self):
         # `OPENROUTER_API_KEY` nao segue o prefixo `GATEKEEPER_`; sem alias cairia em "outros"
         # e `configure --set` a recusaria como chave desconhecida.
@@ -190,6 +204,16 @@ class ValidateTests(unittest.TestCase):
         ok, motivo = reg.validate("GATEKEEPER_AUTO_FLOOR", "yolo")
         self.assertFalse(ok)
         self.assertIn("strict", motivo)
+
+    def test_fallback_backend_reclassificado_ainda_aceita_vazio_e_rejeita_lixo(self):
+        # Fase 15 (Rodada 3): reclassificado de `text` pra `enum` -- vazio (sem fallback) continua
+        # valido, mas um valor fora do conjunto conhecido de backends agora e rejeitado (antes,
+        # como `text`, qualquer string passava).
+        self.assertTrue(reg.validate("GATEKEEPER_FALLBACK_BACKEND", "")[0])
+        self.assertTrue(reg.validate("GATEKEEPER_FALLBACK_BACKEND", "gemini")[0])
+        ok, motivo = reg.validate("GATEKEEPER_FALLBACK_BACKEND", "backend-que-nao-existe")
+        self.assertFalse(ok)
+        self.assertIn("gemini", motivo)
 
     def test_a_number_out_of_range_is_refused_with_the_range(self):
         ok, motivo = reg.validate("GOVERNOR_MONITORING_INTERVAL_MS", "10")

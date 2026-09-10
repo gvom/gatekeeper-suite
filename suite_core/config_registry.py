@@ -285,8 +285,10 @@ _INVENTORY: Tuple[Setting, ...] = (
        sensitivity="critical"),
     _s("GATEKEEPER_PROJECT_CWD", "guardiao", "path", "",
        "Diretorio do projeto, injetado pelo hardener a cada evento."),
-    _s("GATEKEEPER_SUITE_LAUNCHED_BY", "guardiao", "text", "python",
-       "Como a suite foi iniciada (python, npm).", remote_editable=True),
+    # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- o dominio real e so estes dois
+    # (confirmado por grep: so `bin/gatekeeper-suite.js` grava "npm", o resto le).
+    _s("GATEKEEPER_SUITE_LAUNCHED_BY", "guardiao", "enum", "python",
+       "Como a suite foi iniciada (python, npm).", choices=("python", "npm"), remote_editable=True),
 
     # ─── backends ───────────────────────────────────────────────────────────────
     _s("GATEKEEPER_BACKEND", "backends", "enum", "ollama", "Backend primario.",
@@ -296,8 +298,12 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_BACKEND_CHAIN", "backends", "text", "",
        "Cadeia ordenada, csv. Um valor invalido derruba toda decisao para 'ask'.",
        sensitivity="critical", essential=True),
-    _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "text", "",
+    # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- mesmo dominio de GATEKEEPER_BACKEND
+    # acima, mais vazio (sem fallback, o valor mais comum hoje).
+    _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "enum", "",
        "Backend de fallback quando nao ha cadeia.",
+       choices=("", "ollama", "gemini", "cerebras", "custom", "claude", "openai",
+                "openrouter", "huggingface"),
        deprecated="GATEKEEPER_BACKEND_CHAIN", remote_editable=True),
     _s("GATEKEEPER_MODEL", "backends", "text", "qwen2.5", "Modelo do Ollama local.",
        essential=True, remote_editable=True),
