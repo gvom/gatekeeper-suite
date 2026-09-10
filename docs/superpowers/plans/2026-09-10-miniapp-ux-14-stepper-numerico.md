@@ -111,8 +111,8 @@ funcionando nos dois tipos de input.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-18-stepper-numerico.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=17).
-- [ ] Gate manual com o dono no Telegram real:
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=17).
+- [x] Gate manual com o dono no Telegram real:
   1. Editar destrava o card; editar vários campos NÃO grava nada ainda (confirma que não fica
      pipocando toast a cada campo).
   2. Tocar "Salvar" grava tudo que mudou de uma vez, card volta a travar.
@@ -120,8 +120,8 @@ funcionando nos dois tipos de input.
      foi gravado no backend.
   4. Botões `−`/`+` do stepper continuam funcionando durante a edição (sem gravar até Salvar).
   5. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 + Fase 13).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Registrar gate (`GATE-20260910-18`); atualizar `docs/context/INDEX.md`.
+- [x] Suíte completa verde; commit final.
 
 ---
 
