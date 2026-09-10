@@ -70,17 +70,23 @@ TODOS os toasts do app.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-17-edicao-travada-e-toast.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Config: card nasce travado (controles não respondem ao toque); tocar "Editar" destrava;
-     tocar "Salvar" re-trava.
-  2. Editar um campo enquanto destravado salva imediatamente (sem precisar tocar Salvar de novo
-     pra valer).
-  3. Qualquer toast do app (validação, sucesso, falha) aparece no TOPO da tela e some depois de
-     ~5s (não mais perto da barra de navegação, não mais 2.5s).
-  4. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 inteiras).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split` — 5 rodadas nesta fase,
+  v=13 a v=15, uma por achado investigado/corrigido).
+- [x] Gate manual com o dono no Telegram real:
+  1. Config: card nasce travado; Editar destrava; Salvar re-trava. — [x] confirmado
+  2. Editar um campo enquanto destravado salva imediatamente. — [x] confirmado
+  3. Toast aparece no TOPO, some em ~5s. — [x] confirmado
+  4. Nenhuma regressão (Rodadas 1-2 inteiras). — [x] confirmado
+  5. **Achados fora do checklist original, investigados e corrigidos no mesmo gate:** categoria
+     de config (`<details>`) fechando sozinha ao editar campo dentro dela (diagnóstico inicial
+     errado — hipótese de gesto Android — revertido; causa real: reload completo após cada
+     escrita sempre recriava `<details>` fechado; corrigido com `categoryOpenState`, mesmo padrão
+     de `cardEditState`) — [x] confirmado corrigido. Redesenho da barra de categoria (seta à
+     direita, gira, conteúdo em caixa) — [x] confirmado. Controles travados cinza + camada de
+     desfoque sobre o card (exceto botão) — [x] confirmado.
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260910-17-edicao-travada-e-toast.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final.
 
 ---
 
