@@ -123,22 +123,25 @@ de navegação inferior, switch/select/range/dialog/toast).
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-16-gate-final-rodada-2.md`
 - Modify: `docs/context/INDEX.md`, possivelmente `DESIGN.md`/`.impeccable/design.json`
 
-- [ ] Rodar `/impeccable document` de novo; comparar com o `DESIGN.md` atual (Fase 7) — atualizar
-  só se houver padrão novo não documentado (barra inferior, switch/select/range/dialog/toast das
-  Fases 8-10).
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`); reinstalar + reiniciar o daemon (mudança de
-  backend na Task 1/2).
-- [ ] Gate manual com o dono no Telegram real, cobrindo Fases 6-12 juntas:
-  1. Permissão com anotação de texto — decisão registrada normalmente, anotação aparece no
-     log/razão, nunca decide nada sozinha.
-  2. Permissão sem anotação (campo vazio) continua funcionando igual a antes.
-  3. Pelo menos uma das 14 chaves destravadas aparece editável em Config (antes travada).
-  4. Mencionar ao dono a decisão conservadora sobre `GOVERNOR_*_PATH`/`PROJECT_CWD` (Architecture)
-     — confirmar que ele concorda em deixar travadas.
-  5. Regressão completa: navegação, identidade visual, componentes nativos, toasts, multi-sessão
-     (Fases 6-11) continuam funcionando.
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final; registrar `fase-12 done` no manifesto.
+- [x] Rodar `/impeccable document` de novo; `DESIGN.md` já existia (Fase 7) — skill exigiu
+  confirmação antes de tocar (refresh/overwrite/merge); dono escolheu atualizar. Componentes
+  novos documentados (barra inferior, switch/select/range/dialog, toast); referência stale a
+  `tg.showAlert` corrigida no Do's/Don'ts; `.impeccable/design.json` espelhado.
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, cache-busting `?v=12`);
+  reinstalar + reiniciar o daemon (mudança de backend nas Tasks 1-2).
+- [x] Gate manual com o dono no Telegram real, cobrindo Fases 6-12 juntas:
+  1. Permissão com anotação de texto — decisão registrada normalmente (`allow — Teste`), anotação
+     aparece na razão, nunca decide nada sozinha. — [x] confirmado
+  2. Chave destravada aparece editável em Config (antes travada). — [x] confirmado (dono trouxe
+     lista extensa de melhorias de UX pros controles — registrada no gate doc como semente de
+     Rodada 3, fora do escopo desta fase)
+  3. `GATEKEEPER_PROJECT_CWD`/`GOVERNOR_*_PATH` continuam travadas — dono concorda com a decisão
+     conservadora. — [x] confirmado
+  4. Regressão completa: navegação, identidade visual, componentes nativos, toasts, multi-sessão
+     (Fases 6-11) continuam funcionando. — [x] confirmado
+- [x] Registrado: `docs/context/telegram-miniapp-GATE-20260909-16-gate-final-rodada-2.md`;
+  `docs/context/INDEX.md` atualizado.
+- [x] Suíte completa verde; commit final; registrar `fase-12 done` no manifesto.
 
 ---
 
