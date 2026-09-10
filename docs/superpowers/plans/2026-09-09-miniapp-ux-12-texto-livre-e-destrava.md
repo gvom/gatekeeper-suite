@@ -95,11 +95,27 @@ de navegação inferior, switch/select/range/dialog/toast).
 
 **Files:** `suite_core/config_registry.py`
 
-- [ ] `remote_editable=True` nas 14 chaves listadas em Architecture — uma linha por `Setting`,
-  aditivo, nenhuma outra propriedade muda.
-- [ ] Teste em `tests/test_config_registry.py` confirmando as 14 chaves `remote_editable=True` e
-  que as excluídas (URL, API key, `PROJECT_CWD`/`GOVERNOR_*_PATH`) continuam `False`.
-- [ ] Suíte completa verde; commit.
+- [x] **Achado durante a implementação, resolvido com o dono:** um teste de invariante já
+  existente (`test_config_registry.py:56`,
+  `test_the_editable_rule_is_type_and_sensitivity_not_a_hand_list`) garantia que
+  `remote_editable=True` só valia pra `kind` em `{bool, enum, int, float, duration_s,
+  duration_ms}` — nunca `text`/`path` — com motivo explícito no docstring: "não aceita texto
+  livre para não ter parsing de entrada do usuário". Essa regra é de antes da Fase 9 (só o chat,
+  via botões, editava config); a Mini App agora edita `text` por `<dialog>` com limite de
+  tamanho, mesma disciplina seguraque o `feedback`. Perguntado ao dono: escolheu destravar 13 das
+  14 candidatas e MANTER `GATEKEEPER_CLAUDE_CLI` travada — é o binário/CLI invocado como
+  fallback, texto livre ali é redefinir o executável chamado, risco maior que nome de modelo.
+- [x] `remote_editable=True` nas 13 chaves restantes — uma linha por `Setting`, aditivo, nenhuma
+  outra propriedade muda. `GATEKEEPER_CLAUDE_CLI` permanece com comentário explicando a exclusão.
+- [x] Teste de invariante atualizado: `POR_DIALOG_COM_LIMITE = POR_BOTAO | {"text"}` pra
+  verificação de "editável implica kind seguro"; a verificação de completude ("normal +
+  kind-por-botão implica editável") continua restrita ao conjunto original (bool/enum/numérico),
+  já que `text` agora é curado chave a chave, não "todo normal vira editável".
+- [x] Testes novos em `tests/test_config_registry.py` confirmando as 13 chaves `remote_editable=True`
+  e que as excluídas (URL, API key, `PROJECT_CWD`/`GOVERNOR_*_PATH`, `GATEKEEPER_CLAUDE_CLI`)
+  continuam `False` — TDD, RED confirmado antes da implementação.
+- [x] Suíte completa verde (1916 passed, 6 skipped).
+- [x] Commit.
 
 ## Task 3: Gate final consolidado + `/impeccable document`
 

@@ -54,18 +54,24 @@ class SchemaTests(unittest.TestCase):
             self.assertTrue(reg.SETTINGS[key].remote_editable, key)
 
     def test_the_editable_rule_is_type_and_sensitivity_not_a_hand_list(self):
-        """Editável ⟺ sensibilidade normal e tipo delimitado por botão.
+        """Editável ⟺ sensibilidade normal e tipo delimitado por botão OU texto com limite.
 
-        Uma lista escrita à mão divergiria do inventário na primeira chave nova. A regra também
-        explica as exclusões: `text` e `path` exigiriam digitar um valor, e este caminho não
-        aceita texto livre justamente para não ter parsing de entrada do usuário.
+        Uma lista escrita à mão divergiria do inventário na primeira chave nova. Até a Fase 9 do
+        redesign de UX da Mini App (Rodada 2), `text` exigia digitar sem nenhuma validação — daí
+        a exclusão original. Desde a Fase 9, a Mini App edita `text` via `<dialog>` nativo com
+        limite de tamanho (mesma disciplina do `feedback` de `plan`/`permission`), então passou a
+        ser uma superfície segura o bastante para isso — `path` continua excluído (arquivo/
+        diretório do sistema, risco de redirecionamento maior que uma string qualquer).
         """
         POR_BOTAO = {"bool", "enum", "int", "float", "duration_s", "duration_ms"}
+        POR_DIALOG_COM_LIMITE = POR_BOTAO | {"text"}
         for setting in reg.SETTINGS.values():
             if setting.remote_editable:
-                self.assertIn(setting.kind, POR_BOTAO,
-                              f"{setting.key}: {setting.kind} exigiria digitar")
+                self.assertIn(setting.kind, POR_DIALOG_COM_LIMITE,
+                              f"{setting.key}: {setting.kind} exigiria digitar sem limite")
                 self.assertNotEqual(setting.sensitivity, "sensitive", setting.key)
+            # Completude só vale pro subconjunto por-botão original: `text` passou a ter
+            # candidatas curadas uma a uma (Fase 12), não "todo normal vira editável".
             elif setting.sensitivity == "normal" and setting.kind in POR_BOTAO:
                 self.fail(f"{setting.key} qualifica pela regra mas nao esta habilitada")
 
@@ -330,6 +336,36 @@ class EffectiveSourceTests(unittest.TestCase):
         sem_intervalo = next(l for l in linhas if l["kind"] == "bool")
         self.assertIsNone(sem_intervalo["minimum"])
         self.assertIsNone(sem_intervalo["maximum"])
+
+    def test_fase_12_destrava_as_13_chaves_candidatas(self):
+        # Fase 12 do redesign de UX (Rodada 2): auditoria das chaves travadas sem motivo de
+        # seguranca declarado (exceto URL/caminho/segredo) -- destravadas nesta fase.
+        candidatas = (
+            "GATEKEEPER_NOTIFY_QUIET_START", "GATEKEEPER_NOTIFY_QUIET_END",
+            "GATEKEEPER_SMART_REVIEW_TIERS", "GATEKEEPER_MODEL", "GATEKEEPER_GEMINI_MODEL",
+            "GATEKEEPER_CEREBRAS_MODEL", "GATEKEEPER_CUSTOM_MODEL", "GATEKEEPER_OPENAI_MODEL",
+            "GATEKEEPER_OPENROUTER_MODEL", "GATEKEEPER_CLAUDE_MODEL",
+            "GATEKEEPER_CLAUDE_HEADLESS_MODEL", "GATEKEEPER_SUITE_LAUNCHED_BY",
+            "GATEKEEPER_FALLBACK_BACKEND",
+        )
+        for chave in candidatas:
+            self.assertTrue(reg.SETTINGS[chave].remote_editable, chave)
+
+    def test_fase_12_mantem_travadas_url_caminho_segredo_e_binario(self):
+        # Chaves de URL (risco de redirecionamento de chamada de API), de caminho/diretorio do
+        # governor (mesmo risco, mas pra disco), de segredo, e o binario/CLI invocado como
+        # fallback continuam travadas -- exclusao deliberada, nao esquecimento.
+        continuam_travadas = (
+            "GATEKEEPER_OLLAMA_URL", "GATEKEEPER_GEMINI_URL", "GATEKEEPER_CEREBRAS_URL",
+            "GATEKEEPER_CUSTOM_URL", "GATEKEEPER_OPENAI_BASE_URL", "GATEKEEPER_HF_URL",
+            "GATEKEEPER_GEMINI_API_KEY", "GATEKEEPER_CEREBRAS_API_KEY",
+            "GATEKEEPER_CUSTOM_API_KEY", "OPENROUTER_API_KEY",
+            "GATEKEEPER_PROJECT_CWD", "GOVERNOR_STATE_FILE_PATH", "GOVERNOR_CHECKPOINT_PATH",
+            "GOVERNOR_LOCK_FILE_PATH", "GOVERNOR_LOG_FILE_PATH", "GOVERNOR_INFLIGHT_DIR_PATH",
+            "GOVERNOR_RECOVERY_DIR_PATH", "GATEKEEPER_CLAUDE_CLI",
+        )
+        for chave in continuam_travadas:
+            self.assertFalse(reg.SETTINGS[chave].remote_editable, chave)
 
 
 if __name__ == "__main__":
