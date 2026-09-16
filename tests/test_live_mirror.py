@@ -265,6 +265,23 @@ class TestGanchoGatekeeper(unittest.TestCase):
         finally:
             _os.environ.pop("GATEKEEPER_LIVE_THROTTLE", None)
 
+    def test_gk_live_on_pelo_comando_de_chat_completo(self):
+        # Rodada 4, Fase 4: `_PROMPT_CMD_RE` nao reconhecia `live` -- `/gk live on` digitado no
+        # chat nunca chegava a `_handle_prompt_command`'s dispatch (que ja tratava o verbo como
+        # existente), porque o regex de entrada devolvia None antes. Bug real, nao cosmetico.
+        self.qg.LIVE_ENV = ""
+        resposta = self.qg._handle_prompt_command({"prompt": "/gk live on", "session_id": "s"})
+        self.assertIsNotNone(resposta, "/gk live on precisa ser reconhecido como comando")
+        self.assertIn("ligado", resposta)
+        self.assertTrue(self.qg._live_enabled())
+
+    def test_gk_live_off_pelo_comando_de_chat_completo(self):
+        self.qg.LIVE_ENV = ""
+        self.qg._apply_live("on")
+        resposta = self.qg._handle_prompt_command({"prompt": "gk live off", "session_id": "s"})
+        self.assertIsNotNone(resposta)
+        self.assertIn("desligado", resposta)
+
     def test_gk_live_on_off_status(self):
         self.qg.LIVE_ENV = ""
         r = self.qg._apply_live("on")
