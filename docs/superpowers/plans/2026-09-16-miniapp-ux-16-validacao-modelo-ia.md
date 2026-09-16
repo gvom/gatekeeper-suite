@@ -82,18 +82,21 @@ inferência, só os endpoints de listagem de modelo de cada provedor.
 
 **Files:** `miniapp/web/screens_read.js`
 
-- [ ] Mapa `MODELO_CHAVE_BACKEND` (as 8 chaves → backend, espelhando o mapa da Task 1).
-- [ ] No branch `text`/`path` de `attachEditor()`: quando `item.key` está no mapa, dispara
-  `h.api(ctx, 'GET', 'providers/' + backend)` em paralelo à abertura do diálogo (que continua
-  abrindo imediatamente com o `<input>` de sempre — nunca espera a rede pra abrir).
-- [ ] Se a resposta chegar com `reachable && models.length`: troca o `<input>` por um `<select>`
+- [x] Mapa `MODELO_CHAVE_BACKEND` (as 8 chaves → backend, espelhando o mapa da Task 1).
+- [x] No branch `text`/`path` de `attachEditor()`: quando `item.key` está no mapa, dispara
+  `h.api(ctx, 'GET', 'providers/' + backend)` (`buscaSelectDeModelos()`) em paralelo à abertura do
+  diálogo (que continua abrindo imediatamente com o `<input>` de sempre — nunca espera a rede pra
+  abrir).
+- [x] Se a resposta chegar com `reachable && models.length`: troca o `<input>` por um `<select>`
   com os modelos (mais o valor atual/pendente como opção extra se não estiver na lista), mantendo o
-  mesmo fluxo de Salvar/Cancelar do diálogo (Fase 14/15) sem duplicar lógica.
-- [ ] Se falhar, der timeout, ou vier `reachable: false`: mantém o `<input>` de texto, acrescenta um
+  mesmo fluxo de Salvar/Cancelar do diálogo (Fase 14/15) sem duplicar lógica — `salvar.onclick` lê
+  `inp.value` na hora de gravar, funciona igual pro `<select>` que reaproveitou a mesma variável.
+- [x] Se falhar, der timeout, ou vier `reachable: false`: mantém o `<input>` de texto, acrescenta um
   aviso pequeno (`muted`) explicando que não deu pra confirmar a lista real (rede ou credencial
   ausente) — edição continua liberada.
-- [ ] Guardas de CSP verdes; `node -c`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos 5 achados advisories já
+  aceitos, nada novo); suíte completa verde.
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 16 e registro
 
