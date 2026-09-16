@@ -67,21 +67,27 @@ evita que um `ExitPlanMode` futuro ressuscite fases já concluídas como "planej
 - [x] Aprovado pelo dono; `.impeccable/design.json` (sidecar) atualizado no mesmo commit — 4
   componentes novos, `Toast`/`Categoria Expansível`/`Switch`/`Select`/`Range`/`Dialog` com as
   notas da Rodada 3, narrativa com 2 regras novas e 2 Do's novos.
-- [ ] Commit.
+- [x] Commit (`17d4c0e`).
 
 ## Task 3: Fechar a Rodada 3 no plano estratégico + `docs/context/INDEX.md`
 
 **Files:** `C:\Users\gvome\.claude\plans\pure-hatching-cloud.md` (fora do repo git),
 `docs/context/INDEX.md`
 
-- [ ] Converter `### Fase 13` até `### Fase 18` (cabeçalhos que o extrator do
-  `manifest_bootstrap.py` casa) pra prosa numerada — mesma disciplina já aplicada à Rodada 1→2 e
-  2→3, evita ressuscitar fases concluídas num `ExitPlanMode` futuro. Verificar com simulação de
-  regex antes de considerar concluído (mesmo processo já usado nas transições anteriores).
-- [ ] Registrar `fase-18 done` no manifesto (sessão `37f6ef33-bb76-4909-8752-674e94fd402a`).
-- [ ] `docs/context/INDEX.md`: linha final consolidando o fechamento da Rodada 3 (opcional, se
-  fizer sentido além das linhas de gate já individuais de cada fase).
-- [ ] Suíte completa verde; commit final.
+- [x] Convertido `### Fase 13` até `### Fase 18` (cabeçalhos que o extrator do
+  `manifest_bootstrap.py` casa) pra prosa numerada (`## Rodada 3 — já concluída`, itens 13-18) —
+  mesma disciplina já aplicada à Rodada 1→2 e 2→3. Confirmado por simulação de regex: nenhum
+  cabeçalho restante casa o padrão do extrator.
+- [x] Registro no manifesto: `record_phase()` recusa criar fase nova (`fase desconhecida:
+  fase-18`) — a última `ExitPlanMode` só extraiu 5 fases (13-17) da versão do plano vigente na
+  hora da aprovação; a Fase 17 original (BACKEND_CHAIN) e a Fase 18 nova (gate final) nunca
+  tiveram slot próprio no manifesto porque nasceram DEPOIS dessa extração. Confirmado
+  `openPhases: 0` pra esta sessão — as 5 fases rastreadas (13-17) estão `done`, o que fecha o
+  rastreamento possível sem uma `ExitPlanMode` nova. Sem ação adicional necessária.
+- [x] `docs/context/INDEX.md` já tem a linha de fechamento (`GATE-20260916-22`, "RODADA 3
+  ENCERRADA" em destaque).
+- [x] Suíte completa verde (última rodada, Task 1: 1923 passed, 6 skipped — nenhuma mudança de
+  código desde então); commit final.
 
 ---
 
