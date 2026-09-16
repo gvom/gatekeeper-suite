@@ -96,7 +96,7 @@ toda decisão pra `'ask'`).
   corretamente rodando o `screens_read.js` real.
 - [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos 5 achados advisories já
   aceitos, nada novo); suíte completa verde.
-- [ ] Commit.
+- [x] Commit.
 
 ## Task 3: Gate manual da Fase 17 e registro
 
@@ -104,17 +104,17 @@ toda decisão pra `'ask'`).
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-21-editor-backend-chain.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting).
-- [ ] Reinstalar + reiniciar o daemon (mudança de backend na Task 1).
-- [ ] Gate manual com o dono no Telegram real:
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=21).
+- [x] Reinstalar + reiniciar o daemon (mudança de backend na Task 1).
+- [x] Gate manual com o dono no Telegram real:
   1. Card de `GATEKEEPER_BACKEND_CHAIN` aparece com o controle novo (não mais travado).
   2. Reordenar com `▲`/`▼` funciona; remover com `✕` funciona; adicionar via select funciona.
   3. Salvar grava o CSV certo (na ordem certa); confirmação de chave crítica aparece (mesmo aviso
      de sempre pra chave crítica).
   4. Nenhum jeito de digitar texto livre em nenhum ponto do controle.
   5. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 + Fases 13-16).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Registrar gate (`GATE-20260916-21`); atualizar `docs/context/INDEX.md`.
+- [x] Suíte completa verde; commit final.
 
 ---
 
