@@ -241,8 +241,3 @@ class PlanDecisionChannel:
             if lease is not None:
                 lease.release()
 
-    def notify(self, text: str) -> bool:
-        try:
-            return bool(self._get_bridge().notify(text, event="pause", critical=True))
-        except Exception:
-            return False

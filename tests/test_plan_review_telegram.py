@@ -490,5 +490,13 @@ class I18nTests(unittest.TestCase):
         self.assertIn("Write what should change in the plan", chamadas[0])
 
 
+class DeadCodeRemovedTests(unittest.TestCase):
+    def test_notify_foi_removido(self):
+        # Rodada 4, Fase 5: `PlanDecisionChannel.notify()` nasceu morto no commit que criou a
+        # classe (8460b2b, jul/2026) -- confirmado sem nenhum chamador em todo o projeto, 3
+        # investigacoes independentes em 1 mes, decisao do dono de remover.
+        self.assertFalse(hasattr(tg.PlanDecisionChannel, "notify"))
+
+
 if __name__ == "__main__":
     unittest.main()
