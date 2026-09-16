@@ -95,17 +95,20 @@ OU inteiro 0-23) no diálogo de texto já existente, sem virar `kind` novo nem m
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-19-reclassificar-enum.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting).
-- [ ] Gate manual com o dono no Telegram real:
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra v=18).
+- [x] Gate manual com o dono no Telegram real:
   1. `GATEKEEPER_SUITE_LAUNCHED_BY` e `GATEKEEPER_FALLBACK_BACKEND` aparecem como `<select>` com as
-     opções certas.
+     opções certas. **Achado**: `GATEKEEPER_FALLBACK_BACKEND` não aparece na tela — já era
+     `deprecated` antes desta fase, e chave deprecada é escondida da Mini App por regra
+     pré-existente (`routes_read.py:40`, mesma coisa já feita pro chat do Telegram). Não é
+     regressão; confirmado com o dono.
   2. `GATEKEEPER_SMART_REVIEW_TIERS`: 3 chips (safe/project/suspicious), marca/desmarca, salva como
      CSV no Salvar do card (mesmo salvamento em lote da Fase 14).
   3. `GATEKEEPER_NOTIFY_QUIET_START`/`_END`: digitar algo fora de 0-23 (ou não-número) mostra erro
      e bloqueia o Salvar do diálogo; vazio e 0-23 continuam aceitos.
   4. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 + Fases 13-14).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] Registrar gate (`GATE-20260916-19`); atualizar `docs/context/INDEX.md`.
+- [x] Suíte completa verde; commit final.
 
 ---
 
