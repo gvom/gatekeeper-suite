@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **`OPENROUTER_API_KEY` was missing from the configuration registry**, so `configure --set`
+  refused it as an unknown key even though the Gatekeeper, the secret vault and the provider probe
+  all read it. The key is now registered as a sensitive, non-remote-editable setting under
+  `backends/provedor/openrouter` — the historical name has no `GATEKEEPER_` prefix, so it enters
+  the provider group through an explicit alias.
 - **Every HTTP error from the Telegram Bot API reached the callers as an exception, not as the
   body — so the whole error taxonomy built for it never ran.** `_tg_api` documents, in its first
   line, that it always returns a dict carrying `ok`, `error_code`, `description` and `parameters`.
@@ -440,6 +445,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   hook updates on every tool call, so any concurrent activity on the machine failed it. It now
   reads only the appended bytes and attributes them by fixture working directory, and it asserts
   its own criterion still recognises a polluted line.
+
+### Added
+- **Every config card in the Mini App locks by default.** A screen full of switches and sliders
+  that write on touch was one accidental tap from changing something you never meant to. Each
+  card now opens with its controls disabled; an "Edit" button unlocks it, and "Save"/"Cancel" —
+  added after the first live test, replacing an earlier "save immediately per field" behaviour —
+  either writes every change made since unlocking in one batch or discards them with no request
+  sent at all. Locked controls also lose the brand accent colour, so a glance across a screen
+  tells you which cards you can touch. The toast that reports the result moved from beside the
+  bottom navigation to the top of the screen and now stays 5 seconds instead of 2.5 — long enough
+  to read on a phone without lingering into the next tap.
+- **Numeric config fields get `−`/`+` steppers.** The range and number inputs already existed;
+  they now carry buttons that apply the same increment the Telegram chat's own quick-adjust
+  buttons use (`steps_for()`, now also exposed through `snapshot()`), clamped to the field's
+  `minimum`/`maximum` when one is declared. Typing the exact value by hand still works — the
+  buttons are for the common case, not a replacement.
+- **`GATEKEEPER_SUITE_LAUNCHED_BY` and `GATEKEEPER_FALLBACK_BACKEND` are proper enums now**, so the
+  Mini App renders them as a `<select>` instead of a free-text field that could hold anything.
+  `GATEKEEPER_SMART_REVIEW_TIERS` gets its own multi-select of chips instead — it takes more than
+  one value, so an enum could not hold it — restricted to the three tiers `_classify_edit()`
+  actually produces, not the wider risk vocabulary used elsewhere in the guardian that an earlier
+  read of the code had confused it with. `GATEKEEPER_NOTIFY_QUIET_START`/`_END` keep their text
+  field but now reject anything that is not empty or an hour 0–23 before it reaches the server,
+  instead of accepting a value the notifier would have silently ignored.
+- **The eight model-name fields ask the provider what models actually exist.** Opening one of
+  them (Ollama, Gemini, Cerebras, a custom endpoint, OpenAI, OpenRouter, or either Claude field)
+  now queries `providers.probe_provider()` — the same call `gatekeeper-suite providers models`
+  already made, never an inference request — through a new Mini App route, and swaps the free-text
+  field for a `<select>` of the real list when the provider answers. A slow or unreachable
+  provider (Ollama not running, no credential configured) leaves the text field in place with a
+  visible "looking up models…" notice that turns into a plain warning on failure — editing is
+  never blocked on the network call, and the field never sits with no feedback while it waits.
+- **`GATEKEEPER_BACKEND_CHAIN` can be edited from the Mini App.** It had stayed locked since the
+  config system could edit anything at all, because it is free text that decides the guardian's
+  entire backend order and a typo in it silently degrades every decision to `ask` until someone
+  notices. The Mini App control that unlocks it is a reorder/add/remove list built from the same
+  known-backend set the model-lookup route uses — there is nowhere in it to type a string — and
+  the server now rejects any value for this key that is not that exact shape, so the restriction
+  holds even against a request that skips the Mini App entirely.
 
 ## [2.0.0] — 2026-07-24
 
