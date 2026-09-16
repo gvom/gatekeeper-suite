@@ -104,16 +104,26 @@ inferência, só os endpoints de listagem de modelo de cada provedor.
 - Create: `docs/context/telegram-miniapp-GATE-<AAAAMMDD>-20-validacao-modelo-ia.md`
 - Modify: `docs/context/INDEX.md`
 
-- [ ] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting).
-- [ ] Gate manual com o dono no Telegram real:
-  1. Campo de modelo com provedor configurado e alcançável (ex. Ollama local, se estiver rodando):
-     diálogo mostra `<select>` com modelos reais.
+- [x] Publicar `miniapp/web/` (branch `gh-pages`, `git subtree split`, bump cache-busting pra
+  v=19, depois v=20 após o fix do achado abaixo).
+- [x] Gate manual com o dono no Telegram real:
+  1. Campo de modelo com provedor configurado e alcançável: diálogo mostra `<select>` com modelos
+     reais.
   2. Campo de modelo sem credencial configurada (ou provedor inalcançável): diálogo cai pro
      `<input>` de texto de sempre, com aviso — edição continua funcionando.
   3. Selecionar um modelo da lista e salvar funciona pelo mesmo caminho de sempre.
   4. Nenhuma regressão nos fluxos já aprovados (Rodadas 1-2 + Fases 13-15).
-- [ ] Registrar gate; atualizar `docs/context/INDEX.md`.
-- [ ] Suíte completa verde; commit final.
+- [x] **Achado durante o gate (bug real)**: nenhum sinal visível aparecia enquanto a busca da rota
+  ainda rodava — investigado com teste de socket real (initData assinado de verdade) e simulação de
+  DOM em Node rodando o `screens_read.js` real; os dois passaram limpo, revelando que o problema
+  era só a AUSÊNCIA de feedback durante a espera, não uma falha de lógica. Corrigido: indicador
+  "Buscando modelos reais do provedor..." visível desde o início, troca pro `<select>` ou pro
+  aviso de falha — nunca fica sem nenhum sinal. Publicado como v=20.
+- [x] **Achado durante o gate (decisão nova)**: dono perguntou por que `GATEKEEPER_BACKEND_CHAIN`
+  continua travado — vira Fase 17 nova (reordenar + validar contra allowlist); a antiga Fase 17
+  (gate final consolidado) virou Fase 18. Registrado no plano estratégico.
+- [x] Registrar gate (`GATE-20260916-20`); atualizar `docs/context/INDEX.md`.
+- [x] Suíte completa verde; commit final.
 
 ---
 
