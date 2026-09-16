@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from suite_core import i18n as _i18n
+
 EXECUTE = "execute"
 MODIFY = "modify"
 AUTO_REVIEW = "auto_review"
@@ -30,6 +32,17 @@ AUTO_REVIEW = "auto_review"
 TELEGRAM_LIMIT = 4096
 # Sobra para o cabeçalho, o hash e o aviso de truncamento.
 PLAN_EXCERPT_CHARS = 3000
+
+
+def _t(key: str, **fmt) -> str:
+    """Texto deste modulo no idioma em vigor (Rodada 4, Fase 2: dívida do Arco C -- este modulo
+    e de outro arco (B) e nunca ganhou i18n quando o resto da UX remota ganhou). Mesmo padrao de
+    `suite_core/settings_writer.py::_cw`."""
+    try:
+        lang = _i18n.language()
+    except Exception:
+        lang = _i18n.DEFAULT
+    return _i18n.translate(_i18n.PLAN_REVIEW, key, lang=lang, **fmt)
 
 
 @dataclass(frozen=True)
@@ -51,20 +64,20 @@ def build_prompt(*, goal_hint: str, plan: str, revision_hash: str, round_number:
     você poder ler o resto.
     """
     cabecalho = [
-        "📋 Plano aguardando sua decisão",
-        f"Rodada {round_number} · hash {revision_hash[:12]} · {len(plan)} caracteres",
+        _t("pr_header"),
+        _t("pr_round_info", round=round_number, hash=revision_hash[:12], chars=len(plan)),
     ]
     if goal_hint:
-        cabecalho.append(f"Origem: {goal_hint}")
+        cabecalho.append(_t("pr_origin", goal_hint=goal_hint))
     cabecalho.append("─" * 20)
 
     corpo = plan.rstrip()
     disponivel = TELEGRAM_LIMIT - len("\n".join(cabecalho)) - 200
     limite = min(PLAN_EXCERPT_CHARS, max(200, disponivel))
     if len(corpo) > limite:
-        corpo = corpo[:limite].rstrip() + "\n\n… plano truncado aqui."
+        corpo = corpo[:limite].rstrip() + _t("pr_truncated")
         if plan_file_path:
-            corpo += f"\nCompleto em: {plan_file_path}"
+            corpo += _t("pr_complete_at", path=plan_file_path)
     return "\n".join(cabecalho + [corpo])
 
 
@@ -99,11 +112,11 @@ class PlanDecisionChannel:
         `context` (Arco C) liga a Mini App: linha `web_app` e card no Decision Inbox. `None`, ou
         flag em `chat`, = comportamento anterior ao arco, byte a byte.
         """
-        opcoes = [("▶ Executar", EXECUTE), ("✏ Modificar", MODIFY)]
+        opcoes = [(_t("pr_btn_execute"), EXECUTE), (_t("pr_btn_modify"), MODIFY)]
         if offer_panel:
             # Só é oferecido quando o painel automático existe. Um botão que responde "ainda não
             # disponível" é ruído, e pior: deixaria o ciclo parado em REVIEWING sem revisor.
-            opcoes.append(("🔍 Auto revisar", AUTO_REVIEW))
+            opcoes.append((_t("pr_btn_auto_review"), AUTO_REVIEW))
         card_id, extra_rows = self._miniapp_card(context, [v for _l, v in opcoes])
         try:
             try:
@@ -122,8 +135,7 @@ class PlanDecisionChannel:
             do_card = getattr(self._get_bridge(), "_last_inbox_answer", None) or {}
             if card_id and str(do_card.get("value") or "") == MODIFY:
                 return Answer(kind=MODIFY, feedback=str(do_card.get("feedback") or ""))
-            texto = self.ask_text("✏ Escreva o que deve mudar no plano. "
-                                 "A execução continua bloqueada até você responder.")
+            texto = self.ask_text(_t("pr_modify_prompt"))
             # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
             # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
             return Answer(kind=MODIFY, feedback=texto or "")

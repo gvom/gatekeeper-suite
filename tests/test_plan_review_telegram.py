@@ -219,6 +219,18 @@ class FallbackTests(ManualTestCase):
 
 
 class PromptTests(unittest.TestCase):
+    """Testes estruturais (nao de idioma) -- fixam pt pra nao depender do idioma efetivo da
+    maquina que roda a suite (Rodada 4, Fase 2: antes do i18n estes textos eram pt fixo)."""
+
+    def setUp(self):
+        from suite_core import i18n
+        self._i18n = i18n
+        self._original = i18n.language
+        i18n.language = lambda **_kw: "pt"
+
+    def tearDown(self):
+        self._i18n.language = self._original
+
     def test_the_prompt_shows_the_plan_and_the_hash(self):
         texto = tg.build_prompt(goal_hint="pedido original", plan=PLANO,
                                revision_hash="a" * 64, round_number=2,
@@ -434,6 +446,48 @@ class AskDecisionCardTests(unittest.TestCase):
         self.assertEqual(card["kind"], "plan")
         self.assertEqual(card["options"], [tg.EXECUTE, tg.MODIFY])
         self.assertNotIn("plan", card["payload"], "texto do plano nao vai para o card")
+
+
+class I18nTests(unittest.TestCase):
+    """Rodada 4, Fase 2: `plan_review/telegram.py` era a unica superficie remota sem i18n."""
+
+    def setUp(self):
+        from suite_core import i18n
+        self._i18n = i18n
+        self._original = i18n.language
+        i18n.language = lambda **_kw: "en"
+
+    def tearDown(self):
+        self._i18n.language = self._original
+
+    def test_build_prompt_usa_ingles_quando_o_idioma_esta_em_ingles(self):
+        texto = tg.build_prompt(goal_hint="", plan=PLANO, revision_hash="a" * 64,
+                                round_number=1, plan_file_path="")
+        self.assertIn("Plan awaiting your decision", texto)
+        self.assertIn("Round 1", texto)
+
+    def test_ask_decision_botoes_em_ingles(self):
+        ponte = PontoFalso(escolha=tg.EXECUTE)
+        tg.PlanDecisionChannel(ponte).ask_decision("pergunta")
+        rotulos = [label for label, _v in ponte.perguntas[0]["options"]]
+        self.assertEqual(rotulos, ["▶ Run", "✏ Modify"])
+
+    def test_ask_decision_com_painel_botao_em_ingles(self):
+        ponte = PontoFalso(escolha=tg.EXECUTE)
+        tg.PlanDecisionChannel(ponte).ask_decision("pergunta", offer_panel=True)
+        rotulos = [label for label, _v in ponte.perguntas[0]["options"]]
+        self.assertEqual(rotulos, ["▶ Run", "✏ Modify", "🔍 Auto review"])
+
+    def test_modify_prompt_em_ingles(self):
+        chamadas = []
+
+        class Canal(tg.PlanDecisionChannel):
+            def ask_text(self, prompt, *, timeout_s=None):
+                chamadas.append(prompt)
+                return "x"
+
+        Canal(PontoFalso(escolha=tg.MODIFY)).ask_decision("pergunta")
+        self.assertIn("Write what should change in the plan", chamadas[0])
 
 
 if __name__ == "__main__":

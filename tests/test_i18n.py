@@ -202,6 +202,33 @@ class TestGuardiao(unittest.TestCase):
             i18n.translate(i18n.CONFIG_WRITER, "cw_applied", lang="pt", de="a", para="b"),
             "aplicado: a → b")
 
+    def test_plan_review_catalogo_pt_e_identico_ao_texto_anterior(self):
+        # Rodada 4, Fase 2: literais de `plan_review/telegram.py` antes deste catalogo existir.
+        literais = {
+            "pr_header": "📋 Plano aguardando sua decisão",
+            "pr_btn_execute": "▶ Executar",
+            "pr_btn_modify": "✏ Modificar",
+            "pr_btn_auto_review": "🔍 Auto revisar",
+            "pr_modify_prompt": ("✏ Escreva o que deve mudar no plano. A execução continua "
+                                 "bloqueada até você responder."),
+        }
+        for chave, esperado in literais.items():
+            self.assertEqual(i18n.translate(i18n.PLAN_REVIEW, chave, lang="pt"), esperado, chave)
+        self.assertEqual(
+            i18n.translate(i18n.PLAN_REVIEW, "pr_round_info", lang="pt",
+                           round=2, hash="abc", chars=10),
+            "Rodada 2 · hash abc · 10 caracteres")
+        self.assertEqual(
+            i18n.translate(i18n.PLAN_REVIEW, "pr_truncated", lang="pt"),
+            "\n\n… plano truncado aqui.")
+        self.assertEqual(
+            i18n.translate(i18n.PLAN_REVIEW, "pr_complete_at", lang="pt", path="/p/plan.md"),
+            "\nCompleto em: /p/plan.md")
+
+    def test_plan_review_catalogo_todas_as_chaves_tem_ingles(self):
+        faltando = [k for k, v in i18n.PLAN_REVIEW.items() if not v.get("en")]
+        self.assertEqual(faltando, [], f"sem traducao em ingles: {faltando}")
+
     def test_t_nunca_levanta(self):
         m = self.carregar("pt")
         self.assertIsInstance(m._t("chave_que_nao_existe"), str)

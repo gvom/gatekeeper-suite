@@ -379,3 +379,24 @@ CONFIG_WRITER = {
         "pt": "valor anterior esta mascarado na auditoria; desfazer escreveria a mascara",
         "en": "previous value is masked in the audit; undoing would write the mask"},
 }
+
+# Catálogo do `plan_review` (Rodada 4, dívida registrada no Arco C: este módulo é de outro
+# arco (B) e nunca ganhou i18n quando o resto da UX remota ganhou). `pt` reproduz exatamente o
+# texto anterior de `plan_review/telegram.py`.
+PLAN_REVIEW = {
+    "pr_header": {"pt": "📋 Plano aguardando sua decisão",
+                  "en": "📋 Plan awaiting your decision"},
+    "pr_round_info": {"pt": "Rodada {round} · hash {hash} · {chars} caracteres",
+                       "en": "Round {round} · hash {hash} · {chars} characters"},
+    "pr_origin": {"pt": "Origem: {goal_hint}", "en": "Origin: {goal_hint}"},
+    "pr_truncated": {"pt": "\n\n… plano truncado aqui.", "en": "\n\n… plan truncated here."},
+    "pr_complete_at": {"pt": "\nCompleto em: {path}", "en": "\nFull plan at: {path}"},
+    "pr_btn_execute": {"pt": "▶ Executar", "en": "▶ Run"},
+    "pr_btn_modify": {"pt": "✏ Modificar", "en": "✏ Modify"},
+    "pr_btn_auto_review": {"pt": "🔍 Auto revisar", "en": "🔍 Auto review"},
+    "pr_modify_prompt": {
+        "pt": "✏ Escreva o que deve mudar no plano. A execução continua bloqueada até você "
+              "responder.",
+        "en": "✏ Write what should change in the plan. Execution stays blocked until you "
+              "reply."},
+}
