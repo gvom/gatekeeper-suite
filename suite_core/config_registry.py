@@ -295,9 +295,12 @@ _INVENTORY: Tuple[Setting, ...] = (
        choices=("ollama", "gemini", "cerebras", "custom", "claude", "openai",
                 "openrouter", "huggingface"), remote_editable=True,
        deprecated="GATEKEEPER_BACKEND_CHAIN"),
+    # Fase 17 do redesign de UX (Rodada 3): destravada -- so pela Mini App, com um controle que
+    # so aceita backends de uma allowlist conhecida (nunca texto livre), reforcado por validate()
+    # (elimina o typo silencioso que motivou manter esta chave travada ate aqui).
     _s("GATEKEEPER_BACKEND_CHAIN", "backends", "text", "",
        "Cadeia ordenada, csv. Um valor invalido derruba toda decisao para 'ask'.",
-       sensitivity="critical", essential=True),
+       sensitivity="critical", essential=True, remote_editable=True),
     # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- mesmo dominio de GATEKEEPER_BACKEND
     # acima, mais vazio (sem fallback, o valor mais comum hoje).
     _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "enum", "",
@@ -622,6 +625,17 @@ def validate(key: str, valor: object, *, require_editable: bool = False) -> Tupl
         if texto in setting.choices:
             return True, ""
         return False, f"valores aceitos: {' | '.join(c or '(vazio)' for c in setting.choices)}"
+    # Fase 17 do redesign de UX (Rodada 3): unica chave `text` com validacao de formato -- CSV de
+    # backends, cada parte precisa estar na mesma allowlist canonica de GATEKEEPER_BACKEND. Sem
+    # isto, o controle novo da Mini App (so allowlist) nao impediria um POST forjado direto na API.
+    if key == "GATEKEEPER_BACKEND_CHAIN":
+        conhecidos = SETTINGS["GATEKEEPER_BACKEND"].choices
+        partes = [p.strip() for p in texto.split(",") if p.strip()]
+        desconhecidas = [p for p in partes if p not in conhecidos]
+        if desconhecidas:
+            return False, (f"backend(s) desconhecido(s): {', '.join(desconhecidas)} -- "
+                            f"aceitos: {' | '.join(conhecidos)}")
+        return True, ""
     if setting.kind in ("int", "duration_s", "duration_ms", "float"):
         try:
             numero = float(texto)

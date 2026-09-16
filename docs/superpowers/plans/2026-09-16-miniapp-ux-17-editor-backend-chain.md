@@ -58,17 +58,18 @@ toda decisão pra `'ask'`).
 
 **Files:** `suite_core/config_registry.py`, `tests/test_config_registry.py`
 
-- [ ] `GATEKEEPER_BACKEND_CHAIN`: acrescenta `remote_editable=True`.
-- [ ] `validate()`: special-case pra esta chave — quebra o CSV, cada parte não-vazia precisa estar
+- [x] `GATEKEEPER_BACKEND_CHAIN`: acrescenta `remote_editable=True`.
+- [x] `validate()`: special-case pra esta chave — quebra o CSV, cada parte não-vazia precisa estar
   em `SETTINGS["GATEKEEPER_BACKEND"].choices`; erro cita os backends aceitos (mesmo estilo de
   mensagem do branch `enum`).
-- [ ] `test_a_critical_key_is_only_editable_when_it_is_reversible_by_one_tap`: lista passa a
-  `["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN"]` (ordem do `SETTINGS` dict) — docstring
-  atualizado explicando o motivo de cada uma ser "reversível num toque".
-- [ ] Testes novos (TDD, RED antes da implementação): CSV com backend desconhecido é rejeitado
-  (`validate()`); CSV vazio e CSV com backends válidos (1 ou vários, com espaço extra) são aceitos.
-- [ ] Suíte completa verde.
-- [ ] Commit.
+- [x] `test_a_critical_key_is_only_editable_when_it_is_reversible_by_one_tap`: lista passa a
+  `["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN"]` — docstring atualizado explicando o
+  motivo de cada uma ser "reversível num toque".
+- [x] Testes novos (TDD, RED confirmado antes da implementação): CSV com backend desconhecido é
+  rejeitado (`validate()`); CSV vazio e CSV com backends válidos (1 ou vários, com espaço extra)
+  são aceitos.
+- [x] Suíte completa verde.
+- [x] Commit.
 
 ## Task 2: Controle de reordenar/adicionar/remover no front-end
 

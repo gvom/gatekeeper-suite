@@ -76,10 +76,12 @@ class SchemaTests(unittest.TestCase):
                 self.fail(f"{setting.key} qualifica pela regra mas nao esta habilitada")
 
     def test_a_critical_key_is_only_editable_when_it_is_reversible_by_one_tap(self):
-        # `AUTO_FLOOR` e a unica critica editavel, e passa por confirmacao reforcada.
+        # `AUTO_FLOOR` passa por confirmacao reforcada. `BACKEND_CHAIN` (Fase 17 do redesign de
+        # UX, Rodada 3) e reversivel porque o controle novo da Mini App so aceita valores de uma
+        # allowlist -- nunca texto livre, entao nao ha typo silencioso pra reverter.
         criticas = [s.key for s in reg.SETTINGS.values()
                     if s.sensitivity == "critical" and s.remote_editable]
-        self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR"])
+        self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN"])
 
     def test_most_of_the_inventory_is_now_editable(self):
         # Fase 5: de 9 para a maioria, sem tocar em segredo, chave critica nem caminho.
@@ -204,6 +206,17 @@ class ValidateTests(unittest.TestCase):
         ok, motivo = reg.validate("GATEKEEPER_AUTO_FLOOR", "yolo")
         self.assertFalse(ok)
         self.assertIn("strict", motivo)
+
+    def test_backend_chain_aceita_csv_de_backends_conhecidos_e_rejeita_lixo(self):
+        # Fase 17 do redesign de UX (Rodada 3): destrava GATEKEEPER_BACKEND_CHAIN -- so aceita CSV
+        # com backends da allowlist canonica (mesma de GATEKEEPER_BACKEND), nunca texto livre --
+        # elimina o typo silencioso que motivou manter a chave travada ate aqui.
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_CHAIN", "")[0])
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_CHAIN", "gemini")[0])
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_CHAIN", "gemini, cerebras , ollama")[0])
+        ok, motivo = reg.validate("GATEKEEPER_BACKEND_CHAIN", "gemini,backend-que-nao-existe")
+        self.assertFalse(ok)
+        self.assertIn("gemini", motivo)
 
     def test_fallback_backend_reclassificado_ainda_aceita_vazio_e_rejeita_lixo(self):
         # Fase 15 (Rodada 3): reclassificado de `text` pra `enum` -- vazio (sem fallback) continua
