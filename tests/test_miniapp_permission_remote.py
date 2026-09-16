@@ -23,6 +23,26 @@ def _carrega():
     return mod
 
 
+class NonceLengthTests(unittest.TestCase):
+    """Rodada 4, Fase 3: nonce de permissao (`_remote_ask_legacy`) era `token_hex(4)` -- mais
+    curto que o resto do sistema ja usa em pontos equivalentes (`token_hex(8)`, dentro do teto
+    documentado em `suite_core/remote/consumer.py::ID_MAX`). Checagem estatica (nao ha teste
+    que chame `_remote_ask_legacy` de ponta a ponta -- rede real demais pra mockar so por isso),
+    escopada ao corpo da funcao pra nao se confundir com o rotulo de fallback de
+    `_remote_ask_hybrid` (proposito diferente, token_hex(4) la fica de fora desta fase)."""
+
+    @classmethod
+    def setUpClass(cls):
+        fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        inicio = fonte.index("def _remote_ask_legacy(")
+        fim = fonte.index("\ndef _note_interaction_outcome(", inicio)
+        cls.corpo_legacy = fonte[inicio:fim]
+
+    def test_nonce_de_permissao_usa_token_hex_8(self):
+        self.assertIn("nonce = secrets.token_hex(8)", self.corpo_legacy)
+        self.assertNotIn("nonce = secrets.token_hex(4)", self.corpo_legacy)
+
+
 class KeyboardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

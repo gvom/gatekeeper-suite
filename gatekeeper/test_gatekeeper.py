@@ -746,7 +746,7 @@ def _remote(tg_api, token="fake", chat="123", timeout=2, nonce_cap=None):
         _orig = qg.secrets.token_hex
         def cap(n):
             v = _orig(n)
-            if n == 4:
+            if n == 8:
                 nonce_cap["n"] = v
             return v
         qg.secrets.token_hex = cap
@@ -1064,7 +1064,7 @@ _stA = {"n": None}
 _orig_hex_A = qg.secrets.token_hex
 def _cap_A(n):
     v = _orig_hex_A(n)
-    if n == 4:
+    if n == 8:
         _stA["n"] = v
     return v
 qg.secrets.token_hex = _cap_A
@@ -1357,7 +1357,7 @@ def _run_callback(seq, floor_inicial, ativo=True):
     _hex = qg.secrets.token_hex
     def _cap(n):
         v = _hex(n)
-        if n == 4:
+        if n == 8:
             estado["n"] = v
         return v
     qg.secrets.token_hex = _cap
@@ -1750,7 +1750,7 @@ def _remote_with_recorder(reply_code, *, edit_text_fails=False, preset=None, tim
     _orig_hex = qg.secrets.token_hex
     def _cap(n):
         v = _orig_hex(n)
-        if n == 4:
+        if n == 8:
             state["nonce"] = v
         return v
     qg.secrets.token_hex = _cap

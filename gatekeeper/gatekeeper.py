@@ -8409,7 +8409,10 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         # reaproveitamento, que tem teste exigindo zero rede, nem para o UserPromptSubmit,
         # cujo hook tem timeout de 10s contra os 420s deste.
         _remote_ask_sweep(limit=1, skip_nonce=None)
-        nonce = secrets.token_hex(4)
+        # Rodada 4, Fase 3: era token_hex(4) -- mais curto que o resto do sistema ja usa em
+        # pontos equivalentes. token_hex(8) cabe dentro do teto documentado em
+        # suite_core/remote/consumer.py::ID_MAX (16 caracteres).
+        nonce = secrets.token_hex(8)
         # Cabecalho e corpo separados: o corpo (o comando) vai numa citacao expansivel, com o texto
         # COMPLETO. Antes ele era cortado em 400 caracteres — corte nosso, nao do Telegram, que
         # aceita 4096 — e sem o texto inteiro nao ha como decidir sobre um heredoc.
@@ -9182,7 +9185,7 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
 #   gk auto [on|off|status]  → modo autonomo por sessao
 #   gk status                → painel: backend + % de uso (5h/7d) + reset + autonomo
 _PROMPT_CMD_RE = re.compile(
-    r'^\s*/?gk(?:\s+(auto|status|floor|help|\?|--help)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
+    r'^\s*/?gk(?:\s+(auto|status|floor|help|\?|--help|live)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
 
 def _fetch_oauth_usage(timeout: int = 10) -> dict:
     """Busca o uso da janela via endpoint OAuth do Claude Code. Fail-safe.
