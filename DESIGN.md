@@ -159,8 +159,10 @@ ela serve a decisão que está sendo pedida.
 - **Body** (400, 16px): texto corrido, padrão do `html`/`body`.
 - **Label** (400, 13px): rótulos de ajuda (`.help-desc`).
 
-Dois tamanhos únicos, fora da escala de três passos e deliberadamente não promovidos a token
-(cada um usado uma vez só): o badge do cabeçalho (12px) e o link "Voltar" (14px).
+Três tamanhos únicos, fora da escala de três passos e deliberadamente não promovidos a token
+(cada um usado uma vez só): o badge do cabeçalho (12px), o link "Voltar" (14px) e o glifo `−`/`+`
+do stepper numérico (18px, Rodada 3 — precisa ser um pouco maior que o corpo pra ficar legível
+num botão de 36px).
 
 ## Layout
 
@@ -178,10 +180,20 @@ usa `--space-4`). Sem grid — layout é sempre de fluxo vertical simples, refle
 diferença de cor de fundo (`--card`, superfície fixa própria) e por espaçamento — nunca por
 elevação simulada. Um cartão não "flutua" sobre o fundo; ele só tem um tom ligeiramente diferente.
 
+Uma única exceção, chegada na Rodada 3: a camada de bloqueio sobre um card de config travado
+(`.card-lock-overlay`, `rgba(15,17,21,.25)` + `backdrop-filter: blur(1.5px)`) — desfoque leve o
+bastante pra ainda dar pra ler o conteúdo atrás, cobrindo só o corpo do card (`.card-body`), nunca
+o cabeçalho com o botão Editar/Salvar/Cancelar. Não é elevação geral nem decoração: é sinal visual
+de um estado (travado), a trava real é o `disabled` dos controles — a camada é só reforço.
+
 ### Named Rules
 **A Regra da Superfície Única.** Nenhum elemento nunca recebe sombra, nem no hover, nem no toque.
 O único feedback de interação é `transform: scale(.97)` no `:active` dos botões — um recuo físico
 sutil, não uma elevação.
+
+**A Regra do Desfoque de Estado.** `backdrop-filter` só existe pra sinalizar um estado (travado),
+nunca pra decoração ou hierarquia visual — e nunca sobre um elemento interativo (o cabeçalho de
+Editar/Salvar/Cancelar fica sempre fora do alcance da camada).
 
 ## Shapes
 
@@ -213,10 +225,49 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
 - **Shadow Strategy:** nenhuma — ver Elevation & Depth.
 - **Internal Padding:** 12px (`--space-3`).
 
+### Edit Lock (cabeçalho Editar/Salvar/Cancelar, Rodada 3)
+- **Motivo:** evita gravação acidental ao tocar um campo de config sem querer — o card nasce
+  travado, o dono precisa optar explicitamente por editar.
+- **Estado travado:** um único botão "Editar" no topo-direita do card (`.card-head`); controles
+  ficam `disabled` e perdem o acento de marca (ver Regra do Controle Cinza abaixo); camada de
+  desfoque sobre o corpo (ver Elevation & Depth).
+- **Estado destravado:** DOIS botões — "Salvar" (cor de ação padrão, grava tudo que mudou desde
+  que destravou, em lote) e "Cancelar" (`.edit-toggle.cancel`, incolor, mesma família do Botão de
+  Estado — descarta as edições sem gravar nada). Editar um campo já NÃO grava mais sozinho —
+  decisão do dono na Rodada 3, substitui o comportamento original.
+
+### Stepper (campo numérico, Rodada 3)
+- **Estilo:** par de botões `−`/`+` (`.stepper-btn`, 36px, glifo de texto simples — não ícone SVG,
+  mais compacto pra um controle tão pequeno) ao lado do `<input type=range>`/`<input type=number>`
+  nativo, agrupados num wrapper (`.stepper-wrap`) pra nunca quebrar em linhas diferentes num
+  container estreito.
+- **Comportamento:** incremento/decremento aplica o mesmo passo já usado no chat (`steps_for()` do
+  backend); no campo com intervalo, o botão correspondente desabilita no `minimum`/`maximum`.
+
+### Chips (multi-seleção, Rodada 3)
+- **Estilo:** botões lado a lado (`.chip-group`, `flex-wrap`), cada opção um `.tier-chip` — fundo
+  transparente e borda neutra quando desmarcado.
+- **Estado:** marcado usa o mesmo acento de marca que switch/select já usam (fundo `--btn`, texto
+  branco) — mesma disciplina da Regra da Cor Rara, cor só no que está ativo.
+
+### Editor de lista ordenada (cadeia de backends, Rodada 3)
+- **Motivo:** única chave crítica editável remotamente além do piso automático — em troca, o
+  controle NUNCA aceita texto livre (elimina o risco de typo silencioso que motivava mantê-la
+  travada).
+- **Estilo:** lista de linhas (`.chain-item`, fundo `--superficie`, borda `--border`) com botões
+  `▲`/`▼`/`✕` por linha (mesmo glifo de texto do stepper); abaixo, um `<select>` de opções ainda
+  não usadas + botão "Adicionar".
+- **Comportamento:** número de linhas varia (adicionar/remover) — único controle do sistema sem
+  contagem fixa de elementos.
+
 ### Disclosure (categorias de config, ajuda de chave)
-- **Categorias:** `<details>`/`<summary>` nativo — sem JS de toggle próprio, sem marcador
-  customizado (o triângulo nativo do navegador é suficiente). `summary` tem o mesmo peso visual
-  de um título de seção (17px, 600).
+- **Categorias:** `<details>`/`<summary>` nativo — sem JS de toggle próprio. Desde a Rodada 3
+  (achado do gate: marcador nativo era pouco visível e ficava do lado errado), o marcador do
+  navegador é removido e substituído por um ícone de seta próprio (`.details-chevron`) alinhado à
+  direita da barra, que gira 180° via CSS quando expandido — sem JS extra, só
+  `.cat-details[open] .details-chevron`. `summary` tem o mesmo peso visual de um título de seção
+  (17px, 600), com borda + raio próprios (`.cat-details`) e o conteúdo expandido ganha uma caixa
+  visual distinta (`.cat-content`, fundo `--fundo` dentro do card `--superficie`).
 - **Ajuda de chave:** a própria chave (`.k-help`) é o gatilho — sublinhado pontilhado indicando
   que é tocável, sem ícone extra. Ao tocar, revela um parágrafo de ajuda (`.help-desc`, 13px)
   logo abaixo da linha.
@@ -268,13 +319,19 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
   esmaecimento padrão, não uma superfície).
 - **Ações:** Cancelar (incolor, borda neutra — mesma família do Botão de Estado) / Salvar (cor de
   ação padrão), lado a lado.
+- **Campo de modelo de IA (Rodada 3):** abre sempre com o `<input>` de texto de sempre — nunca
+  espera rede pra abrir. Busca a lista real de modelos do provedor em paralelo; sucesso troca o
+  input por um `<select>` (mesmo estilo do Select nativo); enquanto espera, mostra um aviso
+  (`muted`) "Buscando modelos reais do provedor..."; falha troca esse mesmo aviso pro texto de
+  erro — nunca fica sem nenhum sinal visível (ver Regra do Sinal Sempre Visível).
 
 ### Toast (feedback informativo)
 - **Estilo:** card flutuante fixo acima da barra de navegação, fundo `--card`, borda `--border`,
   ícone (`check`/`x`/`alert-triangle`) tingido pela cor semântica (`--success`/`--danger`/
   `--warning`) + texto — a cor mora no ícone, nunca em faixa/fundo do card inteiro (mesma
   disciplina da Regra da Cor Rara).
-- **Comportamento:** aparece e some sozinho (~2.5s), nunca bloqueia interação. Reservado a
+- **Comportamento:** aparece e some sozinho (~5s, reposicionado pro topo e retimado na Rodada 3 —
+  era ~2.5s perto da barra de navegação), nunca bloqueia interação. Reservado a
   mensagens informativas (sucesso/falha/validação) — confirmação bloqueante antes de uma decisão
   importante continua sendo o diálogo nativo do Telegram (`tg.showConfirm`), nunca um toast.
 
@@ -294,6 +351,13 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
   demonstra (exceto number puro e range, que têm razão documentada pra manter/ganhar rótulo).
 - **Do** manter cor semântica em feedback informativo (toast) restrita ao ícone, nunca ao fundo/
   faixa do card inteiro — faixa lateral colorida é o "tell" mais reconhecível de UI gerada por IA.
+- **Do** mostrar um sinal visível durante qualquer espera assíncrona (busca de rede, validação) —
+  nunca deixar a tela muda enquanto algo carrega (**A Regra do Sinal Sempre Visível**, achado real
+  do gate da Fase 16: sem isso, um provedor lento parecia travado).
+- **Do** deixar todo controle travado sem o acento de marca (`--btn`) — switch, select e range
+  desmarcados/travados usam só `--border`/`--dica`, nunca a cor de ação (**A Regra do Controle
+  Cinza**, Fase 13). Cor de ação sobrevive só no cabeçalho Editar/Salvar/Cancelar, que nunca fica
+  desabilitado.
 
 ### Don't:
 - **Don't** aplicar `--success`/`--danger`/`--warning` a um botão de ação reversível (autônomo,

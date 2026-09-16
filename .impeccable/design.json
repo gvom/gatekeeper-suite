@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-09-09T21:20:00Z",
+  "generatedAt": "2026-09-16T13:00:00Z",
   "title": "Design System: Gatekeeper Suite — Telegram Mini App",
   "extensions": {
     "colorMeta": {
@@ -66,7 +66,7 @@
     },
     "shadows": [],
     "motion": [
-      { "name": "transition-fast", "value": "120ms ease", "purpose": "Transição de opacidade ao trocar de tela; transform do botão em :active." }
+      { "name": "transition-fast", "value": "120ms ease", "purpose": "Transição de opacidade ao trocar de tela; transform do botão em :active; rotação do chevron de categoria." }
     ],
     "breakpoints": [
       { "name": "desktop-cap", "value": "480px", "purpose": "Largura máxima do conteúdo no Telegram Desktop (sem efeito no celular)." }
@@ -114,12 +114,44 @@
       "css": ".ds-card { background: #1a1d24; border-radius: 12px; padding: 12px; margin: 8px 0; overflow: hidden; } .ds-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #2a2e37; } .ds-k { color: #9aa0ac; min-width: 0; overflow-wrap: break-word; flex: 1 1 160px; } .ds-v { text-align: right; word-break: break-word; min-width: 0; flex: 0 1 auto; }"
     },
     {
+      "name": "Card com Trava de Edição",
+      "kind": "custom",
+      "refersTo": "edit-lock",
+      "description": "Rodada 3 (Fase 13/14): card de config nasce travado — Editar destrava (um botão), Salvar grava em lote/Cancelar descarta (dois botões, cor de ação + incolor). Travado: controles desabilitados e cinza, camada de desfoque sobre o corpo (nunca sobre o cabeçalho).",
+      "html": "<div class=\"ds-card ds-card-locked\"><div class=\"ds-card-head\"><button class=\"ds-edit-toggle\">Editar</button></div><div class=\"ds-card-body\"><div class=\"ds-row\"><span class=\"ds-k\">Chave</span><span class=\"ds-v\"></span></div><div class=\"ds-lock-overlay\"></div></div></div>",
+      "css": ".ds-card-locked { position: relative; } .ds-card-head { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; } .ds-edit-toggle { width: auto; padding: 4px 10px; font-size: 13px; background: #6d5ef8; color: #fff; border-radius: 10px; border: 0; } .ds-card-body { position: relative; } .ds-lock-overlay { position: absolute; inset: 0; background: rgba(15,17,21,.25); backdrop-filter: blur(1.5px); pointer-events: none; }"
+    },
+    {
+      "name": "Stepper Numérico",
+      "kind": "input",
+      "refersTo": "stepper",
+      "description": "Rodada 3 (Fase 14): botões −/+ (glifo de texto, 36px) ao lado do range/number nativo, agrupados num wrapper pra nunca quebrar em linhas diferentes. Desabilita no minimum/maximum quando há intervalo.",
+      "html": "<div class=\"ds-stepper-wrap\"><button class=\"ds-stepper-btn\">−</button><input type=\"range\" min=\"30\" max=\"400\" value=\"180\"><button class=\"ds-stepper-btn\">+</button></div>",
+      "css": ".ds-stepper-wrap { display: flex; align-items: center; gap: 8px; } .ds-stepper-btn { width: 36px; min-width: 36px; padding: 6px; font-size: 18px; line-height: 1; border-radius: 10px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; } .ds-stepper-btn:disabled { opacity: .55; }"
+    },
+    {
+      "name": "Chips de Multi-seleção",
+      "kind": "chip",
+      "refersTo": "tier-chip",
+      "description": "Rodada 3 (Fase 15): opções lado a lado, marcado usa o acento de marca (fundo sólido); desmarcado fica neutro (borda, sem fundo) — mesma disciplina da Regra da Cor Rara.",
+      "html": "<div class=\"ds-chip-group\"><button class=\"ds-tier-chip ds-tier-chip-selected\">safe</button><button class=\"ds-tier-chip\">project</button><button class=\"ds-tier-chip\">suspicious</button></div>",
+      "css": ".ds-chip-group { display: flex; gap: 8px; flex-wrap: wrap; } .ds-tier-chip { width: auto; background: transparent; color: #e8eaed; border: 1px solid #2a2e37; padding: 6px 12px; font-size: 13px; border-radius: 10px; } .ds-tier-chip-selected { background: #6d5ef8; color: #fff; border-color: #6d5ef8; }"
+    },
+    {
+      "name": "Editor de Lista Ordenada",
+      "kind": "custom",
+      "refersTo": "chain-editor",
+      "description": "Rodada 3 (Fase 17): única chave crítica editável além do piso — reordenar (▲/▼)/remover (✕) por linha, adicionar via select de uma allowlist. Nunca aceita texto livre; número de linhas varia.",
+      "html": "<div class=\"ds-chain-editor\"><div class=\"ds-chain-list\"><div class=\"ds-chain-item\"><span class=\"ds-chain-nome\">gemini</span><button class=\"ds-stepper-btn\">▲</button><button class=\"ds-stepper-btn\">▼</button><button class=\"ds-stepper-btn\">✕</button></div></div><div class=\"ds-chain-add-row\"><select class=\"ds-select\"><option>ollama</option></select><button class=\"ds-btn-neutral\" style=\"width:auto\">Adicionar</button></div></div>",
+      "css": ".ds-chain-editor { width: 100%; } .ds-chain-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; } .ds-chain-item { display: flex; align-items: center; gap: 8px; background: #1a1d24; border: 1px solid #2a2e37; border-radius: 8px; padding: 6px 10px; } .ds-chain-nome { flex: 1 1 auto; font-size: 13px; } .ds-chain-add-row { display: flex; gap: 8px; }"
+    },
+    {
       "name": "Categoria Expansível",
       "kind": "custom",
       "refersTo": "disclosure-category",
-      "description": "Categoria de configurações recolhível — elemento HTML nativo, sem JS de toggle próprio.",
-      "html": "<details class=\"ds-details\"><summary class=\"ds-summary\">Categoria</summary><div class=\"ds-card\">conteúdo</div></details>",
-      "css": ".ds-details { margin: 16px 0 6px; } .ds-summary { font-size: 17px; font-weight: 600; cursor: pointer; } .ds-details[open] .ds-summary { margin-bottom: 6px; }"
+      "description": "Categoria de configurações recolhível — elemento HTML nativo. Rodada 3 (achado do gate): marcador nativo removido, ícone de seta próprio à direita que gira 180° via CSS quando aberto; conteúdo expandido ganha caixa visual distinta.",
+      "html": "<details class=\"ds-details\"><summary class=\"ds-summary\"><span>Categoria</span><svg class=\"ds-chevron\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><polyline points=\"6,9 12,15 18,9\"/></svg></summary><div class=\"ds-cat-content\">conteúdo</div></details>",
+      "css": ".ds-details { margin: 16px 0 8px; border: 1px solid #2a2e37; border-radius: 10px; overflow: hidden; } .ds-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; font-size: 17px; font-weight: 600; cursor: pointer; background: #1a1d24; } .ds-summary::-webkit-details-marker { display: none; } .ds-chevron { transition: transform 120ms ease; } .ds-details[open] .ds-chevron { transform: rotate(180deg); } .ds-cat-content { padding: 12px; background: #0f1115; }"
     },
     {
       "name": "Esqueleto de Carregamento",
@@ -141,57 +173,61 @@
       "name": "Switch",
       "kind": "input",
       "refersTo": "switch",
-      "description": "Config booleana — trilho + círculo deslizante via CSS puro; substitui o texto do valor ao lado (o estado já demonstra o valor).",
+      "description": "Config booleana — trilho + círculo deslizante via CSS puro; substitui o texto do valor ao lado (o estado já demonstra o valor). Travado (Rodada 3): opacidade reduzida, trilho marcado perde a cor de marca.",
       "html": "<input type=\"checkbox\" class=\"ds-switch\" checked>",
-      "css": ".ds-switch { appearance: none; width: 44px; height: 24px; border-radius: 999px; background: #2a2e37; position: relative; cursor: pointer; transition: background 120ms ease; } .ds-switch:checked { background: #6d5ef8; } .ds-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 120ms ease; } .ds-switch:checked::before { transform: translateX(20px); }"
+      "css": ".ds-switch { appearance: none; width: 44px; height: 24px; border-radius: 999px; background: #2a2e37; position: relative; cursor: pointer; transition: background 120ms ease; } .ds-switch:checked { background: #6d5ef8; } .ds-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 120ms ease; } .ds-switch:checked::before { transform: translateX(20px); } .ds-switch:disabled { opacity: .6; } .ds-switch:disabled:checked { background: #2a2e37; }"
     },
     {
       "name": "Select de Config",
       "kind": "input",
       "refersTo": "select-config",
-      "description": "Config enum — <select> nativo no lugar de N botões empilhados; substitui o texto do valor ao lado.",
+      "description": "Config enum — <select> nativo no lugar de N botões empilhados; substitui o texto do valor ao lado. Rodada 3: também usado pra LAUNCHED_BY/FALLBACK_BACKEND reclassificados de texto pra enum, e pro campo de modelo de IA quando a lista real do provedor é confirmada.",
       "html": "<select class=\"ds-select\"><option>strict</option><option selected>balanced</option><option>open</option></select>",
-      "css": ".ds-select { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; }"
+      "css": ".ds-select { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; } .ds-select:disabled { opacity: .55; }"
     },
     {
       "name": "Range de Config",
       "kind": "input",
       "refersTo": "range-config",
-      "description": "Config numérica com intervalo conhecido — slider nativo (accent-color) + rótulo de valor ao vivo, não redundante (único jeito de ver o número durante o arraste).",
+      "description": "Config numérica com intervalo conhecido — slider nativo (accent-color) + rótulo de valor ao vivo, não redundante (único jeito de ver o número durante o arraste). Rodada 3: ganha o Stepper (−/+) ao lado.",
       "html": "<div class=\"ds-row-control\"><input type=\"range\" class=\"ds-range\" min=\"30\" max=\"400\" value=\"180\"><span class=\"ds-range-val\">180</span></div>",
-      "css": ".ds-range { accent-color: #6d5ef8; width: 100%; } .ds-range-val { color: #9aa0ac; font-size: 13px; text-align: right; display: block; }"
+      "css": ".ds-range { accent-color: #6d5ef8; width: 100%; } .ds-range:disabled { accent-color: #9aa0ac; opacity: .6; } .ds-range-val { color: #9aa0ac; font-size: 13px; text-align: right; display: block; }"
     },
     {
       "name": "Dialog de Edição",
       "kind": "custom",
       "refersTo": "gk-dialog",
-      "description": "Config de texto/caminho — chip mostra o valor atual e abre um <dialog> nativo com input + Cancelar/Salvar.",
-      "html": "<button class=\"ds-chip\">/usr/local/bin/claude</button><dialog class=\"ds-dialog\" open><label>GATEKEEPER_CLAUDE_CLI</label><input type=\"text\" class=\"ds-dialog-input\" value=\"claude\"><div class=\"ds-dialog-actions\"><button class=\"ds-dialog-cancel\">Cancelar</button><button class=\"ds-dialog-save\">Salvar</button></div></dialog>",
-      "css": ".ds-chip { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-dialog { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 12px; padding: 16px; max-width: 400px; } .ds-dialog::backdrop { background: rgba(0,0,0,.5); } .ds-dialog label { display: block; margin-bottom: 8px; color: #9aa0ac; font-size: 13px; } .ds-dialog-input { width: 100%; background: #0f1115; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 8px; padding: 8px 12px; font-size: 16px; } .ds-dialog-actions { display: flex; gap: 8px; margin-top: 16px; } .ds-dialog-actions button { flex: 1; } .ds-dialog-cancel { background: transparent; border: 1px solid #2a2e37; color: #e8eaed; }"
+      "description": "Config de texto/caminho — chip mostra o valor atual e abre um <dialog> nativo com input + Cancelar/Salvar. Rodada 3 (Fase 16): campo de modelo de IA busca a lista real do provedor em paralelo à abertura — sucesso troca o input por um select, falha/espera mostram um aviso, nunca fica sem sinal.",
+      "html": "<button class=\"ds-chip\">/usr/local/bin/claude</button><dialog class=\"ds-dialog\" open><label>GATEKEEPER_CLAUDE_CLI</label><input type=\"text\" class=\"ds-dialog-input\" value=\"claude\"><p class=\"ds-dialog-hint\">Buscando modelos reais do provedor...</p><div class=\"ds-dialog-actions\"><button class=\"ds-dialog-cancel\">Cancelar</button><button class=\"ds-dialog-save\">Salvar</button></div></dialog>",
+      "css": ".ds-chip { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-dialog { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 12px; padding: 16px; max-width: 400px; } .ds-dialog::backdrop { background: rgba(0,0,0,.5); } .ds-dialog label { display: block; margin-bottom: 8px; color: #9aa0ac; font-size: 13px; } .ds-dialog-input, .ds-dialog select { width: 100%; background: #0f1115; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 8px; padding: 8px 12px; font-size: 16px; } .ds-dialog-hint { color: #9aa0ac; font-size: 13px; } .ds-dialog-actions { display: flex; gap: 8px; margin-top: 16px; } .ds-dialog-actions button { flex: 1; } .ds-dialog-cancel { background: transparent; border: 1px solid #2a2e37; color: #e8eaed; }"
     },
     {
       "name": "Toast",
       "kind": "custom",
       "refersTo": "toast",
-      "description": "Feedback informativo (sucesso/falha/validação) — card flutuante com ícone tingido pela cor semântica, some sozinho; nunca substitui confirmação bloqueante (tg.showConfirm continua nativo).",
+      "description": "Feedback informativo (sucesso/falha/validação) — card flutuante com ícone tingido pela cor semântica, some sozinho; nunca substitui confirmação bloqueante (tg.showConfirm continua nativo). Rodada 3 (Fase 13): reposicionado pro topo, ~5s de duração (era perto da barra de navegação, ~2.5s).",
       "html": "<div class=\"ds-toast\"><svg class=\"ds-toast-icon-success\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg> Salvo com sucesso</div>",
-      "css": ".ds-toast { position: fixed; left: 16px; right: 16px; bottom: 72px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 12px; font-size: 13px; display: flex; align-items: center; gap: 8px; } .ds-toast-icon-success { color: #3fb950; flex: 0 0 auto; }"
+      "css": ".ds-toast { position: fixed; left: 16px; right: 16px; top: max(56px, env(safe-area-inset-top) + 44px); z-index: 20; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 12px; font-size: 13px; display: flex; align-items: center; gap: 8px; } .ds-toast-icon-success { color: #3fb950; flex: 0 0 auto; }"
     }
   ],
   "narrative": {
     "northStar": "O Console Soberano",
-    "overview": "A Mini App parou de se fundir ao tema do Telegram (decisão do dono, Rodada 2 Fase 7) — agora tem paleta própria, fixa, independente de --tg-theme-* e do claro/escuro do cliente. Ela roda dentro do WebView do Telegram, mas não parece 'o Telegram falando com você': parece um app com identidade e propósito distintos, que só usa a infraestrutura do host (tg.ready(), tg.close(), tg.showConfirm(), HapticFeedback) porque é onde ela vive, não porque copia sua aparência. A base é escura, única, sem variante clara. A identidade autoral continua concentrada nos três papéis de cor semânticos (aprovação/bloqueio/aviso), reservados exclusivamente ao que decide algo, mas agora soma um acento de marca próprio (#6d5ef8) que marca ação primária e navegação, coisa que antes vinha emprestada do botão do Telegram. É um painel para decisões de segurança, então cada uso de cor própria ainda carrega peso: aparece pouco, e quando aparece, significa algo definitivo. Superfícies são sempre planas; profundidade vem só de espaçamento e de uma cor de superfície secundária (--card). Ícones são SVG traçados à mão, nunca emoji, nunca biblioteca externa.",
+    "overview": "A Mini App parou de se fundir ao tema do Telegram (decisão do dono, Rodada 2 Fase 7) — agora tem paleta própria, fixa, independente de --tg-theme-* e do claro/escuro do cliente. Ela roda dentro do WebView do Telegram, mas não parece 'o Telegram falando com você': parece um app com identidade e propósito distintos, que só usa a infraestrutura do host (tg.ready(), tg.close(), tg.showConfirm(), HapticFeedback) porque é onde ela vive, não porque copia sua aparência. A base é escura, única, sem variante clara. A identidade autoral continua concentrada nos três papéis de cor semânticos (aprovação/bloqueio/aviso), reservados exclusivamente ao que decide algo, mas agora soma um acento de marca próprio (#6d5ef8) que marca ação primária e navegação, coisa que antes vinha emprestada do botão do Telegram. É um painel para decisões de segurança, então cada uso de cor própria ainda carrega peso: aparece pouco, e quando aparece, significa algo definitivo. Superfícies são sempre planas — a única exceção, chegada na Rodada 3, é um desfoque leve (backdrop-filter) sinalizando card travado, nunca decoração; profundidade normal vem só de espaçamento e de uma cor de superfície secundária (--card). Ícones são SVG traçados à mão, nunca emoji, nunca biblioteca externa.",
     "keyCharacteristics": [
       "Paleta 100% fixa e própria — nenhum token deriva de --tg-theme-*, nenhuma alternância clara/escura",
       "Acento de marca próprio (#6d5ef8) em ação primária e navegação",
       "Cor própria só em decisões terminais (Allow/Deny) e nos papéis de estado (sucesso/perigo/aviso)",
-      "Zero sombra — profundidade só por superfície (--card) e espaçamento",
-      "Ícones SVG traçados, nunca emoji nem fonte de ícone"
+      "Zero sombra — profundidade só por superfície (--card) e espaçamento, exceto o desfoque semântico de card travado (Rodada 3)",
+      "Ícones SVG traçados, nunca emoji nem fonte de ícone",
+      "Controle travado sempre perde o acento de marca e fica neutro/cinza (Rodada 3)"
     ],
     "rules": [
       { "name": "A Regra da Cor Rara", "body": "Verde e vermelho aparecem no máximo uma vez cada por tela de decisão — no botão Allow e no botão Deny. Nenhum outro elemento reaproveita essas cores fora desse contexto.", "section": "colors" },
       { "name": "A Regra do Botão de Estado Incolor", "body": "Ações reversíveis (ativar/desligar automático, subir/descer piso) nunca levam --success/--danger/--warning — só borda neutra (var(--border)) e fundo transparente.", "section": "colors" },
-      { "name": "A Regra da Superfície Única", "body": "Nenhum elemento nunca recebe sombra, nem no hover, nem no toque. O único feedback de interação é transform: scale(.97) no :active dos botões.", "section": "elevation" }
+      { "name": "A Regra da Superfície Única", "body": "Nenhum elemento nunca recebe sombra, nem no hover, nem no toque. O único feedback de interação é transform: scale(.97) no :active dos botões.", "section": "elevation" },
+      { "name": "A Regra do Desfoque de Estado", "body": "backdrop-filter só existe pra sinalizar um estado (card travado), nunca pra decoração ou hierarquia visual — e nunca sobre um elemento interativo.", "section": "elevation" },
+      { "name": "A Regra do Sinal Sempre Visível", "body": "Toda espera assíncrona (busca de rede, validação) mostra um sinal visível desde o início — nunca deixa a tela muda enquanto algo carrega.", "section": "components" },
+      { "name": "A Regra do Controle Cinza", "body": "Todo controle travado perde o acento de marca (--btn) e fica neutro — só o cabeçalho Editar/Salvar/Cancelar, que nunca desabilita, mantém cor.", "section": "components" }
     ],
     "dos": [
       "Do reservar --success/--danger exclusivamente para a decisão terminal de uma tela (Allow/Deny)",
@@ -199,7 +235,9 @@
       "Do manter a paleta fixa em todo token novo — nenhum papel novo deriva de --tg-theme-*",
       "Do construir todo ícone via createElementNS com formas primitivas — nunca string HTML, nunca CDN",
       "Do usar o controle nativo certo por tipo de dado (switch/select/range/number/dialog) e remover o texto duplicado do valor quando o próprio controle já o demonstra",
-      "Do manter cor semântica em toast restrita ao ícone, nunca ao fundo/faixa do card inteiro"
+      "Do manter cor semântica em toast restrita ao ícone, nunca ao fundo/faixa do card inteiro",
+      "Do mostrar um sinal visível durante qualquer espera assíncrona — nunca deixar a tela muda enquanto algo carrega",
+      "Do deixar todo controle travado sem o acento de marca — cor de ação sobrevive só no cabeçalho Editar/Salvar/Cancelar"
     ],
     "donts": [
       "Don't aplicar --success/--danger/--warning a um botão de ação reversível",
