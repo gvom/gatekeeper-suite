@@ -61,31 +61,33 @@ OU inteiro 0-23) no diálogo de texto já existente, sem virar `kind` novo nem m
 
 ## Task 2: Chips de múltipla escolha pra `GATEKEEPER_SMART_REVIEW_TIERS`
 
-**Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`, `suite_core/config_registry.py` (se precisar de um jeito de marcar a chave pro front-end escolher o controle certo)
+**Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] Decidir o sinal que `attachEditor()` usa pra saber que uma chave `text` quer chips em vez de
-  diálogo de texto livre — mais simples: checar `item.key === 'GATEKEEPER_SMART_REVIEW_TIERS'`
-  direto (é a ÚNICA chave com esse padrão hoje; um mecanismo genérico de "chave de multi-seleção"
-  seria abstração sem segundo uso).
-- [ ] Novo branch em `attachEditor()`: 3 chips (`safe`, `project`, `suspicious`), estado
+- [x] Sinal que `attachEditor()` usa pra saber que uma chave `text` quer chips em vez de diálogo de
+  texto livre: checa `item.key === 'GATEKEEPER_SMART_REVIEW_TIERS'` direto (é a ÚNICA chave com esse
+  padrão hoje; um mecanismo genérico de "chave de multi-seleção" seria abstração sem segundo uso).
+- [x] Nova função `attachTiersChips()`: 3 chips (`safe`, `project`, `suspicious`), estado
   marcado/desmarcado vem do CSV atual (`item.value.split(',')`), toque alterna e acumula em
-  `pendencias` (mesmo mecanismo da Fase 14 — só grava no Salvar do card) como CSV ordenado.
-- [ ] CSS pros chips de multi-seleção (estado marcado usa o mesmo acento de marca que switch/select
-  já usam; Regra da Cor Rara do DESIGN.md).
-- [ ] Guardas de CSP verdes; `node -c`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+  `pendencias` (mesmo mecanismo da Fase 14 — só grava no Salvar do card) como CSV.
+- [x] CSS pros chips de multi-seleção (`.chip-group`/`.tier-chip`/`.tier-chip.selected` — estado
+  marcado usa o mesmo acento de marca que switch/select já usam; Regra da Cor Rara do DESIGN.md).
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos 5 achados advisories já
+  aceitos, nada novo); suíte completa verde.
+- [x] Commit.
 
 ## Task 3: Validação de formato em `GATEKEEPER_NOTIFY_QUIET_START`/`_END`
 
 **Files:** `miniapp/web/screens_read.js`
 
-- [ ] Diálogo de texto (`attachEditor()`, branch `text`/`path`): quando `item.key` é uma dessas duas
+- [x] Diálogo de texto (`attachEditor()`, branch `text`/`path`): quando `item.key` é uma dessas duas
   chaves, valida `inp.value` (vazio OU inteiro 0-23) antes de aceitar — igual ao que
   `notifications.py` já faz silenciosamente, só que avisando o dono na hora em vez de aceitar e
-  descartar sem dizer nada. Mensagem de erro inline no diálogo; botão Salvar do diálogo (que hoje só
-  fecha e acumula em `pendencias`, Fase 14) fica desabilitado enquanto o valor for inválido.
-- [ ] Guardas de CSP verdes; `node -c`; detector `impeccable`; suíte completa verde.
-- [ ] Commit.
+  descartar sem dizer nada. Mensagem de erro inline no diálogo (`aplicaValidacaoHora()`); botão
+  Salvar do diálogo (que hoje só fecha e acumula em `pendencias`, Fase 14) fica desabilitado
+  enquanto o valor for inválido.
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos 5 achados advisories já
+  aceitos, nada novo); suíte completa verde.
+- [x] Commit.
 
 ## Task 4: Gate manual da Fase 15 e registro
 
