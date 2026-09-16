@@ -28,13 +28,16 @@ toda decisão pra `'ask'`).
   regra de editável, mas não impede `critical` — `GATEKEEPER_BACKEND_CHAIN` com `remote_editable=True`
   continua batendo nessa regra sem precisar mudar ela (kind continua `text`, dentro de
   `POR_DIALOG_COM_LIMITE`).
-- Allowlist de backends conhecidos: `providers.SPECS` (`suite_core/providers.py:44-52`) — mesma
-  fonte já usada pela rota `GET /v1/miniapp/providers/<backend>` da Fase 16
-  (`suite_core/miniapp/routes_read.py`). Front-end precisa da MESMA lista — como não há módulo
-  compartilhado entre Python e JS (mesmo padrão da Fase 16), a rota de config já expõe os `choices`
-  de `GATEKEEPER_BACKEND` (`config_registry.py:294-297`, enum com os 8 backends conhecidos, incluindo
-  `huggingface` que não tem probe dedicado ainda) — reaproveitar esses `choices` no front-end em vez
-  de duplicar mais uma lista hardcoded.
+- Allowlist de backends conhecidos: `SETTINGS["GATEKEEPER_BACKEND"].choices`
+  (`config_registry.py:294-297`, 8 backends, mesma usada pela validação nova de `validate()`,
+  Task 1). **Correção sobre o rascunho original desta fase**: `GATEKEEPER_BACKEND` também é
+  `deprecated="GATEKEEPER_BACKEND_CHAIN"` — `config_handler()` (`routes_read.py:40`) filtra TODA
+  chave deprecada da resposta `/config` (mesmo achado da Fase 15 com `GATEKEEPER_FALLBACK_BACKEND`),
+  então o front-end NÃO consegue ler os `choices` de `GATEKEEPER_BACKEND` a partir dos dados já
+  carregados — teria de ser uma chave visível pra isso funcionar, e não é. Front-end precisa de uma
+  lista própria, hardcoded (mesmo padrão já aceito em `SMART_REVIEW_TIERS_CONHECIDOS`/
+  `MODELO_CHAVE_BACKEND` das Fases 15/16 — mapa pequeno, sem módulo compartilhado entre Python e
+  JS, duplicação aceitável).
 - Fluxo de escrita: mesmo caminho de sempre (`writeSetting()`/`salvarPendencias()`, Fase 14) — grava
   o CSV final no Salvar do card. Chave crítica continua pedindo a confirmação reforçada já existente
   desde a Fase 6a (`setConfig()` com `confirm: true` no segundo POST).
@@ -75,14 +78,24 @@ toda decisão pra `'ask'`).
 
 **Files:** `miniapp/web/screens_read.js`, `miniapp/web/app.css`
 
-- [ ] Novo branch em `attachEditor()` pra `item.key === 'GATEKEEPER_BACKEND_CHAIN'`: lista os
-  backends atuais (do CSV) com `▲`/`▼`/`✕` por linha; `<select>` + botão "Adicionar" abaixo com os
-  backends da allowlist (`GATEKEEPER_BACKEND.choices`, resolvido via `config` já carregado) que
-  ainda não estão na lista atual. Toda mudança acumula em `pendencias` como CSV (mesmo mecanismo da
-  Fase 14/15), nunca grava direto.
-- [ ] CSS pro controle novo (lista com os botões, mesmo vocabulário visual dos outros controles
-  nativos — nada de framework novo).
-- [ ] Guardas de CSP verdes; `node -c`; detector `impeccable`; suíte completa verde.
+- [x] Novo branch em `attachEditor()` pra `item.key === 'GATEKEEPER_BACKEND_CHAIN'`
+  (`attachBackendChainEditor()`): lista os backends atuais (do CSV) com `▲`/`▼`/`✕` por linha;
+  `<select>` + botão "Adicionar" abaixo com os backends de `BACKEND_CHAIN_CONHECIDOS` (mapa
+  hardcoded, espelha `SETTINGS["GATEKEEPER_BACKEND"].choices` do backend) que ainda não estão na
+  lista atual. Toda mudança acumula em `pendencias` como CSV (mesmo mecanismo da Fase 14/15),
+  nunca grava direto.
+- [x] Achado durante a implementação: número de linhas muda (add/remove), diferente de todo outro
+  controle (número fixo de elementos) — `lista()` espera poder travar/destravar setando
+  `.disabled` num controle estático. Resolvido com `Object.defineProperty(wrap, 'disabled', ...)`
+  no wrapper devolvido: o setter re-renderiza a lista interna com o novo estado de trava, então
+  `lista()` continua funcionando sem precisar saber que este controle é dinâmico.
+- [x] CSS pro controle novo (`.chain-editor`/`.chain-list`/`.chain-item`/`.chain-add-row`, mesmo
+  vocabulário visual dos outros controles nativos — nada de framework novo).
+- [x] Validado com simulação de DOM em Node (mesma técnica usada pra investigar o achado da
+  Fase 16): reordenar, remover, adicionar e travar/destravar via `wrap.disabled` funcionam
+  corretamente rodando o `screens_read.js` real.
+- [x] Guardas de CSP verdes; `node -c`; detector `impeccable` (mesmos 5 achados advisories já
+  aceitos, nada novo); suíte completa verde.
 - [ ] Commit.
 
 ## Task 3: Gate manual da Fase 17 e registro
