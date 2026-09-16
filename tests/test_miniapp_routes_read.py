@@ -80,6 +80,31 @@ class ConfigRouteTests(unittest.TestCase):
         self.assertEqual(corpo["essentials"], [s.key for s in reg.essentials(remote_only=True)])
 
 
+class ProvidersRouteTests(unittest.TestCase):
+    def test_backend_conhecido_devolve_probe(self):
+        # Fase 16 do redesign de UX (Rodada 3): mock em probe_provider -- o teste nao bate rede de
+        # verdade, so confere que a rota liga o backend certo e devolve o formato de sempre.
+        from suite_core.providers import ProviderProbe
+        fake = ProviderProbe(backend="ollama", configured=True, reachable=True, latency_ms=12.0,
+                              selected_model="qwen2.5", selected_available=True,
+                              models=("qwen2.5", "llama3"), detail="ok")
+        with mock.patch("suite_core.providers.probe_provider", return_value=fake) as m:
+            status, corpo = rr.providers_models(V, {}, "ollama")
+        self.assertEqual(status, 200)
+        self.assertTrue(corpo["ok"])
+        self.assertEqual(corpo["backend"], "ollama")
+        self.assertEqual(corpo["models"], ["qwen2.5", "llama3"])
+        self.assertTrue(corpo["reachable"])
+        m.assert_called_once()
+        self.assertEqual(m.call_args.args[0], "ollama")
+
+    def test_backend_desconhecido_e_404(self):
+        status, corpo = rr.providers_models(V, {}, "nao-existe")
+        self.assertEqual(status, 404)
+        self.assertFalse(corpo["ok"])
+        self.assertEqual(corpo["code"], "unknown_backend")
+
+
 class RegisterTests(unittest.TestCase):
     def test_registra_duas_rotas_get(self):
         servidor = mock.MagicMock()
@@ -87,6 +112,12 @@ class RegisterTests(unittest.TestCase):
         servidor.add_route.assert_any_call("GET", rr.ROUTE_STATUS, rr.status_handler)
         servidor.add_route.assert_any_call("GET", rr.ROUTE_CONFIG, rr.config_handler)
         self.assertEqual(servidor.add_route.call_count, 2)
+
+    def test_registra_rota_prefixada_de_providers(self):
+        servidor = mock.MagicMock()
+        rr.register(servidor)
+        servidor.add_prefix_route.assert_any_call("GET", rr.ROUTE_PROVIDERS_PREFIX,
+                                                    rr.providers_models)
 
 
 if __name__ == "__main__":

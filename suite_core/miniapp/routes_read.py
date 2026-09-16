@@ -57,6 +57,33 @@ def config_handler(verified, corpo: dict) -> Tuple[int, dict]:
     }
 
 
+ROUTE_PROVIDERS_PREFIX = ROUTE_PREFIX + "providers/"
+
+
+def _settings_env() -> dict:
+    """Mesmo monte de `_settings_env()` do CLI (`suite_cli.py`) -- replicado aqui em vez de
+    importado pra nao inverter a direcao de dependencia (suite_cli.py importa de suite_core, nao
+    o contrario)."""
+    from ..paths import load_json, settings_path
+    from ..secrets import SecretStore
+    dados = load_json(settings_path(), {})
+    env = dados.get("env", {}) if isinstance(dados, dict) else {}
+    valores = {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+    valores.update(SecretStore().read())
+    return valores
+
+
+def providers_models(verified, corpo: dict, backend: str) -> Tuple[int, dict]:
+    """GET providers/<backend> -- Fase 16 do redesign de UX (Rodada 3): lista real de modelos do
+    provedor via `probe_provider()`, sem chamada de inferencia (so endpoint de listagem)."""
+    from .. import providers
+    if backend not in providers.SPECS:
+        return 404, {"ok": False, "code": "unknown_backend"}
+    probe = providers.probe_provider(backend, _settings_env())
+    return 200, {"ok": True, **probe.to_dict()}
+
+
 def register(servidor) -> None:
     servidor.add_route("GET", ROUTE_STATUS, status_handler)
     servidor.add_route("GET", ROUTE_CONFIG, config_handler)
+    servidor.add_prefix_route("GET", ROUTE_PROVIDERS_PREFIX, providers_models)
