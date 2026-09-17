@@ -120,13 +120,12 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
         return None
 
     def run_panel(request, ciclo, revisao):
-        from . import autonomy, engine, protocol
+        from dataclasses import replace as _replace
+        from . import autonomy, engine, protocol, rounds
         from .budget import Budget, Limits
         from .reviewers import Panel
         from .transcript import extract_intent
 
-        comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
-                     cycle_id=ciclo.cycle_id, revision_id=revisao.revision_hash)
         # A autoridade do painel vem do piso e do `gk auto` que voce ja configurou — nao de um
         # interruptor paralelo. Sem isso, o painel aprovaria plano num piso `strict`, contradizendo
         # a mesma pergunta ja respondida para ferramentas.
@@ -150,14 +149,35 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
             original_intent=intencao.original_request,
             clarifications=intencao.clarifications)
 
-        desfecho = engine.review(
-            painel, run_lens=transporte.run_lens, run_arbiter=transporte.run_arbiter,
-            budget=orcamento,
-            # O plano pode mudar ENQUANTO o painel roda. Aprovar então autorizaria texto que
-            # ninguém revisou, e por isso o hash é reconferido no store, não em memória.
-            current_hash=lambda: (
-                store.current_revision(ciclo.cycle_id).revision_hash
-                if store.current_revision(ciclo.cycle_id) else ""))
+        # Rodada 4, Fase 6: antes, uma unica rodada de `engine.review()` — qualquer coisa que
+        # nao fosse APPROVED unanime sempre voltava pro dono, mesmo em pisos com autonomia
+        # ligada. `stalemate_policy(poder)` (ja existia, so nunca era chamada aqui) decide se
+        # cabe corrigir e revalidar antes de perguntar; `transporte.run_reviser` (novo) e quem
+        # de fato pede a correcao a um backend.
+        resultado_rodadas = rounds.review_with_autofix(
+            painel, policy=autonomy.stalemate_policy(poder), store=store,
+            cycle_id=ciclo.cycle_id, run_lens=transporte.run_lens,
+            run_reviser=transporte.run_reviser, run_arbiter=transporte.run_arbiter,
+            budget=orcamento)
+        desfecho = resultado_rodadas.outcome
+        request = _replace(request, plan=resultado_rodadas.plan)
+        revisao = _replace(revisao, revision_hash=resultado_rodadas.revision_hash)
+        comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
+                     cycle_id=ciclo.cycle_id, revision_id=revisao.revision_hash)
+
+        # `engine.review()` sozinho tinha `current_hash=` pra recusar aprovar um plano que
+        # mudou ENQUANTO o painel rodava (autorizaria texto que ninguem revisou).
+        # `rounds.review_with_autofix()` nao repassa esse parametro pro `en.review()` interno
+        # (nao existe no seu contrato) — o mesmo cheque, uma vez so, aqui no final, cobre a
+        # mesma garantia: nunca autorizar um hash que nao e mais o vigente no store.
+        if desfecho.approved():
+            vigente = store.current_revision(ciclo.cycle_id)
+            if vigente is None or vigente.revision_hash != revisao.revision_hash:
+                desfecho = _replace(
+                    desfecho, state=engine.CHANGES_REQUIRED,
+                    reasons=desfecho.reasons + (
+                        "o plano mudou durante a revisao; o resultado nao vale para "
+                        "o texto atual",))
 
         avisos = list(desfecho.warnings)
         if not intencao.available:

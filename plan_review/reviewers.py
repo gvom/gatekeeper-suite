@@ -26,6 +26,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .budget import Budget, truncate
 from .engine import COMPLETENESS, FEASIBILITY, OPERATIONS, SECURITY
+from .revision import REVISER
 
 # Catálogo de critérios. IDs estáveis porque a votação e a arbitragem se apoiam neles: critério
 # renomeado entre rodadas viraria achado novo, e o teto de rodadas nunca fecharia.
@@ -314,3 +315,11 @@ class Panel:
         if cortou:
             self.notes.append(f"arbiter {request.criterion_id}: contexto truncado")
         return self._call("arbiter", prompt, ARBITER_SCHEMA, deadline_s)
+
+    def run_reviser(self, prompt: str, schema: dict, deadline_s: float) -> dict:
+        """Rodada 4, Fase 6: `revision.revise()` já monta o prompt e passa `REVISION_SCHEMA`
+        prontos — aqui só repassa pro mesmo `_call()` (cascata de callers, orçamento) que
+        `run_lens`/`run_arbiter` já usam. Antes desta fase, `review_with_autofix()` nunca tinha
+        um `run_reviser` real pra chamar (só mocks de teste), então nenhuma política de
+        autocorreção corrigia algo de verdade."""
+        return self._call(REVISER, prompt, schema, deadline_s)

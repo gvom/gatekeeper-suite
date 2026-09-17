@@ -118,6 +118,25 @@ class ReviseTests(unittest.TestCase):
             revise(PLANO, _outcome(), original_intent=INTENCAO,
                    run_reviser=estoura, budget=Budget())
 
+    def test_plan_com_envelope_json_duplicado_e_desembrulhado(self):
+        # Achado ao vivo (Rodada 4, Fase 6): o modelo às vezes ecoa o formato do prompt
+        # ("responda APENAS o JSON do schema") DENTRO do próprio campo `plan`.
+        interno = PLANO + "\nVerificar checksum do backup."
+        import json as _json
+        duplicado = _json.dumps({"plan": interno}, ensure_ascii=False)
+        revisado = revise(PLANO, _outcome(), original_intent=INTENCAO,
+                          run_reviser=_reviser({"plan": duplicado}), budget=Budget())
+        self.assertEqual(revisado, interno)
+
+    def test_plan_que_e_json_mas_nao_bate_o_schema_nao_e_mexido(self):
+        # Plano legítimo que por acaso É um objeto JSON completo (começa com `{`, termina com
+        # `}`) mas não tem a forma {"plan": str} não pode ser destruído por um desembrulho
+        # apressado -- só desembrulha quando o JSON interno bate com o MESMO schema.
+        parece_json = '{"config": "usar timeout de 30s"}'
+        revisado = revise(PLANO, _outcome(), original_intent=INTENCAO,
+                          run_reviser=_reviser({"plan": parece_json}), budget=Budget())
+        self.assertEqual(revisado, parece_json)
+
 
 if __name__ == "__main__":
     unittest.main()

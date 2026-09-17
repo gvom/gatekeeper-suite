@@ -238,6 +238,36 @@ class PanelTests(unittest.TestCase):
         with self.assertRaises(bg.BudgetExceeded):
             painel_obj.run_lens(en.FEASIBILITY, painel(), 30.0)
 
+    def test_run_reviser_repassa_prompt_e_schema_ja_montados(self):
+        # Rodada 4, Fase 6: `revise()` (plan_review/revision.py) ja monta o prompt e passa
+        # REVISION_SCHEMA pronto -- `run_reviser` do Panel so precisa repassar pro mesmo
+        # `_call()` que `run_lens`/`run_arbiter` ja usam (cascata de callers, orcamento).
+        chamadas = []
+
+        def caller(prompt, schema, prazo):
+            chamadas.append((prompt, schema))
+            return rv.CallResult(payload={"plan": "corrigido"}, cost_usd=0.1)
+
+        painel_obj = rv.Panel(self._orcamento(), callers=(caller,))
+        resposta = painel_obj.run_reviser("prompt de correcao", {"foo": "bar"}, 30.0)
+        self.assertEqual(resposta, {"plan": "corrigido"})
+        self.assertEqual(chamadas[0], ("prompt de correcao", {"foo": "bar"}))
+
+    def test_run_reviser_usa_o_mesmo_orcamento_e_cascata(self):
+        tentativas = []
+
+        def primeiro(*_a):
+            tentativas.append("primeiro")
+            raise rv.BackendUnavailable("fora do ar")
+
+        def segundo(*_a):
+            tentativas.append("segundo")
+            return rv.CallResult(payload={"plan": "x"})
+
+        painel_obj = rv.Panel(self._orcamento(), callers=(primeiro, segundo))
+        painel_obj.run_reviser("p", {}, 30.0)
+        self.assertEqual(tentativas, ["primeiro", "segundo"])
+
     def test_truncation_is_noted_for_the_outcome(self):
         orcamento = bg.Budget(limits=bg.Limits(max_plan_chars=50, max_calls=10,
                                                max_calls_per_reviewer=5))

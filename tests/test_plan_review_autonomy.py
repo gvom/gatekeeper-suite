@@ -151,6 +151,52 @@ class PanelAuthorityIntegrationTests(unittest.TestCase):
         self.assertIn("balanced", decisao.reason)
         self.assertTrue(self.store.authorizes(self.ciclo.cycle_id, self.revisao.revision_hash))
 
+    # ── Rodada 4, Fase 6: stalemate_policy/review_with_autofix ligados de verdade ──────────
+    _BLOQUEANTE = {
+        "criterionId": "SEC-01", "severity": "blocking", "planSection": "Etapa 1",
+        "evidence": "achado inicial", "consequence": "risco", "correction": "corrigir",
+        "confidence": 0.9,
+    }
+
+    def _runner_com_autofix(self, poder):
+        from plan_review.config import PlanReviewConfig
+        from plan_review.manual import build_panel_runner
+        from plan_review.revision import REVISION_SCHEMA
+
+        def caller(prompt, schema, deadline_s):
+            if schema is REVISION_SCHEMA:
+                return rv.CallResult(payload={"plan": "# Plano\ncorrigido: usar env var\n"})
+            if "corrigido" in prompt:
+                return rv.CallResult(payload={"status": "pass", "findings": []})
+            return rv.CallResult(payload={"status": "fail", "findings": [dict(self._BLOQUEANTE)]})
+
+        return build_panel_runner(
+            PlanReviewConfig(present=True, enabled=True, panel_enabled=True, max_cost_usd=10.0),
+            store=self.store, callers=(caller,), authority=poder)
+
+    def test_open_com_autonomo_corrige_e_decide_sozinho(self):
+        # FIX_THEN_DECIDE: esgota sem perguntar seria o pior caso; aqui corrige na 1a rodada
+        # de correcao e aprova, sem nunca voltar pro dono.
+        poder = au.Authority(may_auto_approve=True, floor="open", autonomous=True,
+                             reason="piso 'open' com modo autonomo ativo")
+        decisao = self._runner_com_autofix(poder)(self.pedido, self.ciclo, self.revisao)
+        self.assertEqual(decisao.kind, self.pr.ALLOW)
+        self.assertIn("corrigido", decisao.plan)
+        atual = self.store.current_revision(self.ciclo.cycle_id)
+        self.assertTrue(self.store.authorizes(self.ciclo.cycle_id, atual.revision_hash))
+        self.assertNotEqual(atual.revision_hash, self.revisao.revision_hash,
+                            "o hash autorizado precisa ser o do plano CORRIGIDO, nao o original")
+
+    def test_strict_nunca_corrige_mesmo_com_reviser_disponivel(self):
+        # Comportamento inalterado no piso que nunca auto-aprova: ASK na primeira recusa, sem
+        # nenhuma tentativa de correcao -- mesmo com um run_reviser real disponivel.
+        poder = au.Authority(may_auto_approve=False, floor="strict", reason="piso 'strict'")
+        decisao = self._runner_com_autofix(poder)(self.pedido, self.ciclo, self.revisao)
+        self.assertEqual(decisao.kind, self.pr.DENY)
+        self.assertNotIn("corrigido", decisao.additional_context or "")
+        self.assertFalse(self.store.has_approval(self.ciclo.cycle_id,
+                                                 self.revisao.revision_hash))
+
 
 class ExtractJsonTests(unittest.TestCase):
     def test_a_bare_object_parses(self):

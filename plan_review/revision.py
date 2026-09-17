@@ -92,6 +92,23 @@ def revise(plan: str, outcome, *, original_intent: str, run_reviser: Callable,
     if not isinstance(bruto, dict) or not isinstance(bruto.get("plan"), str):
         raise RevisionError("resposta fora do schema {plan: str}")
     revisado = bruto["plan"]
+    # Achado ao vivo (Rodada 4, Fase 6): o modelo às vezes devolve o próprio envelope
+    # `{"plan": "..."}` codificado DENTRO do campo `plan` (o exemplo de formato no prompt,
+    # linha acima em `build_revision_prompt`, "vaza" pro valor). Sem desembrulhar, o plano
+    # vira texto com `\n` literal e a próxima rodada revisa lixo. Só desembrulha se o
+    # resultado bater com o mesmo schema — nunca por achar que "começa com `{`" já basta,
+    # senão um plano legítimo que cite JSON na Etapa 1 seria destruído.
+    for _ in range(2):
+        candidato = revisado.strip()
+        if not (candidato.startswith("{") and candidato.endswith("}")):
+            break
+        try:
+            interno = json.loads(candidato)
+        except ValueError:
+            break
+        if not (isinstance(interno, dict) and isinstance(interno.get("plan"), str)):
+            break
+        revisado = interno["plan"]
     if not revisado.strip():
         raise RevisionError("plano revisado vazio")
     if len(revisado) > budget.limits.max_plan_chars:
