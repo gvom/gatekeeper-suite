@@ -66,16 +66,31 @@ trocar `SCREENS.home` só faz sentido com `SCREENS.actions` e a aba nova já exi
 
 **Frontend:** publicado no `gh-pages` (`c1440ff`), cache-busting `v=26`.
 
-**Pendente de confirmação visual pelo dono** (não verificável por este agente): abrir a Mini App
-de verdade e confirmar — barras de uso com cor certa, cards de sessão legíveis, botão
-Pausar/Continuar funcionando de ponta a ponta pelo toque real, e o `empty.svg` com bom contraste
-contra o fundo escuro (`--bg: #0f1115`) na aba Ações vazia.
+**Confirmação visual do dono:** feita ao vivo, com um obstáculo real no meio do caminho (ver
+achado abaixo) — depois de resolvido, dono confirmou "funcionou".
 
-## Achado fora do plano (não bloqueante, registrado)
+## Achados fora do plano (não bloqueantes, registrados)
 
-12 falhas pré-existentes em `governor/tests/` (`test_config_ui.py`, `test_monitor.py`,
-`test_pause_notices.py`) confirmadas via `git stash` como anteriores a esta rodada — não
-relacionadas às fases construídas aqui, fora de escopo para corrigir agora.
+1. 12 falhas pré-existentes em `governor/tests/` (`test_config_ui.py`, `test_monitor.py`,
+   `test_pause_notices.py`) confirmadas via `git stash` como anteriores a esta rodada — não
+   relacionadas às fases construídas aqui, fora de escopo para corrigir agora.
+
+2. **Incidente real durante o gate, não causado por código desta rodada:** ao tentar confirmar
+   visualmente, o dono via "Endereço da API inválido". Investigação (curl direto, `netstat`,
+   `sign_init_data` pra montar um `initData` válido de teste) revelou **27 processos duplicados
+   `cloudflared.exe`** e, depois, **27 processos duplicados de `python -m
+   suite_core.miniapp.api_server`** — todos escutando `127.0.0.1:47831` ao mesmo tempo (Windows
+   permite múltiplos binds na mesma porta com `SO_REUSEADDR`, sem erro de "porta em uso"; cada
+   requisição caía num processo aleatório, e um deles tinha um túnel morto/diferente registrado).
+   `FileLease("miniapp-api-start")` existe justamente para impedir partidas concorrentes
+   (`suite_core/miniapp/api_process.py`), então a causa raiz de COMO 27 partidas concorrentes
+   escaparam da lease não foi investigada a fundo — mitigado matando os processos duplicados
+   (mantendo só o PID "anunciado" oficial em cada caso), não corrigido na raiz. Fica como item
+   pendente pra uma rodada futura, se o dono quiser.
+
+**Verificação real do fix:** 5 chamadas HTTP consecutivas com `initData` assinado (token real via
+`SecretStore`) + header `Origin` correto, todas devolvendo `api_url` consistente, depois de matar
+os duplicados.
 
 ## Verificação end-to-end
 
