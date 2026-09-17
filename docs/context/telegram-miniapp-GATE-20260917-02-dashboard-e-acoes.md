@@ -75,22 +75,28 @@ achado abaixo) — depois de resolvido, dono confirmou "funcionou".
    `test_pause_notices.py`) confirmadas via `git stash` como anteriores a esta rodada — não
    relacionadas às fases construídas aqui, fora de escopo para corrigir agora.
 
-2. **Incidente real durante o gate, não causado por código desta rodada:** ao tentar confirmar
-   visualmente, o dono via "Endereço da API inválido". Investigação (curl direto, `netstat`,
-   `sign_init_data` pra montar um `initData` válido de teste) revelou **27 processos duplicados
-   `cloudflared.exe`** e, depois, **27 processos duplicados de `python -m
-   suite_core.miniapp.api_server`** — todos escutando `127.0.0.1:47831` ao mesmo tempo (Windows
-   permite múltiplos binds na mesma porta com `SO_REUSEADDR`, sem erro de "porta em uso"; cada
-   requisição caía num processo aleatório, e um deles tinha um túnel morto/diferente registrado).
-   `FileLease("miniapp-api-start")` existe justamente para impedir partidas concorrentes
-   (`suite_core/miniapp/api_process.py`), então a causa raiz de COMO 27 partidas concorrentes
-   escaparam da lease não foi investigada a fundo — mitigado matando os processos duplicados
-   (mantendo só o PID "anunciado" oficial em cada caso), não corrigido na raiz. Fica como item
-   pendente pra uma rodada futura, se o dono quiser.
+2. **Incidente real durante o gate, não causado por código desta rodada, causa raiz encontrada e
+   corrigida:** ao tentar confirmar visualmente, o dono via "Endereço da API inválido".
+   Investigação (curl direto, `netstat`, `sign_init_data` pra montar um `initData` válido de
+   teste) revelou **27 processos duplicados `cloudflared.exe`** e, depois, **27 processos
+   duplicados de `python -m suite_core.miniapp.api_server`** — todos escutando
+   `127.0.0.1:47831` ao mesmo tempo, cada requisição caindo num processo aleatório, um deles com
+   túnel morto/diferente registrado. Dois defeitos combinados, corrigidos (commit `c975bbc`):
+   - `http.server.HTTPServer.allow_reuse_address` nasce `1`; no Windows `SO_REUSEADDR` deixa
+     VÁRIOS processos ligarem na MESMA porta sem erro nenhum (no Linux/macOS só agiliza reabrir a
+     porta depois que o processo anterior morre). Desligado em `_ServidorSilencioso`
+     (`api_server.py`) — a segunda partida na mesma porta agora estoura alto (bind falha), visível
+     no log, em vez de conviver em silêncio com a primeira.
+   - `ensure_tunnel()` nunca teve trava nenhuma (diferente de `ensure_miniapp()`, que já usa
+     `FileLease` — `suite_core/miniapp/api_process.py`) — corrida clássica: duas chamadas quase
+     simultâneas liam o mesmo pid morto antes de qualquer uma escrever o novo, cada uma subia sua
+     própria cópia de `cloudflared`. Mesmo padrão de `FileLease` aplicado em `tunnel.py`, com
+     double-check depois do timeout.
 
-**Verificação real do fix:** 5 chamadas HTTP consecutivas com `initData` assinado (token real via
+**Verificação real:** 5 chamadas HTTP consecutivas com `initData` assinado (token real via
 `SecretStore`) + header `Origin` correto, todas devolvendo `api_url` consistente, depois de matar
-os duplicados.
+os duplicados; suíte completa verde (1980 passed) com os fixes; reinício real do processo com o
+código novo confirmado single-instance via `netstat` (`PID 143188`, único listener na porta).
 
 ## Verificação end-to-end
 
