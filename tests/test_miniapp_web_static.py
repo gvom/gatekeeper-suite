@@ -45,6 +45,12 @@ class WebStaticTests(unittest.TestCase):
             if "initDataUnsafe" in linha:
                 self.assertIn("language_code", linha, linha)
 
+    def test_icone_de_config_e_a_engrenagem(self):
+        # Icone de config trocado de placeholder 'edit' pra 'gear' de verdade.
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("gear:", js)
+        self.assertRegex(js, r"config:\s*'gear'")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
