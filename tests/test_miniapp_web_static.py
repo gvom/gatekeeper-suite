@@ -12,8 +12,19 @@ WEB = Path(__file__).resolve().parent.parent / "miniapp" / "web"
 
 class WebStaticTests(unittest.TestCase):
     def test_arquivos_existem(self):
-        for nome in ("index.html", "app.js", "app.css", "screens_read.js"):
+        for nome in ("index.html", "app.js", "app.css", "screens_read.js", "empty.svg"):
             self.assertTrue((WEB / nome).is_file(), nome)
+
+    def test_empty_svg_e_ilustracao_pura_sem_script(self):
+        # Rodada 5 (dashboard/Acoes): asset estatico fornecido pelo dono para o estado vazio.
+        # Servido via <img src="empty.svg"> (CSP img-src 'self' ja permite) -- nunca inline no
+        # DOM, mas ainda precisa ser seguro pra servir: sem <script>, handler on*, foreignObject
+        # ou referencia externa.
+        svg = (WEB / "empty.svg").read_text(encoding="utf-8", errors="replace")
+        self.assertTrue(svg.lstrip().startswith("<svg"))
+        baixo = svg.lower()
+        for proibido in ("<script", "onload=", "onerror=", "foreignobject", "javascript:"):
+            self.assertNotIn(proibido, baixo, proibido)
 
     def test_sem_innerhtml_nem_eval(self):
         for nome in ("app.js", "screens_read.js"):
@@ -67,6 +78,16 @@ class WebStaticTests(unittest.TestCase):
             soma += x1 * y2 - x2 * y1
         area = abs(soma) / 2
         self.assertGreater(area, 10.0, f"poligono do lapis com area quase nula ({area}): {pontos}")
+
+    def test_dashboard_e_a_tela_inicial_acoes_ganhou_aba_propria(self):
+        # Rodada 5: Home vira dashboard (GET dashboard), decisoes pendentes migraram pra
+        # SCREENS.actions, aba nova na navegacao.
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("SCREENS.home = function", js)
+        self.assertIn("SCREENS.actions = function", js)
+        self.assertIn("'GET', 'dashboard'", js)
+        self.assertIn("'actions'", js)
+        self.assertIn("empty.svg", js)
 
 
 if __name__ == "__main__":
