@@ -378,6 +378,60 @@ class SessionsRouteTests(unittest.TestCase):
         self.assertEqual(por_sessao["sess-1"]["goal"], "objetivo um")
         self.assertIn("f1: Fase 1", por_sessao["sess-1"]["currentPhase"])
 
+
+class SessionsPauseRouteTests(unittest.TestCase):
+    """Rodada 5, Fase 1: trava por sessao, aditiva -- essas rotas nunca tocam a pausa global."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-sessions-pause-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _abre_sessao(self, session_id):
+        from suite_core.run_manifest import ManifestStore
+        ManifestStore().open_run(session_id=session_id, goal="g", plan_path="p",
+                                 phases=[{"id": "f1", "title": "Fase 1"}], planned_tests=(),
+                                 acceptance=())
+
+    def test_pause_sessao_desconhecida_404(self):
+        status, corpo = routes.sessions_pause(VERIFIED, {}, "nao-existe")
+        self.assertEqual((status, corpo["ok"]), (404, False))
+
+    def test_pause_e_resume_de_sessao_existente(self):
+        from suite_core.miniapp import session_pause
+        self._abre_sessao("sess-1")
+        status, corpo = routes.sessions_pause(VERIFIED, {"reason": "teste"}, "sess-1")
+        self.assertEqual((status, corpo), (200, {"ok": True}))
+        self.assertTrue(session_pause.is_paused("sess-1"))
+        status, corpo = routes.sessions_resume(VERIFIED, {}, "sess-1")
+        self.assertEqual((status, corpo), (200, {"ok": True}))
+        self.assertFalse(session_pause.is_paused("sess-1"))
+
+    def test_pausar_uma_sessao_nao_aparece_na_outra(self):
+        from suite_core.miniapp import session_pause
+        self._abre_sessao("sess-1")
+        self._abre_sessao("sess-2")
+        routes.sessions_pause(VERIFIED, {}, "sess-1")
+        self.assertTrue(session_pause.is_paused("sess-1"))
+        self.assertFalse(session_pause.is_paused("sess-2"))
+
+    def test_register_all_registra_as_rotas_novas(self):
+        class Srv:
+            def __init__(self): self.rotas = {}
+            def add_route(self, m, p, h): self.rotas[(m, p)] = h
+            def add_prefix_route(self, m, p, h): self.rotas[(m, p + "*")] = h
+        s = Srv()
+        routes.register_all(s, authorized_chat_id=str(UID))
+        self.assertIn(("POST", "/v1/miniapp/sessions-pause/*"), s.rotas)
+        self.assertIn(("POST", "/v1/miniapp/sessions-resume/*"), s.rotas)
+
     def test_register_all_registra_sessions(self):
         class Srv:
             def __init__(self): self.rotas = {}

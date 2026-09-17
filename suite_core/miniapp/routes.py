@@ -205,6 +205,37 @@ def sessions(verified, body: dict) -> Tuple[int, dict]:
     return 200, {"ok": True, "sessions": itens}
 
 
+ROUTE_SESSIONS_PAUSE_PREFIX = ROUTE_PREFIX + "sessions-pause/"
+ROUTE_SESSIONS_RESUME_PREFIX = ROUTE_PREFIX + "sessions-resume/"
+
+
+def _sessao_existe(session_id: str) -> bool:
+    from ..run_manifest import ManifestStore
+    return any(m.session_id == session_id for m in ManifestStore().open_runs())
+
+
+def sessions_pause(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """Rodada 5, Fase 1: trava por sessao, aditiva a pausa global do Governor (que nao muda em
+    nada aqui). So bloqueia a sessao marcada -- `governor_barrier.py` consulta essa mesma trava."""
+    from . import session_pause
+    if not _sessao_existe(session_id):
+        return 404, {"ok": False, "code": "no_session"}
+    registro = session_pause.pause(session_id, reason=str(body.get("reason") or "dono pausou pela Mini App"))
+    if registro is None:
+        return 400, {"ok": False, "code": "bad_session_id"}
+    return 200, {"ok": True}
+
+
+def sessions_resume(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    from . import session_pause
+    if not _sessao_existe(session_id):
+        return 404, {"ok": False, "code": "no_session"}
+    registro = session_pause.resume(session_id)
+    if registro is None:
+        return 400, {"ok": False, "code": "bad_session_id"}
+    return 200, {"ok": True}
+
+
 def register_all(server, *, authorized_chat_id: str) -> None:
     """Registra todas as rotas deste pacote no servidor. Cresce por fase; a ordem nao importa."""
     server.add_route("GET", ROUTE_PLAN_CURRENT, plan_current)
@@ -216,3 +247,5 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_prefix_route("POST", ROUTE_CARDS_ACTION_PREFIX, card_action)
     server.add_route("GET", ROUTE_PENDING, pending)
     server.add_route("GET", ROUTE_SESSIONS, sessions)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_PAUSE_PREFIX, sessions_pause)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_RESUME_PREFIX, sessions_resume)

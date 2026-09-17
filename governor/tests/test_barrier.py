@@ -10,6 +10,7 @@ if _HOOKS_DIR not in sys.path:
 
 import governor_barrier as barrier  # noqa: E402
 from governor.state_store import GlobalPauseStateStore  # noqa: E402
+from suite_core.miniapp import session_pause  # noqa: E402
 from .base import GovernorTestCase  # noqa: E402
 
 
@@ -99,6 +100,44 @@ class TestBarrier(GovernorTestCase):
         self.assertEqual(barrier.run(self.data, env={}, store=self.store,
                                      config=self.cfg, sleep_fn=s), 0)
 
+    def test_session_pause_blocks_only_that_session(self):
+        # Rodada 5, Fase 1: trava por sessao, aditiva -- estado GLOBAL segue RUNNING (permite
+        # execucao) o tempo todo; so a sessao marcada bloqueia.
+        self.store.mark_running()
+        session_pause.pause("s1", reason="dono pausou pela Mini App")
+        flip = {"n": 0}
+        def s(_):
+            flip["n"] += 1
+            if flip["n"] == 2:
+                session_pause.resume("s1")
+        rc = barrier.run(self.data, env={}, store=self.store, config=self.cfg, sleep_fn=s)
+        self.assertEqual(rc, 0)
+        self.assertEqual(flip["n"], 2)
+        # o estado global nunca mudou -- a trava nao tocou o store do Governor.
+        self.assertEqual(self.store.read().state, "RUNNING")
+
+    def test_session_pause_does_not_affect_other_sessions(self):
+        self.store.mark_running()
+        session_pause.pause("s1")
+        outra_sessao = dict(self.data, session_id="s2")
+        c, s = self._no_sleep_counter()
+        rc = barrier.run(outra_sessao, env={}, store=self.store, config=self.cfg, sleep_fn=s)
+        self.assertEqual(rc, 0)
+        self.assertEqual(c["n"], 0)  # s2 nunca esperou -- so s1 esta pausada
+
+    def test_global_pause_ignores_session_store(self):
+        # Sem nenhum arquivo de pausa por sessao (store novo vazio), a pausa global continua
+        # bloqueando e liberando exatamente como antes desta fase.
+        self.store.request_pause("usage_limit", 99.0, "R")
+        flip = {"n": 0}
+        def s(_):
+            flip["n"] += 1
+            if flip["n"] == 3:
+                self.store.mark_running()
+        rc = barrier.run(self.data, env={}, store=self.store, config=self.cfg, sleep_fn=s)
+        self.assertEqual(rc, 0)
+        self.assertEqual(flip["n"], 3)
+
     def test_cap_exceeded_fail_open(self):
         os.environ["GOVERNOR_HOOK_WAIT_TIMEOUT_MS"] = "1000"
         cfg = self.reload_cfg()
@@ -112,6 +151,22 @@ class TestBarrier(GovernorTestCase):
         rc = barrier.run(self.data, env={}, store=store, config=cfg, sleep_fn=s, clock=clock)
         self.assertEqual(rc, 0)
         self.assertTrue(store.read().is_paused())  # ainda pausado, mas liberou (fail-open)
+
+    def test_session_pause_cap_exceeded_fail_open(self):
+        # Mesma degradacao de seguranca (nunca trava pra sempre) tambem vale pra trava por sessao.
+        os.environ["GOVERNOR_HOOK_WAIT_TIMEOUT_MS"] = "1000"
+        cfg = self.reload_cfg()
+        store = GlobalPauseStateStore(cfg)
+        store.mark_running()
+        session_pause.pause("s1")
+        tc = {"t": 0.0}
+        def clock():
+            return tc["t"]
+        def s(_):
+            tc["t"] += 0.6
+        rc = barrier.run(self.data, env={}, store=store, config=cfg, sleep_fn=s, clock=clock)
+        self.assertEqual(rc, 0)
+        self.assertTrue(session_pause.is_paused("s1"))  # ainda pausada, mas liberou (fail-open)
 
 
 if __name__ == "__main__":

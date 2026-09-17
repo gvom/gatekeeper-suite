@@ -109,7 +109,19 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
             state = store.read()
     except Exception:
         pass
-    if state.allows_execution():
+    # Rodada 5, Fase 1: trava por sessao, aditiva -- NUNCA le nem escreve o estado global acima,
+    # so soma uma condicao extra de pausa. Sessao sem session_id (hook antigo, teste, etc.) nunca
+    # e afetada por esta trava (`is_paused` devolve False sem session_id).
+    session_id = data.get("session_id")
+
+    def _session_paused_now() -> bool:
+        try:
+            from suite_core.miniapp.session_pause import is_paused
+            return is_paused(session_id)
+        except Exception:
+            return False
+
+    if state.allows_execution() and not _session_paused_now():
         _record_start(config)
         return 0
     record = None
@@ -139,7 +151,7 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
     interval = max(0.001, config.reset_check_interval_ms / 1000.0)
     cap = config.hook_wait_timeout_ms / 1000.0
     started = clock()
-    while state.is_paused():
+    while state.is_paused() or _session_paused_now():
         if clock() - started >= cap:
             try:
                 if recovery:
