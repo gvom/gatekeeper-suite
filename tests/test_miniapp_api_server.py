@@ -79,6 +79,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertNotIn("Server", headers)
 
+    def test_segunda_instancia_na_mesma_porta_falha_alto(self):
+        # Achado ao vivo (Rodada 5): HTTPServer.allow_reuse_address nasce 1; no Windows isso deixa
+        # VARIOS processos escutarem a MESMA porta sem erro nenhum (medido: 27 instancias, cada
+        # requisicao caindo numa ao acaso). allow_reuse_address=False faz a SEGUNDA partida
+        # estourar alto (bind falha) em vez de conviver em silencio com a primeira.
+        outro = srv.MiniAppServer(bot_token=TOKEN, chat_id=CHAT, static_origin=ORIGIN,
+                                  port=self.port, base_dir=self.base, log=lambda _m: None,
+                                  clock=lambda: NOW, max_age_s=3600,
+                                  public_url_provider=lambda: "https://outra.test")
+        with self.assertRaises(OSError):
+            outro.start()
+
     def test_sem_origin_e_403_sem_corpo(self):
         status, _h, corpo = self._req("GET", srv.ROUTE_WHOAMI,
                                       headers={srv.HEADER_INIT_DATA: _init()})

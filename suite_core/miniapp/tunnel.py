@@ -16,11 +16,19 @@ import threading
 import time
 from typing import Callable, Optional, Tuple
 
-from ..locks import pid_alive
+from ..locks import FileLease, pid_alive
 from ..paths import atomic_write_json, load_json, suite_dir
 
 TUNNEL_FILE = "miniapp-tunnel.json"
 QUICK_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+# Achado ao vivo (Rodada 5): `ensure_tunnel()` nao tinha NENHUMA trava -- so `ensure_miniapp()`
+# (api_process.py) usa FileLease. Sob concorrencia (varias chamadas quase simultaneas -- medido:
+# 27 `cloudflared.exe` ao mesmo tempo, todos escutando o mesmo túnel na pratica um por vez, o
+# resto zumbi), cada chamada lia o mesmo pid "morto" antes de qualquer uma escrever o novo, e
+# todas subiam a sua propria copia. Mesmo nome de padrao que `api_process.START_LEASE`, arquivo
+# proprio pra nao competir pela MESMA lease por engano.
+START_LEASE = "miniapp-tunnel-start"
+START_TIMEOUT_S = 5.0
 
 
 def _effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
@@ -90,8 +98,19 @@ def start_cloudflared(port: int, base_dir=None) -> Optional[int]:
     return proc.pid
 
 
+def _pid_vivo_no_arquivo(base) -> int:
+    """0 se ninguem anunciado ou anunciado morto; o pid, se vivo."""
+    atual = _ler(base)
+    try:
+        pid = int(atual.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    return pid if (pid and pid_alive(pid)) else 0
+
+
 def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[int]] = None,
-                  clock: Callable[[], float] = time.time) -> dict:
+                  clock: Callable[[], float] = time.time,
+                  sleep: Callable[[float], None] = time.sleep) -> dict:
     base = base_dir or suite_dir()
     try:
         modo = str(_effective("GATEKEEPER_MINIAPP_TUNNEL")[0] or "none").strip().lower()
@@ -99,18 +118,31 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
         modo = "none"
     if modo != "cloudflared":
         return {"ok": True, "code": "external", "reason": "tunel gerido fora da suite (ou ausente)"}
-    atual = _ler(base)
-    try:
-        pid = int(atual.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    if pid and pid_alive(pid):
+    pid = _pid_vivo_no_arquivo(base)
+    if pid:
         return {"ok": True, "code": "running", "reason": f"cloudflared vivo (pid {pid})"}
-    pid_novo = (starter or (lambda: start_cloudflared(port, base)))()
-    if pid_novo is None:
-        return {"ok": False, "code": "spawn_failed", "reason": "cloudflared nao iniciou (instalado? no PATH?)"}
-    atual["pid"] = pid_novo
-    atual.setdefault("url", "")
-    atual["ts"] = clock()
-    atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
-    return {"ok": True, "code": "spawned", "reason": f"cloudflared iniciado (pid {pid_novo})"}
+    # Trava de partida (achado ao vivo, Rodada 5) -- sem isto, duas chamadas quase simultaneas
+    # liam o mesmo pid morto e subiam cloudflared cada uma a sua conta, e nenhuma tratava a outra
+    # como concorrente porque nada aqui serializava.
+    partida = FileLease(START_LEASE, directory=base, clock=clock, sleep=sleep)
+    if not partida.acquire(timeout=START_TIMEOUT_S):
+        pid = _pid_vivo_no_arquivo(base)
+        if pid:
+            return {"ok": True, "code": "running", "reason": "cloudflared subiu pelo concorrente"}
+        return {"ok": False, "code": "start_lease_busy",
+                "reason": "lease de partida do tunel ocupado e sem tunel vivo"}
+    try:
+        pid = _pid_vivo_no_arquivo(base)  # double-check sob o lease
+        if pid:
+            return {"ok": True, "code": "running", "reason": f"cloudflared vivo (pid {pid}, double-check)"}
+        pid_novo = (starter or (lambda: start_cloudflared(port, base)))()
+        if pid_novo is None:
+            return {"ok": False, "code": "spawn_failed", "reason": "cloudflared nao iniciou (instalado? no PATH?)"}
+        atual = _ler(base)
+        atual["pid"] = pid_novo
+        atual.setdefault("url", "")
+        atual["ts"] = clock()
+        atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
+        return {"ok": True, "code": "spawned", "reason": f"cloudflared iniciado (pid {pid_novo})"}
+    finally:
+        partida.release()

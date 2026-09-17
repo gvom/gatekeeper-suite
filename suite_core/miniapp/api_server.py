@@ -69,6 +69,15 @@ class _Bucket:
 
 class _ServidorSilencioso(ThreadingHTTPServer):
     daemon_threads = True
+    # Achado ao vivo (Rodada 5): `HTTPServer.allow_reuse_address` nasce `1`. No Linux/macOS isso
+    # so agiliza reabrir a MESMA porta apos o processo anterior morrer (TIME_WAIT). No Windows,
+    # SO_REUSEADDR tem semantica diferente: permite VARIOS processos ligarem na MESMA porta ao
+    # mesmo tempo, sem erro nenhum -- se a `FileLease` de partida (api_process.py) falhar sob
+    # concorrencia pesada e mais de uma instancia subir, elas convivem em silencio, e cada
+    # requisicao cai numa ao acaso (medido: 27 instancias, respostas com dados de tuneis
+    # diferentes). Desligar aqui faz a SEGUNDA partida falhar alto (erro de bind), visivel no
+    # log, em vez de multiplicar silenciosamente.
+    allow_reuse_address = False
     _miniapp_log = staticmethod(lambda _m: None)
 
     def handle_error(self, request, client_address):  # noqa: D102
