@@ -205,6 +205,87 @@ def sessions(verified, body: dict) -> Tuple[int, dict]:
     return 200, {"ok": True, "sessions": itens}
 
 
+ROUTE_DASHBOARD = ROUTE_PREFIX + "dashboard"
+# Sessao "aberta" sem atualizacao ha mais de 1 dia nao entra na agregacao -- mesmo achado do
+# GATE-20260906-04 (list_open() do Decision Inbox listava card zumbi por gc() nunca ter rodado;
+# aqui o risco equivalente e o manifesto de um processo que ja morreu).
+_FRESCOR_ATIVO_S = 24 * 3600.0
+
+
+def _janela(windows, nome):
+    dados = (windows or {}).get(nome) if isinstance(windows, dict) else None
+    if not isinstance(dados, dict):
+        return None
+    return {"utilization": dados.get("utilization"), "resetsAt": dados.get("resetsAt")}
+
+
+def _idade_s(iso: str, agora: float):
+    if not iso:
+        return None
+    from datetime import datetime
+    try:
+        marcado = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
+    return max(0.0, agora - marcado.timestamp())
+
+
+def dashboard(verified, body: dict) -> Tuple[int, dict]:
+    """Rodada 5, Fase 3: agrega em uma chamada so o que a tela inicial precisa -- janelas de uso
+    da CONTA (5h/semanal, real) e sessoes ativas com status/tempo/tokens/% estimado. O calculo da
+    estimativa mora aqui, nao no cliente, pra nunca divergir entre telas.
+
+    `estimatedPercent` (Rodada 5, decisao do dono): tokens da sessao dividido pela soma de tokens
+    de TODAS as sessoes ativas agora, multiplicado pela utilizacao real da janela semanal -- NAO
+    e exato (a API da Anthropic so devolve % da conta, nunca por sessao), por isso o campo
+    `estimated: true` viaja sempre junto, nunca escondido."""
+    import time as _time
+    from governor.config import load_config
+    from governor.state_store import GlobalPauseStateStore, PAUSED_WAITING_FOR_RESET
+    from ..run_manifest import ManifestStore
+    from . import session_pause, session_usage
+
+    estado = GlobalPauseStateStore(load_config()).read()
+    esperando_reset = estado.state == PAUSED_WAITING_FOR_RESET
+    janela_semanal = _janela(estado.windows, "seven_day")
+    utilizacao_semanal = janela_semanal.get("utilization") if janela_semanal else None
+
+    agora = _time.time()
+    ativos = []
+    for manifesto in ManifestStore().open_runs():
+        idade_atualizacao = _idade_s(manifesto.updated_at, agora)
+        if idade_atualizacao is not None and idade_atualizacao > _FRESCOR_ATIVO_S:
+            continue
+        ativos.append(manifesto)
+
+    tokens_por_sessao = {m.session_id: session_usage.tokens_for_session(m.session_id).total
+                        for m in ativos}
+    total_tokens_ativos = sum(tokens_por_sessao.values())
+
+    sessoes = []
+    for manifesto in ativos:
+        if esperando_reset:
+            status = "waiting_reset"
+        elif session_pause.is_paused(manifesto.session_id):
+            status = "paused"
+        else:
+            status = "running"
+        tokens = tokens_por_sessao.get(manifesto.session_id, 0)
+        pct_estimado = None
+        if utilizacao_semanal is not None and total_tokens_ativos > 0:
+            pct_estimado = round(tokens / total_tokens_ativos * utilizacao_semanal, 2)
+        sessoes.append({
+            "sessionId": manifesto.session_id, "goal": manifesto.goal, "status": status,
+            "elapsedS": _idade_s(manifesto.created_at, agora), "tokens": tokens,
+            "estimatedPercent": pct_estimado, "estimated": pct_estimado is not None,
+        })
+
+    return 200, {"ok": True,
+                "usage": {"fiveHour": _janela(estado.windows, "five_hour"),
+                         "sevenDay": janela_semanal},
+                "waitingReset": esperando_reset, "sessions": sessoes}
+
+
 ROUTE_SESSIONS_PAUSE_PREFIX = ROUTE_PREFIX + "sessions-pause/"
 ROUTE_SESSIONS_RESUME_PREFIX = ROUTE_PREFIX + "sessions-resume/"
 
@@ -247,5 +328,6 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_prefix_route("POST", ROUTE_CARDS_ACTION_PREFIX, card_action)
     server.add_route("GET", ROUTE_PENDING, pending)
     server.add_route("GET", ROUTE_SESSIONS, sessions)
+    server.add_route("GET", ROUTE_DASHBOARD, dashboard)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PAUSE_PREFIX, sessions_pause)
     server.add_prefix_route("POST", ROUTE_SESSIONS_RESUME_PREFIX, sessions_resume)

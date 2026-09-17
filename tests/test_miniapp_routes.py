@@ -379,6 +379,128 @@ class SessionsRouteTests(unittest.TestCase):
         self.assertIn("f1: Fase 1", por_sessao["sess-1"]["currentPhase"])
 
 
+class DashboardRouteTests(unittest.TestCase):
+    """Rodada 5, Fase 3: agrega janelas de uso da conta + sessoes ativas com status/tempo/
+    tokens/% estimado numa chamada so."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-dashboard-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+
+    def tearDown(self):
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _abre_sessao(self, session_id, *, created_at=None, updated_at=None):
+        from suite_core.run_manifest import ManifestStore, manifest_path
+        loja = ManifestStore()
+        loja.open_run(session_id=session_id, goal="g-" + session_id, plan_path="p",
+                      phases=[{"id": "f1", "title": "Fase 1"}], planned_tests=(), acceptance=())
+        if created_at or updated_at:
+            # `_persist()` sempre reescreve `updatedAt` pra agora -- pra simular um manifesto de
+            # verdade zumbi (processo morto, ninguem mais toca o arquivo), edita o JSON no disco
+            # direto, sem passar por `ManifestStore._write()`.
+            import json
+            caminho = manifest_path(session_id)
+            dados = json.loads(caminho.read_text(encoding="utf-8"))
+            if created_at:
+                dados["createdAt"] = created_at
+            if updated_at:
+                dados["updatedAt"] = updated_at
+            caminho.write_text(json.dumps(dados), encoding="utf-8")
+
+    def test_sem_janela_gravada_e_sem_sessao_devolve_vazio(self):
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertEqual(status, 200)
+        self.assertIsNone(corpo["usage"]["fiveHour"])
+        self.assertIsNone(corpo["usage"]["sevenDay"])
+        self.assertFalse(corpo["waitingReset"])
+        self.assertEqual(corpo["sessions"], [])
+
+    def test_janelas_gravadas_aparecem_reais(self):
+        from governor.config import load_config
+        from governor.state_store import GlobalPauseStateStore
+        GlobalPauseStateStore(load_config()).record_windows({
+            "five_hour": {"utilization": 12.5, "resetsAt": "2026-09-17T20:00:00+00:00"},
+            "seven_day": {"utilization": 40.0, "resetsAt": "2026-09-20T00:00:00+00:00"},
+        })
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertEqual(status, 200)
+        self.assertEqual(corpo["usage"]["fiveHour"]["utilization"], 12.5)
+        self.assertEqual(corpo["usage"]["sevenDay"]["utilization"], 40.0)
+
+    def test_estado_esperando_reset_marca_todas_as_sessoes(self):
+        from governor.config import load_config
+        from governor.state_store import GlobalPauseStateStore
+        GlobalPauseStateStore(load_config()).mark_waiting_for_reset(99.0, "2026-09-20T00:00:00+00:00")
+        self._abre_sessao("sess-1")
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertEqual(status, 200)
+        self.assertTrue(corpo["waitingReset"])
+        self.assertEqual(corpo["sessions"][0]["status"], "waiting_reset")
+
+    def test_sessao_pausada_por_sessao_aparece_paused(self):
+        from suite_core.miniapp import session_pause
+        self._abre_sessao("sess-1")
+        session_pause.pause("sess-1")
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertEqual(corpo["sessions"][0]["status"], "paused")
+
+    def test_sessao_sem_pausa_aparece_running(self):
+        self._abre_sessao("sess-1")
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertEqual(corpo["sessions"][0]["status"], "running")
+
+    def test_sessao_zumbi_sem_atualizacao_recente_e_excluida(self):
+        self._abre_sessao("sess-velha", updated_at="2020-01-01T00:00:00+0000")
+        self._abre_sessao("sess-nova")
+        status, corpo = routes.dashboard(VERIFIED, {})
+        ids = {s["sessionId"] for s in corpo["sessions"]}
+        self.assertEqual(ids, {"sess-nova"})
+
+    def test_percentual_estimado_e_proporcional_aos_tokens_e_rotulado(self):
+        from suite_core.miniapp import session_usage as su
+        from governor.config import load_config
+        from governor.state_store import GlobalPauseStateStore
+        GlobalPauseStateStore(load_config()).record_windows({
+            "seven_day": {"utilization": 40.0, "resetsAt": None},
+        })
+        self._abre_sessao("sess-a")
+        self._abre_sessao("sess-b")
+
+        def _tokens(session_id):
+            total = {"sess-a": 300, "sess-b": 100}.get(session_id, 0)
+            return su.SessionTokens(session_id=session_id, input_tokens=total, available=True)
+
+        with mock.patch("suite_core.miniapp.session_usage.tokens_for_session", side_effect=_tokens):
+            status, corpo = routes.dashboard(VERIFIED, {})
+        por_sessao = {s["sessionId"]: s for s in corpo["sessions"]}
+        # sess-a: 300/400 * 40 = 30.0 ; sess-b: 100/400 * 40 = 10.0
+        self.assertEqual(por_sessao["sess-a"]["estimatedPercent"], 30.0)
+        self.assertEqual(por_sessao["sess-b"]["estimatedPercent"], 10.0)
+        self.assertTrue(por_sessao["sess-a"]["estimated"])
+        self.assertEqual(por_sessao["sess-a"]["tokens"], 300)
+
+    def test_sem_utilizacao_semanal_percentual_e_none_nao_zero(self):
+        self._abre_sessao("sess-1")
+        status, corpo = routes.dashboard(VERIFIED, {})
+        self.assertIsNone(corpo["sessions"][0]["estimatedPercent"])
+        self.assertFalse(corpo["sessions"][0]["estimated"])
+
+    def test_register_all_registra_dashboard(self):
+        class Srv:
+            def __init__(self): self.rotas = {}
+            def add_route(self, m, p, h): self.rotas[(m, p)] = h
+            def add_prefix_route(self, m, p, h): self.rotas[(m, p + "*")] = h
+        s = Srv()
+        routes.register_all(s, authorized_chat_id=str(UID))
+        self.assertIn(("GET", "/v1/miniapp/dashboard"), s.rotas)
+
+
 class SessionsPauseRouteTests(unittest.TestCase):
     """Rodada 5, Fase 1: trava por sessao, aditiva -- essas rotas nunca tocam a pausa global."""
 
