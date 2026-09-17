@@ -51,6 +51,23 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("gear:", js)
         self.assertRegex(js, r"config:\s*'gear'")
 
+    def test_icone_de_lapis_e_um_poligono_com_area_de_verdade(self):
+        # Achado ao vivo: a primeira versao do lapis tinha os pontos deslocados PARALELOS ao
+        # eixo do lapis, nao perpendiculares -- o poligono se auto-intersectava e a area
+        # liquida (formula do shoelace) dava zero, entao nada era desenhado. Guarda contra essa
+        # classe de bug de novo: a area precisa ser claramente positiva.
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        m = re.search(r"edit:\s*\[\{\s*t:\s*'polygon',\s*a:\s*\{\s*points:\s*'([^']+)'", js)
+        self.assertIsNotNone(m, "icone 'edit' nao e mais um polygon simples -- ajuste este teste")
+        pontos = [tuple(float(v) for v in par.split(",")) for par in m.group(1).split()]
+        soma = 0.0
+        for i in range(len(pontos)):
+            x1, y1 = pontos[i]
+            x2, y2 = pontos[(i + 1) % len(pontos)]
+            soma += x1 * y2 - x2 * y1
+        area = abs(soma) / 2
+        self.assertGreater(area, 10.0, f"poligono do lapis com area quase nula ({area}): {pontos}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
