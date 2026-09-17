@@ -124,6 +124,20 @@ class PublicGovernorCompatibilityTest(unittest.TestCase):
         self.assertIn("claude --resume sess-XYZ", message)
         self.assertEqual(manager.read_checkpoint()["status"], ST_RESUMED)
 
+    def test_remote_bridge_timeout_default_bate_com_o_canonico(self):
+        # Rodada 4, Fase 7: `GATEKEEPER_REMOTE_TIMEOUT` divergia -- `governor/remote.py` caia
+        # pra "60" sem a env var, enquanto `gatekeeper.py`/`config_registry.py` usam "200"
+        # (decisao do dono, P03, 2026-08-18). Sem `timeout=` explicito, o fallback tem de bater
+        # com o canonico.
+        os.environ.pop("GATEKEEPER_REMOTE_TIMEOUT", None)
+        semvar = RemoteInteractionBridge(self.cfg, enabled=True, transport=TelegramRecorder(),
+                                         chat_id="555")
+        self.assertEqual(semvar._timeout, 200)
+        os.environ["GATEKEEPER_REMOTE_TIMEOUT"] = "45"
+        comvar = RemoteInteractionBridge(self.cfg, enabled=True, transport=TelegramRecorder(),
+                                         chat_id="555")
+        self.assertEqual(comvar._timeout, 45)
+
     def test_monitor_threshold_inflight_and_messages(self):
         provider = FakeProvider()
         recorder = TelegramRecorder()

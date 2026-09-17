@@ -104,9 +104,12 @@ class RemoteInteractionBridge:
         self._transport = transport
         self._chat_id = chat_id if chat_id is not None else os.getenv("GATEKEEPER_REMOTE_CHAT_ID", "")
         try:
-            self._timeout = timeout if timeout is not None else int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "60"))
+            # Default canonico e 200 (suite_core/config_registry.py, decisao do dono em
+            # 2026-08-18/P03: 60s era menor que a latencia do classificador local e toda
+            # permissao remota nascia praticamente vencida) -- aqui divergia em "60", sozinho.
+            self._timeout = timeout if timeout is not None else int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "200"))
         except (TypeError, ValueError):
-            self._timeout = 60
+            self._timeout = 200
         self._preferences = NotificationPreferenceStore().load()
 
     @property
