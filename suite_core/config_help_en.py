@@ -30,6 +30,9 @@ HELP_EN: Dict[str, str] = {
     "GATEKEEPER_BACKEND_CHAIN":
         "Ordered chain of backends, comma-separated. The order is tried top-down — put "
         "the cheapest and fastest first. One invalid name drops every decision to `ask`.",
+    "GATEKEEPER_BACKEND_DISABLED":
+        "Disabled backends, comma-separated. A backend listed here is skipped in every "
+        "decision, even if it appears in the chain or is requested explicitly.",
     "GATEKEEPER_CACHE_TTL":
         "Decision cache lifetime. The same command in the same directory reuses the "
         "decision for this period. Raising saves inference and delays how fast a "

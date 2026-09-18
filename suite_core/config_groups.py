@@ -49,8 +49,9 @@ _PROVIDER_ALIASES = {
 
 # Chaves de cadeia e de circuito: pertencem a `backends` mas não a um provedor.
 _CHAIN_KEYS = {
-    "GATEKEEPER_BACKEND", "GATEKEEPER_BACKEND_CHAIN", "GATEKEEPER_FALLBACK_BACKEND",
-    "GATEKEEPER_PER_BACKEND_TIMEOUT", "GATEKEEPER_CHAIN_MIN_ATTEMPT",
+    "GATEKEEPER_BACKEND", "GATEKEEPER_BACKEND_CHAIN", "GATEKEEPER_BACKEND_DISABLED",
+    "GATEKEEPER_FALLBACK_BACKEND", "GATEKEEPER_PER_BACKEND_TIMEOUT",
+    "GATEKEEPER_CHAIN_MIN_ATTEMPT",
 }
 
 # `(categoria, regex da chave) -> subcategoria`. Primeira que casar vence, então a ordem é o

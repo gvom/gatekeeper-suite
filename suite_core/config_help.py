@@ -139,6 +139,9 @@ _BACKENDS = {
     "GATEKEEPER_FALLBACK_BACKEND":
         "Backend tentado quando nao existe cadeia e o primario falha. Sem isto, falha do primario "
         "vai direto ao fallback fixo.",
+    "GATEKEEPER_BACKEND_DISABLED":
+        "Backends desativados, separados por virgula. Um backend aqui e pulado em qualquer "
+        "decisao, mesmo que apareca na cadeia ou seja pedido explicitamente.",
     "GATEKEEPER_MODEL":
         "Modelo do Ollama local. Modelo maior decide melhor e demora mais em CPU; o pequeno responde "
         "em segundos e erra mais em comando ambiguo.",

@@ -79,9 +79,12 @@ class SchemaTests(unittest.TestCase):
         # `AUTO_FLOOR` passa por confirmacao reforcada. `BACKEND_CHAIN` (Fase 17 do redesign de
         # UX, Rodada 3) e reversivel porque o controle novo da Mini App so aceita valores de uma
         # allowlist -- nunca texto livre, entao nao ha typo silencioso pra reverter.
+        # `BACKEND_DISABLED` (Rodada 6) tem a MESMA guarda de validate() -- csv contra a mesma
+        # allowlist, nenhum valor invalido chega a ser gravado em nenhuma superficie.
         criticas = [s.key for s in reg.SETTINGS.values()
                     if s.sensitivity == "critical" and s.remote_editable]
-        self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN"])
+        self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN",
+                                    "GATEKEEPER_BACKEND_DISABLED"])
 
     def test_most_of_the_inventory_is_now_editable(self):
         # Fase 5: de 9 para a maioria, sem tocar em segredo, chave critica nem caminho.
@@ -217,6 +220,15 @@ class ValidateTests(unittest.TestCase):
         ok, motivo = reg.validate("GATEKEEPER_BACKEND_CHAIN", "gemini,backend-que-nao-existe")
         self.assertFalse(ok)
         self.assertIn("gemini", motivo)
+
+    def test_backend_disabled_aceita_csv_de_backends_conhecidos_e_rejeita_lixo(self):
+        # Rodada 6: mesma guarda de GATEKEEPER_BACKEND_CHAIN, mesmo dominio.
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_DISABLED", "")[0])
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_DISABLED", "openrouter")[0])
+        self.assertTrue(reg.validate("GATEKEEPER_BACKEND_DISABLED", "openrouter, ollama")[0])
+        ok, motivo = reg.validate("GATEKEEPER_BACKEND_DISABLED", "openrouter,backend-que-nao-existe")
+        self.assertFalse(ok)
+        self.assertIn("openrouter", motivo)
 
     def test_fallback_backend_reclassificado_ainda_aceita_vazio_e_rejeita_lixo(self):
         # Fase 15 (Rodada 3): reclassificado de `text` pra `enum` -- vazio (sem fallback) continua
@@ -415,6 +427,45 @@ class EffectiveSourceTests(unittest.TestCase):
         )
         for chave in continuam_travadas:
             self.assertFalse(reg.SETTINGS[chave].remote_editable, chave)
+
+
+class DisabledBackendsTests(unittest.TestCase):
+    """Rodada 6: `disabled_backends()` e o ponto unico de leitura -- gatekeeper.py, providers.py
+    e plan_review/backends.py todos chamam esta funcao em vez de reparsear o CSV cada um."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cfg-reg-disabled-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        (self.tmp / "settings.json").write_text(json.dumps({"env": {}}), encoding="utf-8")
+        self.restaurar = os.environ.pop("GATEKEEPER_BACKEND_DISABLED", None)
+
+    def tearDown(self):
+        if self.restaurar is not None:
+            os.environ["GATEKEEPER_BACKEND_DISABLED"] = self.restaurar
+        else:
+            os.environ.pop("GATEKEEPER_BACKEND_DISABLED", None)
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _settings(self, valor: str):
+        (self.tmp / "settings.json").write_text(
+            json.dumps({"env": {"GATEKEEPER_BACKEND_DISABLED": valor},
+                       "hooks": {"PreToolUse": []}}), encoding="utf-8")
+
+    def test_vazio_por_padrao(self):
+        self.assertEqual(reg.disabled_backends(), frozenset())
+
+    def test_le_o_csv_gravado(self):
+        self._settings("openrouter, ollama")
+        self.assertEqual(reg.disabled_backends(), frozenset({"openrouter", "ollama"}))
+
+    def test_nome_desconhecido_e_ignorado_em_vez_de_desativar_algo_errado(self):
+        self._settings("openrouter,nome-que-nao-existe")
+        self.assertEqual(reg.disabled_backends(), frozenset({"openrouter"}))
 
 
 if __name__ == "__main__":

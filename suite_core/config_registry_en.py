@@ -15,6 +15,7 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_AUTO_FLOOR": "Autonomous-mode floor: how much the guardian resolves on its own.",
     "GATEKEEPER_BACKEND": "Primary backend.",
     "GATEKEEPER_BACKEND_CHAIN": "Ordered chain, csv. One invalid value drops every decision to 'ask'.",
+    "GATEKEEPER_BACKEND_DISABLED": "Disabled backends, csv. Skipped even if listed in the chain.",
     "GATEKEEPER_CACHE_TTL": "Decision cache lifetime.",
     "GATEKEEPER_CB_PERMANENT_COOLDOWN": "Cooldown for permanent errors, such as quota or credentials.",
     "GATEKEEPER_CB_RESET": "Cooldown of a backend with an open circuit.",

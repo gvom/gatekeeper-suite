@@ -301,6 +301,13 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_BACKEND_CHAIN", "backends", "text", "",
        "Cadeia ordenada, csv. Um valor invalido derruba toda decisao para 'ask'.",
        sensitivity="critical", essential=True, remote_editable=True),
+    # Rodada 6: backends desativados pelo dono -- pulados em QUALQUER cadeia (mesmo que apareçam
+    # em GATEKEEPER_BACKEND_CHAIN ou sejam passados explicitamente). CSV, vazio por padrao (nada
+    # desativado, comportamento de hoje). Framing "desativado" em vez de "ativado": um backend
+    # novo adicionado a allowlist no futuro nasce habilitado sem precisar tocar aqui.
+    _s("GATEKEEPER_BACKEND_DISABLED", "backends", "text", "",
+       "Backends desativados, csv. Pulados mesmo se estiverem na cadeia.",
+       sensitivity="critical", remote_editable=True),
     # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- mesmo dominio de GATEKEEPER_BACKEND
     # acima, mais vazio (sem fallback, o valor mais comum hoje).
     _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "enum", "",
@@ -628,7 +635,8 @@ def validate(key: str, valor: object, *, require_editable: bool = False) -> Tupl
     # Fase 17 do redesign de UX (Rodada 3): unica chave `text` com validacao de formato -- CSV de
     # backends, cada parte precisa estar na mesma allowlist canonica de GATEKEEPER_BACKEND. Sem
     # isto, o controle novo da Mini App (so allowlist) nao impediria um POST forjado direto na API.
-    if key == "GATEKEEPER_BACKEND_CHAIN":
+    # Rodada 6: GATEKEEPER_BACKEND_DISABLED e o mesmo formato/dominio, mesma guarda.
+    if key in ("GATEKEEPER_BACKEND_CHAIN", "GATEKEEPER_BACKEND_DISABLED"):
         conhecidos = SETTINGS["GATEKEEPER_BACKEND"].choices
         partes = [p.strip() for p in texto.split(",") if p.strip()]
         desconhecidas = [p for p in partes if p not in conhecidos]
@@ -771,6 +779,21 @@ def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
     if do_processo is not None:
         return do_processo, "process-env"
     return padrao, "default"
+
+
+def disabled_backends(*, cwd: str = "") -> frozenset:
+    """Backends que o dono desativou (Rodada 6) -- ponto unico de leitura/parse de
+    `GATEKEEPER_BACKEND_DISABLED`, pra `gatekeeper.py`, `providers.py` e `plan_review/backends.py`
+    nao reimplementarem o mesmo CSV 3 vezes com risco de divergir.
+
+    So devolve nomes que estao mesmo na allowlist canonica -- um valor desconhecido que passou
+    (por exemplo, gravado antes de uma migracao) e ignorado aqui em vez de "desativar" um nome
+    que nao corresponde a nenhum backend real.
+    """
+    texto, _origem = effective("GATEKEEPER_BACKEND_DISABLED", cwd=cwd)
+    conhecidos = SETTINGS["GATEKEEPER_BACKEND"].choices
+    partes = {p.strip() for p in str(texto or "").split(",") if p.strip()}
+    return frozenset(partes & set(conhecidos))
 
 
 def _from_file_env(key: str, value: object) -> bool:
