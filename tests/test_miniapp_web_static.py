@@ -89,6 +89,16 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("'actions'", js)
         self.assertIn("empty.svg", js)
 
+    def test_chips_de_backend_ativado_desativado_existem(self):
+        # Rodada 6: GATEKEEPER_BACKEND_DISABLED ganha o mesmo componente de chips da Fase 15
+        # (multi-selecao), semantica invertida (chip = ativado, valor gravado = desativados).
+        js = (WEB / "screens_read.js").read_text(encoding="utf-8")
+        self.assertIn("attachBackendEnabledChips", js)
+        self.assertRegex(js, r"GATEKEEPER_BACKEND_DISABLED.*attachBackendEnabledChips")
+        # Mesma allowlist canonica de 8 backends ja usada pelo editor da chain (Fase 17) --
+        # reaproveitada, nao duplicada com uma lista diferente.
+        self.assertIn("BACKEND_CHAIN_CONHECIDOS", js)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
