@@ -326,6 +326,16 @@ def _backend_has_credentials(backend: str) -> bool:
 _KNOWN_BACKENDS = ("ollama", "claude", "openai", "openrouter", "huggingface",
                    "custom", "cerebras", "gemini")
 
+
+def _disabled_backends() -> frozenset:
+    """Rodada 6: GATEKEEPER_BACKEND_DISABLED, via o mesmo ponto unico de leitura que
+    providers.py e plan_review/backends.py usam -- nunca reparseia o CSV aqui."""
+    try:
+        from suite_core.config_registry import disabled_backends
+        return disabled_backends()
+    except Exception:
+        return frozenset()
+
 # Variavel que falta quando o backend nao tem credencial. Serve para o log dizer o que fazer
 # em vez de descartar o backend em silencio — os nomes sao inconsistentes de proposito
 # historico (OPENROUTER_API_KEY sem prefixo, GATEKEEPER_CEREBRAS_API_KEY com), o que faz
@@ -392,6 +402,9 @@ def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
         if not _backend_has_credentials(b):
             hint = _BACKEND_CRED_HINT.get(b)
             dropped.append((b, f"sem credencial: defina {hint}" if hint else "sem credencial"))
+            continue
+        if b in _disabled_backends():
+            dropped.append((b, "desativado pelo dono (GATEKEEPER_BACKEND_DISABLED)"))
             continue
         chain.append(b)
     if dropped:

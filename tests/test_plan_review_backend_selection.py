@@ -95,9 +95,20 @@ class TestSelecaoDeBackends(unittest.TestCase):
                 return b in self.abertos
 
         pb._load_gatekeeper = lambda: Falso
+        # Rodada 6: `build_callers(backends=[...])` consulta config_registry.disabled_backends()
+        # de verdade -- isola CLAUDE_CONFIG_DIR pra estes testes nao dependerem de nada gravado
+        # na maquina real que os roda.
+        self.tmp = Path(tempfile.mkdtemp(prefix="prb-disabled-"))
+        self.anterior_config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
 
     def tearDown(self):
         pb._load_gatekeeper = self.original
+        if self.anterior_config_dir is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior_config_dir
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_none_usa_a_cadeia_inteira(self):
         self.assertEqual(pb.active_backends(None), ["ollama", "cerebras", "gemini"])
@@ -136,6 +147,19 @@ class TestSelecaoDeBackends(unittest.TestCase):
     def test_build_callers_explicito_ainda_manda(self):
         # `backends=` explicito e usado por teste e nao pode ser filtrado pela selecao.
         self.assertEqual(len(pb.build_callers(backends=["x", "y"], selected=())), 2)
+
+    def test_build_callers_explicito_respeita_desativados(self):
+        # `backends=` explicito e o UNICO caminho que bypassa active_backends() (e o filtro que
+        # ela herda de graca de _build_backend_chain(), ja coberto por tests/test_backend_disabled.py) --
+        # por isso precisa do proprio filtro contra GATEKEEPER_BACKEND_DISABLED.
+        (self.tmp / "settings.json").write_text(
+            '{"env": {"GATEKEEPER_BACKEND_DISABLED": "ollama"}}', encoding="utf-8")
+        nomes = [c.backend_name for c in pb.build_callers(backends=["ollama", "gemini"])]
+        self.assertEqual(nomes, ["gemini"])
+
+    def test_build_callers_explicito_sem_nada_desativado_intacto(self):
+        nomes = [c.backend_name for c in pb.build_callers(backends=["ollama", "gemini"])]
+        self.assertEqual(nomes, ["ollama", "gemini"])
 
 
 class TestInstalador(unittest.TestCase):

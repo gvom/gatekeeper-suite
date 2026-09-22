@@ -54,10 +54,15 @@ SPECS: Dict[str, ProviderSpec] = {
 
 def configured_chain(env: Mapping[str, str]) -> Tuple[str, ...]:
     raw = str(env.get("GATEKEEPER_BACKEND_CHAIN") or env.get("GATEKEEPER_BACKEND") or "")
+    # Rodada 6: backend desativado pelo dono nunca aparece aqui -- health/probe/CLI nao podem
+    # mostrar como candidato um backend que a decisao real (gatekeeper.py) ja pula. Le direto do
+    # `env` recebido (mesmo estilo do resto desta funcao), nao via config_registry.effective(),
+    # pra continuar pura/testavel sem precisar de CLAUDE_CONFIG_DIR.
+    desativados = {p.strip().lower() for p in str(env.get("GATEKEEPER_BACKEND_DISABLED") or "").split(",") if p.strip()}
     values: List[str] = []
     for part in raw.split(","):
         backend = part.strip().lower()
-        if backend and backend not in values:
+        if backend and backend not in values and backend not in desativados:
             values.append(backend)
     return tuple(values)
 

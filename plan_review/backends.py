@@ -140,5 +140,16 @@ def build_callers(*, backends: Optional[Sequence[str]] = None,
     teto. Quem monta a cascata passa `append_headless=True` ao `Panel`, e assim o mais caro
     (~US$ 0,42) fica no fim — rede de segurança, não primeira escolha.
     """
-    nomes = list(backends) if backends is not None else active_backends(selected)
+    if backends is not None:
+        # Rodada 6: `backends=[...]` explícito pulava active_backends() inteiro -- e com ele, o
+        # filtro de backend desativado que active_backends()/_build_backend_chain() já aplicam.
+        # "Indisponível pra uso" vale mesmo quando alguém lista o nome explicitamente.
+        try:
+            from suite_core.config_registry import disabled_backends
+            proibidos = disabled_backends()
+        except Exception:
+            proibidos = frozenset()
+        nomes = [b for b in backends if str(b).strip().lower() not in proibidos]
+    else:
+        nomes = active_backends(selected)
     return tuple(make_caller(nome, dispatch=dispatch) for nome in nomes)
