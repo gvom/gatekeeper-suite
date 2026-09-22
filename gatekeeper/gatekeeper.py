@@ -399,12 +399,15 @@ def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
         if b not in _KNOWN_BACKENDS:
             dropped.append((b, "nome desconhecido; nao existe no dispatch"))
             continue
+        if b in _disabled_backends():
+            # Antes da checagem de credencial de proposito: "o dono desligou" e uma escolha
+            # deliberada, e o motivo relatado deve dizer ISSO, nao "sem credencial" por
+            # coincidencia de o backend tambem nao estar configurado.
+            dropped.append((b, "desativado pelo dono (GATEKEEPER_BACKEND_DISABLED)"))
+            continue
         if not _backend_has_credentials(b):
             hint = _BACKEND_CRED_HINT.get(b)
             dropped.append((b, f"sem credencial: defina {hint}" if hint else "sem credencial"))
-            continue
-        if b in _disabled_backends():
-            dropped.append((b, "desativado pelo dono (GATEKEEPER_BACKEND_DISABLED)"))
             continue
         chain.append(b)
     if dropped:

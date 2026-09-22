@@ -70,6 +70,18 @@ class BackendChainDisabledTests(unittest.TestCase):
         self.assertEqual(chain, [])
         self.assertEqual(dropped, [("openrouter", "desativado pelo dono (GATEKEEPER_BACKEND_DISABLED)")])
 
+    def test_desativado_vence_o_motivo_mesmo_sem_credencial(self):
+        # Achado ao vivo do gate (Rodada 6, Fase 6): a checagem de credencial rodava ANTES da de
+        # desativado, entao um backend desativado E sem credencial saia relatado como "sem
+        # credencial" -- verdade incompleta, escondia a decisao real do dono. Desativado precisa
+        # vencer o motivo relatado, nao so o resultado (fora da cadeia de qualquer jeito).
+        self.qg._backend_has_credentials = lambda b: False
+        self.qg._BACKEND_CHAIN_RAW = "openrouter"
+        self.qg._disabled_backends = lambda: frozenset({"openrouter"})
+        chain, dropped = self.qg._build_backend_chain_verbose()
+        self.assertEqual(chain, [])
+        self.assertEqual(dropped, [("openrouter", "desativado pelo dono (GATEKEEPER_BACKEND_DISABLED)")])
+
 
 class ConfiguredChainDisabledTests(unittest.TestCase):
     """`suite_core/providers.py::configured_chain()` -- usado por health/probe/CLI."""
