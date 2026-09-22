@@ -650,15 +650,55 @@ def command_metrics(args: argparse.Namespace) -> int:
     return 0
 
 
+def _backend_roster(env: dict) -> list[dict]:
+    """Rodada 6: os 8 backends conhecidos (nao so os que estao na cadeia), cada um com o estado
+    ativado/desativado -- pra `providers list` mostrar o quadro completo, nao so quem esta
+    participando agora."""
+    from suite_core import config_registry as reg
+    desativados = reg.disabled_backends()
+    conhecidos = reg.SETTINGS["GATEKEEPER_BACKEND"].choices
+    return [{"backend": nome, "enabled": nome not in desativados} for nome in conhecidos]
+
+
 def command_providers(args: argparse.Namespace) -> int:
     env = _settings_env()
     if getattr(args, "provider_command", None) in (None, "list"):
         chain = configured_chain(env)
+        roster = _backend_roster(env)
         if getattr(args, "json", False):
-            _print_json({"chain": list(chain)})
+            _print_json({"chain": list(chain), "backends": roster})
         else:
             print("Configured provider chain:", ", ".join(chain) or "none")
+            print("Backends:")
+            for item in roster:
+                marca = "on " if item["enabled"] else "OFF"
+                print(f"  [{marca}] {item['backend']}")
         return 0 if chain else 1
+    if args.provider_command in ("enable", "disable"):
+        from suite_core import config_registry as reg
+        nome = str(args.backend).strip().lower()
+        conhecidos = reg.SETTINGS["GATEKEEPER_BACKEND"].choices
+        if nome not in conhecidos:
+            msg = f"unknown backend: {nome} (accepted: {' | '.join(conhecidos)})"
+            if getattr(args, "json", False):
+                _print_json({"ok": False, "detail": msg})
+            else:
+                print(msg)
+            return 2
+        atuais = set(reg.disabled_backends())
+        if args.provider_command == "disable":
+            atuais.add(nome)
+        else:
+            atuais.discard(nome)
+        novo_csv = ",".join(sorted(atuais))
+        ok, detalhe = _configure_route("GATEKEEPER_BACKEND_DISABLED", novo_csv, advanced=False)
+        if getattr(args, "json", False):
+            _print_json({"ok": ok, "detail": detalhe, "backend": nome,
+                        "enabled": args.provider_command == "enable"})
+        else:
+            print(detalhe if not ok else
+                 f"{nome}: {'enabled' if args.provider_command == 'enable' else 'disabled'}")
+        return 0 if ok else 1
     if args.provider_command == "check":
         probes = probe_chain(env, timeout=args.timeout)
         if args.json:
@@ -1256,6 +1296,12 @@ def build_parser() -> argparse.ArgumentParser:
     provlist = provsub.add_parser("list"); provlist.add_argument("--json", action="store_true")
     provcheck = provsub.add_parser("check"); provcheck.add_argument("--timeout", type=float, default=12.0); provcheck.add_argument("--json", action="store_true")
     provmodels = provsub.add_parser("models"); provmodels.add_argument("backend"); provmodels.add_argument("--timeout", type=float, default=12.0); provmodels.add_argument("--json", action="store_true")
+    # Rodada 6: liga/desliga um backend individualmente -- desativado, e pulado em qualquer
+    # cadeia (mesmo listado em GATEKEEPER_BACKEND_CHAIN ou pedido explicitamente).
+    provenable = provsub.add_parser("enable", help="turn one backend back on")
+    provenable.add_argument("backend"); provenable.add_argument("--json", action="store_true")
+    provdisable = provsub.add_parser("disable", help="turn one backend off, skipped even if in the chain")
+    provdisable.add_argument("backend"); provdisable.add_argument("--json", action="store_true")
     providers.set_defaults(func=command_providers, provider_command="list", json=False)
 
     remote = sub.add_parser("remote", help="verify the Telegram approval path end to end")

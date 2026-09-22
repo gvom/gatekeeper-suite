@@ -42,6 +42,13 @@ class CliErgonomicsTests(unittest.TestCase):
         args = build_parser().parse_args(["providers"])
         self.assertEqual(args.provider_command, "list")
 
+    def test_providers_enable_disable_parse_the_backend_name(self):
+        # Rodada 6.
+        args = build_parser().parse_args(["providers", "disable", "openrouter"])
+        self.assertEqual((args.provider_command, args.backend), ("disable", "openrouter"))
+        args = build_parser().parse_args(["providers", "enable", "openrouter"])
+        self.assertEqual((args.provider_command, args.backend), ("enable", "openrouter"))
+
 
 class HealthTelegramTests(unittest.TestCase):
     BASE = {"GATEKEEPER_REMOTE": "telegram", "GATEKEEPER_REMOTE_TOKEN": "123:abc"}
