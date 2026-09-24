@@ -2647,33 +2647,99 @@ _chosen, _calls = _run_form([_Q_SINGLE], ["t:<tok>:0:0"], lease_ok=False)
 chk("fila ocupada -> None", "ok" if _chosen is None else "fail", "ok")
 chk("fila ocupada -> nao envia mensagem", str(len(_methods(_calls, "sendMessage"))), "0")
 
-# PermissionRequest do mesmo AskUserQuestion nao repete o formulario
-import io as _io, contextlib as _ctx
-def _run_question_hook(hook_event):
+# PermissionRequest do mesmo AskUserQuestion nao repete o formulario (Rodada 7: e entrega a
+# resposta gravada pelo PreToolUse, porque no CC 2.1.280 o `updatedInput` do PreToolUse deixou
+# de suprimir o PermissionRequest)
+import io as _io, contextlib as _ctx, tempfile as _tmpq, time
+_qstore_dir = _tmpq.mkdtemp()
+_qstore_saved = qg.QUESTION_ANSWERS_FILE
+qg.QUESTION_ANSWERS_FILE = os.path.join(_qstore_dir, "qa.json")
+
+def _run_question_hook(hook_event, session="sess-q", questions=None, tool_use_id="", remote_choice=None):
     calls = []
-    saved = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ENABLED)
+    saved = (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ENABLED, qg._question_ask_remote)
     qg.REMOTE_TOKEN = "fake"; qg.REMOTE_CHAT_ID = "123"; qg.REMOTE_ENABLED = True
     qg._tg_api = lambda m, p, t, **_kw: (calls.append((m, p)), {"ok": True, "result": []})[1]
+    def _fake_remote(qs, deadline, ctx, session_id=""):
+        calls.append(("form", qs))
+        return remote_choice
+    qg._question_ask_remote = _fake_remote
     buf = _io.StringIO()
+    ev = {"hook_event_name": hook_event, "tool_name": "AskUserQuestion", "session_id": session,
+          "tool_input": {"questions": questions or [_Q_SINGLE]}}
+    if tool_use_id:
+        ev["tool_use_id"] = tool_use_id
     try:
         with _ctx.redirect_stdout(buf):
             try:
-                qg._handle_question_event({"hook_event_name": hook_event,
-                                           "tool_name": "AskUserQuestion",
-                                           "tool_input": {"questions": [_Q_SINGLE]}})
+                qg._handle_question_event(ev)
             except SystemExit:
                 pass
         return _json.loads(buf.getvalue() or "{}"), calls
     finally:
-        (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ENABLED) = saved
+        (qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID, qg._tg_api, qg.REMOTE_ENABLED, qg._question_ask_remote) = saved
 
-_out_pr, _calls_pr = _run_question_hook("PermissionRequest")
-chk("PermissionRequest nao reenvia formulario",
-    "ok" if not [1 for (m, _p) in _calls_pr if m == "sendMessage"] else "fail", "ok")
-chk("PermissionRequest usa schema decision.behavior",
-    _out_pr.get("hookSpecificOutput", {}).get("decision", {}).get("behavior", ""), "allow")
-chk("PermissionRequest nao carrega updatedInput",
-    "ok" if "updatedInput" not in _out_pr.get("hookSpecificOutput", {}) else "fail", "ok")
+_forms = lambda calls: [1 for (m, _p) in calls if m in ("form", "sendMessage")]
+
+# Sem resposta gravada: PermissionRequest nao reenvia e se abstem (dialogo nativo decide)
+_out_pr, _calls_pr = _run_question_hook("PermissionRequest", session="sess-vazia")
+chk("PermissionRequest nao reenvia formulario", "ok" if not _forms(_calls_pr) else "fail", "ok")
+chk("PermissionRequest sem resposta gravada se abstem",
+    "ok" if "hookSpecificOutput" not in _out_pr else "fail", "ok")
+
+# PreToolUse respondido no Telegram -> PermissionRequest entrega a resposta dentro de `decision`
+_out_pre, _ = _run_question_hook("PreToolUse", session="sess-a", tool_use_id="tu-1", remote_choice={0: [1]})
+_ans_pre = _out_pre.get("hookSpecificOutput", {}).get("updatedInput", {}).get("answers")
+chk("PreToolUse respondido carrega answers", "ok" if _ans_pre else "fail", "ok")
+_out_pr2, _calls_pr2 = _run_question_hook("PermissionRequest", session="sess-a")
+_dec = _out_pr2.get("hookSpecificOutput", {}).get("decision", {})
+chk("PermissionRequest com resposta gravada -> allow", _dec.get("behavior", ""), "allow")
+chk("PermissionRequest entrega answers em decision.updatedInput",
+    "ok" if _dec.get("updatedInput", {}).get("answers") == _ans_pre else "fail", "ok")
+chk("PermissionRequest devolve as questions originais",
+    "ok" if _dec.get("updatedInput", {}).get("questions") == [_Q_SINGLE] else "fail", "ok")
+chk("updatedInput nao vai no topo do hookSpecificOutput",
+    "ok" if "updatedInput" not in _out_pr2.get("hookSpecificOutput", {}) else "fail", "ok")
+chk("PermissionRequest nao reenvia formulario (com resposta)", "ok" if not _forms(_calls_pr2) else "fail", "ok")
+
+# Isolamento da chave
+_out_other, _ = _run_question_hook("PermissionRequest", session="sess-b")
+chk("sessao diferente nao herda resposta", "ok" if "hookSpecificOutput" not in _out_other else "fail", "ok")
+_Q_OUTRAS_OPCOES = dict(_Q_SINGLE, options=[{"label": "Z1"}, {"label": "Z2"}])
+_out_opts, _ = _run_question_hook("PermissionRequest", session="sess-a", questions=[_Q_OUTRAS_OPCOES])
+chk("mesma pergunta com opcoes diferentes nao herda",
+    "ok" if "hookSpecificOutput" not in _out_opts else "fail", "ok")
+
+# TTL vencido
+_st = qg._question_store_load()
+for _k in _st:
+    _st[_k]["ts"] = time.time() - qg.QUESTION_ANSWER_TTL - 5
+qg._question_store_save(_st)
+_out_ttl, _ = _run_question_hook("PermissionRequest", session="sess-a")
+chk("resposta com TTL vencido nao e entregue", "ok" if "hookSpecificOutput" not in _out_ttl else "fail", "ok")
+
+# Fase 3: segunda passagem PreToolUse do mesmo tool_use nao reenvia e reaproveita a resposta
+_run_question_hook("PreToolUse", session="sess-r", tool_use_id="tu-9", remote_choice={0: [0]})
+_out_rep, _calls_rep = _run_question_hook("PreToolUse", session="sess-r", tool_use_id="tu-9", remote_choice={0: [1]})
+chk("mesmo tool_use_id nao reabre formulario", "ok" if not _forms(_calls_rep) else "fail", "ok")
+chk("mesmo tool_use_id reaproveita a resposta",
+    "ok" if _out_rep.get("hookSpecificOutput", {}).get("updatedInput", {}).get("answers")
+    == {_Q_SINGLE["question"]: _Q_SINGLE["options"][0]["label"]} else "fail", "ok")
+_out_novo, _calls_novo = _run_question_hook("PreToolUse", session="sess-r", tool_use_id="tu-10", remote_choice={0: [1]})
+chk("tool_use_id diferente com a mesma pergunta reenvia", "ok" if _forms(_calls_novo) else "fail", "ok")
+
+# Sem tool_use_id: janela de 60s
+_run_question_hook("PreToolUse", session="sess-w", remote_choice=None)
+_, _calls_w1 = _run_question_hook("PreToolUse", session="sess-w", remote_choice=None)
+chk("sem tool_use_id, repeticao dentro da janela nao reenvia", "ok" if not _forms(_calls_w1) else "fail", "ok")
+_st = qg._question_store_load()
+for _k in _st:
+    _st[_k]["ts"] = time.time() - qg.QUESTION_REPEAT_WINDOW - 5
+qg._question_store_save(_st)
+_, _calls_w2 = _run_question_hook("PreToolUse", session="sess-w", remote_choice=None)
+chk("sem tool_use_id, apos a janela volta a enviar", "ok" if _forms(_calls_w2) else "fail", "ok")
+
+qg.QUESTION_ANSWERS_FILE = _qstore_saved
 
 # ── elicitacao MCP ──
 print("\n── elicitacao MCP ──")

@@ -5951,10 +5951,15 @@ def build_output(hook_event: str, decision: str, reason: str, updated_input: Opt
         # Abster-se agora e NAO emitir `hookSpecificOutput` (ele e opcional no topo); a razao do
         # deny viaja em `decision.message`, que e onde o schema novo a aceita.
         if decision == "allow":
+            # `updatedInput` vai DENTRO de `decision` neste evento (doc: PermissionRequest decision
+            # control). E o unico jeito de o AskUserQuestion receber as `answers` aqui.
+            permitido: dict = {"behavior": "allow"}
+            if isinstance(updated_input, dict) and updated_input:
+                permitido["updatedInput"] = updated_input
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
-                    "decision": {"behavior": "allow"},
+                    "decision": permitido,
                 },
                 "systemMessage": annotated,
             }
@@ -7290,6 +7295,80 @@ def _question_answers(questions: List[dict], chosen: dict) -> dict:
     return answers
 
 
+# Respostas do formulario, para a passagem `PermissionRequest` do MESMO AskUserQuestion. Medido
+# em 2026-09-23 (CC 2.1.280): o `allow` + `updatedInput{answers}` do PreToolUse deixou de
+# suprimir o PermissionRequest, e um `allow` sem `updatedInput` ali abre o dialogo no terminal
+# com a pergunta que o dono ja respondeu no Telegram. O PermissionRequest nao traz
+# `tool_use_id` e o `tool_input` vem so com `questions`, entao a chave e sessao + formulario.
+QUESTION_ANSWERS_FILE = _gatekeeper_path("gatekeeper_question_answers.json")
+QUESTION_ANSWER_TTL = 600.0
+QUESTION_REPEAT_WINDOW = 60.0
+QUESTION_ANSWERS_MAX = 50
+QUESTION_OUTCOME_ANSWERED = "answered"
+QUESTION_OUTCOME_TERMINAL = "terminal"
+
+
+def _question_key(session_id: str, questions: List[dict]) -> str:
+    """Sessao + texto, header e rotulos das opcoes. Nunca o tool_input inteiro: no
+    PermissionRequest ele poderia vir com `answers` e mudar a chave."""
+    forma = [[str(q.get("question", "")), str(q.get("header", "")),
+              [str(o.get("label", "")) for o in _question_options(q)]] for q in questions]
+    bruto = json.dumps([str(session_id or ""), forma], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(bruto.encode("utf-8")).hexdigest()[:32]
+
+
+def _question_store_load(now: Optional[float] = None) -> dict:
+    agora = time.time() if now is None else now
+    try:
+        with open(QUESTION_ANSWERS_FILE, encoding="utf-8") as f:
+            dados = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    return {k: v for k, v in dados.items()
+            if isinstance(v, dict) and agora - float(v.get("ts") or 0) < QUESTION_ANSWER_TTL}
+
+
+def _question_store_save(dados: dict) -> None:
+    if len(dados) > QUESTION_ANSWERS_MAX:
+        mantidas = sorted(dados, key=lambda k: float(dados[k].get("ts") or 0))[-QUESTION_ANSWERS_MAX:]
+        dados = {k: dados[k] for k in mantidas}
+    tmp = QUESTION_ANSWERS_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False)
+        _troca_atomica(tmp, QUESTION_ANSWERS_FILE)
+    except OSError as e:
+        log(f"[QUESTION] store de respostas nao gravado: {type(e).__name__}: {e}")
+
+
+def _question_record(session_id: str, questions: List[dict], outcome: str,
+                     updated_input: Optional[dict] = None, tool_use_id: str = "",
+                     source: str = "") -> None:
+    dados = _question_store_load()
+    dados[_question_key(session_id, questions)] = {
+        "ts": time.time(), "outcome": outcome, "updated_input": updated_input,
+        "tool_use_id": str(tool_use_id or ""), "source": source, "used_by_pr": False,
+    }
+    _question_store_save(dados)
+
+
+def _question_lookup(session_id: str, questions: List[dict]) -> Optional[dict]:
+    if not questions:
+        return None
+    return _question_store_load().get(_question_key(session_id, questions))
+
+
+def _question_mark_used(session_id: str, questions: List[dict]) -> None:
+    """Marca, nao apaga: a segunda passagem PreToolUse do mesmo tool_use ainda precisa dela."""
+    dados = _question_store_load()
+    chave = _question_key(session_id, questions)
+    if chave in dados:
+        dados[chave]["used_by_pr"] = True
+        _question_store_save(dados)
+
+
 def _question_describe(questions: List[dict]) -> str:
     return "; ".join(
         f"{q.get('header') or '?'}={len(_question_options(q))}op"
@@ -7980,21 +8059,43 @@ def _handle_question_event_inner(event: dict) -> None:
     """
     hook_event = event.get("hook_event_name", "PreToolUse")
     questions = _question_list(event)
+    sessao = str(event.get("session_id") or "")
     updated_input: Optional[dict] = None
     reason = _t("reason_question_free")
 
-    # O mesmo AskUserQuestion chega como PreToolUse e como PermissionRequest. Só o
-    # primeiro conduz o formulário: o segundo repetiria as mensagens no Telegram, e
-    # `updatedInput` não faz parte do schema de PermissionRequest.
+    # O mesmo AskUserQuestion chega como PreToolUse e como PermissionRequest. So o primeiro
+    # conduz o formulario; o segundo entrega a resposta que o primeiro gravou. Este ramo so
+    # recebe AskUserQuestion porque `main()` despacha por `tool_name == QUESTION_TOOL`.
     if hook_event != "PreToolUse":
-        log(f"[QUESTION] {hook_event}: liberando sem repetir o formulario")
-        output = build_output(hook_event, "allow", reason, None)
-        if output:
-            try:
-                print(json.dumps(output, ensure_ascii=False))
-            except (UnicodeEncodeError, OSError):
-                print(json.dumps(output, ensure_ascii=True))
+        gravada = _question_lookup(sessao, questions)
+        resposta = (gravada or {}).get("updated_input") \
+            if (gravada or {}).get("outcome") == QUESTION_OUTCOME_ANSWERED else None
+        if isinstance(resposta, dict) and resposta.get("answers"):
+            _question_mark_used(sessao, questions)
+            log(f"[QUESTION] {hook_event}: entregando a resposta gravada ({gravada.get('source') or '?'})")
+            _emit_question_output(build_output(hook_event, "allow",
+                                               _t("reason_question_answered"), resposta))
+        # Sem resposta: abster (sem hookSpecificOutput) e o dialogo nativo decide. Um `allow`
+        # sozinho nao basta para AskUserQuestion (doc) e so poluia o terminal.
+        log(f"[QUESTION] {hook_event}: sem resposta gravada; terminal decide")
         sys.exit(0)
+
+    # Segunda passagem PreToolUse do MESMO tool_use (medido: 15:27:57 e 15:31:20 de 2026-09-22,
+    # 400s de espera e mensagem duplicada). Reconhecida pelo tool_use_id; sem ele, pela janela.
+    anterior = _question_lookup(sessao, questions)
+    if anterior:
+        tuid = str(event.get("tool_use_id") or "")
+        mesmo = (tuid and tuid == anterior.get("tool_use_id")) or \
+            (not tuid and time.time() - float(anterior.get("ts") or 0) < QUESTION_REPEAT_WINDOW)
+        if mesmo:
+            reaproveitada = anterior.get("updated_input") \
+                if anterior.get("outcome") == QUESTION_OUTCOME_ANSWERED else None
+            log(f"[QUESTION] passagem repetida do mesmo tool_use; sem reenviar "
+                f"(desfecho anterior: {anterior.get('outcome')})")
+            _emit_question_output(build_output(
+                "PreToolUse", "allow",
+                _t("reason_question_answered") if reaproveitada else reason,
+                reaproveitada if isinstance(reaproveitada, dict) else None))
 
     log(f"[QUESTION] {len(questions)} pergunta(s) | {_question_describe(questions)}")
     if REMOTE_ENABLED and questions:
@@ -8022,11 +8123,23 @@ def _handle_question_event_inner(event: dict) -> None:
                 log(f"[QUESTION] respondido remotamente: {answers}")
                 _note_interaction_outcome("RESOLVED_ALLOW", "respondido via Telegram")
 
-    output = build_output("PreToolUse", "allow", reason, updated_input)
-    try:
-        print(json.dumps(output, ensure_ascii=False))
-    except (UnicodeEncodeError, OSError):
-        print(json.dumps(output, ensure_ascii=True))
+    if questions:
+        # Gravado ANTES de imprimir: o PermissionRequest chega ~2s depois e precisa achar isto.
+        _question_record(sessao, questions,
+                         QUESTION_OUTCOME_ANSWERED if updated_input else QUESTION_OUTCOME_TERMINAL,
+                         updated_input=updated_input,
+                         tool_use_id=str(event.get("tool_use_id") or ""),
+                         source="telegram" if updated_input else "")
+    _emit_question_output(build_output("PreToolUse", "allow", reason, updated_input))
+
+
+def _emit_question_output(output: Optional[dict]) -> None:
+    """Imprime a saida do hook de pergunta e encerra o processo."""
+    if output:
+        try:
+            print(json.dumps(output, ensure_ascii=False))
+        except (UnicodeEncodeError, OSError):
+            print(json.dumps(output, ensure_ascii=True))
     sys.exit(0)
 
 
