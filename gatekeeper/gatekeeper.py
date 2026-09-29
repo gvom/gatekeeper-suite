@@ -8213,6 +8213,23 @@ TERMINAL_WAIT_FILE = _gatekeeper_path("gatekeeper_terminal_wait.json")
 TERMINAL_WAIT_DEDUP = 120.0
 
 
+def _session_has_pending_remote(session_id: str) -> bool:
+    """Ha pedido de permissao desta sessao esperando o dono no Telegram, ainda no prazo?
+
+    Medido no gate (b) da Rodada 7: no CC 2.1.280 o dialogo nativo aparece enquanto o
+    PermissionRequest ainda espera o Telegram, e o `permission_prompt` disparava um aviso de
+    terminal por cima do pedido que o dono ja tinha no celular.
+    """
+    prefixo = f"{str(session_id or 'sem-sessao')[:40]}:"
+    agora = time.time()
+    for entrada in (_remote_ask_load().get("asks") or {}).values():
+        if (isinstance(entrada, dict) and str(entrada.get("state")) == ASK_PENDING
+                and str(entrada.get("cache_key") or "").startswith(prefixo)
+                and agora - float(entrada.get("ts") or 0) < REMOTE_TIMEOUT + 30):
+            return True
+    return False
+
+
 def _notify_terminal_waiting(event: dict) -> None:
     """Aviso de texto, sem botoes. Nunca decide nada e nunca escreve no stdout."""
     tipo = str(event.get("notification_type") or "")
@@ -8221,6 +8238,9 @@ def _notify_terminal_waiting(event: dict) -> None:
     if not (REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
         return
     sid = str(event.get("session_id") or "")
+    if tipo == "permission_prompt" and _session_has_pending_remote(sid):
+        log("[TERMINAL-WAIT] pedido desta sessao ja esta no Telegram; sem aviso duplicado")
+        return
     mensagem = redact(str(event.get("message") or event.get("title") or "")).strip()[:300] or "?"
     chave = hashlib.sha256(f"{sid}:{tipo}:{mensagem}".encode("utf-8")).hexdigest()[:16]
     agora = time.time()

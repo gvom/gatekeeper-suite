@@ -310,6 +310,27 @@ class TerminalEsperandoTests(unittest.TestCase):
         # "expirou" (pt) / "expired" (en): o idioma segue a config do ambiente.
         self.assertIn("expir", self.enviados[0]["text"])
 
+    def test_pedido_pendente_no_telegram_suprime_o_aviso(self):
+        # Gate (b): o dialogo nativo aparece enquanto o PermissionRequest espera o Telegram.
+        import time as _time
+        qg = self.qg
+        salvo = qg.REMOTE_ASK_FILE
+        qg.REMOTE_ASK_FILE = str(Path(self._tmp.name) / "asks.json")
+        try:
+            Path(qg.REMOTE_ASK_FILE).write_text(json.dumps({"asks": {"n1": {
+                "cache_key": "sess-tw:abc", "state": qg.ASK_PENDING, "ts": _time.time()}},
+                "active": {}}), encoding="utf-8")
+            self._main(self._evento())
+            self.assertEqual(self.enviados, [])
+            # Pendente de OUTRA sessao nao suprime.
+            Path(qg.REMOTE_ASK_FILE).write_text(json.dumps({"asks": {"n1": {
+                "cache_key": "outra:abc", "state": qg.ASK_PENDING, "ts": _time.time()}},
+                "active": {}}), encoding="utf-8")
+            self._main(self._evento())
+            self.assertEqual(len(self.enviados), 1)
+        finally:
+            qg.REMOTE_ASK_FILE = salvo
+
     def test_segredo_na_mensagem_sai_redigido(self):
         self._main(self._evento(msg="rodar com password=hunter2hunter2"))
         self.assertNotIn("hunter2hunter2", self.enviados[0]["text"])
