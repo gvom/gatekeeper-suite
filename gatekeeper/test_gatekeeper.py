@@ -4122,6 +4122,80 @@ try:
 finally:
     (qg.REMOTE_ENABLED, qg.remote_ask) = _salvo
 
+# ── Rodada 7, Fase 2: decisao do dono no Telegram vence no PermissionRequest ─────
+# Medido na auditoria (chave 77079dc8): PreToolUse `allow/remoto` e o PermissionRequest seguinte
+# redecidido por `autonomo`. Um `stop` do resolvedor ali teria negado por cima do sim do dono.
+print("\n── Rodada 7: decisao do dono vence no PermissionRequest ──")
+_agora_r7 = time.time()
+_resp = lambda outcome, ts=None, state=None: {
+    "state": state or qg.ASK_ANSWERED, "outcome": outcome, "ts": _agora_r7 if ts is None else ts}
+chk("helper: allow do dono reusa", str((qg._remote_answered_decision(_resp("a")) or ("-",))[0]), "allow")
+chk("helper: deny do dono reusa", str((qg._remote_answered_decision(_resp("d")) or ("-",))[0]), "deny")
+chk("helper: codigo pre-P06 reusa como allow",
+    str((qg._remote_answered_decision(_resp("U")) or ("-",))[0]), "allow")
+chk("helper: decisao local nao reusa", str(qg._remote_answered_decision(_resp("l"))), "None")
+chk("helper: sem outcome nao reusa", str(qg._remote_answered_decision(_resp(""))), "None")
+chk("helper: pendente nao reusa",
+    str(qg._remote_answered_decision(_resp("a", state=qg.ASK_PENDING))), "None")
+chk("helper: fora da janela anti-reenvio nao reusa",
+    str(qg._remote_answered_decision(_resp("a", ts=_agora_r7 - 10 * max(qg.REMOTE_TIMEOUT, 60)))), "None")
+chk("helper: sem registro nao reusa", str(qg._remote_answered_decision(None)), "None")
+
+_ev_r7 = {"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+          "tool_input": {"command": "rm -rf build-r7"}, "session_id": "sess-r7",
+          "cwd": _os.getcwd(), "permission_mode": "default"}
+_chamadas_r7 = {"auto": 0, "conteudo": 0, "remoto": 0, "escopo": []}
+_salvo_r7 = (qg.REMOTE_ENABLED, qg._remote_ask_active, qg._is_autonomous, qg._autonomous_resolve,
+             qg._content_review, qg.remote_ask)
+_registro_r7 = {"v": None}
+
+def _ativo_falso(escopo, *a, **k):
+    _chamadas_r7["escopo"].append(escopo)
+    return ("n-r7", _registro_r7["v"]) if _registro_r7["v"] else (None, None)
+
+def _auto_falso(ev, dec, reason):
+    _chamadas_r7["auto"] += 1
+    return ("deny", "[AUTO-RESOLVE stop|piso=open] resolvedor falso", None)
+
+qg.REMOTE_ENABLED = True
+qg._remote_ask_active = _ativo_falso
+qg._is_autonomous = lambda *a, **k: True
+qg._autonomous_resolve = _auto_falso
+qg._content_review = lambda *a, **k: (_chamadas_r7.__setitem__("conteudo", _chamadas_r7["conteudo"] + 1), None)[1]
+qg.remote_ask = lambda *a, **k: (_chamadas_r7.__setitem__("remoto", _chamadas_r7["remoto"] + 1), ("ask", "x"))[1]
+try:
+    qg.cache_set(qg.make_cache_key(_ev_r7), "ask", "risco alto")
+    # Baseline: sem decisao do dono, o autonomo decide (e aqui nega).
+    _out_b, _ = _rodar_main(_ev_r7)
+    chk("sem decisao do dono o autonomo decide (baseline)",
+        str(_out_b.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "deny")
+    chk("sem decisao do dono o resolvedor e consultado", str(_chamadas_r7["auto"]), "1")
+    chk("consulta usa o escopo sessao+chave",
+        "ok" if _chamadas_r7["escopo"] and _chamadas_r7["escopo"][0]
+        == qg._ask_scope("sess-r7", qg.make_cache_key(_ev_r7)) else "fail", "ok")
+    # Com o allow do dono gravado: vence, sem conteudo, sem autonomo, sem novo remoto.
+    _registro_r7["v"] = _resp("a")
+    _chamadas_r7.update(auto=0, conteudo=0, remoto=0)
+    _out_d, _ = _rodar_main(_ev_r7)
+    chk("allow do dono vence o stop do autonomo",
+        str(_out_d.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "allow")
+    chk("decisao do dono dispensa o resolvedor", str(_chamadas_r7["auto"]), "0")
+    chk("decisao do dono dispensa a revisao de conteudo", str(_chamadas_r7["conteudo"]), "0")
+    chk("decisao do dono nao reabre o remoto", str(_chamadas_r7["remoto"]), "0")
+    # Deny do dono tambem vence.
+    _registro_r7["v"] = _resp("d")
+    _out_n, _ = _rodar_main(_ev_r7)
+    chk("deny do dono vence",
+        str(_out_n.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "deny")
+    # Registro sem outcome: fluxo normal.
+    _registro_r7["v"] = _resp("")
+    _chamadas_r7.update(auto=0)
+    _rodar_main(_ev_r7)
+    chk("registro sem outcome segue o fluxo normal", str(_chamadas_r7["auto"]), "1")
+finally:
+    (qg.REMOTE_ENABLED, qg._remote_ask_active, qg._is_autonomous, qg._autonomous_resolve,
+     qg._content_review, qg.remote_ask) = _salvo_r7
+
 # ── §14.1: precedencia, escopo por sessao e delegacao ao terminal ────────────────
 print()
 print("── PermissionRequest: precedencia e escopo ──")

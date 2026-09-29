@@ -8389,6 +8389,33 @@ def _ask_session_line(event: dict) -> str:
     return f"{_t('ask_session')}: {redact(origem)} · {estado}"
 
 
+def _remote_answered_decision(active: Optional[dict]) -> Optional[Tuple[str, str]]:
+    """Decisao explicita do dono (allow/deny) ja gravada para esta chamada, dentro da janela
+    anti-reenvio (D12). None quando nao ha o que reusar.
+
+    Unica leitura dessa regra: o reuso dentro de `_remote_ask_legacy` e o atalho do
+    `PermissionRequest` em `main()` passam por aqui. "Decisao local", registro sem `outcome`,
+    `unsent` e registro fora da janela nunca reusam.
+    """
+    if not isinstance(active, dict):
+        return None
+    if str(active.get("state")) != ASK_ANSWERED:
+        return None
+    if time.time() >= _remote_ask_resend_block(active):
+        return None
+    code = str(active.get("outcome") or "")
+    # Compat pre-P06: cliques de estado nao gravam mais `answered` com estes codigos, mas uma
+    # entry gravada ANTES do upgrade ainda pode estar na janela — e naquela epoca eram allow.
+    if code in ("U", "B", "A", "C"):
+        decisao, motivo = "allow", "[REMOTE] aprovado remotamente pelo dono"
+    else:
+        decisao, motivo = {"a": ("allow", _t("reason_remote_allow")),
+                           "d": ("deny", _t("reason_remote_deny"))}.get(code, (None, ""))
+    if decisao not in ("allow", "deny"):
+        return None
+    return decisao, _t("reason_reused", reason=motivo)
+
+
 def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                        tier: str, reason: str, cache_key: str = "") -> Tuple[str, str]:
     """Envia a pergunta ao dono via Telegram e aguarda a resposta autenticada.
@@ -8517,19 +8544,11 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # ignora-la. So decisao explicita (allow/deny, inclusive os codigos com efeito
             # colateral, ja aplicado no toque) reusa; "decisao local" e registro sem `outcome`
             # seguem para o terminal como antes.
-            if str(_active.get("state")) == ASK_ANSWERED:
-                _code = str(_active.get("outcome") or "")
-                # Compat pre-P06: cliques de estado nao gravam mais `answered` com estes
-                # codigos, mas uma entry gravada ANTES do upgrade ainda pode estar na
-                # janela anti-reenvio — e naquela epoca eles significavam allow.
-                if _code in ("U", "B", "A", "C"):
-                    _dec_reuso, _rs_reuso = "allow", "[REMOTE] aprovado remotamente pelo dono"
-                else:
-                    _dec_reuso, _rs_reuso = _MAP.get(_code, (None, ""))
-                if _dec_reuso in ("allow", "deny"):
-                    log(f"[REMOTE] reusando decisao remota recente desta chamada: {_dec_reuso}")
-                    _soltar_poll()
-                    return _dec_reuso, _t("reason_reused", reason=_rs_reuso)
+            _reuso = _remote_answered_decision(_active)
+            if _reuso is not None:
+                log(f"[REMOTE] reusando decisao remota recente desta chamada: {_reuso[0]}")
+                _soltar_poll()
+                return _reuso
             log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
             _soltar_poll()
             return "ask", reason
@@ -9616,7 +9635,28 @@ def main() -> None:
     # Tier para auditoria: só o valor JÁ computado neste funil (nunca recomputar).
     _audit_tier: Optional[str] = None
 
-    if decision in ("ask", "deny"):
+    # Rodada 7, D2: o dono ja decidiu esta mesma chamada no Telegram (no PreToolUse, segundos
+    # antes). Essa decisao vence ANTES da revisao de conteudo e do resolvedor autonomo — medido na
+    # auditoria: chave 77079dc8, PreToolUse `allow/remoto` e PermissionRequest redecidido por
+    # `autonomo`, que poderia ter negado por cima do sim do dono. Vale tambem para tier alto.
+    _dono_decidiu = False
+    if hook_event == "PermissionRequest" and REMOTE_ENABLED:
+        try:
+            _n_dono, _reg_dono = _remote_ask_active(_ask_scope(event.get("session_id", ""), key))
+            _reuso_dono = _remote_answered_decision(_reg_dono)
+        except Exception as e:
+            log(f"AVISO reuso da decisao do dono: {type(e).__name__}: {e}")
+            _reuso_dono = None
+        if _reuso_dono is not None:
+            decision, reason = _reuso_dono
+            _dono_decidiu = True
+            _set_audit_source("remoto")
+            _tn_d, _ti_d = _resolve_tool_info(event)
+            _ev_d = dict(event); _ev_d["tool_name"] = _tn_d; _ev_d["tool_input"] = _ti_d
+            _audit_tier = _risk_tier(_ev_d)
+            log(f"[REMOTE] PermissionRequest: decisao do dono ja dada nesta chamada vence: {decision}")
+
+    if decision in ("ask", "deny") and not _dono_decidiu:
         sid = event.get("session_id", "")
         _tn, _ti = _resolve_tool_info(event)
         ev_risk = dict(event); ev_risk["tool_name"] = _tn; ev_risk["tool_input"] = _ti
