@@ -526,6 +526,17 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 False,
             ),
             (
+                # A prompt left waiting in the terminal (sandbox network request, native plan
+                # approval, an expired remote request): a text notice on Telegram, no decision.
+                "Notification",
+                "gatekeeper.py::TerminalWaiting",
+                {
+                    "matcher": "permission_prompt|elicitation_dialog",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 15}],
+                },
+                False,
+            ),
+            (
                 # Records the approval you gave in the native prompt. Measured: PostToolUse fires
                 # for ExitPlanMode and its tool_response carries the approved plan, so the hash can
                 # be bound to the text you actually approved — including the edited-by-user path.

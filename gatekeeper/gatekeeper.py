@@ -8189,6 +8189,59 @@ def _notify_plan_ready(event: dict) -> None:
         log(f"[PLAN-READY] dedup nao gravado: {type(e).__name__}: {e}")
 
 
+# ─── Aviso "terminal esperando voce" (Rodada 7, Fase 6) ──────────────────────
+# Rede de seguranca para prompts que nunca passam por um hook com decisao: pedido de rede do
+# sandbox (nao dispara PermissionRequest), aprovacao nativa de plano, ferramenta MCP que exige
+# interacao, pedido que expirou no Telegram. O CC so dispara isto depois de ~6s sem o dono
+# digitar, ou seja, quando o dialogo ja esta parado no terminal.
+TERMINAL_WAIT_TYPES = ("permission_prompt", "elicitation_dialog")
+TERMINAL_WAIT_FILE = _gatekeeper_path("gatekeeper_terminal_wait.json")
+TERMINAL_WAIT_DEDUP = 120.0
+
+
+def _notify_terminal_waiting(event: dict) -> None:
+    """Aviso de texto, sem botoes. Nunca decide nada e nunca escreve no stdout."""
+    tipo = str(event.get("notification_type") or "")
+    if tipo not in TERMINAL_WAIT_TYPES:
+        return
+    if not (REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
+        return
+    sid = str(event.get("session_id") or "")
+    mensagem = redact(str(event.get("message") or event.get("title") or "")).strip()[:300] or "?"
+    chave = hashlib.sha256(f"{sid}:{tipo}:{mensagem}".encode("utf-8")).hexdigest()[:16]
+    agora = time.time()
+    try:
+        with open(TERMINAL_WAIT_FILE, encoding="utf-8") as f:
+            vistos = {str(k): float(v) for k, v in (json.load(f) or {}).items()
+                      if isinstance(v, (int, float)) and agora - float(v) < 3600.0}
+    except (OSError, ValueError, AttributeError):
+        vistos = {}
+    if agora - vistos.get(chave, 0.0) < TERMINAL_WAIT_DEDUP:
+        log("[TERMINAL-WAIT] aviso recente para o mesmo prompt; nao repetindo")
+        return
+    projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
+    chave_texto = "terminal_waiting_elicitation" if tipo == "elicitation_dialog" else "terminal_waiting_notice"
+    texto = _t(chave_texto, sid=sid[:8] or "?", projeto=projeto, mensagem=mensagem)
+    try:
+        resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 8)
+        if not resp.get("ok"):
+            log(f"[TERMINAL-WAIT] sendMessage recusado: {str(resp)[:120]}")
+            return
+    except Exception as e:
+        # Inclui RemoteTransportUnavailable do hibrido com o broker fora.
+        log(f"[TERMINAL-WAIT] envio falhou: {type(e).__name__}: {e}")
+        return
+    log(f"[TERMINAL-WAIT] aviso enviado ({tipo}, sessao {sid[:8]})")
+    vistos[chave] = agora
+    tmp = TERMINAL_WAIT_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(vistos, f)
+        _troca_atomica(tmp, TERMINAL_WAIT_FILE)
+    except OSError as e:
+        log(f"[TERMINAL-WAIT] dedup nao gravado: {type(e).__name__}: {e}")
+
+
 # ─── AskUserQuestion no modo autonomo (Rodada 7, Fase 5) ─────────────────────
 # Decisao do dono: no autonomo a sessao nunca para esperando resposta. O resolvedor escolhe entre
 # as opcoes que a propria pergunta oferece; sem resposta valida, a opcao "(Recommended)" ou a
@@ -9840,6 +9893,16 @@ def main() -> None:
             _live_push(event)
         except Exception as e:
             log(f"AVISO live: {e}")
+        sys.exit(0)
+
+    # Notification: so efeito colateral (aviso no Telegram). Antes de `_validate_config_once` e do
+    # classificador de proposito: este evento nao tem ferramenta, e cair em `make_decision`
+    # imprimiria uma decisao de PreToolUse invalida para ele. Sai sem nada no stdout.
+    if event.get("hook_event_name") == "Notification":
+        try:
+            _notify_terminal_waiting(event)
+        except Exception as e:
+            log(f"AVISO terminal-wait: {type(e).__name__}: {e}")
         sys.exit(0)
 
     _validate_config_once()

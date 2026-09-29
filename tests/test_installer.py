@@ -105,13 +105,14 @@ class InstallerTestCase(unittest.TestCase):
         hooks = os.path.join(self.tmpdir, "hooks")
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit, e o PostToolUse do
-        # fechamento na decisao local (ETAPA-B Fase 5).
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 10)
+        # fechamento na decisao local (ETAPA-B Fase 5), e o aviso de terminal esperando
+        # (Notification, Rodada 7).
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 11)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse
         # inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
         # nao no gatekeeper, porque quem consome o manifesto e o verificador de encerramento.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 5)
-        self.assertEqual(len(install._hook_specs(hooks)), 15)
+        self.assertEqual(len(install._hook_specs(hooks)), 16)
 
     def test_plan_review_owns_exit_plan_mode(self):
         # A revisao de plano tem hook proprio: o classificador geral de ferramentas nao decide
@@ -137,6 +138,16 @@ class InstallerTestCase(unittest.TestCase):
         self.assertIn("Elicitation", [spec[0] for spec in specs])
         # NotebookEdit must be hooked, otherwise its tier/floor classification is dead code.
         self.assertTrue(any("NotebookEdit" in str(matcher) for matcher in matchers))
+
+    def test_terminal_waiting_notification_is_registered(self):
+        specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GATEKEEPER,))
+        aviso = [s for s in specs if s[0] == "Notification"]
+        self.assertEqual(len(aviso), 1)
+        evento, identificador, bloco, _prepend = aviso[0]
+        self.assertEqual(identificador, "gatekeeper.py::TerminalWaiting")
+        self.assertEqual(bloco["matcher"], "permission_prompt|elicitation_dialog")
+        self.assertIn("gatekeeper.py", bloco["hooks"][0]["command"])
+        self.assertLessEqual(bloco["hooks"][0]["timeout"], 15)
 
     def test_merge_settings_preserves_user_data_and_reconciles_suite(self):
         settings_path = os.path.join(self.tmpdir, "settings.json")

@@ -220,5 +220,84 @@ class PerguntaAutonomaTests(unittest.TestCase):
         self.assertEqual(len(self.formularios), 1)
 
 
+class TerminalEsperandoTests(unittest.TestCase):
+    """Fase 6: Notification(permission_prompt) avisa no Telegram, sem decidir nada."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qg = _carregar()
+
+    def setUp(self):
+        qg = self.qg
+        self._tmp = tempfile.TemporaryDirectory()
+        self.salvos = (qg.TERMINAL_WAIT_FILE, qg._tg_api, qg.REMOTE_ENABLED, qg.REMOTE_TOKEN,
+                       qg.REMOTE_CHAT_ID, qg.make_decision)
+        qg.TERMINAL_WAIT_FILE = str(Path(self._tmp.name) / "tw.json")
+        qg.REMOTE_ENABLED, qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID = True, "fake", "123"
+        self.enviados, self.decisoes = [], []
+        qg._tg_api = lambda m, p, t, **k: (self.enviados.append(p), {"ok": True})[1]
+        qg.make_decision = lambda *a, **k: (self.decisoes.append(a), ("allow", "x"))[1]
+
+    def tearDown(self):
+        (self.qg.TERMINAL_WAIT_FILE, self.qg._tg_api, self.qg.REMOTE_ENABLED,
+         self.qg.REMOTE_TOKEN, self.qg.REMOTE_CHAT_ID, self.qg.make_decision) = self.salvos
+        self._tmp.cleanup()
+
+    def _evento(self, tipo="permission_prompt", msg="Claude needs your permission to use Bash"):
+        return {"hook_event_name": "Notification", "session_id": "sess-tw", "cwd": str(RAIZ),
+                "notification_type": tipo, "message": msg}
+
+    def _main(self, evento):
+        import contextlib
+        import io
+        salvos = (sys.stdin, sys.argv)
+        sys.argv = ["gatekeeper.py"]
+
+        class _Stdin:
+            buffer = io.BytesIO(json.dumps(evento).encode("utf-8"))
+        sys.stdin = _Stdin()
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                with self.assertRaises(SystemExit):
+                    self.qg.main()
+        finally:
+            sys.stdin, sys.argv = salvos
+        return buf.getvalue()
+
+    def test_envia_aviso_com_remoto_ligado(self):
+        self._main(self._evento())
+        self.assertEqual(len(self.enviados), 1)
+        self.assertIn("terminal", self.enviados[0]["text"].lower())
+
+    def test_nunca_decide_nem_escreve_no_stdout(self):
+        saida = self._main(self._evento())
+        self.assertEqual(saida.strip(), "")
+        self.assertEqual(self.decisoes, [])
+
+    def test_sem_token_nao_envia(self):
+        self.qg.REMOTE_TOKEN = ""
+        self._main(self._evento())
+        self.assertEqual(self.enviados, [])
+
+    def test_dedup_do_mesmo_prompt(self):
+        self._main(self._evento())
+        self._main(self._evento())
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_tipo_fora_da_lista_e_ignorado(self):
+        self._main(self._evento(tipo="idle_prompt"))
+        self.assertEqual(self.enviados, [])
+
+    def test_elicitation_diz_que_o_pedido_expirou(self):
+        self._main(self._evento(tipo="elicitation_dialog", msg="MCP form"))
+        # "expirou" (pt) / "expired" (en): o idioma segue a config do ambiente.
+        self.assertIn("expir", self.enviados[0]["text"])
+
+    def test_segredo_na_mensagem_sai_redigido(self):
+        self._main(self._evento(msg="rodar com password=hunter2hunter2"))
+        self.assertNotIn("hunter2hunter2", self.enviados[0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
