@@ -340,6 +340,21 @@ GATEKEEPER = {
                       "en": "<b>An MCP server asks for confirmation</b>"},
     "elicit_server": {"pt": "Servidor", "en": "Server"},
     "elicit_tool": {"pt": "Ferramenta", "en": "Tool"},
+
+    # Rodada 7: resposta autonoma ao AskUserQuestion e aviso de terminal esperando.
+    "reason_question_autonomous": {"pt": "[QUESTION] respondido pelo modo autonomo ({fonte})",
+                                   "en": "[QUESTION] answered by autonomous mode ({fonte})"},
+    "question_autonomous_notice": {
+        "pt": "🤖 Sessao {sid} ({projeto}): o modo autonomo respondeu por voce\n{linhas}",
+        "en": "🤖 Session {sid} ({projeto}): autonomous mode answered for you\n{linhas}"},
+    "terminal_waiting_notice": {
+        "pt": "⌨️ Sessao {sid} ({projeto}): o terminal esta esperando voce — {mensagem}",
+        "en": "⌨️ Session {sid} ({projeto}): the terminal is waiting for you — {mensagem}"},
+    "terminal_waiting_elicitation": {
+        "pt": ("⌨️ Sessao {sid} ({projeto}): o pedido MCP expirou no Telegram "
+               "e agora espera no terminal — {mensagem}"),
+        "en": ("⌨️ Session {sid} ({projeto}): the MCP request expired on Telegram "
+               "and is now waiting in the terminal — {mensagem}")},
 }
 
 # Catálogo do `settings_writer` (revisão i18n 2026-08-20): os `detail` aparecem no

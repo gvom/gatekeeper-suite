@@ -126,5 +126,99 @@ class ResolverChamadaTests(unittest.TestCase):
         self.assertEqual(chamadas, [])
 
 
+class PerguntaAutonomaTests(unittest.TestCase):
+    """Fase 5: AskUserQuestion no modo autonomo e respondido pelo resolvedor, sem Telegram."""
+
+    Q = {"question": "Qual caminho?", "header": "Caminho", "multiSelect": False,
+         "options": [{"label": "Reverter"}, {"label": "Manter (Recommended)"}, {"label": "Adiar"}]}
+    Q_SEM_REC = {"question": "Qual base?", "header": "Base", "multiSelect": False,
+                 "options": [{"label": "master"}, {"label": "develop"}]}
+    Q_MULTI = {"question": "Quais fases?", "header": "Fases", "multiSelect": True,
+               "options": [{"label": "F1"}, {"label": "F2"}, {"label": "F3"}]}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qg = _carregar()
+
+    def setUp(self):
+        qg = self.qg
+        self._tmp = tempfile.TemporaryDirectory()
+        self.salvos = (qg.QUESTION_ANSWERS_FILE, qg._is_autonomous, qg._resolver_llm_call,
+                       qg._question_ask_remote, qg._tg_api, qg.REMOTE_ENABLED, qg.REMOTE_TOKEN,
+                       qg.REMOTE_CHAT_ID)
+        qg.QUESTION_ANSWERS_FILE = str(Path(self._tmp.name) / "qa.json")
+        qg.REMOTE_ENABLED, qg.REMOTE_TOKEN, qg.REMOTE_CHAT_ID = True, "fake", "123"
+        self.enviados, self.formularios = [], []
+        qg._tg_api = lambda m, p, t, **k: (self.enviados.append((m, p)), {"ok": True})[1]
+        qg._question_ask_remote = lambda *a, **k: (self.formularios.append(a), None)[1]
+        qg._is_autonomous = lambda *a, **k: True
+
+    def tearDown(self):
+        (self.qg.QUESTION_ANSWERS_FILE, self.qg._is_autonomous, self.qg._resolver_llm_call,
+         self.qg._question_ask_remote, self.qg._tg_api, self.qg.REMOTE_ENABLED,
+         self.qg.REMOTE_TOKEN, self.qg.REMOTE_CHAT_ID) = self.salvos
+        self._tmp.cleanup()
+
+    def _resolver_responde(self, resposta):
+        """O resolvedor falso devolve `resposta` pelo MESMO parser que a chamada real usaria."""
+        def _falso(*a, parser=None, allow_headless=True, **k):
+            self.assertFalse(allow_headless)
+            return parser(json.dumps(resposta)) if resposta is not None else None
+        self.qg._resolver_llm_call = _falso
+
+    def _perguntar(self, questions):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit):
+                self.qg._handle_question_event_inner(
+                    {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                     "session_id": "sess-auto", "tool_use_id": "tu-auto",
+                     "tool_input": {"questions": questions}})
+        return json.loads(buf.getvalue()).get("hookSpecificOutput", {})
+
+    def test_resolvedor_escolhe_opcao_valida_sem_formulario(self):
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["Reverter"]}]})
+        saida = self._perguntar([self.Q])
+        self.assertEqual(saida.get("permissionDecision"), "allow")
+        self.assertEqual(saida["updatedInput"]["answers"], {"Qual caminho?": "Reverter"})
+        self.assertEqual(self.formularios, [])
+
+    def test_rotulo_inexistente_cai_no_recommended(self):
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["Inventada"]}]})
+        saida = self._perguntar([self.Q])
+        self.assertEqual(saida["updatedInput"]["answers"], {"Qual caminho?": "Manter (Recommended)"})
+
+    def test_sem_recommended_cai_na_primeira(self):
+        self._resolver_responde(None)
+        saida = self._perguntar([self.Q_SEM_REC])
+        self.assertEqual(saida["updatedInput"]["answers"], {"Qual base?": "master"})
+
+    def test_multiselect(self):
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["F1", "F3"]}]})
+        saida = self._perguntar([self.Q_MULTI])
+        self.assertEqual(saida["updatedInput"]["answers"], {"Quais fases?": ["F1", "F3"]})
+
+    def test_aviso_do_que_foi_escolhido_e_enviado(self):
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["Adiar"]}]})
+        self._perguntar([self.Q])
+        textos = [p.get("text", "") for m, p in self.enviados if m == "sendMessage"]
+        self.assertEqual(len(textos), 1)
+        self.assertIn("Adiar", textos[0])
+
+    def test_resposta_fica_gravada_para_o_permission_request(self):
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["Adiar"]}]})
+        self._perguntar([self.Q])
+        gravada = self.qg._question_lookup("sess-auto", [self.Q])
+        self.assertEqual(gravada["updated_input"]["answers"], {"Qual caminho?": "Adiar"})
+
+    def test_fora_do_autonomo_o_formulario_continua(self):
+        self.qg._is_autonomous = lambda *a, **k: False
+        self._resolver_responde({"answers": [{"index": 0, "labels": ["Reverter"]}]})
+        self._perguntar([self.Q])
+        self.assertEqual(len(self.formularios), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

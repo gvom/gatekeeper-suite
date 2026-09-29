@@ -6883,6 +6883,11 @@ _FALLBACK_PT = {
     "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
     "elicit_server": "Servidor",
     "elicit_tool": "Ferramenta",
+    "reason_question_autonomous": "[QUESTION] respondido pelo modo autonomo ({fonte})",
+    "question_autonomous_notice": "🤖 Sessao {sid} ({projeto}): o modo autonomo respondeu por voce\n{linhas}",
+    "terminal_waiting_notice": "⌨️ Sessao {sid} ({projeto}): o terminal esta esperando voce — {mensagem}",
+    "terminal_waiting_elicitation": ("⌨️ Sessao {sid} ({projeto}): o pedido MCP expirou no Telegram "
+                                     "e agora espera no terminal — {mensagem}"),
 }
 
 
@@ -8184,6 +8189,132 @@ def _notify_plan_ready(event: dict) -> None:
         log(f"[PLAN-READY] dedup nao gravado: {type(e).__name__}: {e}")
 
 
+# ─── AskUserQuestion no modo autonomo (Rodada 7, Fase 5) ─────────────────────
+# Decisao do dono: no autonomo a sessao nunca para esperando resposta. O resolvedor escolhe entre
+# as opcoes que a propria pergunta oferece; sem resposta valida, a opcao "(Recommended)" ou a
+# primeira. Nunca texto livre: toda acao seguinte do modelo volta a passar pelo funil de risco.
+_QUESTION_AUTO_TIMEOUT = 25
+
+
+def _question_auto_system(nonce: str) -> str:
+    return (
+        "Voce responde perguntas de rumo EM NOME DO DONO de uma sessao em modo autonomo: a "
+        "sessao nunca para esperando o dono. Para cada pergunta, escolha a(s) opcao(oes) que "
+        "melhor servem ao objetivo da sessao, preferindo a mais segura e reversivel e a marcada "
+        "(Recommended) quando empatar.\n"
+        'Responda SOMENTE JSON: {"answers":[{"index":0,"labels":["<rotulo exato>"]}],'
+        '"reason":"..."}\n'
+        "Use apenas rotulos EXATOS das opcoes listadas; um por pergunta, salvo multiSelect.\n"
+        + _resolver_isolation_rule(nonce)
+    )
+
+
+def _question_auto_prompt(event: dict, questions: List[dict], nonce: str) -> str:
+    linhas: List[str] = []
+    for i, q in enumerate(questions):
+        linhas.append(f"[{i}] {q.get('header') or ''}: {q.get('question') or ''}"
+                      f"{' (multiSelect)' if q.get('multiSelect') else ''}")
+        for o in _question_options(q):
+            linhas.append(f"    - {o.get('label')}: {o.get('description') or ''}")
+    corpo = redact("\n".join(linhas))[:_RESOLVER_EDIT_CAP]
+    objetivo = _session_goal(event)
+    return (_resolver_data_block(nonce, "Perguntas e opcoes", corpo)
+            + (_resolver_data_block(nonce, "Objetivo da sessao (ultimo pedido do dono)", objetivo)
+               if objetivo else "")
+            + "Escolha as opcoes conforme as regras do sistema.")
+
+
+def _question_auto_parser(questions: List[dict]):
+    """Parser que so aceita rotulos existentes e uma resposta por pergunta -> `chosen`."""
+    def _parse(content: str) -> Optional[dict]:
+        if not content:
+            return None
+        try:
+            obj = json.loads(content)
+        except ValueError:
+            m = re.search(r"\{.*\}", content, re.DOTALL)
+            try:
+                obj = json.loads(m.group(0)) if m else None
+            except ValueError:
+                obj = None
+        itens = obj.get("answers") if isinstance(obj, dict) else None
+        if not isinstance(itens, list):
+            return None
+        chosen: dict = {}
+        for item in itens:
+            if not isinstance(item, dict):
+                continue
+            try:
+                idx = int(item.get("index"))
+            except (TypeError, ValueError):
+                continue
+            if not 0 <= idx < len(questions):
+                continue
+            rotulos = [str(o.get("label")) for o in _question_options(questions[idx])]
+            pedidos = item.get("labels")
+            pedidos = pedidos if isinstance(pedidos, list) else [pedidos]
+            picks = [rotulos.index(str(p)) for p in pedidos if str(p) in rotulos]
+            if not picks:
+                continue
+            chosen[idx] = picks if questions[idx].get("multiSelect") else picks[:1]
+        return {"chosen": chosen} if len(chosen) == len(questions) else None
+    return _parse
+
+
+def _question_auto_fallback(questions: List[dict]) -> dict:
+    chosen: dict = {}
+    for i, q in enumerate(questions):
+        opcoes = _question_options(q)
+        recomendada = next((j for j, o in enumerate(opcoes)
+                            if "recommended" in str(o.get("label", "")).lower()
+                            or "recomendad" in str(o.get("label", "")).lower()), 0)
+        chosen[i] = [recomendada] if opcoes else []
+    return chosen
+
+
+def _question_autonomous_answer(event: dict, questions: List[dict]) -> Tuple[Optional[dict], str]:
+    """(updated_input, fonte). fonte = 'resolvedor' ou 'fallback'."""
+    sid = str(event.get("session_id") or "")
+    nonce = secrets.token_hex(8)
+    veredito = None
+    try:
+        veredito = _resolver_llm_call(
+            event, "", _auto_floor(sid), timeout=_QUESTION_AUTO_TIMEOUT,
+            system=_question_auto_system(nonce) + _llm_lang_note(),
+            prompt=_question_auto_prompt(event, questions, nonce),
+            parser=_question_auto_parser(questions), allow_headless=False)
+    except Exception as e:
+        log(f"[QUESTION] resolvedor autonomo falhou: {type(e).__name__}: {e}")
+    fonte = "resolvedor" if veredito else "fallback"
+    chosen = veredito["chosen"] if veredito else _question_auto_fallback(questions)
+    answers = _question_answers(questions, chosen)
+    if len(answers) != len(questions):
+        return None, fonte
+    _tn, tool_input = _resolve_tool_info(event)
+    updated = dict(tool_input) if isinstance(tool_input, dict) else {"questions": questions}
+    updated["answers"] = answers
+    return updated, fonte
+
+
+def _question_autonomous_notice(event: dict, answers: dict, fonte: str) -> None:
+    """Aviso sem botoes do que o autonomo escolheu. Nunca bloqueia."""
+    if not (REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
+        return
+    sid8 = str(event.get("session_id") or "")[:8] or "?"
+    projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
+    linhas = "\n".join(
+        f"• {redact(str(p))[:200]} → {redact(str(r if not isinstance(r, list) else ', '.join(r)))[:120]}"
+        for p, r in answers.items())
+    texto = _t("question_autonomous_notice", sid=sid8, projeto=projeto,
+               linhas=f"{linhas}\n({fonte})")[:3500]
+    try:
+        resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 10)
+        if not resp.get("ok"):
+            log(f"[QUESTION] aviso autonomo recusado: {str(resp)[:120]}")
+    except Exception as e:
+        log(f"[QUESTION] aviso autonomo falhou: {type(e).__name__}: {e}")
+
+
 def _handle_question_event_inner(event: dict) -> None:
     """Decisoes interativas do Claude. Resolve e encerra o processo.
 
@@ -8231,6 +8362,20 @@ def _handle_question_event_inner(event: dict) -> None:
                 reaproveitada if isinstance(reaproveitada, dict) else None))
 
     log(f"[QUESTION] {len(questions)} pergunta(s) | {_question_describe(questions)}")
+
+    # Modo autonomo: o resolvedor responde e a sessao nao espera o dono (Rodada 7, Fase 5).
+    if questions and _is_autonomous(sessao):
+        auto_input, fonte = _question_autonomous_answer(event, questions)
+        if auto_input:
+            log(f"[QUESTION] respondido pelo modo autonomo ({fonte}): {auto_input.get('answers')}")
+            _note_interaction_outcome("RESOLVED_ALLOW", "respondido pelo autonomo")
+            _question_record(sessao, questions, QUESTION_OUTCOME_ANSWERED, updated_input=auto_input,
+                             tool_use_id=str(event.get("tool_use_id") or ""), source=f"autonomo:{fonte}")
+            _question_autonomous_notice(event, auto_input.get("answers") or {}, fonte)
+            _emit_question_output(build_output(
+                "PreToolUse", "allow", _t("reason_question_autonomous", fonte=fonte), auto_input))
+        log("[QUESTION] modo autonomo sem resposta montavel (pergunta sem opcoes); segue o fluxo normal")
+
     if REMOTE_ENABLED and questions:
         # P09: contexto do terminal junto da pergunta. Best-effort — sem transcript,
         # a pergunta vai como sempre foi.
