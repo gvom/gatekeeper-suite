@@ -116,5 +116,133 @@ class EnsureTunnelTests(unittest.TestCase):
         self.assertEqual(r["code"], "running")
 
 
+class TunelZumbiTests(unittest.TestCase):
+    """Achado ao vivo (2026-09-29): cloudflared vivo + API local 200, mas o hostname do quick
+    tunnel ja em NXDOMAIN depois de hibernacoes. So 'pid vivo' mantinha a Mini App presa em
+    'Backend indisponivel' por dias."""
+
+    URL = "https://velho-host.trycloudflare.com"
+
+    def setUp(self):
+        import os
+        self.base = Path(tempfile.mkdtemp(prefix="miniapp-tn3-"))
+        self.pid = os.getpid()  # "vivo"; o killer e falso, nada e morto de verdade
+        self.mortos = []
+        self.subidos = []
+        self.relogio = {"t": 10_000.0}
+
+    def _estado(self, **extra):
+        dados = {"pid": self.pid, "url": self.URL, "ts": 9_000.0}
+        dados.update(extra)
+        (self.base / tn.TUNNEL_FILE).write_text(json.dumps(dados), encoding="utf-8")
+
+    def _rodar(self, prober, env=None):
+        valores = {"GATEKEEPER_MINIAPP_TUNNEL": "cloudflared"}
+        valores.update(env or {})
+        with mock.patch.object(tn, "_effective", _eff(valores)):
+            return tn.ensure_tunnel(self.base, port=1,
+                                    starter=lambda: (self.subidos.append(1), 7777)[1],
+                                    clock=lambda: self.relogio["t"], sleep=lambda s: None,
+                                    prober=prober, killer=self.mortos.append)
+
+    def _dados(self):
+        return json.loads((self.base / tn.TUNNEL_FILE).read_text())
+
+    def test_url_publica_ok_segue_running(self):
+        self._estado()
+        r = self._rodar(lambda url: True)
+        self.assertEqual(r["code"], "running")
+        self.assertEqual((self.mortos, self.subidos), ([], []))
+
+    def test_uma_falha_ainda_nao_recria(self):
+        self._estado()
+        r = self._rodar(lambda url: False)
+        self.assertEqual(r["code"], "running")
+        self.assertEqual(self._dados()["probe_fails"], 1)
+        self.assertEqual(self.mortos, [])
+
+    def test_duas_falhas_seguidas_recriam_o_tunel(self):
+        self._estado()
+        self._rodar(lambda url: False)
+        self.relogio["t"] += tn.PROBE_INTERVAL_S + 1
+        r = self._rodar(lambda url: False)
+        self.assertEqual(r["code"], "respawned")
+        self.assertEqual(self.mortos, [self.pid])
+        self.assertEqual(self.subidos, [1])
+        dados = self._dados()
+        self.assertEqual((dados["pid"], dados["url"]), (7777, ""))
+
+    def test_sonda_respeita_o_intervalo(self):
+        self._estado()
+        chamadas = []
+        self._rodar(lambda url: (chamadas.append(url), True)[1])
+        self.relogio["t"] += 5
+        self._rodar(lambda url: (chamadas.append(url), True)[1])
+        self.assertEqual(len(chamadas), 1)
+
+    def test_salto_de_relogio_da_hibernacao_recria_na_primeira_falha(self):
+        self._estado(probe_ts=self.relogio["t"] - (tn.SUSPEND_GAP_S + 60), probe_fails=0)
+        r = self._rodar(lambda url: False)
+        self.assertEqual(r["code"], "respawned")
+        self.assertIn("suspensao", r["reason"])
+
+    def test_sucesso_zera_o_contador(self):
+        self._estado(probe_ts=self.relogio["t"] - tn.PROBE_INTERVAL_S - 1, probe_fails=1)
+        self._rodar(lambda url: True)
+        self.assertEqual(self._dados()["probe_fails"], 0)
+
+    def test_url_fixa_nao_e_sondada(self):
+        self._estado()
+        r = self._rodar(lambda url: self.fail("hostname fixo nao deve ser sondado"),
+                        env={"GATEKEEPER_MINIAPP_API_URL": "https://api.fixa.test"})
+        self.assertEqual(r["code"], "running")
+
+    def test_vivo_sem_url_depois_da_carencia_recria(self):
+        self._estado(url="", ts=self.relogio["t"] - tn.URL_ANNOUNCE_GRACE_S - 5)
+        r = self._rodar(lambda url: self.fail("sem url nao ha o que sondar"))
+        self.assertEqual(r["code"], "respawned")
+
+    def test_vivo_sem_url_dentro_da_carencia_espera(self):
+        self._estado(url="", ts=self.relogio["t"] - 10)
+        r = self._rodar(lambda url: self.fail("sem url nao ha o que sondar"))
+        self.assertEqual(r["code"], "running")
+
+    def test_url_vem_do_log_do_cloudflared_sem_depender_de_quem_subiu(self):
+        """Achado ao vivo: a URL vinha de uma thread do processo que subiu o tunel; quando ele
+        saiu, a URL nunca foi gravada. Agora vem do --logfile, lido por qualquer processo."""
+        self._estado(url="", ts=self.relogio["t"] - 10)
+        (self.base / tn.CLOUDFLARED_LOG).write_text(
+            "INF |  https://novo-host-12ab.trycloudflare.com  |\n", encoding="utf-8")
+        with mock.patch.object(tn, "_effective", _eff({})):
+            self.assertEqual(tn.public_url(self.base), "https://novo-host-12ab.trycloudflare.com")
+        self.assertEqual(self._dados()["url"], "https://novo-host-12ab.trycloudflare.com")
+
+    def test_sem_url_no_log_descoberta_vazia(self):
+        (self.base / tn.CLOUDFLARED_LOG).write_text("INF Starting tunnel\n", encoding="utf-8")
+        self.assertEqual(tn.discover_url(self.base), "")
+
+    def test_url_descoberta_no_log_evita_recriar_depois_da_carencia(self):
+        self._estado(url="", ts=self.relogio["t"] - tn.URL_ANNOUNCE_GRACE_S - 5)
+        (self.base / tn.CLOUDFLARED_LOG).write_text(
+            "INF |  https://novo-host-12ab.trycloudflare.com  |\n", encoding="utf-8")
+        r = self._rodar(lambda url: True)
+        self.assertEqual(r["code"], "running")
+        self.assertEqual(self.mortos, [])
+
+    def test_partida_limpa_o_log_e_usa_logfile(self):
+        (self.base / tn.CLOUDFLARED_LOG).write_text(
+            "INF https://antigo-host.trycloudflare.com\n", encoding="utf-8")
+        visto = {}
+        class _P:
+            pid = 4321
+        def _popen(cmd, **kw):
+            visto["cmd"] = cmd
+            return _P()
+        with mock.patch.object(tn.subprocess, "Popen", _popen):
+            self.assertEqual(tn.start_cloudflared(5555, self.base), 4321)
+        self.assertIn("--logfile", visto["cmd"])
+        self.assertEqual((self.base / tn.CLOUDFLARED_LOG).read_text(encoding="utf-8"), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -877,12 +877,16 @@ def command_miniapp(args: argparse.Namespace) -> int:
 
     if args.miniapp_command == "status":
         estado = ap.miniapp_status()
+        url = tn.public_url()
+        # O health local sozinho escondeu por dias um tunel com hostname ja inexistente.
+        publico = ("OK" if tn.probe_public(url) else "sem resposta") if url else "-"
         print("\n".join([
             f"anunciada:   {'sim' if estado['announced'] else 'nao'}",
             f"pid:         {estado['pid'] or '-'} ({'vivo' if estado['pid_alive'] else 'morto/ausente'})",
             f"porta:       {estado['port'] or '-'}",
             f"health:      {'OK' if estado['healthy'] else 'sem resposta'}",
-            f"url publica: {tn.public_url() or '-'}",
+            f"url publica: {url or '-'}",
+            f"publico:     {publico}",
         ]))
         return 0
     print("A API da Mini App sera encerrada. Com GATEKEEPER_MINIAPP_ENABLED=true o daemon a "

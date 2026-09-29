@@ -33,8 +33,12 @@ class DispatchTests(unittest.TestCase):
     def test_status(self):
         estado = {"announced": True, "pid": 7, "pid_alive": True, "healthy": True, "port": 47831}
         with mock.patch("suite_core.miniapp.api_process.miniapp_status", return_value=estado), \
-                mock.patch("suite_core.miniapp.tunnel.public_url", return_value="https://a.b"):
+                mock.patch("suite_core.miniapp.tunnel.public_url", return_value="https://a.b"), \
+                mock.patch("suite_core.miniapp.tunnel.probe_public", return_value=False) as sonda, \
+                mock.patch("builtins.print") as saida:
             self.assertEqual(suite_cli.command_miniapp(_args()), 0)
+        sonda.assert_called_once_with("https://a.b")
+        self.assertIn("publico:     sem resposta", saida.call_args[0][0])
 
     def test_stop_sem_yes_cancela(self):
         with mock.patch("suite_core.miniapp.api_process.stop_miniapp") as parada, \
