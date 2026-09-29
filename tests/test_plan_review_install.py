@@ -314,6 +314,18 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(terceiros, 1)
         self.assertIn("meu_hook.sh", json.dumps(self._settings()))
 
+    def test_stripping_keeps_hooks_the_managed_policy_does_not_have(self):
+        # Rodada 7: a politica gravada numa versao anterior nao tinha o Notification. Tirar ele do
+        # escopo do usuario o deixava sem registro em lugar nenhum (medido: 16 hooks "movidos",
+        # fragmento de 15/08 sem Notification).
+        cobertos = {(ev, str(b.get("matcher", "")))
+                    for ev, blocos in self._settings()["hooks"].items() for b in blocos
+                    if ev != "Notification"}
+        install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None), covered=cobertos)
+        restantes = self._settings()["hooks"]
+        self.assertTrue(any(install._is_managed_block(b) for b in restantes.get("Notification", [])))
+        self.assertFalse(any(install._is_managed_block(b) for b in restantes.get("PreToolUse", [])))
+
     def test_stripping_twice_is_idempotent(self):
         install.strip_suite_hooks(prompt=install.Prompt(output_fn=lambda _t: None))
         self.assertEqual(

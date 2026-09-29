@@ -345,12 +345,17 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
 
 
 def strip_suite_hooks(prompt: Optional[Prompt] = None,
-                      transaction: Optional[InstallationTransaction] = None) -> int:
+                      transaction: Optional[InstallationTransaction] = None,
+                      covered: Optional[set] = None) -> int:
     """Remove os hooks da suite do `settings.json`. Devolve quantos saíram.
 
     Usado só no modo hardened, e **depois** de a política estar gravada — se o fragmento não foi
     escrito, tirar os hooks daqui deixaria a suite sem hook nenhum. Hooks de terceiros nunca são
     tocados: `_is_managed_block` reconhece apenas os scripts da suite.
+
+    `covered`: pares (evento, matcher) que a política gerenciada JÁ declara. Quando informado, só
+    esses saem do escopo do usuário. Um hook novo da suite que a política (gravada numa versão
+    anterior) ainda não tem fica aqui — senão ele não ficaria registrado em lugar nenhum.
     """
     ui = prompt or Prompt()
     settings_path = os.path.join(config_dir(), "settings.json")
@@ -364,7 +369,9 @@ def strip_suite_hooks(prompt: Optional[Prompt] = None,
             continue
         mantidos = []
         for block in blocks:
-            if _is_managed_block(block):
+            coberto = covered is None or (
+                (event, str(block.get("matcher", "")) if isinstance(block, dict) else "") in covered)
+            if _is_managed_block(block) and coberto:
                 removidos += 1
             else:
                 mantidos.append(block)
@@ -1267,10 +1274,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if isinstance(bloco, dict)
                 for gancho in (bloco.get("hooks") or []) if isinstance(gancho, dict))
             if tem_suite:
-                movidos = strip_suite_hooks(prompt=prompt, transaction=None)
+                cobertos = {(evento, str(bloco.get("matcher", "")))
+                            for evento, blocos in da_politica.items() for bloco in blocos
+                            if isinstance(bloco, dict)}
+                movidos = strip_suite_hooks(prompt=prompt, transaction=None, covered=cobertos)
                 if movidos:
                     prompt.info(f"hardened mode preserved: {movidos} hook(s) removed from the user "
                                 "scope; the managed policy keeps them registered.")
+                # Hook que esta versao registra e a politica (gravada antes) nao tem: fica no escopo
+                # do usuario ate o fragmento ser regravado com privilegio de administrador.
+                faltando = sorted({f"{evento}:{bloco.get('matcher', '')}"
+                                   for evento, _ident, bloco, _pre in _hook_specs(hooks_dir_for_policy(), plan.components)
+                                   if (evento, str(bloco.get("matcher", ""))) not in cobertos})
+                if faltando:
+                    prompt.warning("the managed policy is older than this version and lacks "
+                                   f"{len(faltando)} hook(s): {', '.join(faltando)}. They stay in the "
+                                   "user scope for now; rerun the hardened install as administrator "
+                                   "to move them into the policy.")
         except Exception as exc:
             prompt.warning(f"could not check the managed policy: {exc}")
 
