@@ -63,11 +63,11 @@ ficou idêntico ao do repo, e o diff do `gatekeeper.py` ficou só nas linhas do 
 | Item | Resultado |
 |---|---|
 | (d) prompt real do resolvedor sobre um Edit | **OK.** O conteúdo aparece entre `USER_DATA_*_{nonce}` e `password=` sai `[REDACTED]`. **Achado:** o "objetivo" era um `<task-notification>`, que também é entrada `user`. Corrigido em `80cee66`: filtra `origin.kind == human` e a janela de leitura foi para 2 MB, porque o último pedido humano estava além de 256 KB. |
-| (e) `AskUserQuestion` com o autônomo ligado | **OK.** Log de 18:42:45: "respondido pelo modo autônomo (resolvedor)" em 17s, e o `PermissionRequest` entregou a resposta gravada. Ponto em aberto: o PermissionRequest chegou 10s depois (antes eram ~2s) e um `TERMINAL-WAIT` saiu 3s depois dele, o que sugere que o diálogo apareceu por alguns segundos antes de ser resolvido. Falta o dono confirmar. |
+| (e) `AskUserQuestion` com o autônomo ligado | **OK.** Log de 18:42:45: "respondido pelo modo autônomo (resolvedor)" em 17s, e o `PermissionRequest` entregou a resposta gravada. O dono confirmou que o diálogo apareceu por alguns segundos no terminal e se resolveu sozinho, sem clique: no 2.1.280 o diálogo aparece enquanto o hook do `PermissionRequest` roda, e a decisão do hook o fecha. |
 | (f) hard-stop com o autônomo ligado | **OK, ao vivo e sem planejar:** um comando meu que caiu em `guard_state` voltou `[AUTO-RESOLVE steer\|piso=open] … Alternativa: …`, sem Telegram e sem prompt no terminal. |
-| (c) `Notification` real | **Enviado:** `[TERMINAL-WAIT] aviso enviado (permission_prompt, sessao d0c57859)` às 18:43:16. Falta o dono confirmar que recebeu. |
-| (a) pergunta respondida só no Telegram, sem reaparecer no terminal | **Pendente:** exige o autônomo desligado (`gk auto off`), porque com ele ligado o resolvedor responde sozinho. |
-| (b) Bash com regra `ask` nativa aprovado só no Telegram | **Pendente:** mesmo motivo. |
+| (c) `Notification` real | **OK.** `[TERMINAL-WAIT] aviso enviado` às 18:43:16. O dono confirmou que recebeu o aviso e também o de "modo autônomo respondeu por você". |
+| (a) pergunta respondida só no Telegram, com o autônomo desligado | **OK.** Resposta no Telegram às 19:45:26, `PermissionRequest: entregando a resposta gravada (telegram)` às 19:45:27, resultado no modelo às 19:45:30 (transcript 22:45:30Z). Nenhum diálogo no terminal e nenhum aviso de espera. **Baseline (Fase 0): o terminal re-perguntava.** |
+| (b) `curl --version` (regra nativa `Bash(curl*)`) aprovado só no Telegram | **OK.** `[NATIVA] PermissionRequest apos allow` → pedido enviado às 19:49:25 → `aprovado remotamente pelo dono` às 19:50:09. **Achado:** às 19:49:31 saiu também o aviso de terminal, por cima do pedido que o dono já tinha no celular (no 2.1.280 o diálogo aparece enquanto o hook espera). Corrigido em `fcb56f2`: o aviso é suprimido quando há pedido remoto pendente da mesma sessão. |
 
 **Achado da reinstalação (corrigido em `3efd346`):** no modo hardened, a reinstalação tirava do
 `settings.json` todos os hooks da suite, assumindo que o fragmento gerenciado (15/08, em
@@ -75,8 +75,14 @@ ficou idêntico ao do repo, e o diff do `gatekeeper.py` ficou só nas linhas do 
 fragmento e ficava sem registro. Agora só saem os pares evento+matcher cobertos pela política, e o
 instalador avisa o que falta regravar como administrador.
 
-**Suítes:** `python -m pytest tests/` → 2011 passed. `gatekeeper/test_gatekeeper.py` → 831 OK /
-0 FAIL.
+**Suítes (final):** `python -m pytest tests/` → 2042 passed (uma falha intermitente numa rodada,
+que não se repetiu em outras duas). `gatekeeper/test_gatekeeper.py` → 831 OK / 0 FAIL.
+
+**Gate: APROVADO**, 6/6 itens, com dois achados corrigidos no próprio gate (`80cee66`, `fcb56f2`).
+
+**Pendência do dono:** para mover o hook `Notification` do `settings.json` para a política
+gerenciada em `C:\Program Files\ClaudeCode\managed-settings.d\`, rodar o instalador hardened como
+administrador. Até lá, ele funciona pelo escopo do usuário.
 
 ## Fora do escopo (registrado)
 
