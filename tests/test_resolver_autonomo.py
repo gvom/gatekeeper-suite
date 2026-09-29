@@ -100,6 +100,22 @@ class ResolverPromptTests(unittest.TestCase):
             pr = self.qg._build_resolver_prompt(ev, "m", "open", NONCE)
         self.assertIn("migre o banco para postgres", pr)
         self.assertNotIn("saida", pr)
+        # Achado do gate (d): notificacao de tarefa/subagente tambem e `user` e nao e objetivo.
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = Path(tmp) / "t.jsonl"
+            linhas = [
+                {"type": "user", "origin": {"kind": "human"}, "promptSource": "typed",
+                 "message": {"content": "corrija o login"}},
+                {"type": "user", "origin": {"kind": "task-notification"}, "promptSource": "system",
+                 "message": {"content": "<task-notification>tarefa terminou</task-notification>"}},
+                {"type": "user", "isMeta": True, "origin": {"kind": "peer"},
+                 "message": {"content": "Another Claude session sent a message: x"}},
+                {"type": "user", "message": {"content": "<task-notification>sem origem</task-notification>"}},
+            ]
+            tr.write_text("\n".join(json.dumps(x) for x in linhas) + "\n", encoding="utf-8")
+            ev = self._edit(new_string="z")
+            ev["transcript_path"] = str(tr)
+            self.assertEqual(self.qg._session_goal(ev), "corrija o login")
         # O objetivo vem num bloco proprio, depois do bloco do conteudo da edicao.
         ini = pr.rfind(f"<<<USER_DATA_BEGIN_{NONCE}>>>")
         fim = pr.rfind(f"<<<USER_DATA_END_{NONCE}>>>")

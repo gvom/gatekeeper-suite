@@ -5763,6 +5763,7 @@ _RESOLVER_DEFAULT_STEER = ("prossiga sem esta acao: escolha outro caminho para o
 _RESOLVER_FIELD_CAP = 1200
 _RESOLVER_EDIT_CAP = 4000
 _RESOLVER_GOAL_CAP = 800
+_SESSION_GOAL_TAIL = 2_097_152
 
 
 def _resolver_isolation_rule(nonce: str) -> str:
@@ -5841,7 +5842,9 @@ def _session_goal(event: dict) -> str:
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 262_144))
+            # Janela maior que a do contexto da pergunta: numa sessao longa o ultimo pedido HUMANO
+            # fica atras de muitos turnos de ferramenta (medido: alem de 256 KB no gate).
+            f.seek(max(0, f.tell() - _SESSION_GOAL_TAIL))
             bruto = f.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
@@ -5852,6 +5855,15 @@ def _session_goal(event: dict) -> str:
             continue
         if not isinstance(entrada, dict) or entrada.get("type") != "user" or entrada.get("isMeta"):
             continue
+        # Notificacao de tarefa, mensagem de subagente e afins tambem chegam como `user`. Medido no
+        # gate da Rodada 7: sem este filtro o "objetivo" virava um <task-notification>. Quando o
+        # CC grava a origem, so `human` e pedido do dono; sem origem (transcript antigo), o prefixo
+        # das mensagens de sistema e o que os distingue.
+        origem = entrada.get("origin")
+        if isinstance(origem, dict) and origem.get("kind") not in (None, "human"):
+            continue
+        if entrada.get("promptSource") == "system":
+            continue
         conteudo = (entrada.get("message") or {}).get("content")
         if isinstance(conteudo, str):
             texto = conteudo
@@ -5861,6 +5873,8 @@ def _session_goal(event: dict) -> str:
         else:
             texto = ""
         texto = texto.strip()
+        if texto.startswith(("<task-notification", "<system-reminder", "Another Claude session sent")):
+            continue
         if texto:
             return redact(texto)[:_RESOLVER_GOAL_CAP]
     return ""
