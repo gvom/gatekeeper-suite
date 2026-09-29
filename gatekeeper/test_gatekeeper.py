@@ -3720,9 +3720,11 @@ chk("resolver parse invalido -> None",
 chk("resolver verdict fora do enum -> None",
     "ok" if qg._parse_resolver_response('{"verdict":"maybe"}') is None else "fail", "ok")
 
-# _autonomous_resolve: hard-stop -> None (mantem ask)
-chk("resolve hard-stop (sudo/strict) -> None",
-    "ok" if qg._autonomous_resolve(dict(_ev_sudo, session_id=_FULL), "ask", "r") is None else "fail", "ok")
+# _autonomous_resolve: hard-stop -> deny com alternativa (Rodada 7: o autonomo nunca devolve a
+# decisao ao dono; o nucleo inegociavel continua bloqueado). Baseline: devolvia None -> ask.
+_r_hs = qg._autonomous_resolve(dict(_ev_sudo, session_id=_FULL), "ask", "r")
+chk("resolve hard-stop (sudo/strict) -> deny", (_r_hs or (None,))[0], "deny")
+chk("hard-stop orienta alternativa", "ok" if "Alternativa:" in (_r_hs or ("", ""))[1] else "fail", "ok")
 
 # fast-path: ask de baixo/medio -> allow sem LLM
 _ev_low = {"session_id": _FULL, "cwd": CWD, "tool_name": "Bash", "tool_input": {"command": "echo ola"}}
@@ -3751,10 +3753,30 @@ try:
     chk("resolver rewrite perigoso -> sem updated_input", "ok" if (_r or (None, None, None))[2] is None else "fail", "ok")
 
     qg._resolver_llm_call = lambda *a, **k: None
-    chk("resolver indisponivel -> None (fail-safe)",
-        "ok" if qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r") is None else "fail", "ok")
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("resolver indisponivel -> deny com alternativa padrao",
+        "ok" if _r and _r[0] == "deny" and qg._RESOLVER_DEFAULT_STEER in _r[1] else "fail", "ok")
+
+    # Rodada 7: steer com alternativa do resolvedor -> deny que carrega a alternativa.
+    qg._resolver_llm_call = lambda *a, **k: {"verdict": "steer", "tool": "other", "command": "",
+                                             "alternative": "use git stash em vez de reset",
+                                             "reason": "destrutivo"}
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("steer -> deny", (_r or (None,))[0], "deny")
+    chk("steer carrega a alternativa do resolvedor",
+        "ok" if "use git stash em vez de reset" in (_r or ("", ""))[1] else "fail", "ok")
+    qg._resolver_llm_call = lambda *a, **k: {"verdict": "steer", "tool": "same", "command": "",
+                                             "alternative": "", "reason": "sem caminho"}
+    _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
+    chk("steer sem alternativa -> orientacao padrao",
+        "ok" if qg._RESOLVER_DEFAULT_STEER in (_r or ("", ""))[1] else "fail", "ok")
 finally:
     qg._resolver_llm_call = _orig_resolver
+
+# parser: stop antigo vira steer; alternative e lida
+_p_stop = qg._parse_resolver_response('{"verdict":"stop","reason":"x","alternative":"faca y"}') or {}
+chk("parser: stop legado vira steer", str(_p_stop.get("verdict")), "steer")
+chk("parser: alternative e lida", str(_p_stop.get("alternative")), "faca y")
 
 # ── P01 (tópico 2): piso open — exaustão termina em allow; auditoria; guard_state fica ──
 print("\n── P01: open exaustivo, auditoria e limites ──")
@@ -3772,8 +3794,8 @@ try:
         "ok" if "[OPEN] analise exaustiva inconclusiva" in ((_r or (None, ""))[1] or "") else "fail", "ok")
     qg._auto_floor = lambda *a, **k: "balanced"
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
-    chk("balanced + resolver exausto -> None (fail-safe intacto)",
-        "ok" if _r is None else "fail", "ok")
+    chk("balanced + resolver exausto -> deny com alternativa (nunca ask)",
+        "ok" if _r and _r[0] == "deny" else "fail", "ok")
 
     # Auditoria: categoria bloqueada em pisos menores (exfil) passando no open → OPEN-OVERRIDE.
     qg._auto_floor = lambda *a, **k: "open"
@@ -3795,7 +3817,7 @@ try:
     _ev_guard = {"cwd": CWD, "tool_name": "Bash", "session_id": _FULL,
                  "tool_input": {"command": "rm gatekeeper_session.json"}}
     _r = qg._autonomous_resolve(_ev_guard, "ask", "r")
-    chk("open + guard_state -> hard-stop (None)", "ok" if _r is None else "fail", "ok")
+    chk("open + guard_state -> hard-stop (deny)", "ok" if _r and _r[0] == "deny" else "fail", "ok")
 
     # Bloqueante #2 do painel: fast-path low com categoria ultrapassada TAMBÉM audita.
     _logs_p01.clear()
@@ -3826,7 +3848,7 @@ try:
     qg._auto_floor = lambda *a, **k: "strict"
     qg._resolver_llm_call = lambda *a, **k: None
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
-    chk("strict + resolver exausto -> None (fail-safe)", "ok" if _r is None else "fail", "ok")
+    chk("strict + resolver exausto -> deny, nunca allow", "ok" if _r and _r[0] == "deny" else "fail", "ok")
 finally:
     (qg._resolver_llm_call, qg._auto_floor, qg.log) = _saved_p01f2
 
@@ -3908,8 +3930,8 @@ try:
     qg._auto_floor = lambda *a, **k: "balanced"
     _hl_calls["n"] = 0
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
-    chk("chain vazia em balanced: sem headless e fail-safe",
-        "ok" if (_r is None and _hl_calls["n"] == 0) else "fail", "ok")
+    chk("chain vazia em balanced: sem headless e deny",
+        "ok" if (_r and _r[0] == "deny" and _hl_calls["n"] == 0) else "fail", "ok")
 finally:
     (qg._build_backend_chain, qg._claude_headless_raw, qg._auto_floor,
      qg.CLAUDE_HEADLESS_FALLBACK, qg.log) = _saved_p01cv
@@ -4253,24 +4275,27 @@ try:
     chk("modo automatico devolve allow",
         str(_out_auto.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "allow")
 
-    # Resolvedor sem opiniao no modo automatico: vai ao Telegram, nao ao silencio.
+    # Rodada 7 (decisao do dono): no modo autonomo nada fica esperando o dono. Um `ask` que
+    # sobre (aqui, resolvedor falso sem opiniao) vira deny com alternativa, SEM Telegram e sem
+    # abster para o terminal. Baseline: ia ao Telegram (1 chamada) e, no prazo, ao terminal.
     qg._autonomous_resolve = lambda ev, dec, rsn: None
-    qg.remote_ask = _remoto_falso("deny", "dono negou")
+    qg.remote_ask = _remoto_falso("allow", "nao deveria ser chamado")
     _chamadas14.clear()
     _out_auto2, _ = _rodar_main(_ev_auto)
-    chk("resolvedor sem opiniao encaminha ao Telegram", str(len(_chamadas14)), "1")
-    chk("negativa remota impede a execucao",
-        str(_out_auto2.get("hookSpecificOutput", {}).get("decision", {}).get("behavior")), "deny")
-
-    # Prazo esgotado / Telegram fora: `ask` volta do remoto e o hook ABSTEM. Nunca aprova.
-    qg.remote_ask = _remoto_falso("ask", "prazo esgotado")
-    _chamadas14.clear()
-    _out_to, _ = _rodar_main(_ev_auto)
-    chk("timeout delega ao terminal",
-        "abstem" if _out_to.get("hookSpecificOutput", {}).get("decision") is None else "decidiu",
-        "abstem")
-    chk("timeout nao aprova",
-        "sem allow" if "allow" not in str(_out_to) else "aprovou", "sem allow")
+    chk("autonomo: ask residual nao vai ao Telegram", str(len(_chamadas14)), "0")
+    _dec_auto2 = _out_auto2.get("hookSpecificOutput", {}).get("decision", {})
+    chk("autonomo: ask residual vira deny", str(_dec_auto2.get("behavior")), "deny")
+    chk("autonomo: deny orienta a alternativa",
+        "ok" if "Alternativa:" in str(_dec_auto2.get("message", "")) else "fail", "ok")
+    # Em PreToolUse tambem: nunca `ask`, e a alternativa chega ao modelo por additionalContext.
+    _ev_auto_pre = dict(_ev_auto, hook_event_name="PreToolUse")
+    qg.cache_set(qg.make_cache_key(_ev_auto_pre), "ask", "risco alto")
+    _out_auto3, _ = _rodar_main(_ev_auto_pre)
+    _hso3 = _out_auto3.get("hookSpecificOutput", {})
+    chk("autonomo PreToolUse: nunca ask", str(_hso3.get("permissionDecision")), "deny")
+    chk("autonomo PreToolUse: alternativa no additionalContext",
+        "ok" if "Alternativa:" in str(_hso3.get("additionalContext", "")) else "fail", "ok")
+    chk("autonomo PreToolUse: sem Telegram", str(len(_chamadas14)), "0")
 finally:
     (qg.REMOTE_ENABLED, qg.remote_ask, qg._autonomous_resolve) = _salvo14
     qg._apply_autonomous(_FULL, "off")
