@@ -510,8 +510,9 @@ def _backend_timeout(backend: str) -> int:
     seja, o custo e do modelo e nao do payload. Dar folga a ele sem afrouxar os remotos exige
     um teto por backend.
 
-    NAO e garantia de tempo: o valor efetivo continua limitado pelo que resta do orcamento da
-    cadeia, que por sua vez respeita a reserva de cauda do headless.
+    Para os remotos NAO e garantia de tempo: o valor efetivo continua limitado pelo que resta
+    do orcamento da cadeia, que por sua vez respeita a reserva de cauda do headless. Para o
+    ollama (cauda local, ver `_split_local_tail`) e o prazo proprio dele, limitado so pelo hook.
     """
     raw = os.getenv(f"GATEKEEPER_PER_BACKEND_TIMEOUT_{backend.upper()}")
     if raw:
@@ -522,6 +523,24 @@ def _backend_timeout(backend: str) -> int:
         except ValueError:
             log(f"[CHAIN] teto invalido para {backend}: {raw!r}; usando o global")
     return PER_BACKEND_TIMEOUT
+
+
+# Cauda local: o ollama roda por ultimo e com prazo proprio. Dividindo o prazo da cadeia com os
+# remotos ele recebia so o resto (~90-117s de 135s) e dava ReadTimeout em todos os casos do log
+# de 30/09 a 10/10; e subir o prazo da cadeia por causa dele atrasava toda falha dos remotos.
+_LOCAL_TAIL_BACKENDS = ("ollama",)
+
+
+def _split_local_tail(chain) -> Tuple[List[str], List[str]]:
+    """Separa a cadeia em (remotos, cauda local), preservando a ordem de cada parte."""
+    remotos = [b for b in chain if b not in _LOCAL_TAIL_BACKENDS]
+    cauda = [b for b in chain if b in _LOCAL_TAIL_BACKENDS]
+    return remotos, cauda
+
+
+def _local_tail_timeout(backend: str) -> int:
+    """Prazo da cauda local: o teto dela, contado a partir da vez dela, limitado so pelo hook."""
+    return max(5, int(min(_backend_timeout(backend), _hook_remaining())))
 
 # --- Ask remoto (Fase 5B): Telegram --------------------------------------------
 REMOTE_ENABLED = os.getenv("GATEKEEPER_REMOTE", "").lower() == "telegram"
@@ -3915,14 +3934,20 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
         for b, why in dropped:
             sr_trail.dropped.append((b, why))
         deadline = _phase_deadline(SMART_REVIEW_TIMEOUT)
-        for backend in chain:
+        remotos, cauda = _split_local_tail(chain)
+        # Remotos dentro do prazo da revisao; a cauda local por ultimo, com prazo proprio.
+        for backend in remotos + cauda:
             if _backend_circuit_is_open(backend):
                 sr_trail.skipped(backend, "cooldown")
                 continue
-            remaining = deadline - time.time()
-            if remaining < CHAIN_MIN_ATTEMPT:
-                sr_trail.skipped(backend, "budget")
-                continue
+            if backend in cauda:
+                per_to = _local_tail_timeout(backend)
+            else:
+                remaining = deadline - time.time()
+                if remaining < CHAIN_MIN_ATTEMPT:
+                    sr_trail.skipped(backend, "budget")
+                    continue
+                per_to = max(CHAIN_MIN_ATTEMPT, int(min(remaining, _backend_timeout(backend))))
             if backend == "ollama" and not _ollama_is_reachable():
                 sr_trail.skipped(backend, "health")
                 continue
@@ -3930,8 +3955,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             try:
                 content_str = _dispatch_backend(
                     backend, SMART_REVIEW_SYSTEM_PROMPT + _llm_lang_note(),
-                    _sr_prompt(full_p, min_p, backend),
-                    max(CHAIN_MIN_ATTEMPT, int(min(remaining, _backend_timeout(backend)))),
+                    _sr_prompt(full_p, min_p, backend), per_to,
                 )
                 _backend_circuit_success(backend)
                 parsed_local = _parse_smart_review_json(content_str)
@@ -5549,26 +5573,15 @@ def query_llm(
     if not _chain:
         log("[CHAIN] todos os backends em cooldown; pulando cadeia p/ decisao por risco")
 
-    for backend in _chain:
+    def _tentar(backend: str, per_to: int, prazo: float) -> Optional[Tuple[str, str]]:
+        """Uma tentativa num backend: veredito, ou None com a falha registrada na trilha."""
         _backend_started_at = time.time()
-        remaining = chain_deadline - time.time()
-        # Piso por tentativa: abaixo dele a tentativa esta condenada e so queima orcamento
-        # que a cauda precisa. Registrar como pulado e mais util que uma falha inventada.
-        if remaining < CHAIN_MIN_ATTEMPT:
-            log(f"[CHAIN] budget esgotado antes de {backend}")
-            trail.skipped(backend, "budget")
-            continue
-        if backend == "ollama" and not _ollama_is_reachable():
-            log("[CHAIN] ollama inalcancavel; pulando")
-            trail.skipped(backend, "health")
-            continue
         try:
-            per_to = max(5, int(min(remaining, _backend_timeout(backend))))
             _bp = _prompt_for(backend)
             content_str = _dispatch_backend(backend, system, _bp, per_to)
             # Retry unico de correcao se o JSON veio invalido (mesmo backend, curto)
             if not _has_valid_decision(content_str):
-                remaining2 = deadline - time.time()
+                remaining2 = prazo - time.time()
                 if remaining2 > 15:
                     corr = (
                         "\n\nSua resposta anterior NAO era JSON valido no schema exigido. "
@@ -5593,7 +5606,7 @@ def query_llm(
                 # Trecho redigido: 41 casos em 10/10 sem nenhuma pista do que o modelo devolveu.
                 log(f"[CHAIN] {backend}: resposta fora do schema apos correcao; proximo "
                     f"(trecho: {redact(str(content_str or ''))[:160]!r})")
-                continue
+                return None
             _backend_circuit_success(backend)
             decision, reason = _parse_llm_response(content_str, _fallback)
             globals()["_GATEKEEPER_LAST_BACKEND"] = backend
@@ -5601,7 +5614,6 @@ def query_llm(
             globals()["_GATEKEEPER_LAST_BACKEND_LATENCY_MS"] = max(0.0, (time.time() - _backend_started_at) * 1000.0)
             return decision, f"[{backend}] {reason}"
         except Exception as e:
-            last_err = e
             _kind, _wait = _classify_exception(e)
             _elapsed = time.time() - _backend_started_at
             trail.failed(backend, _kind, getattr(e, "status", None), _elapsed)
@@ -5615,27 +5627,59 @@ def query_llm(
                 _backend_circuit_failure(backend)
             log(f"[CHAIN] backend {backend!r} falhou ({_kind}, {_elapsed:.1f}s): "
                 f"{type(e).__name__}: {e}")
-            continue
+            return None
 
-    # ── Todos os backends da cadeia falharam. Estrategia por risco: ──────────
+    _remotos, _cauda = _split_local_tail(_chain)
+    for backend in _remotos:
+        remaining = chain_deadline - time.time()
+        # Piso por tentativa: abaixo dele a tentativa esta condenada e so queima orcamento
+        # que a cauda precisa. Registrar como pulado e mais util que uma falha inventada.
+        if remaining < CHAIN_MIN_ATTEMPT:
+            log(f"[CHAIN] budget esgotado antes de {backend}")
+            trail.skipped(backend, "budget")
+            continue
+        r = _tentar(backend, max(5, int(min(remaining, _backend_timeout(backend)))), deadline)
+        if r:
+            return r
+
+    def _cauda_local() -> Optional[Tuple[str, str]]:
+        """Ultimo fallback: backend local, com prazo proprio fora do orcamento da cadeia."""
+        for backend in _cauda:
+            if not _ollama_is_reachable():
+                log("[CHAIN] ollama inalcancavel; pulando")
+                trail.skipped(backend, "health")
+                continue
+            per_to = _local_tail_timeout(backend)
+            log(f"[CHAIN] cauda local: {backend} com prazo proprio de {per_to}s")
+            r = _tentar(backend, per_to, time.time() + per_to)
+            if r:
+                return r
+        return None
+
+    # ── Remotos esgotados. Risco alto (nao-veto): headless claude -p antes do local. Todos os
+    # gates (flag, veto, budget) vivem no helper, e o STATUS entra no motivo final — sem ele, a
+    # exaustao que o dono pediu para conferir era inverificavel (P01, tópico 1).
+    hstatus = ""
+    if not _failopen_allows(tier):
+        res, hstatus = _headless_last_resort(prompt, system, tier, deadline)
+        if res:
+            _set_audit_source("headless")
+            return res[0], f"[claude-headless] {res[1]}"
+
+    r = _cauda_local()
+    if r:
+        return r
+
+    # ── Todos os backends falharam. Estrategia por risco: ──────────
     log(f"[CHAIN] candidatos considerados: {trail.summary(limit=10_000)}")
 
-    # Risco baixo/medio sob a politica: fail-open imediato (rapido, sem custo).
+    # Risco baixo/medio sob a politica: fail-open (rapido, sem custo).
     if _failopen_allows(tier):
         _failopen_count_inc()
         log(f"[FAIL-OPEN] cadeia esgotada; risco={tier}; auto-allow")
         _set_audit_source("fail-open")
         return "allow", _t("reason_failopen", tier=tier,
                            detail=_t("reason_chain_exhausted"))
-
-    # Risco alto (nao-veto): ultima tentativa de decisao REAL via headless claude -p
-    # antes de pedir confirmacao. Veto nunca chega aqui a allow. Todos os gates (flag,
-    # veto, budget) vivem no helper, e o STATUS entra no motivo final — sem ele, a
-    # exaustao que o dono pediu para conferir era inverificavel (P01, tópico 1).
-    res, hstatus = _headless_last_resort(prompt, system, tier, deadline)
-    if res:
-        _set_audit_source("headless")
-        return res[0], f"[claude-headless] {res[1]}"
 
     # Sem decisao confiavel para risco alto/vetado → pedir confirmacao (ou remoto).
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask ({hstatus})")
@@ -5961,7 +6005,8 @@ def _parse_resolver_response(content: str) -> Optional[dict]:
 
 def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optional[int] = None,
                        *, system: Optional[str] = None, prompt: Optional[str] = None,
-                       parser=None, allow_headless: bool = True) -> Optional[dict]:
+                       parser=None, allow_headless: bool = True,
+                       local_tail: bool = True) -> Optional[dict]:
     """Consulta a cadeia de backends. None em falha.
 
     Headless `claude -p` NÃO entra nos pisos strict/balanced (economia deliberada do limite da
@@ -5969,7 +6014,8 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
     de todos os métodos antes de o open decidir sozinho, e o custo é a política do piso.
 
     `system`/`prompt`/`parser` permitem reusar a cadeia para outra pergunta (a resposta autonoma
-    ao AskUserQuestion); `allow_headless=False` desliga o degrau headless nesse uso."""
+    ao AskUserQuestion); `allow_headless=False` desliga o degrau headless nesse uso e
+    `local_tail=False` desliga a cauda local (o prazo proprio dela nao cabe no teto curto)."""
     _timeout = timeout if timeout is not None else min(REQUEST_TIMEOUT, 30)
     _parse = parser or _parse_resolver_response
     try:
@@ -5993,14 +6039,10 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
     # Limitado tambem pelo orcamento da INVOCACAO: sem isso, uma fase que ja consumiu quase
     # todo o tempo do hook ainda abriria um deadline cheio e estouraria os 420s.
     deadline = _phase_deadline(_timeout)
-    for backend in chain:
-        remaining = deadline - time.time()
-        if remaining < 5:
-            break
-        if backend == "ollama" and not _ollama_is_reachable():
-            continue
+    remotos, cauda = _split_local_tail(chain)
+
+    def _tentar(backend: str, per_to: int) -> Optional[dict]:
         try:
-            per_to = max(5, int(min(remaining, _backend_timeout(backend))))
             content = _dispatch_backend(backend, system, prompt, per_to)
             verdict = _parse(content)
             if verdict:
@@ -6009,7 +6051,15 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
         except Exception as e:
             _backend_circuit_failure(backend)
             log(f"[RESOLVER] backend {backend!r} falhou: {type(e).__name__}: {e}")
-            continue
+        return None
+
+    for backend in remotos:
+        remaining = deadline - time.time()
+        if remaining < 5:
+            break
+        verdict = _tentar(backend, max(5, int(min(remaining, _backend_timeout(backend)))))
+        if verdict:
+            return verdict
     # Último degrau, SÓ no open: headless claude -p com o prompt do RESOLVER (o schema da
     # resposta é o do resolver, então o parse é o _parse_resolver_response — não o de decisão).
     #
@@ -6033,6 +6083,16 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
                 log(f"[RESOLVER] headless falhou: {type(e).__name__}: {e}")
         else:
             log(f"[RESOLVER] headless pulado no open: restam {int(remaining)}s")
+    # Ultimo fallback: backend local com prazo proprio (ver `_split_local_tail`).
+    if local_tail:
+        for backend in cauda:
+            if not _ollama_is_reachable():
+                continue
+            per_to = _local_tail_timeout(backend)
+            log(f"[RESOLVER] cauda local: {backend} com prazo proprio de {per_to}s")
+            verdict = _tentar(backend, per_to)
+            if verdict:
+                return verdict
     return None
 
 def _autonomous_steer(floor: str, motivo: str, alternativa: str = "") -> Tuple[str, str, None]:
@@ -8399,7 +8459,8 @@ def _question_autonomous_answer(event: dict, questions: List[dict]) -> Tuple[Opt
             event, "", _auto_floor(sid), timeout=_QUESTION_AUTO_TIMEOUT,
             system=_question_auto_system(nonce) + _llm_lang_note(),
             prompt=_question_auto_prompt(event, questions, nonce),
-            parser=_question_auto_parser(questions), allow_headless=False)
+            parser=_question_auto_parser(questions), allow_headless=False,
+            local_tail=False)
     except Exception as e:
         log(f"[QUESTION] resolvedor autonomo falhou: {type(e).__name__}: {e}")
     fonte = "resolvedor" if veredito else "fallback"

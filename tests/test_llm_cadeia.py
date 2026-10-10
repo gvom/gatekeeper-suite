@@ -165,6 +165,143 @@ class SchemaInvalidoTests(unittest.TestCase):
         self.assertNotIn("hunter2hunter2", alvo[0])
 
 
+class OllamaUltimoFallbackTests(unittest.TestCase):
+    """Rodada 9: Ollama vai por ultimo e com prazo proprio, fora do orcamento da cadeia.
+
+    Antes ele dividia o prazo da cadeia (240 - 105 de reserva = 135s) com os remotos e recebia
+    so o resto (~90-117s): ReadTimeout em todos os casos do log de 30/09 a 10/10.
+    """
+
+    TETO_OLLAMA = 240
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qg = _carregar()
+
+    def setUp(self):
+        import os
+        self._env_antigo = os.environ.get("GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA")
+        os.environ["GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA"] = str(self.TETO_OLLAMA)
+        qg = self.qg
+        nomes = ("_build_backend_chain", "_build_backend_chain_verbose", "_dispatch_backend",
+                 "_backend_circuit_is_open", "_backend_circuit_failure",
+                 "_backend_circuit_success", "_ollama_is_reachable", "_risk_tier",
+                 "_claude_headless_fallback", "_claude_headless_raw",
+                 "CLAUDE_HEADLESS_FALLBACK", "log", "_hook_remaining")
+        self._salvos = {n: getattr(qg, n) for n in nomes}
+        self.chamadas = []
+        self.respostas = {}
+        cadeia = ["ollama", "openrouter"]
+        qg._build_backend_chain = lambda: list(cadeia)
+        qg._build_backend_chain_verbose = lambda: (list(cadeia), [])
+        qg._backend_circuit_is_open = lambda b: False
+        qg._backend_circuit_failure = lambda b, **k: None
+        qg._backend_circuit_success = lambda b: None
+        qg._ollama_is_reachable = lambda: True
+        qg.log = lambda *a, **k: None
+        # O prazo da cauda so e limitado pelo hook; aqui o hook tem folga de sobra.
+        qg._hook_remaining = lambda: 1000.0
+
+        def despacho(backend, system, prompt, timeout, **_kw):
+            self.chamadas.append((backend, timeout))
+            r = self.respostas.get(backend)
+            if isinstance(r, Exception) or r is None:
+                raise r or ConnectionError("mock morto")
+            return r
+
+        def headless(*a, **k):
+            self.chamadas.append(("headless", None))
+            return None
+
+        qg._dispatch_backend = despacho
+        qg._claude_headless_fallback = headless
+        qg._claude_headless_raw = lambda *a, **k: (headless(), None, "falhou")
+
+    def tearDown(self):
+        import os
+        for n, v in self._salvos.items():
+            setattr(self.qg, n, v)
+        if self._env_antigo is None:
+            os.environ.pop("GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA", None)
+        else:
+            os.environ["GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA"] = self._env_antigo
+
+    def _ev(self, cmd="echo hi"):
+        return {"tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s",
+                "cwd": str(RAIZ)}
+
+    def test_smart_review_ollama_por_ultimo_com_prazo_proprio(self):
+        self.respostas["ollama"] = '{"decision":"allow","reason":"edicao benigna"}'
+        ev = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "session_id": "s",
+              "tool_input": {"file_path": "C:/tmp/notas.md", "old_string": "a",
+                             "new_string": "b"}, "cwd": "C:/tmp"}
+        self.qg._smart_review(ev, "suspicious")
+        self.assertEqual(self._ordem()[:2], ["openrouter", "ollama"])
+        self.assertGreaterEqual(self._timeout_ollama(), self.TETO_OLLAMA - 5)
+
+    def test_prazo_da_cauda_respeita_o_que_resta_do_hook(self):
+        self.qg._hook_remaining = lambda: 90.0
+        self.assertEqual(self.qg._local_tail_timeout("ollama"), 90)
+
+    def _ordem(self):
+        return [b for b, _ in self.chamadas]
+
+    def _timeout_ollama(self):
+        return [t for b, t in self.chamadas if b == "ollama"][0]
+
+    def test_remoto_vem_antes_do_ollama(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.respostas["openrouter"] = '{"decision":"allow","reason":"ok"}'
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=60)
+        self.assertEqual(self._ordem(), ["openrouter"])
+        self.assertEqual(decisao, "allow")
+        self.assertIn("[openrouter]", motivo)
+
+    def test_ollama_tem_prazo_proprio_mesmo_com_cadeia_curta(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = False
+        self.respostas["ollama"] = '{"decision":"allow","reason":"local ok"}'
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=20)
+        self.assertEqual(self._ordem(), ["openrouter", "ollama"])
+        self.assertGreaterEqual(self._timeout_ollama(), self.TETO_OLLAMA - 5)
+        self.assertEqual(decisao, "allow")
+        self.assertIn("[ollama]", motivo)
+
+    def test_risco_alto_tenta_headless_e_depois_ollama(self):
+        self.qg._risk_tier = lambda ev: "high"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self.respostas["ollama"] = '{"decision":"allow","reason":"local ok"}'
+        decisao, _ = self.qg.query_llm(self._ev("rm build.txt"), timeout=240)
+        self.assertEqual(self._ordem(), ["openrouter", "headless", "ollama"])
+        self.assertEqual(decisao, "allow")
+
+    def test_ollama_inalcancavel_nao_espera(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = False
+        self.qg._ollama_is_reachable = lambda: False
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=20)
+        self.assertNotIn("ollama", self._ordem())
+        self.assertIn("ollama skip(health)", motivo + str(self.qg._GATEKEEPER_LAST_CHAIN.summary()))
+
+    def test_cadeia_so_com_ollama(self):
+        self.qg._build_backend_chain_verbose = lambda: (["ollama"], [])
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = False
+        self.respostas["ollama"] = '{"decision":"allow","reason":"local ok"}'
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=20)
+        self.assertEqual(self._ordem(), ["ollama"])
+        self.assertGreaterEqual(self._timeout_ollama(), self.TETO_OLLAMA - 5)
+        self.assertIn("[ollama]", motivo)
+
+    def test_resolvedor_ollama_por_ultimo_com_prazo_proprio(self):
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self.respostas["ollama"] = '{"verdict":"approve","reason":"ok"}'
+        v = self.qg._resolver_llm_call(self._ev(), "base", "open", timeout=20)
+        self.assertEqual(self._ordem(), ["openrouter", "headless", "ollama"])
+        self.assertGreaterEqual(self._timeout_ollama(), self.TETO_OLLAMA - 5)
+        self.assertEqual((v or {}).get("verdict"), "approve")
+
+
 class RazaoAutonomoTests(unittest.TestCase):
     """O allow do piso open embutia o `ask` da cadeia ("confirmacao necessaria")."""
 

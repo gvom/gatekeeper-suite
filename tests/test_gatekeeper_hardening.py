@@ -110,7 +110,8 @@ class HardenedSourceTests(unittest.TestCase):
         self.assertIn("_phase_deadline", called)
 
     def test_chain_loop_uses_the_per_backend_breaker(self):
-        loop_index = self.hardened.find("    for backend in _chain:")
+        # Rodada 9: o corpo da tentativa saiu do loop para `_tentar` (remotos e cauda local).
+        loop_index = self.hardened.find("    def _tentar(backend: str, per_to: int, prazo: float)")
         self.assertGreater(loop_index, 0)
         tail = self.hardened[loop_index:]
         self.assertIn("_backend_circuit_success(backend)", tail)

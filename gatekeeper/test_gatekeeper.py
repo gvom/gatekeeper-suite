@@ -3344,8 +3344,9 @@ chk("cinco backends -> todos despachados", str(len(_seq)), "5")
 # 10. a cadeia muda entre execucoes
 _d1, _, _s1 = _chain_run(["cerebras"], {"cerebras": _GOOD})
 _d2, _, _s2 = _chain_run(["ollama", "gemini"], {"ollama": _GOOD})
+# Rodada 9: o ollama vira cauda local (ultimo fallback), entao gemini vem antes dele.
 chk("cadeia alterada entre execucoes e respeitada",
-    "ok" if _s1 == ["cerebras"] and _s2 == ["ollama"] else f"fail({_s1},{_s2})", "ok")
+    "ok" if _s1 == ["cerebras"] and _s2 == ["gemini", "ollama"] else f"fail({_s1},{_s2})", "ok")
 
 # ── acrescentados pelo painel ──
 # A reserva de cauda: backends lentos nao podem comer o orcamento do headless.

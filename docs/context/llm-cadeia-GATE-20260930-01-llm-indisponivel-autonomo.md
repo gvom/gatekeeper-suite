@@ -64,5 +64,7 @@ O texto de um `ask` aparecia embutido num `allow`, e o hook ainda ficava minutos
   dele, o OpenRouter fica em cooldown e a cadeia cai no fail-open. A saída é um modelo pago ou
   créditos.
 - Gemini com cota esgotada e Cerebras pedindo billing (`402`).
-- Ollama só na CPU: lento demais para a cadeia. Aceitar a lentidão ou tirá-lo da cadeia.
+- Ollama só na CPU: lento demais para a cadeia. Tratado na Rodada 9
+  ([GATE-20261010-01](llm-cadeia-GATE-20261010-01-ollama-ultimo-fallback.md)): ele passa a ser o
+  último fallback, com prazo próprio.
 - "Fora do schema" sem reprodução: o próximo caso fica registrado no log com o trecho.
