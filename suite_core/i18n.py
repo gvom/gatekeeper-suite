@@ -305,11 +305,11 @@ GATEKEEPER = {
         "pt": "{nota} | opiniao preliminar do backend: {reason}",
         "en": "{nota} | backend's preliminary opinion: {reason}"},
     "reason_failopen": {
-        "pt": "[FAIL-OPEN] LLM indisponivel; comando de risco {tier} auto-aprovado ({detail})",
-        "en": "[FAIL-OPEN] LLM unavailable; {tier}-risk command auto-approved ({detail})"},
+        "pt": "[FAIL-OPEN] sem veredito de LLM; comando de risco {tier} auto-aprovado ({detail})",
+        "en": "[FAIL-OPEN] no LLM verdict; {tier}-risk command auto-approved ({detail})"},
     "reason_exhausted": {
-        "pt": "LLM indisponivel e risco {tier}; confirmacao necessaria ({detail})",
-        "en": "LLM unavailable and {tier} risk; confirmation required ({detail})"},
+        "pt": "sem veredito de LLM e risco {tier}; confirmacao necessaria ({detail})",
+        "en": "no LLM verdict and {tier} risk; confirmation required ({detail})"},
     "reason_chain_exhausted": {"pt": "cadeia esgotada", "en": "chain exhausted"},
     "reason_native_ask": {
         "pt": "{reason} | [NATIVA] a plataforma exige decisao para esta chamada (regra 'ask' sobrepoe o allow do hook)",

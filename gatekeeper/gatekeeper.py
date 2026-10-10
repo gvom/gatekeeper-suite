@@ -261,6 +261,9 @@ OPENAI_BASE_URL    = os.getenv("GATEKEEPER_OPENAI_BASE_URL", "https://api.openai
 OPENROUTER_API_KEY  = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL    = os.getenv("GATEKEEPER_OPENROUTER_MODEL", "openai/gpt-4o-mini")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# Modelos de raciocinio gastavam os 512 tokens pensando: `finish_reason=length` e `content`
+# vazio em 7 de 8 chamadas do roteador `openrouter/free` (medido 2026-09-30, prompt real).
+OPENROUTER_MAX_TOKENS = int(os.getenv("GATEKEEPER_OPENROUTER_MAX_TOKENS", "2048"))
 
 HUGGINGFACE_API_KEY   = os.getenv("HUGGINGFACE_API_KEY", "")
 HUGGINGFACE_MODEL_URL = os.getenv("GATEKEEPER_HF_URL", "")
@@ -4349,7 +4352,9 @@ def _phase_deadline(want: float) -> float:
 # do comando. Sao as unicas que `_infra_fallback`, o fail-open e a cauda da cadeia emitem.
 # Revisão i18n 2026-08-20: com o motivo traduzível, a heurística precisa casar os DOIS
 # idiomas — senão uma decisão de infra em inglês entraria no cache por engano.
-_INFRA_REASON_MARKS = ("[FAIL-OPEN]", "LLM indisponivel", "LLM unavailable", "candidatos:",
+# "LLM indisponivel"/"LLM unavailable" ficam para casar decisoes gravadas antes da Rodada 8.
+_INFRA_REASON_MARKS = ("[FAIL-OPEN]", "sem veredito de LLM", "no LLM verdict",
+                       "LLM indisponivel", "LLM unavailable", "candidatos:",
                        "nenhum backend LLM configurado", "cadeia pedida sem nenhum candidato")
 
 
@@ -4569,6 +4574,18 @@ def _http_post_json_urllib(
     return body, False
 
 
+def _stream_with_deadline(lines, deadline: float):
+    """Repassa as linhas do stream e corta no prazo de parede.
+
+    O `read` do httpx vale por chunk: um modelo que pinga um token a cada poucos segundos nunca
+    estoura e prende o hook indefinidamente. Aqui o orcamento total da chamada vale de verdade.
+    """
+    for line in lines:
+        if time.time() > deadline:
+            raise httpx.ReadTimeout("prazo total do stream esgotado")
+        yield line
+
+
 def _http_post_json_httpx(
     url: str,
     payload,
@@ -4601,14 +4618,10 @@ def _http_post_json_httpx(
             and stream_parser is not None
             and provider_key not in _HTTP_NO_STREAM_CACHE
         )
-        # Ollama streaming: read=None (sem timeout per-chunk) SO em modo primario
-        # (budget grande, ex. REQUEST_TIMEOUT=180). Numa cadeia com teto curto por
-        # backend (PER_BACKEND_TIMEOUT), respeitar o budget para nao pendurar o hook
-        # quando o modelo local e lento — cai para o proximo elo/fail-open.
-        if is_ollama and use_stream and total_timeout >= 150:
-            read_to = None
-        else:
-            read_to = min(float(_max_read), budget_left * 0.95)
+        # Sempre com teto: o `read=None` que o stream do Ollama usava com budget >= 150s deixou
+        # uma revisao de conteudo de 180s rodar 583s (Ollama so na CPU, fila de uma chamada),
+        # e o hook inteiro ficava minutos pendurado. O prazo de parede vem de _stream_with_deadline.
+        read_to = min(float(_max_read), budget_left * 0.95)
         try:
             timeout_cfg = httpx.Timeout(
                 connect=connect_to, read=read_to,
@@ -4647,7 +4660,8 @@ def _http_post_json_httpx(
                                     _http_raise_for_status(resp.status_code, body)
                             else:
                                 try:
-                                    content = stream_parser(resp.iter_lines())
+                                    content = stream_parser(_stream_with_deadline(
+                                        resp.iter_lines(), start + total_timeout))
                                     log(
                                         f"[HTTP] {provider_key[0]} stream "
                                         f"attempt={attempt + 1} "
@@ -4843,6 +4857,14 @@ def _call_openai_compat(
         "temperature": 0.1,
         "max_tokens": 512,
     }
+    if base_url.rstrip("/") == OPENROUTER_BASE_URL:
+        # Lista separada por virgula vira o fallback nativo do OpenRouter (`models`).
+        modelos = [m.strip() for m in model.split(",") if m.strip()]
+        payload["model"] = modelos[0] if modelos else model
+        if len(modelos) > 1:
+            payload["models"] = modelos
+        payload["max_tokens"] = OPENROUTER_MAX_TOKENS
+        payload["reasoning"] = {"effort": "low", "exclude": True}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     headers = {
@@ -4885,7 +4907,9 @@ def _call_openai_compat(
         raise ValueError(f"OpenAI-compat: nenhum choice: {str(result)[:200]}")
     text = choices[0].get("message", {}).get("content", "")
     if not text:
-        raise ValueError(f"OpenAI-compat: content vazio: {str(result)[:200]}")
+        raise ValueError(
+            f"OpenAI-compat: content vazio (finish_reason={choices[0].get('finish_reason')}, "
+            f"model={result.get('model')}): {str(result)[:200]}")
     log(f"OpenAI-compat raw: {text[:200]}")
     return text
 
@@ -5566,7 +5590,9 @@ def query_llm(
                 _elapsed = time.time() - _backend_started_at
                 trail.failed(backend, FAIL_INVALID, None, _elapsed)
                 _backend_circuit_failure(backend)
-                log(f"[CHAIN] {backend}: resposta fora do schema apos correcao; proximo")
+                # Trecho redigido: 41 casos em 10/10 sem nenhuma pista do que o modelo devolveu.
+                log(f"[CHAIN] {backend}: resposta fora do schema apos correcao; proximo "
+                    f"(trecho: {redact(str(content_str or ''))[:160]!r})")
                 continue
             _backend_circuit_success(backend)
             decision, reason = _parse_llm_response(content_str, _fallback)
@@ -6055,9 +6081,13 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
             # piso é "os backends decidem; inconclusivo após esgotar todos os métodos = allow".
             # Nos demais pisos o fail-safe (manter ask/deny) continua sendo a resposta certa.
             log("[AUTO-RESOLVE] resolver exausto no piso open; allow por politica do piso")
+            # A base traz o texto do `ask` da cadeia ("confirmacao necessaria"); dentro de um
+            # allow ele fazia o dono achar que o autonomo estava pedindo confirmacao.
+            _base_sem_pedido = re.sub(r"; (confirmacao necessaria|confirmation required)",
+                                      "", str(base_reason or ""))
             return ("allow",
                     "[OPEN] analise exaustiva inconclusiva (cadeia+headless); "
-                    f"allow por politica do piso open. Base: {base_reason}", None)
+                    f"allow por politica do piso open. Base: {_base_sem_pedido}", None)
         log(f"[AUTO-RESOLVE] resolver indisponivel (piso={floor}); deny com alternativa padrao")
         return _autonomous_steer(floor, f"resolvedor indisponivel; a acao nao roda sem analise. "
                                         f"Base: {base_reason}")
@@ -6879,9 +6909,9 @@ _FALLBACK_PT = {
                                       "estatica do comando nao encontrou a feicao "
                                       "correspondente (tier '{tier}'): {motivos}"),
     "reason_backend_preliminary": "{nota} | opiniao preliminar do backend: {reason}",
-    "reason_failopen": ("[FAIL-OPEN] LLM indisponivel; comando de risco {tier} "
+    "reason_failopen": ("[FAIL-OPEN] sem veredito de LLM; comando de risco {tier} "
                         "auto-aprovado ({detail})"),
-    "reason_exhausted": "LLM indisponivel e risco {tier}; confirmacao necessaria ({detail})",
+    "reason_exhausted": "sem veredito de LLM e risco {tier}; confirmacao necessaria ({detail})",
     "reason_chain_exhausted": "cadeia esgotada",
     "reason_native_ask": ("{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
                           "(regra 'ask' sobrepoe o allow do hook)"),
