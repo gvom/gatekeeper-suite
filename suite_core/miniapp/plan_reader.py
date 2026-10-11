@@ -33,22 +33,30 @@ class CurrentPlan:
     state: str
 
 
-def _latest_waiting_cycle_id(store) -> Optional[str]:
+def _latest_waiting_cycle_id(store, session_id: str = "") -> Optional[str]:
+    """Ciclo esperando o dono. Com `session_id`, so o DESSA sessao (Rodada 10): com duas sessoes
+    planejando ao mesmo tempo, o mais recente global mostrava o plano da outra no card."""
     from plan_review import state_machine
-    linha = store._conexao.execute(
-        "SELECT cycle_id FROM review_cycle WHERE state = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
-        (state_machine.WAITING_USER,)).fetchone()
+    if session_id:
+        linha = store._conexao.execute(
+            "SELECT cycle_id FROM review_cycle WHERE state = ? AND session_id = ? "
+            "ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            (state_machine.WAITING_USER, str(session_id))).fetchone()
+    else:
+        linha = store._conexao.execute(
+            "SELECT cycle_id FROM review_cycle WHERE state = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            (state_machine.WAITING_USER,)).fetchone()
     return None if linha is None else str(linha["cycle_id"])
 
 
-def current_plan(store=None) -> CurrentPlan:
+def current_plan(store=None, session_id: str = "") -> CurrentPlan:
     from plan_review.normalize import revision_hash
     from plan_review.store import PlanReviewStore
 
     fechar = store is None
     store = store or PlanReviewStore()
     try:
-        cycle_id = _latest_waiting_cycle_id(store)
+        cycle_id = _latest_waiting_cycle_id(store, session_id)
         if not cycle_id:
             raise PlanUnavailable("no_cycle")
         ciclo = store.cycle(cycle_id)

@@ -582,3 +582,37 @@ class SessionsPauseRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class PlanoPorSessaoTests(unittest.TestCase):
+    """Rodada 10: o card mostra o plano da PROPRIA sessao. Baseline: o mais recente global."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="routes-plan-sess-"))
+        self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        self.store = st.PlanReviewStore()
+
+    def tearDown(self):
+        self.store.close()
+        if self.anterior is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _plano(self, sessao, texto):
+        caminho = self.tmp / f"{sessao}.md"
+        caminho.write_text(texto, encoding="utf-8")
+        ciclo, _rev, _ = self.store.capture(session_id=sessao, prompt_id="p", cwd="", plan=texto,
+                                            plan_file_path=str(caminho))
+        self.store.set_state(ciclo.cycle_id, sm.WAITING_USER)
+
+    def test_cada_sessao_ve_o_proprio_plano(self):
+        self._plano("sess-a", "# Plano A\n")
+        self._plano("sess-b", "# Plano B\n")
+        _st, a = routes.plan_current(VERIFIED, {}, "sess-a")
+        _st, b = routes.plan_current(VERIFIED, {}, "sess-b")
+        self.assertIn("Plano A", a["plan"])
+        self.assertIn("Plano B", b["plan"])
+        self.assertEqual(routes.plan_current(VERIFIED, {}, "sess-c")[0], 404)

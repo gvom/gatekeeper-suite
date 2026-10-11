@@ -173,6 +173,11 @@ class ServerTests(unittest.TestCase):
     def test_log_nunca_contem_initdata_nem_token(self):
         self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())
         self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(_init(user_id=42)))
+        # O servidor registra DEPOIS de responder; sem esperar, o teste lia o log antes da linha
+        # da segunda chamada existir e falhava de forma intermitente.
+        limite = time.time() + 2.0
+        while "uid_mismatch" not in "\n".join(self.logs) and time.time() < limite:
+            time.sleep(0.02)
         texto = "\n".join(self.logs)
         self.assertNotIn("hash=", texto)
         self.assertNotIn(TOKEN, texto)

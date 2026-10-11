@@ -14,10 +14,10 @@ from .api_server import ROUTE_PREFIX
 ROUTE_PLAN_CURRENT = ROUTE_PREFIX + "plan/current"
 
 
-def plan_current(verified, body: dict) -> Tuple[int, dict]:
+def plan_current(verified, body: dict, session_id: str = "") -> Tuple[int, dict]:
     from .plan_reader import PlanUnavailable, current_plan
     try:
-        atual = current_plan()
+        atual = current_plan(session_id=session_id)
     except PlanUnavailable as erro:
         return 404, {"ok": False, "code": erro.code}
     return 200, {"ok": True, "hash": atual.revision_hash, "round": atual.round,
@@ -95,7 +95,8 @@ def card_get(verified, body: dict, card_id: str):
         return 404, {"ok": False, "code": "no_card"}
     return 200, {"ok": True, "id": dados["id"], "kind": dados.get("kind"), "payload": dados.get("payload") or {},
                  "options": dados.get("options") or [], "state": dados.get("state"),
-                 "pending_state_action": dados.get("pending_state_action")}
+                 "pending_state_action": dados.get("pending_state_action"),
+                 "sessionId": str(dados.get("session_id") or "")}
 
 
 def _validate_answer(kind: str, options: list, body: dict):
@@ -247,6 +248,28 @@ def _janela(windows, nome):
     return {"utilization": dados.get("utilization"), "resetsAt": dados.get("resetsAt")}
 
 
+def _extras_por_sessao(vivas) -> dict:
+    """Rodada 10: o que o card de cada sessao mostra (autonomo/piso, live, links) numa chamada
+    so, em vez de uma requisicao por card a cada polling."""
+    from .. import live_mirror, session_links
+    from .routes_sessions import auto_state
+    links = [l for l in session_links.all_links() if l.get("active")]
+    saida = {}
+    for viva in vivas:
+        try:
+            auto = auto_state(viva.session_id, viva.cwd)
+        except Exception:
+            auto = None
+        try:
+            live = live_mirror.session_enabled(viva.session_id)
+        except Exception:
+            live = False
+        meus = [session_links.public_view(l) for l in links
+                if viva.session_id in session_links.sessions_of(l)]
+        saida[viva.session_id] = {"auto": auto, "live": live, "links": meus}
+    return saida
+
+
 def dashboard(verified, body: dict) -> Tuple[int, dict]:
     """Rodada 5, Fase 3: agrega em uma chamada so o que a tela inicial precisa -- janelas de uso
     da CONTA (5h/semanal, real) e sessoes ativas com status/tempo/tokens/% estimado. O calculo da
@@ -276,6 +299,7 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
 
     tokens_por_sessao = {v.session_id: session_usage.tokens_for_session(v.session_id).total
                         for v in vivas}
+    extras = _extras_por_sessao(vivas)
     total_tokens_ativos = sum(tokens_por_sessao.values())
 
     sessoes = []
@@ -300,6 +324,7 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
             "pending": pendentes.get(viva.session_id, 0),
             "elapsedS": max(0.0, agora - inicio) if inicio else None, "tokens": tokens,
             "estimatedPercent": pct_estimado, "estimated": pct_estimado is not None,
+            **extras.get(viva.session_id, {}),
         })
 
     return 200, {"ok": True,
@@ -342,6 +367,8 @@ def sessions_resume(verified, body: dict, session_id: str) -> Tuple[int, dict]:
 def register_all(server, *, authorized_chat_id: str) -> None:
     """Registra todas as rotas deste pacote no servidor. Cresce por fase; a ordem nao importa."""
     server.add_route("GET", ROUTE_PLAN_CURRENT, plan_current)
+    # Rodada 10: plano da sessao do card, nao o mais recente de todas.
+    server.add_prefix_route("GET", ROUTE_PREFIX + "plan/session/", plan_current)
     server.add_route("POST", ROUTE_CONFIG_UNDO, make_config_undo(authorized_chat_id))
     server.add_prefix_route("POST", ROUTE_CONFIG_PREFIX, make_config_set(authorized_chat_id))
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)

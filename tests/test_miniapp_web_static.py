@@ -12,7 +12,8 @@ WEB = Path(__file__).resolve().parent.parent / "miniapp" / "web"
 
 class WebStaticTests(unittest.TestCase):
     def test_arquivos_existem(self):
-        for nome in ("index.html", "app.js", "app.css", "screens_read.js", "empty.svg"):
+        for nome in ("index.html", "app.js", "app.css", "screens_read.js", "empty.svg",
+                     "screens_sessions.js", "screens_plan.js"):
             self.assertTrue((WEB / nome).is_file(), nome)
 
     def test_empty_svg_e_ilustracao_pura_sem_script(self):
@@ -27,7 +28,7 @@ class WebStaticTests(unittest.TestCase):
             self.assertNotIn(proibido, baixo, proibido)
 
     def test_sem_innerhtml_nem_eval(self):
-        for nome in ("app.js", "screens_read.js"):
+        for nome in ("app.js", "screens_read.js", "screens_sessions.js", "screens_plan.js"):
             js = (WEB / nome).read_text(encoding="utf-8")
             for proibido in ("innerHTML", "outerHTML", "eval(", "document.write", "insertAdjacentHTML"):
                 self.assertNotIn(proibido, js, f"{nome}: {proibido}")
@@ -36,6 +37,9 @@ class WebStaticTests(unittest.TestCase):
         # `src="app.js` (sem a aspa final) tolera o `?v=N` de cache-busting entre fases.
         html = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertLess(html.index('src="app.js'), html.index('src="screens_read.js'))
+        # Rodada 10: as telas novas sobrescrevem/usam o registro de app.js, entao vem depois dele.
+        self.assertLess(html.index('src="app.js'), html.index('src="screens_sessions.js'))
+        self.assertLess(html.index('src="screens_sessions.js'), html.index('src="screens_plan.js'))
 
     def test_csp_no_html(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
@@ -81,13 +85,39 @@ class WebStaticTests(unittest.TestCase):
 
     def test_dashboard_e_a_tela_inicial_acoes_ganhou_aba_propria(self):
         # Rodada 5: Home vira dashboard (GET dashboard), decisoes pendentes migraram pra
-        # SCREENS.actions, aba nova na navegacao.
+        # SCREENS.actions, aba nova na navegacao. Rodada 10: a home mora em screens_sessions.js.
         js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("SCREENS.home = function", js)
+        sessoes = (WEB / "screens_sessions.js").read_text(encoding="utf-8")
+        self.assertIn("S.home = function", sessoes)
         self.assertIn("SCREENS.actions = function", js)
-        self.assertIn("'GET', 'dashboard'", js)
+        self.assertIn("'GET', 'dashboard'", sessoes)
         self.assertIn("'actions'", js)
         self.assertIn("empty.svg", js)
+
+    def test_rodada10_sessoes_live_e_botao_central(self):
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        sessoes = (WEB / "screens_sessions.js").read_text(encoding="utf-8")
+        self.assertIn("tab-fab", js)                       # "+" central elevado
+        self.assertIn("window.GK_NEW_SESSION", sessoes)
+        self.assertIn("S.live = function", sessoes)        # tela live por sessao
+        self.assertIn("'live/' + encodeURIComponent(sid)", sessoes)
+        self.assertIn("sessions-prompt/", sessoes)         # play
+        self.assertIn("sessions-auto/", sessoes)           # autonomo/piso por sessao
+        self.assertIn("'links'", sessoes)                  # vincular
+        self.assertIn("clearInterval", js)                 # polling para ao trocar de tela
+
+    def test_rodada10_plannotator_botao_dividido_e_anotacao(self):
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        plano = (WEB / "screens_plan.js").read_text(encoding="utf-8")
+        self.assertIn("function decisionControl", js)
+        self.assertIn("decision-caret", js)
+        self.assertIn("function decisionComposer", js)
+        self.assertIn("Copyright 2025-2026 backnotprop", plano)   # atribuicao MIT
+        self.assertIn("QUICK_LABELS", plano)
+        self.assertIn("function exportFeedback", plano)
+        self.assertIn("plan/session/", plano)                     # plano da sessao do card
+        self.assertIn("localStorage", plano)                      # rascunho
+        self.assertIn("clearDraft", plano)                        # limpo ao enviar
 
     def test_chips_de_backend_ativado_desativado_existem(self):
         # Rodada 6: GATEKEEPER_BACKEND_DISABLED ganha o mesmo componente de chips da Fase 15
