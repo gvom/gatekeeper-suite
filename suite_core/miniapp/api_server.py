@@ -35,6 +35,10 @@ HEADER_INIT_DATA = "X-Telegram-Init-Data"
 ROUTE_PREFIX = "/v1/miniapp/"
 ROUTE_HEALTH = ROUTE_PREFIX + "health"
 ROUTE_WHOAMI = ROUTE_PREFIX + "whoami"
+# Rodada 10, Fase 8: relay entre hosts pareados. Nao passa pelo pipeline do dono (Origin +
+# initData): quem chama e o outro host, autenticado pelo segredo do link ou pelo convite.
+RELAY_PREFIX = "/v1/relay/"
+MAX_RELAY_BODY_BYTES = 16 * 1024
 
 MAX_BODY_BYTES = 64 * 1024
 ANON_LIMIT_PER_MIN = 30
@@ -112,6 +116,7 @@ class MiniAppServer:
         self._anon = _Bucket(ANON_LIMIT_PER_MIN, clock)
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
         self._escrita = _Bucket(AUTH_WRITE_LIMIT_PER_MIN, clock)
+        self._relay: Optional[Callable[[str, dict], Tuple[int, dict]]] = None
         self._heartbeat_s = max(0.01, float(heartbeat_s))
         self._parar = threading.Event()
         self._hb_thread: Optional[threading.Thread] = None
@@ -120,6 +125,9 @@ class MiniAppServer:
     # ── rotas ────────────────────────────────────────────────────────────────
     def add_route(self, method: str, path: str, handler: Handler) -> None:
         self._rotas[(method.upper(), path)] = handler
+
+    def set_relay_handler(self, handler: Callable[[str, dict], Tuple[int, dict]]) -> None:
+        self._relay = handler
 
     def add_prefix_route(self, method: str, prefix: str, handler: PrefixHandler) -> None:
         """Rota por prefixo (`.../config/<KEY>`). Rota exata sempre vence; sufixo fora da forma
@@ -259,7 +267,46 @@ class MiniAppServer:
                 self._despachar("GET")
 
             def do_POST(self):  # noqa: N802
+                if self._caminho().startswith(RELAY_PREFIX):
+                    self._relay()
+                    return
                 self._despachar("POST")
+
+            def _relay(self) -> None:
+                """Pipeline proprio do relay: rate limit anonimo + tarpit, corpo pequeno, e 404
+                uniforme para qualquer falha — quem sonda nao aprende o que errou."""
+                if servidor._relay is None or not servidor._anon.permitir():
+                    time.sleep(_TARPIT_S)
+                    self._vazio(404)
+                    self._registrar(404, "relay_limit")
+                    return
+                try:
+                    tamanho = int(self.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    tamanho = -1
+                if not 0 < tamanho <= MAX_RELAY_BODY_BYTES:
+                    self._vazio(404)
+                    self._registrar(404, "relay_size")
+                    return
+                try:
+                    corpo = json.loads(self.rfile.read(tamanho).decode("utf-8"))
+                except (OSError, ValueError):
+                    corpo = None
+                if not isinstance(corpo, dict):
+                    self._vazio(404)
+                    self._registrar(404, "relay_body")
+                    return
+                try:
+                    status, resposta = servidor._relay(self._caminho(), corpo)
+                except Exception:
+                    status, resposta = 404, {}
+                if int(status) != 200:
+                    time.sleep(_TARPIT_S)
+                    self._vazio(404)
+                    self._registrar(404, "relay_refused")
+                    return
+                self._json(200, resposta, cors=False)
+                self._registrar(200, "relay")
 
             def _corpo(self) -> Optional[dict]:
                 try:
@@ -400,6 +447,8 @@ def main() -> int:
     _register_all(servidor, authorized_chat_id=chat)
     from .routes_sessions import register_all as _register_sessions
     _register_sessions(servidor)
+    from ..session_links import relay_dispatch as _relay_dispatch
+    servidor.set_relay_handler(_relay_dispatch)
     try:
         servidor.start()
     except OSError as erro:

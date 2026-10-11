@@ -128,6 +128,87 @@ async function poll($) {
   if (changed) await $.store.set(CONSUMED_KEY, consumed)
 }
 
+// ─── link_send (Fase 8) ─────────────────────────────────────────────────────────
+
+export const TOOL_NAME = 'link_send'
+export const FULL_TOOL_NAME = 'mcp__gatekeeper-session__link_send'
+export const SEND_PER_MIN = 10
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+
+export function cleanText(text) {
+  if (typeof text !== 'string') return ''
+  const clean = text.replace(CONTROL, '').trim()
+  return clean.length > MAX_TEXT ? '' : clean
+}
+
+export function relayMacMessage(id, ts, nonce, fromSid, text) {
+  return ['relay-v1', id, String(ts), nonce, fromSid, text].join('|')
+}
+
+export function linksFor(links, sessionId) {
+  return links.filter((l) => l && l.active && (
+    (l.kind === 'local' && (l.a === sessionId || l.b === sessionId)) ||
+    (l.kind === 'remote' && l.local_sid === sessionId)))
+}
+
+function randomHex(bytes) {
+  const buf = new Uint8Array(bytes)
+  crypto.getRandomValues(buf)
+  return hex(buf)
+}
+
+async function readLinks($, base) {
+  const dir = base + '/gatekeeper-suite/links'
+  if (!(await $.fs.exists(dir))) return []
+  const out = []
+  for (const item of await $.fs.list(dir)) {
+    if (item.kind !== 'file' || !item.name.endsWith('.json') || item.name === 'invites.json') continue
+    try { out.push(JSON.parse(await $.fs.read(dir + '/' + item.name))) } catch (e) { /* skip */ }
+  }
+  return out
+}
+
+async function allowSend($, linkId, now) {
+  const key = 'sent:' + linkId
+  let marks = []
+  try { marks = ((await $.store.get(key)) || []).filter((t) => now - t < 60000) } catch (e) { marks = [] }
+  if (marks.length >= SEND_PER_MIN) return false
+  marks.push(now)
+  await $.store.set(key, marks)
+  return true
+}
+
+export async function sendOnLink($, input) {
+  const text = cleanText(input && input.text)
+  if (!text) return 'Nada enviado: texto vazio, com controle ou acima de ' + MAX_TEXT + ' caracteres.'
+  const sessionId = await $.session.id()
+  const base = configDir({
+    CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR'),
+    USERPROFILE: await $.env.get('USERPROFILE'),
+    HOME: await $.env.get('HOME'),
+  })
+  let links = linksFor(await readLinks($, base), sessionId)
+  if (input && input.link) links = links.filter((l) => l.id === input.link)
+  if (!links.length) return 'Nenhum link ativo para esta sessão.'
+  if (links.length > 1) return 'Mais de um link ativo; informe "link": ' + links.map((l) => l.id).join(', ')
+  const link = links[0]
+  const now = await $.clock.now()
+  if (!(await allowSend($, link.id, now))) return 'Limite de ' + SEND_PER_MIN + ' mensagens por minuto neste link.'
+  if (link.kind === 'local') {
+    const other = link.a === sessionId ? link.b : link.a
+    const cwd = String((await $.session.cwd()) || '').split(/[\\/]/).pop()
+    const sent = await $.session.send({ to: { sessionId: other },
+      text: linkEnvelope({ from: cwd + '|' + sessionId.slice(0, 8), link: link.id, text }) })
+    return sent.isDelivered ? 'Entregue à sessão vinculada.' : 'Não entregue: ' + sent.reason
+  }
+  const nonce = randomHex(16)
+  const mac = await hmacHex(link.secret, relayMacMessage(link.id, now, nonce, sessionId, text))
+  const resp = await $.http.fetch(link.peer_url + '/v1/relay/message', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: link.id, ts: now, nonce, from_sid: sessionId, text, mac }) })
+  return resp.ok ? 'Entregue ao outro computador.' : 'Não entregue (HTTP ' + resp.status + ').'
+}
+
 export function register(on) {
   on('session.start', async ($, e, next) => {
     // `claude -p` (including the Gatekeeper's own headless fallback) is not a session the owner
@@ -136,7 +217,22 @@ export function register(on) {
       $.clock.every(POLL_MS, async () => {
         try { await poll($) } catch (err) { $.ui.log('gatekeeper: inbox falhou (' + err + ')') }
       })
+      try {
+        await $.tool.register({
+          name: TOOL_NAME,
+          description: 'Envia uma mensagem para a sessão do Claude Code vinculada a esta (link ' +
+            'criado pelo dono na Mini App do Gatekeeper). Use só quando houver algo que a outra ' +
+            'sessão precise saber; a resposta dela chega como mensagem nesta conversa.',
+          inputSchema: { type: 'object', properties: {
+            text: { type: 'string', description: 'Mensagem para a outra sessão' },
+            link: { type: 'string', description: 'Id do link, quando houver mais de um' } },
+          required: ['text'] },
+        })
+      } catch (err) { $.ui.log('gatekeeper: link_send indisponível (' + err + ')') }
     }
     return next(e)
   })
+  on('tool.call', { tool: FULL_TOOL_NAME }, async ($, e) => {
+    try { return { result: await sendOnLink($, e) } } catch (err) { return { result: 'Falhou: ' + err } }
+  }).catch(() => ({ result: 'Falhou: erro interno do mod' }))
 }

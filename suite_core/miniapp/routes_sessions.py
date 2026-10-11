@@ -240,7 +240,81 @@ def sessions_new(verified, body: dict, *, clock=time.monotonic) -> Tuple[int, di
     return 200, {"ok": True, "cwd": aberto["cwd"]}
 
 
+ROUTE_LINKS = ROUTE_PREFIX + "links"
+ROUTE_LINKS_INVITE = ROUTE_PREFIX + "links-invite"
+ROUTE_LINKS_ACCEPT = ROUTE_PREFIX + "links-accept"
+ROUTE_LINKS_CLOSE_PREFIX = ROUTE_PREFIX + "links-close/"
+
+
+def _public_api_url() -> str:
+    try:
+        from .tunnel import public_url
+        return str(public_url() or "")
+    except Exception:
+        return ""
+
+
+def links_list(verified, body: dict) -> Tuple[int, dict]:
+    from .. import session_links
+    return 200, {"ok": True, "links": [session_links.public_view(l)
+                                       for l in session_links.all_links() if l.get("active")]}
+
+
+def links_create(verified, body: dict) -> Tuple[int, dict]:
+    """Link na mesma maquina entre duas sessoes abertas (`{a, b}`)."""
+    from .. import session_links
+    a = body.get("a") if isinstance(body, dict) else None
+    b = body.get("b") if isinstance(body, dict) else None
+    if _viva(str(a or "")) is None or _viva(str(b or "")) is None:
+        return 404, {"ok": False, "code": "no_session"}
+    try:
+        link = session_links.create_local(a, b)
+    except session_links.LinkError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    return 200, {"ok": True, "link": session_links.public_view(link)}
+
+
+def links_invite(verified, body: dict) -> Tuple[int, dict]:
+    from .. import session_links
+    sid = str((body or {}).get("sid") or "")
+    if _viva(sid) is None:
+        return 404, {"ok": False, "code": "no_session"}
+    try:
+        codigo = session_links.create_invite(sid, _public_api_url())
+    except session_links.LinkError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    return 200, {"ok": True, "code": codigo, "ttlS": int(session_links.INVITE_TTL_S)}
+
+
+def links_accept(verified, body: dict) -> Tuple[int, dict]:
+    from .. import session_links
+    sid = str((body or {}).get("sid") or "")
+    viva = _viva(sid)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    try:
+        link = session_links.accept_invite(str((body or {}).get("code") or ""), sid,
+                                           _public_api_url(), local_name=viva.name)
+    except session_links.LinkError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    return 200, {"ok": True, "link": session_links.public_view(link)}
+
+
+def links_close(verified, body: dict, link_id: str) -> Tuple[int, dict]:
+    from .. import session_links
+    try:
+        link = session_links.close_remote(link_id)
+    except session_links.LinkError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    return 200, {"ok": True, "link": session_links.public_view(link)}
+
+
 def register_all(server) -> None:
+    server.add_route("GET", ROUTE_LINKS, links_list)
+    server.add_route("POST", ROUTE_LINKS, links_create)
+    server.add_route("POST", ROUTE_LINKS_INVITE, links_invite)
+    server.add_route("POST", ROUTE_LINKS_ACCEPT, links_accept)
+    server.add_prefix_route("POST", ROUTE_LINKS_CLOSE_PREFIX, links_close)
     server.add_route("GET", ROUTE_SESSIONS_NEW_DIRS, sessions_new_dirs)
     server.add_route("POST", ROUTE_SESSIONS_NEW, sessions_new)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)

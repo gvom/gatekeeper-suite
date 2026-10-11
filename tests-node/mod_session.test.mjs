@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   configDir, inboxDir, macMessage, hmacHex, verifyEntry, linkEnvelope, register, MAX_AGE_MS,
+  sendOnLink, linksFor, relayMacMessage, cleanText, SEND_PER_MIN,
 } from '../mods/gatekeeper-session/hooks/register.mjs'
 
 const KEY = 'a'.repeat(64)
@@ -62,7 +63,8 @@ function fakeApi({ files, key = KEY, interactive = true, sessionId = SID }) {
   const store = {}
   let tick = null
   const $ = {
-    session: { id: async () => sessionId },
+    session: { id: async () => sessionId, cwd: async () => 'C:/proj/api', send: async () => ({ isDelivered: true }) },
+    tool: { register: async () => {} },
     env: { get: async (name) => (name === 'CLAUDE_CONFIG_DIR' ? 'C:/cfg' : undefined) },
     fs: {
       exists: async (p) => p === 'C:/cfg/gatekeeper-suite/inbox/' + sessionId,
@@ -75,7 +77,11 @@ function fakeApi({ files, key = KEY, interactive = true, sessionId = SID }) {
     ui: { toast: () => {}, log: () => {} },
   }
   const handlers = {}
-  register((name, fn) => { handlers[name] = fn })
+  // `on` real devolve o registro com `.catch` (doc: mods reference, "The hook function").
+  register((name, matcher, fn) => {
+    handlers[typeof matcher === 'function' ? name : name + ':' + JSON.stringify(matcher)] = fn || matcher
+    return { catch: () => {} }
+  })
   return { $, handlers, submitted, store, start: () => handlers['session.start']($, { isInteractive: interactive }, (e) => e), tick: () => tick && tick() }
 }
 
@@ -112,4 +118,67 @@ test('sem chave nada é entregue', async () => {
   await f.start()
   await f.tick()
   assert.deepEqual(f.submitted, [])
+})
+
+// ─── link_send (Fase 8) ──────────────────────────────────────────────────────────
+
+function linkApi({ links, sessionId = SID, delivered = true, httpOk = true }) {
+  const sent = [], posts = [], store = {}
+  const files = {}
+  links.forEach((l, i) => { files['l' + i + '.json'] = JSON.stringify(l) })
+  files['invites.json'] = '{}'
+  const $ = {
+    session: { id: async () => sessionId, cwd: async () => 'C:/proj/api',
+      send: async (msg) => { sent.push(msg); return delivered ? { isDelivered: true } : { isDelivered: false, reason: 'refused' } } },
+    env: { get: async (n) => (n === 'CLAUDE_CONFIG_DIR' ? 'C:/cfg' : undefined) },
+    fs: { exists: async () => true, list: async () => Object.keys(files).map((name) => ({ name, kind: 'file' })),
+      read: async (p) => files[p.split('/').pop()] },
+    clock: { now: async () => 5000000 },
+    store: { get: async (k) => store[k], set: async (k, v) => { store[k] = v } },
+    http: { fetch: async (url, init) => { posts.push({ url, body: JSON.parse(init.body) }); return { ok: httpOk, status: httpOk ? 200 : 404 } } },
+  }
+  return { $, sent, posts }
+}
+
+test('linksFor só devolve links ativos desta sessão', () => {
+  const ls = [{ id: 'a', kind: 'local', a: SID, b: 'x', active: true },
+    { id: 'b', kind: 'local', a: 'y', b: 'z', active: true },
+    { id: 'c', kind: 'remote', local_sid: SID, active: false }]
+  assert.deepEqual(linksFor(ls, SID).map((l) => l.id), ['a'])
+})
+
+test('link local entrega pela mensageria nativa com envelope', async () => {
+  const f = linkApi({ links: [{ id: 'l1', kind: 'local', a: SID, b: 'outra', active: true }] })
+  const r = await sendOnLink(f.$, { text: 'API pronta' })
+  assert.match(r, /Entregue/)
+  assert.equal(f.sent[0].to.sessionId, 'outra')
+  assert.match(f.sent[0].text, /Não é um pedido do dono/)
+  assert.match(f.sent[0].text, /API pronta$/)
+})
+
+test('link remoto assina e posta no relay do outro host', async () => {
+  const secret = 'b'.repeat(64)
+  const f = linkApi({ links: [{ id: 'r1', kind: 'remote', local_sid: SID, peer_sid: 'p', peer_url: 'https://peer.example', secret, active: true }] })
+  await sendOnLink(f.$, { text: 'oi' })
+  const { url, body } = f.posts[0]
+  assert.equal(url, 'https://peer.example/v1/relay/message')
+  assert.equal(body.mac, await hmacHex(secret, relayMacMessage('r1', body.ts, body.nonce, SID, 'oi')))
+  assert.ok(!('secret' in body))
+})
+
+test('sem link, com dois links ou texto inválido não envia', async () => {
+  assert.match(await sendOnLink(linkApi({ links: [] }).$, { text: 'x' }), /Nenhum link/)
+  const dois = linkApi({ links: [{ id: 'l1', kind: 'local', a: SID, b: 'o1', active: true },
+    { id: 'l2', kind: 'local', a: SID, b: 'o2', active: true }] })
+  assert.match(await sendOnLink(dois.$, { text: 'x' }), /l1, l2/)
+  assert.equal(dois.sent.length, 0)
+  assert.equal(cleanText('x'.repeat(9000)), '')
+  assert.match(await sendOnLink(dois.$, { text: ' ' }), /Nada enviado/)
+})
+
+test('limite por minuto no link', async () => {
+  const f = linkApi({ links: [{ id: 'l1', kind: 'local', a: SID, b: 'o', active: true }] })
+  for (let i = 0; i < SEND_PER_MIN; i += 1) await sendOnLink(f.$, { text: 'm' + i })
+  assert.match(await sendOnLink(f.$, { text: 'demais' }), /Limite/)
+  assert.equal(f.sent.length, SEND_PER_MIN)
 })

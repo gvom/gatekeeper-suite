@@ -245,3 +245,42 @@ class HeartbeatTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class RelayPipelineTests(ServerTests):
+    """Rodada 10, Fase 8: o relay entre hosts tem pipeline proprio e nao abre o do dono."""
+
+    def setUp(self):
+        super().setUp()
+        self.vistos = []
+
+        def relay(caminho, corpo):
+            self.vistos.append((caminho, corpo))
+            return (200, {"ok": True, "eco": corpo.get("x")}) if corpo.get("x") == "valido" else (404, {})
+        self.server.set_relay_handler(relay)
+
+    def test_relay_valido_passa_sem_origin_nem_initdata(self):
+        status, headers, corpo = self._req("POST", "/v1/relay/message", body={"x": "valido"})
+        self.assertEqual((status, corpo), (200, {"ok": True, "eco": "valido"}))
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+    def test_relay_recusado_e_404_vazio(self):
+        status, _h, corpo = self._req("POST", "/v1/relay/message", body={"x": "outro"})
+        self.assertEqual((status, corpo), (404, None))
+
+    def test_corpo_grande_ou_vazio_404_sem_chamar_o_handler(self):
+        status, _h, _c = self._req("POST", "/v1/relay/message", body={"x": "a" * 20000})
+        self.assertEqual(status, 404)
+        status, _h, _c = self._req("POST", "/v1/relay/message")
+        self.assertEqual(status, 404)
+        self.assertEqual(self.vistos, [])
+
+    def test_relay_nao_libera_rotas_do_dono(self):
+        # Sem Origin e initData, o resto da API continua fechado.
+        status, _h, _c = self._req("POST", srv.ROUTE_PREFIX + "sessions-new", body={"x": "valido"})
+        self.assertEqual(status, 403)
+
+    def test_sem_handler_registrado_404(self):
+        self.server.set_relay_handler(None)
+        status, _h, _c = self._req("POST", "/v1/relay/accept", body={"x": "valido"})
+        self.assertEqual(status, 404)
