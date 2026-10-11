@@ -446,19 +446,10 @@ def _live_push_final(payload: dict) -> None:
     """
     import os
 
-    env_live = str(os.environ.get("GATEKEEPER_LIVE") or "").strip().lower()
-    if env_live in ("0", "false", "no", "off"):
-        return
     from suite_core import live_mirror
-    from suite_core.paths import config_base_dir
-    if env_live not in ("1", "true", "yes", "on"):
-        try:
-            flag = config_base_dir() / "gatekeeper-suite" / "live" / "enabled.json"
-            with open(flag, encoding="utf-8") as f:
-                if not bool(json.load(f).get("enabled")):
-                    return
-        except (OSError, ValueError):
-            return
+    # Rodada 10: mesma regra do PostToolUse — escolha da sessao, depois env, depois default.
+    if not live_mirror.session_enabled(str(payload.get("session_id") or "")):
+        return
     from suite_core.secrets import load_secrets_into_environ
     load_secrets_into_environ()
     if str(os.environ.get("GATEKEEPER_REMOTE") or "").lower() != "telegram":

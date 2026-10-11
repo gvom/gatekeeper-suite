@@ -116,6 +116,47 @@ def _auditar(session_id: str, enabled, floor) -> None:
         pass
 
 
+ROUTE_LIVE_PREFIX = ROUTE_PREFIX + "live/"
+ROUTE_LIVE_TOGGLE_PREFIX = ROUTE_PREFIX + "live-toggle/"
+
+
+def live_get(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """Espelho do terminal de UMA sessao (Rodada 10, Fase 5): o mesmo texto que o chat recebe,
+    redigido pelo mesmo redator. Sessao com live desligado devolve 409, sem texto."""
+    from .. import live_mirror
+    from ..session_status import transcript_for_session
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    if not live_mirror.session_enabled(session_id):
+        return 409, {"ok": False, "code": "live_off"}
+    try:
+        from ..secret_patterns import redact_text
+    except Exception:
+        # Sem redator, o transcript nao sai da maquina (mesma regra do Stop hook).
+        return 503, {"ok": False, "code": "no_redactor"}
+    caminho = transcript_for_session(session_id)
+    texto = live_mirror.render(str(caminho or ""), redact=redact_text, budget=12000) if caminho else ""
+    return 200, {"ok": True, "sessionId": session_id, "name": viva.name, "cwd": viva.cwd,
+                 "status": viva.status, "text": texto, "ts": time.time()}
+
+
+def live_toggle(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    from .. import live_mirror
+    if _viva(session_id) is None:
+        return 404, {"ok": False, "code": "no_session"}
+    enabled = body.get("enabled") if isinstance(body, dict) else None
+    if not isinstance(enabled, bool):
+        return 400, {"ok": False, "code": "bad_enabled"}
+    try:
+        live_mirror.set_session(session_id, enabled)
+    except (OSError, ValueError):
+        return 503, {"ok": False, "code": "write_failed"}
+    return 200, {"ok": True, "live": live_mirror.session_enabled(session_id)}
+
+
 def register_all(server) -> None:
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)
+    server.add_prefix_route("GET", ROUTE_LIVE_PREFIX, live_get)
+    server.add_prefix_route("POST", ROUTE_LIVE_TOGGLE_PREFIX, live_toggle)

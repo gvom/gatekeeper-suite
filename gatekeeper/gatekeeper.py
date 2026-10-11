@@ -10013,8 +10013,16 @@ except (TypeError, ValueError):
 LIVE_FLAG_FILE = _gatekeeper_path(os.path.join("gatekeeper-suite", "live", "enabled.json"))
 
 
-def _live_enabled() -> bool:
-    """Env vence (precedência documentada); sem env, vale o toggle do `gk live`."""
+def _live_enabled(session_id: str = "") -> bool:
+    """Rodada 10: por sessao (`live_mirror.session_enabled`). Sem `suite_core`, o flag global.
+
+    No flag global o env vence (precedencia documentada); sem env, vale o toggle do `gk live`."""
+    if session_id:
+        try:
+            from suite_core import live_mirror as _lm
+            return _lm.session_enabled(session_id)
+        except Exception:
+            pass
     if LIVE_ENV in ("1", "true", "yes", "on"):
         return True
     if LIVE_ENV in ("0", "false", "no", "off"):
@@ -10037,6 +10045,13 @@ def _apply_live(sub: str) -> str:
             json.dump({"enabled": sub == "on", "ts": time.time()}, f)
     except OSError as e:
         return _t("gk_live_write_fail", err=type(e).__name__)
+    # Rodada 10: o default vale para todas as sessoes e limpa as escolhas por sessao da Mini App,
+    # para `gk live on|off` continuar ligando/desligando TODAS como antes.
+    try:
+        from suite_core import live_mirror as _lm
+        _lm.set_default(sub == "on")
+    except Exception:
+        pass
     if LIVE_ENV:
         return _t("gk_live_env_wins", sub=sub, env=LIVE_ENV)
     return _t("gk_live_on") if sub == "on" else _t("gk_live_off")
@@ -10044,7 +10059,8 @@ def _apply_live(sub: str) -> str:
 
 def _live_push(event: dict) -> None:
     """Best-effort no PostToolUse/Stop: NUNCA atrasa a ferramenta (timeout 2s, sem retry)."""
-    if not (_live_enabled() and REMOTE_ENABLED and REMOTE_TOKEN and REMOTE_CHAT_ID):
+    if not (_live_enabled(str(event.get("session_id") or "")) and REMOTE_ENABLED
+            and REMOTE_TOKEN and REMOTE_CHAT_ID):
         return
     try:
         from suite_core import live_mirror

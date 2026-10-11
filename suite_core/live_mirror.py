@@ -74,6 +74,88 @@ def _prune_states(now: float) -> None:
         pass
 
 
+# ─── Liga/desliga (Rodada 10, Fase 5) ───────────────────────────────────────────
+# Era um flag global em `live/enabled.json`, apagado pelo `_prune_states` quando passava de 24h
+# sem ser regravado. Agora `live_flags.json` na raiz da suíte (fora do prune, no `guard_state`):
+#   {"default": bool, "overrides": {sid: bool}}
+# `gk live on|off` grava o default e limpa as overrides: liga/desliga TODAS, inclusive as que
+# abrirem depois, como antes. A Mini App grava override por sessão.
+
+def flags_path() -> str:
+    return str(config_base_dir() / "gatekeeper-suite" / "live_flags.json")
+
+
+def _legacy_flag() -> Optional[bool]:
+    try:
+        with open(os.path.join(live_dir(), "enabled.json"), encoding="utf-8") as f:
+            return bool(json.load(f).get("enabled"))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def load_flags() -> dict:
+    try:
+        with open(flags_path(), encoding="utf-8") as f:
+            dados = json.load(f)
+    except (OSError, ValueError):
+        dados = {}
+    if not isinstance(dados, dict):
+        dados = {}
+    overrides = dados.get("overrides")
+    return {"default": dados.get("default"),
+            "overrides": {str(k): bool(v) for k, v in overrides.items()}
+            if isinstance(overrides, dict) else {}}
+
+
+def _save_flags(dados: dict) -> None:
+    from .paths import atomic_write_json
+    atomic_write_json(flags_path(), dados, mode=0o600)
+
+
+def _env_flag() -> Optional[bool]:
+    bruto = str(os.environ.get("GATEKEEPER_LIVE") or "").strip().lower()
+    if bruto in ("1", "true", "yes", "on"):
+        return True
+    if bruto in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def default_enabled() -> bool:
+    """Para sessões sem escolha própria. O env vence o arquivo (precedência documentada)."""
+    env = _env_flag()
+    if env is not None:
+        return env
+    padrao = load_flags().get("default")
+    if padrao is not None:
+        return bool(padrao)
+    return bool(_legacy_flag())
+
+
+def session_enabled(sid: str) -> bool:
+    """A escolha explícita da sessão (Mini App) vence o default e o env."""
+    overrides = load_flags().get("overrides") or {}
+    if sid and sid in overrides:
+        return bool(overrides[sid])
+    return default_enabled()
+
+
+def set_default(enabled: bool) -> None:
+    _save_flags({"default": bool(enabled), "overrides": {}, "ts": time.time()})
+
+
+def set_session(sid: str, enabled: bool) -> None:
+    if not sid or sid in (".", "..") or "/" in sid or "\\" in sid:
+        raise ValueError("session_id invalido")
+    dados = load_flags()
+    dados["overrides"][sid] = bool(enabled)
+    if len(dados["overrides"]) > 200:
+        for chave in list(dados["overrides"])[:-200]:
+            dados["overrides"].pop(chave, None)
+    dados["ts"] = time.time()
+    _save_flags(dados)
+
+
 def _tool_target(entrada: dict) -> str:
     """Alvo curto para o cabeçalho `● Tool(alvo)` — primeiro campo reconhecível."""
     dados = entrada.get("input")
