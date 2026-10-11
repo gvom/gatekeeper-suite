@@ -118,13 +118,18 @@ class PauseDecisionEngine:
         ))
 
     def may_resume_windows(self, reason: str, utilizations: dict, minutes: dict,
-                           in_flight_requests: int = 0) -> bool:
+                           in_flight_requests: int = 0,
+                           inflight_cost: Optional[float] = None) -> bool:
         """Every window must clear. One window resetting is not capacity while another is
-        exhausted — resuming there would release execution straight into the other limit."""
+        exhausted — resuming there would release execution straight into the other limit.
+
+        `inflight_cost` must be the same figure the pause used. Pausing on the burn-rate cost
+        and resuming on the flat 1% let the same raw usage pause at 99.6 and resume at 84."""
         if not utilizations:
             return False
         return all(
-            self.may_resume(reason, utilization, minutes.get(name), in_flight_requests, window=name)
+            self.may_resume(reason, utilization, minutes.get(name), in_flight_requests,
+                            window=name, inflight_cost=inflight_cost)
             for name, utilization in utilizations.items()
             if utilization is not None
         )
@@ -139,7 +144,8 @@ class PauseDecisionEngine:
 
     def may_resume(self, reason: str, current_utilization: float,
                    minutes_to_100: Optional[float], in_flight_requests: int = 0,
-                   window: Optional[str] = None) -> bool:
+                   window: Optional[str] = None,
+                   inflight_cost: Optional[float] = None) -> bool:
         """Whether the condition that caused ``reason`` has cleared, with hysteresis.
 
         Leaving must be harder than entering. Resuming on the same criterion oscillates
@@ -148,7 +154,8 @@ class PauseDecisionEngine:
         ``100 - utilization`` cleared a static 50%, so a predictive pause taken at 40% was
         cancelled on the very next cycle, whatever the trend was doing.
         """
-        effective = self._effective_utilization(current_utilization, in_flight_requests)
+        effective = self._effective_utilization(current_utilization, in_flight_requests,
+                                                inflight_cost)
         ceiling = self.threshold_for(window)
         if reason == "usage_threshold":
             # Nothing but a real drop lowers the ceiling; waiting alone never clears it.

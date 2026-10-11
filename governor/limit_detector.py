@@ -33,11 +33,15 @@ SYNTHETIC_MODEL = "<synthetic>"
 REASON = "observed_limit_message"
 
 _LIMIT_TEXT = re.compile(r"hit your (?:session|usage|weekly) limit", re.IGNORECASE)
-# "resets 9pm (America/Sao_Paulo)" and "resets 2:10am (America/Sao_Paulo)"
+# "resets 9pm (America/Sao_Paulo)", "resets 2:10am (America/Sao_Paulo)" and the weekly form
+# "resets Oct 13, 1pm (America/Sao_Paulo)", which carries the date.
 _RESET_TEXT = re.compile(
-    r"resets?\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*(?:\(([^)]+)\))?",
+    r"resets?\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?"
+    r"(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*(?:\(([^)]+)\))?",
     re.IGNORECASE,
 )
+_MONTHS = {name: index for index, name in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 
 
 @dataclass(frozen=True)
@@ -49,26 +53,38 @@ class ObservedLimit:
     def reset_at(self, now: Optional[datetime] = None) -> Optional[datetime]:
         """The reset instant named in the message, resolved to a real datetime.
 
-        The text carries a wall clock and a zone but no date, so "resets 9pm" seen at 10pm
-        means tomorrow. Resolving that here is the whole point: when the API is unreachable
-        this is the only reset time available.
+        The session form carries a wall clock and a zone but no date, so "resets 9pm" means
+        the next 9pm after the message was written. The reference is the record's own
+        timestamp, not now: resolved against now, a message whose reset already passed moved
+        to tomorrow and kept reading as a live block, which re-paused the governor for hours.
         """
         match = _RESET_TEXT.search(self.text)
         if not match:
             return None
-        hour = int(match.group(1)) % 12
-        minute = int(match.group(2) or 0)
-        if match.group(3).lower() == "p":
+        hour = int(match.group(3)) % 12
+        minute = int(match.group(4) or 0)
+        if match.group(5).lower() == "p":
             hour += 12
         zone = None
-        if match.group(4):
+        if match.group(6):
             try:
                 from zoneinfo import ZoneInfo
-                zone = ZoneInfo(match.group(4).strip())
+                zone = ZoneInfo(match.group(6).strip())
             except Exception:
                 zone = None
-        reference = (now or datetime.now(timezone.utc))
+        reference = _parse_stamp(self.at) or now or datetime.now(timezone.utc)
         local = reference.astimezone(zone) if zone else reference.astimezone()
+        month = _MONTHS.get((match.group(1) or "").lower())
+        if month and match.group(2):
+            try:
+                target = local.replace(month=month, day=int(match.group(2)), hour=hour,
+                                       minute=minute, second=0, microsecond=0)
+            except ValueError:
+                return None
+            if target < local - timedelta(days=1):
+                # "Jan 2" written on Dec 30 is next year's.
+                target = target.replace(year=target.year + 1)
+            return target
         target = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if target <= local:
             target += timedelta(days=1)
@@ -172,10 +188,21 @@ def enforce_observed_limit(
     marker = observed.uuid or observed.at or ""
     if marker and state.observed_limit_marker == marker:
         return False
-    reset = observed.reset_at(now)
+    reference = now or datetime.now(timezone.utc)
+    reset = observed.reset_at(reference)
+    if reset is not None and reset <= reference:
+        # The block it announced is already over. Old records stay in the tail for hours.
+        return False
+    # Time watermark: the marker alone is one uuid, and each concurrent session carries its
+    # own copy of the same limit. A record no newer than the last one acted on is that copy.
+    stamp = _parse_stamp(observed.at)
+    seen = _parse_stamp(state.observed_limit_at)
+    if stamp is not None and seen is not None and stamp <= seen:
+        return False
     store.mark_observed_limit(
         marker,
         reset_at=reset.astimezone(timezone.utc).isoformat() if reset else None,
         text=observed.text[:200],
+        at=observed.at,
     )
     return True

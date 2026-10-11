@@ -296,13 +296,15 @@ class Monitor:
         return "\n".join(linhas)
 
     def _resume_text(self, *, reset_detected: bool, window: Optional[str],
-                     utilization: float, released: int, erro: str = "") -> str:
+                     utilization: float, released: int, erro: str = "",
+                     teto_subiu: bool = False) -> str:
         """Conteúdo da notificação de retomada.
 
         `released` conta chamadas retidas na barreira, não agentes: a suite não tem como contar
         subagentes, e dizer "N subagentes reativados" seria um número inventado.
         """
         gatilho = ("reset da janela confirmado" if reset_detected
+                   else "teto de uso elevado na configuracao" if teto_subiu
                    else "capacidade disponivel novamente")
         linhas = [
             "▶ Governor: execução retomada.",
@@ -733,7 +735,8 @@ class Monitor:
             if decision.should_pause:
                 window = snapshot.window(pressure)
                 reset_at = self._reset_at_iso(window)
-                self._store.request_pause(decision.reason, decision.effective_utilization, reset_at, pressure, observed_at)
+                self._store.request_pause(decision.reason, decision.effective_utilization, reset_at, pressure, observed_at,
+                                          pause_ceiling=self._engine.threshold_for(pressure))
                 self._store.mark_waiting_for_reset(decision.effective_utilization, reset_at, pressure, observed_at, windows=report)
                 self._last_heartbeat = self._clock()
                 self._pause_started_at = self._clock()
@@ -771,7 +774,8 @@ class Monitor:
         # A confirmed reset of the pressure window is not enough on its own: another window may
         # still be exhausted, and resuming would release execution straight into that limit.
         others_clear = self._engine.may_resume_windows(
-            current.reason or "", utilizations, minutes_by_window, self._inflight.count())
+            current.reason or "", utilizations, minutes_by_window, self._inflight.count(),
+            inflight_cost=inflight_cost)
         # `resource_status == "unknown"` keeps the pause: missing data is never evidence of
         # capacity. A confirmed reset overrides the dwell — the window genuinely rolled.
         condition_cleared = dwelled and resource_status != "unknown" and others_clear
@@ -788,11 +792,18 @@ class Monitor:
             except Exception as erro:
                 # A retomada continua valendo; o que não pode é ser anunciada como limpa.
                 erro_retomada = f"{type(erro).__name__}: {erro}"
+            teto_subiu = (current.pause_ceiling is not None and pressure is not None
+                          and self._engine.threshold_for(pressure) > current.pause_ceiling)
             _log(self._config, f"RESUME reason={'reset' if reset_detected else 'condition_cleared'} "
-                               f"window={pressure} util={maximum} minutes_to_100={minutes}")
-            self._notify(self._resume_text(
-                reset_detected=reset_detected, window=pressure, utilization=maximum,
-                released=released, erro=erro_retomada), "resume")
+                               f"window={pressure} util={maximum} minutes_to_100={minutes}"
+                               f"{' ceiling_raised' if teto_subiu else ''}")
+            # Avisar so quando o limite mudou de fato: a janela girou, ou o dono subiu o teto.
+            # Sem isso, cada oscilacao em torno do teto e cada restart do monitor viravam um
+            # "execucao retomada" no Telegram (14 em 40 min em 30/09).
+            if reset_detected or teto_subiu or erro_retomada:
+                self._notify(self._resume_text(
+                    reset_detected=reset_detected, window=pressure, utilization=maximum,
+                    released=released, erro=erro_retomada, teto_subiu=teto_subiu), "resume")
             duration_ms = None if self._pause_started_at is None else max(0.0, (self._clock() - self._pause_started_at) * 1000.0)
             record_event("governor_resume", {
                 "reason": "reset" if reset_detected else "condition_cleared",

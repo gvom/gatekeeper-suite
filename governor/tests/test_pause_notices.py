@@ -25,7 +25,7 @@ class Notificador:
     def __init__(self):
         self.mensagens = []
 
-    def notify(self, text, event="pause", critical=False):
+    def notify(self, text, event="pause", critical=False, reply_markup=None):
         self.mensagens.append({"texto": text, "event": event, "critical": critical})
         return True
 

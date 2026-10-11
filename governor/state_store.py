@@ -33,6 +33,13 @@ def _as_int(value: object) -> Optional[int]:
         return None
 
 
+def _as_float(value: object) -> Optional[float]:
+    try:
+        return None if value is None else float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class GovernorState:
     state: str = RUNNING
@@ -55,6 +62,10 @@ class GovernorState:
     windows: Optional[dict] = None
     observed_limit_marker: Optional[str] = None
     observed_limit_text: Optional[str] = None
+    observed_limit_at: Optional[str] = None
+    # Teto da janela no momento da pausa. Retomar com um teto maior e o caso "o dono liberou
+    # mais limite", que merece aviso; retomar com o mesmo teto nao.
+    pause_ceiling: Optional[float] = None
 
     def override_active(self, now: Optional[datetime] = None) -> bool:
         """Whether a manual override is currently suspending enforcement.
@@ -101,6 +112,8 @@ class GovernorState:
             "windows": self.windows,
             "observedLimitMarker": self.observed_limit_marker,
             "observedLimitText": self.observed_limit_text,
+            "observedLimitAt": self.observed_limit_at,
+            "pauseCeiling": self.pause_ceiling,
         }
 
     @staticmethod
@@ -132,6 +145,8 @@ class GovernorState:
             windows=data.get("windows") if isinstance(data.get("windows"), dict) else None,
             observed_limit_marker=data.get("observedLimitMarker"),
             observed_limit_text=data.get("observedLimitText"),
+            observed_limit_at=data.get("observedLimitAt"),
+            pause_ceiling=_as_float(data.get("pauseCeiling")),
         )
 
 
@@ -189,7 +204,7 @@ class GlobalPauseStateStore:
             metrics_unavailable_since=None,
             # An override belongs to the pause it was granted against. Carrying it into the
             # next one would pre-authorise a block the owner has not seen.
-            override_until=None, override_reason=None,
+            override_until=None, override_reason=None, pause_ceiling=None,
             last_metrics_at=last_metrics_at or self.read().last_metrics_at,
         )
 
@@ -226,12 +241,13 @@ class GlobalPauseStateStore:
         )
         return self._write_atomic(stamped)
 
-    def request_pause(self, reason: str, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None) -> GovernorState:
+    def request_pause(self, reason: str, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None, pause_ceiling: Optional[float] = None) -> GovernorState:
         return self.transition(
             PAUSE_REQUESTED, reason=reason, usage_percentage=usage_pct,
             remaining_usage=None if usage_pct is None else max(0.0, 100.0 - usage_pct),
             detected_at=_now(), expected_reset_at=reset_at, pressure_window=pressure_window,
             metrics_unavailable_since=None, last_metrics_at=last_metrics_at,
+            pause_ceiling=pause_ceiling,
         )
 
     def mark_waiting_for_reset(self, usage_pct: Optional[float], reset_at: Optional[str], pressure_window: Optional[str] = None, last_metrics_at: Optional[str] = None, windows: Optional[dict] = None) -> GovernorState:
@@ -244,7 +260,7 @@ class GlobalPauseStateStore:
         )
 
     def mark_observed_limit(self, marker: str, *, reset_at: Optional[str] = None,
-                            text: Optional[str] = None) -> GovernorState:
+                            text: Optional[str] = None, at: Optional[str] = None) -> GovernorState:
         """Pauses on first-hand evidence that Claude Code already blocked.
 
         The marker is a watermark, not decoration: the barrier calls this on every tool call,
@@ -257,6 +273,7 @@ class GlobalPauseStateStore:
             base, state=PAUSED_WAITING_FOR_RESET, reason=OBSERVED_LIMIT_REASON,
             detected_at=_now(), expected_reset_at=reset_at,
             observed_limit_marker=marker, observed_limit_text=text,
+            observed_limit_at=at or base.observed_limit_at,
             metrics_unavailable_since=None, synthetic_fail_open=False,
         ))
 
