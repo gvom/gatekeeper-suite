@@ -1,0 +1,121 @@
+"""Rotas por sessão da Mini App (Rodada 10): autônomo/piso, live, play, nova sessão e link.
+
+Todas validam o `session_id` contra o registro de sessões vivas antes de montar qualquer
+caminho, porque `_SUFFIX_RE` do servidor aceita `.` e `..`. Sessão fechada devolve 404 em vez de
+gravar estado de alguém que não existe mais.
+"""
+from __future__ import annotations
+
+import time
+from typing import Optional, Tuple
+
+from .api_server import ROUTE_PREFIX
+
+ROUTE_SESSIONS_AUTO_PREFIX = ROUTE_PREFIX + "sessions-auto/"
+_TTL_PADRAO_S = 18000.0
+
+
+def _viva(session_id: str):
+    from .. import session_registry
+    return session_registry.find(session_id)
+
+
+def _ttl() -> float:
+    import os
+    try:
+        return float(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", str(int(_TTL_PADRAO_S))))
+    except ValueError:
+        return _TTL_PADRAO_S
+
+
+def _piso_fixado(cwd: str) -> Optional[str]:
+    """Piso que o `.gatekeeper-suite.json` do projeto impõe. A API não tem o cwd do hook, então
+    usa o da sessão no registro."""
+    try:
+        from ..project_policy import project_floor
+        return project_floor(cwd) or None
+    except Exception:
+        return None
+
+
+def _autonomo_fixado(cwd: str) -> Optional[bool]:
+    try:
+        from ..project_policy import load_project_policy
+        politica = load_project_policy(cwd)
+    except Exception:
+        return None
+    return None if politica is None else politica.autonomous
+
+
+def auto_state(session_id: str, cwd: str) -> dict:
+    """Estado efetivo de uma sessão, do mesmo jeito que o hook resolve."""
+    import os
+    from .. import session_auto
+    fixado_auto = _autonomo_fixado(cwd)
+    ligado = session_auto.is_enabled(session_id, ttl_s=_ttl())
+    piso_fixado = _piso_fixado(cwd)
+    piso = (piso_fixado or session_auto.floor_for(session_id)
+            or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "strict").lower())
+    if piso not in session_auto.FLOORS:
+        piso = "strict"
+    return {
+        "enabled": bool(fixado_auto) if fixado_auto is not None else bool(ligado),
+        "enabledPinned": fixado_auto is not None,
+        "floor": piso,
+        "floorPinned": bool(piso_fixado),
+        "legacy": ligado is None,
+    }
+
+
+def sessions_auto_get(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    return 200, {"ok": True, "auto": auto_state(session_id, viva.cwd)}
+
+
+def sessions_auto_set(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """`{enabled?: bool, floor?: strict|balanced|open}`. Piso ou autônomo fixado pelo projeto
+    não mudam por aqui, como no botão do chat."""
+    from .. import session_auto
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "code": "bad_body"}
+    enabled = body.get("enabled")
+    floor = body.get("floor")
+    if enabled is not None and not isinstance(enabled, bool):
+        return 400, {"ok": False, "code": "bad_enabled"}
+    if floor is not None and floor not in session_auto.FLOORS:
+        return 400, {"ok": False, "code": "bad_floor"}
+    if enabled is None and floor is None:
+        return 400, {"ok": False, "code": "nothing_to_change"}
+    atual = auto_state(session_id, viva.cwd)
+    if floor is not None and atual["floorPinned"] and floor != atual["floor"]:
+        return 409, {"ok": False, "code": "floor_pinned", "auto": atual}
+    if enabled is not None and atual["enabledPinned"] and enabled != atual["enabled"]:
+        return 409, {"ok": False, "code": "auto_pinned", "auto": atual}
+    try:
+        if enabled is not None:
+            session_auto.set_enabled(session_id, enabled, floor=floor)
+        else:
+            session_auto.set_floor(session_id, floor)
+    except (OSError, TimeoutError, ValueError):
+        return 503, {"ok": False, "code": "write_failed"}
+    _auditar(session_id, enabled, floor)
+    return 200, {"ok": True, "auto": auto_state(session_id, viva.cwd)}
+
+
+def _auditar(session_id: str, enabled, floor) -> None:
+    try:
+        from ..telemetry import record_event
+        record_event("miniapp_session_auto", {
+            "session": session_id[:8], "enabled": enabled, "floor": floor, "at": time.time()})
+    except Exception:
+        pass
+
+
+def register_all(server) -> None:
+    server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)

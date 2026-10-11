@@ -896,11 +896,17 @@ def _load_session(session_id: str) -> dict:
         log(f"AVISO session load: {e}")
     return {'session_id': session_id, 'history': [], 'ts': time.time()}
 
+def _write_session_file(data: dict) -> None:
+    """Escrita atomica (tmp + replace): hooks paralelos liam arquivo pela metade."""
+    tmp = f"{SESSION_FILE}.{os.getpid()}.tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, SESSION_FILE)
+
 def _save_session(session_id: str, history: list) -> None:
     try:
         data = {'session_id': session_id, 'history': history, 'ts': time.time()}
-        with open(SESSION_FILE, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        _write_session_file(data)
     except Exception as e:
         log(f"AVISO session save: {e}")
 
@@ -911,8 +917,7 @@ def _save_session_full(session_id: str, history: list, existing: dict) -> None:
         data['session_id'] = session_id
         data['history'] = history
         data['ts'] = time.time()
-        with open(SESSION_FILE, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        _write_session_file(data)
     except Exception as e:
         log(f"AVISO session save full: {e}")
 
@@ -951,6 +956,10 @@ def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
     """True se o modo autônomo está ativo e válido (assinatura + TTL) p/ a sessão."""
     if not session_id:
         return False
+    # Rodada 10: estado por sessao. Sem registro desta sessao, cai no formato antigo abaixo.
+    _por_sessao = _session_auto_enabled(session_id)
+    if _por_sessao is not None:
+        return _por_sessao
     if data is None:
         data = _load_session(session_id)
     a = data.get("autonomous")
@@ -963,6 +972,59 @@ def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
         log("[AUTO] modo autonomo expirou (TTL)")
         return False
     return True
+
+def _session_auto_module():
+    """`suite_core.session_auto`, ou None quando o pacote nao esta disponivel (formato antigo)."""
+    try:
+        from suite_core import session_auto
+        return session_auto
+    except Exception:
+        return None
+
+
+def _session_auto_enabled(session_id: str) -> Optional[bool]:
+    modulo = _session_auto_module()
+    if modulo is None:
+        return None
+    try:
+        return modulo.is_enabled(session_id, ttl_s=AUTONOMOUS_TTL)
+    except Exception as e:
+        log(f"[AUTO] estado por sessao ilegivel ({type(e).__name__}); formato antigo")
+        return None
+
+
+def _session_auto_floor_merge(session_id: str, data: Optional[dict]) -> Optional[dict]:
+    """Copia de `data` com o piso desta sessao, quando ha registro por sessao."""
+    modulo = _session_auto_module()
+    if modulo is None or not session_id:
+        return data
+    try:
+        piso = modulo.floor_for(session_id)
+    except Exception:
+        piso = None
+    if not piso:
+        return data
+    mesclado = dict(data) if isinstance(data, dict) else {}
+    mesclado["auto_floor"] = piso
+    return mesclado
+
+
+def _session_auto_write(session_id: str, *, enabled: Optional[bool] = None,
+                        floor: Optional[str] = None) -> bool:
+    """Grava no estado por sessao. False quando o pacote falta (o chamador usa o formato antigo)."""
+    modulo = _session_auto_module()
+    if modulo is None:
+        return False
+    try:
+        if enabled is not None:
+            modulo.set_enabled(session_id, enabled, floor=floor)
+        elif floor:
+            modulo.set_floor(session_id, floor)
+        return True
+    except Exception as e:
+        log(f"[AUTO] gravacao por sessao falhou ({type(e).__name__}: {e}); formato antigo")
+        return False
+
 
 def _autonomous_hint() -> str:
     try:
@@ -5771,6 +5833,7 @@ def _auto_floor(session_id: str = "", data: Optional[dict] = None) -> str:
             data = _load_session(session_id)
         except Exception:
             data = None
+    data = _session_auto_floor_merge(session_id, data)
     val = data.get("auto_floor") if isinstance(data, dict) else None
     if not val:
         val = os.getenv("GATEKEEPER_AUTO_FLOOR")
@@ -9639,12 +9702,14 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         return _t("gk_no_session")
     sub = (sub or "status").lower()
     if sub in ("on", "enable", "true", "1"):
-        data["session_id"] = sid
-        data["autonomous"] = {"enabled": True, "sig": _autonomous_sig(sid), "ts": time.time()}
-        if floor:
-            data["auto_floor"] = _normalize_floor(floor)
-        fl = _auto_floor(sid, data)
-        _save_session_full(sid, data.get("history", []), data)
+        if not _session_auto_write(sid, enabled=True,
+                                   floor=_normalize_floor(floor) if floor else None):
+            data["session_id"] = sid
+            data["autonomous"] = {"enabled": True, "sig": _autonomous_sig(sid), "ts": time.time()}
+            if floor:
+                data["auto_floor"] = _normalize_floor(floor)
+            _save_session_full(sid, data.get("history", []), data)
+        fl = _auto_floor(sid)
         # Confirma relendo, pela mesma razao que `_shift_floor`: `_save_session_full` engole
         # excecao e nao devolve nada. Anunciar "ATIVADO" sobre uma gravacao que falhou faz o
         # dono parar de conferir cada chamada acreditando que a sessao resolve sozinha — e ela
@@ -9655,15 +9720,16 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         return _t("gk_auto_on_ok", sid=sid[:8], ttl=ttl, floor=fl,
                   legend=_floor_legend(fl))
     if sub in ("off", "disable", "false", "0"):
-        data.pop("autonomous", None)
-        _save_session_full(sid, data.get("history", []), data)
+        if not _session_auto_write(sid, enabled=False):
+            data.pop("autonomous", None)
+            _save_session_full(sid, data.get("history", []), data)
         # Desligar tem simetria com ligar, e aqui a falha e mais grave: o dono foi informado de
         # que o freio voltou, e a sessao continuaria resolvendo sozinha em silencio.
         if _is_autonomous(sid):
             return _t("gk_auto_off_not_persisted", path=SESSION_FILE)
         return _t("gk_auto_off_ok", sid=sid[:8])
     active = _is_autonomous(sid, data)
-    fl = _auto_floor(sid, data)
+    fl = _auto_floor(sid)
     return _t("gk_auto_status", estado=_t("gk_state_on") if active else _t("gk_state_off"),
               sid=sid[:8], floor=fl)
 
@@ -9681,13 +9747,14 @@ def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:
     if not sid:
         return _t("gk_no_session")
     if not floor:
-        fl = _auto_floor(sid, data)
+        fl = _auto_floor(sid)
         niveis = " | ".join(f"{k} ({_floor_legend(k)})" for k in _FLOORS)
         return _t("gk_floor_show", floor=fl, legend=_floor_legend(fl), niveis=niveis)
     fl = _normalize_floor(floor)
-    data["session_id"] = sid
-    data["auto_floor"] = fl
-    _save_session_full(sid, data.get("history", []), data)
+    if not _session_auto_write(sid, floor=fl):
+        data["session_id"] = sid
+        data["auto_floor"] = fl
+        _save_session_full(sid, data.get("history", []), data)
     return _t("gk_floor_set", floor=fl, legend=_floor_legend(fl))
 
 
@@ -9759,16 +9826,17 @@ def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
     sid = sid or data.get("session_id")
     if not sid:
         return False, "strict", _t("gk_no_session_short")
-    current = _auto_floor(sid, data)
+    current = _auto_floor(sid)
     if _floor_pinned_by_project():
         return False, current, _t("gk_floor_pinned", floor=current)
     target = _next_floor(current) if step > 0 else _prev_floor(current)
     if target is None:
         extremo = _t("gk_edge_max") if step > 0 else _t("gk_edge_min")
         return False, current, _t("gk_floor_at_edge", extremo=extremo, floor=current)
-    data["session_id"] = sid
-    data["auto_floor"] = target
-    _save_session_full(sid, data.get("history", []), data)
+    if not _session_auto_write(sid, floor=target):
+        data["session_id"] = sid
+        data["auto_floor"] = target
+        _save_session_full(sid, data.get("history", []), data)
     confirmed = _auto_floor(sid)
     if confirmed != target:
         return False, confirmed, _t("gk_floor_not_persisted", floor=confirmed,

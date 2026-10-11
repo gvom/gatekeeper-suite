@@ -398,6 +398,8 @@ def main() -> int:
     _register_read(servidor)
     from .routes import register_all as _register_all
     _register_all(servidor, authorized_chat_id=chat)
+    from .routes_sessions import register_all as _register_sessions
+    _register_sessions(servidor)
     try:
         servidor.start()
     except OSError as erro:

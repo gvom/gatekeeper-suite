@@ -1,0 +1,176 @@
+"""Autônomo e piso por sessão (Rodada 10, Fase 4).
+
+Baseline: estado num arquivo único com um `session_id`. Ligar o autônomo na sessão B apagava o
+da sessão A, e a Mini App não tinha como mostrar nem mudar o estado de cada sessão.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+
+from suite_core import session_auto  # noqa: E402
+from suite_core.miniapp import routes_sessions  # noqa: E402
+from suite_core.miniapp.initdata import VerifiedInitData  # noqa: E402
+
+VERIFIED = VerifiedInitData(user_id=1, auth_date=1)
+
+
+def _carrega_gatekeeper(caminho: Path, nome: str):
+    spec = importlib.util.spec_from_file_location(nome, caminho)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def registra_viva(base: Path, sid: str, cwd: str) -> None:
+    pasta = base / "sessions"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{sid}.json").write_text(json.dumps({
+        "pid": os.getpid(), "sessionId": sid, "cwd": cwd, "kind": "interactive",
+        "entrypoint": "cli", "status": "idle", "startedAt": 1}), encoding="utf-8")
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sess-auto-"))
+        self.env = dict(os.environ)
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
+        os.environ.pop("GATEKEEPER_AUTO_FLOOR", None)
+        os.environ.pop("GATEKEEPER_PROJECT_CWD", None)
+        self.proj = self.tmp / "proj"
+        self.proj.mkdir()
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class StoreTests(_Base):
+    def test_duas_sessoes_nao_se_sobrescrevem(self):
+        session_auto.set_enabled("s-a", True, floor="open")
+        session_auto.set_enabled("s-b", False)
+        session_auto.set_floor("s-b", "balanced")
+        self.assertTrue(session_auto.is_enabled("s-a", ttl_s=3600))
+        self.assertFalse(session_auto.is_enabled("s-b", ttl_s=3600))
+        self.assertEqual(session_auto.floor_for("s-a"), "open")
+        self.assertEqual(session_auto.floor_for("s-b"), "balanced")
+
+    def test_sem_registro_devolve_none(self):
+        self.assertIsNone(session_auto.is_enabled("nunca", ttl_s=3600))
+
+    def test_assinatura_adulterada_conta_como_desligado(self):
+        session_auto.set_enabled("s-a", True)
+        dados = json.loads(Path(session_auto.store_path()).read_text(encoding="utf-8"))
+        dados["s-a"]["sig"] = "0" * 64
+        Path(session_auto.store_path()).write_text(json.dumps(dados), encoding="utf-8")
+        self.assertIs(session_auto.is_enabled("s-a", ttl_s=3600), False)
+
+    def test_assinatura_copiada_de_outra_sessao_nao_vale(self):
+        session_auto.set_enabled("s-a", True)
+        dados = json.loads(Path(session_auto.store_path()).read_text(encoding="utf-8"))
+        dados["s-b"] = dict(dados["s-a"])
+        Path(session_auto.store_path()).write_text(json.dumps(dados), encoding="utf-8")
+        self.assertIs(session_auto.is_enabled("s-b", ttl_s=3600), False)
+
+    def test_ttl_vencido(self):
+        session_auto.set_enabled("s-a", True)
+        self.assertIs(session_auto.is_enabled("s-a", ttl_s=1, now=9e12), False)
+
+    def test_session_id_com_caminho_recusado(self):
+        for ruim in ("..", ".", "a/b", "a\\b", ""):
+            with self.assertRaises(ValueError):
+                session_auto.set_floor(ruim, "open")
+
+
+class GatekeeperTests(_Base):
+    """O hook lê o estado por sessão, e o arquivo endurecido continua honrando o projeto."""
+
+    def _gk(self, endurecido=False):
+        fonte = RAIZ / "gatekeeper" / "gatekeeper.py"
+        if endurecido:
+            sys.path.insert(0, str(RAIZ / "scripts"))
+            from harden_gatekeeper import harden_text
+            destino = self.tmp / "gk_hardened.py"
+            destino.write_text(harden_text(fonte.read_text(encoding="utf-8")), encoding="utf-8")
+            fonte = destino
+        return _carrega_gatekeeper(fonte, "gk_r10_" + ("h" if endurecido else "s"))
+
+    def test_hook_le_estado_por_sessao(self):
+        gk = self._gk()
+        gk._apply_autonomous("s-a", "on", "open")
+        gk._apply_autonomous("s-b", "on", "balanced")
+        gk._apply_autonomous("s-b", "off")
+        self.assertTrue(gk._is_autonomous("s-a"))
+        self.assertFalse(gk._is_autonomous("s-b"))
+        self.assertEqual(gk._auto_floor("s-a"), "open")
+        self.assertEqual(gk._auto_floor("s-b"), "balanced")
+
+    def test_formato_antigo_continua_valendo_sem_registro(self):
+        gk = self._gk()
+        Path(gk.SESSION_FILE).write_text(json.dumps({
+            "session_id": "legada", "ts": 9e12, "auto_floor": "balanced",
+            "autonomous": {"enabled": True, "sig": gk._autonomous_sig("legada"),
+                           "ts": __import__("time").time()}}), encoding="utf-8")
+        self.assertTrue(gk._is_autonomous("legada"))
+        self.assertEqual(gk._auto_floor("legada"), "balanced")
+
+    def test_shift_floor_por_sessao(self):
+        gk = self._gk()
+        gk._apply_floor("s-a", "strict")
+        gk._apply_floor("s-b", "open")
+        subiu, piso, _msg = gk._shift_floor("s-a", +1)
+        self.assertTrue(subiu)
+        self.assertEqual(piso, "balanced")
+        self.assertEqual(gk._auto_floor("s-b"), "open")
+
+    def test_endurecido_mantem_politica_de_projeto_acima_da_sessao(self):
+        (self.proj / ".gatekeeper-suite.json").write_text(
+            json.dumps({"gatekeeper": {"floor": "strict", "autonomous": False}}), encoding="utf-8")
+        os.environ["GATEKEEPER_PROJECT_CWD"] = str(self.proj)
+        gk = self._gk(endurecido=True)
+        session_auto.set_enabled("s-a", True, floor="open")
+        self.assertFalse(gk._is_autonomous("s-a"))
+        self.assertEqual(gk._auto_floor("s-a"), "strict")
+
+
+class RouteTests(_Base):
+    def test_get_e_post_por_sessao(self):
+        registra_viva(self.tmp, "s-a", str(self.proj))
+        registra_viva(self.tmp, "s-b", str(self.proj))
+        st, corpo = routes_sessions.sessions_auto_set(VERIFIED, {"enabled": True, "floor": "open"}, "s-a")
+        self.assertEqual(st, 200, corpo)
+        self.assertEqual(corpo["auto"], {"enabled": True, "enabledPinned": False, "floor": "open",
+                                         "floorPinned": False, "legacy": False})
+        _st, outra = routes_sessions.sessions_auto_get(VERIFIED, {}, "s-b")
+        self.assertFalse(outra["auto"]["enabled"])
+
+    def test_sessao_fechada_404(self):
+        st, _ = routes_sessions.sessions_auto_set(VERIFIED, {"enabled": True}, "fechada")
+        self.assertEqual(st, 404)
+        for ruim in ("..", "."):
+            self.assertEqual(routes_sessions.sessions_auto_get(VERIFIED, {}, ruim)[0], 404)
+
+    def test_piso_fixado_pelo_projeto_nao_muda(self):
+        (self.proj / ".gatekeeper-suite.json").write_text(
+            json.dumps({"gatekeeper": {"floor": "strict"}}), encoding="utf-8")
+        registra_viva(self.tmp, "s-a", str(self.proj))
+        st, corpo = routes_sessions.sessions_auto_set(VERIFIED, {"floor": "open"}, "s-a")
+        self.assertEqual((st, corpo["code"]), (409, "floor_pinned"))
+        self.assertIsNone(session_auto.floor_for("s-a"))
+
+    def test_corpo_invalido(self):
+        registra_viva(self.tmp, "s-a", str(self.proj))
+        for corpo in ({}, {"enabled": "sim"}, {"floor": "lax"}):
+            self.assertEqual(routes_sessions.sessions_auto_set(VERIFIED, corpo, "s-a")[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
