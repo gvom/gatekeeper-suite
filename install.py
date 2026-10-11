@@ -538,7 +538,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "Notification",
                 "gatekeeper.py::TerminalWaiting",
                 {
-                    "matcher": "permission_prompt|elicitation_dialog",
+                    "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
                     "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 15}],
                 },
                 False,

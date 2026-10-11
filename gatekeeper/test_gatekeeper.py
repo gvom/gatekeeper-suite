@@ -730,6 +730,17 @@ chk("argv fica muito abaixo do teto de 8191 do claude.cmd",
 # stdout do claude e UTF-8; com text=True o Python decodifica em cp1252 no Windows e o
 # `reason` chegava corrompido ('Inspeção' -> 'InspeÃ§Ã£o') ao log, ao Telegram e ao usuario.
 chk("stdout decodificado como utf-8", _cap["encoding"] or "", "utf-8")
+# Rodada 10: `--allowedTools ""` so pre-aprova. Medido no 2.1.296: `--tools ""` remove as nativas
+# e `--strict-mcp-config` com config vazia remove as MCP. Baseline: sem nenhum dos dois.
+chk("R10 headless sem ferramentas nativas (--tools \"\")",
+    "ok" if "--tools" in _cap["cmd"] and _cap["cmd"][_cap["cmd"].index("--tools") + 1] == ""
+    else "fail", "ok")
+chk("R10 headless sem MCP (--strict-mcp-config)",
+    "ok" if "--strict-mcp-config" in _cap["cmd"] and "--mcp-config" in _cap["cmd"] else "fail", "ok")
+chk("R10 headless em dontAsk",
+    "ok" if "dontAsk" in _cap["cmd"] else "fail", "ok")
+chk("R10 headless sem --allowedTools vazio enganoso",
+    "ok" if "--allowedTools" not in _cap["cmd"] else "fail", "ok")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # v8.1: ask remoto (Telegram) — caminhos de segurança com _tg_api mockado
@@ -2799,6 +2810,54 @@ chk("formulario com schema tem campos",
         {"elicitation": {"requestedSchema": {"properties": {"nome": {}}}}}) else "fail", "ok")
 chk("fallback do texto usa servidor e ferramenta",
     "ok" if "meu_server" in qg._elicitation_text({"server": "meu_server", "tool_name": "t"}) else "fail", "ok")
+# Rodada 10: schema da doc atual (2.1.296) — campos PLANOS. Baseline: o formulario com campos
+# planos virava "sem campos" e ia ao Telegram como Aceitar vazio.
+_ev_plano = {"hook_event_name": "Elicitation", "mcp_server_name": "srv_plano",
+             "message": "Informe o usuario", "mode": "form",
+             "requested_schema": {"type": "object", "properties": {"username": {"type": "string"}}}}
+chk("R10 elicitation plana: texto vem de `message`", qg._elicitation_text(_ev_plano), "Informe o usuario")
+chk("R10 elicitation plana com requested_schema tem campos",
+    "ok" if qg._elicitation_has_fields(_ev_plano) else "fail", "ok")
+chk("R10 elicitation plana: servidor vem de mcp_server_name",
+    qg._elicitation_fields({"mcp_server_name": "srv"}).get("server"), "srv")
+chk("R10 schema vazio nao conta como campos",
+    "ok" if not qg._elicitation_has_fields({"message": "ok?", "requested_schema": {"type": "object"}})
+    else "fail", "ok")
+
+def _run_elicit_handler(ev, picked):
+    saved = (qg.REMOTE_ENABLED, qg._remote_choice)
+    seen = {}
+    def _fake(prompt_html, labels, deadline):
+        seen["prompt"], seen["labels"] = prompt_html, labels
+        return picked
+    qg.REMOTE_ENABLED = True
+    qg._remote_choice = _fake
+    buf = _io.StringIO()
+    try:
+        with _ctx.redirect_stdout(buf):
+            try:
+                qg._handle_elicitation_event_inner(ev)
+            except SystemExit:
+                pass
+        return _json.loads(buf.getvalue() or "{}"), seen
+    finally:
+        qg.REMOTE_ENABLED, qg._remote_choice = saved
+
+_ev_url = {"hook_event_name": "Elicitation", "mcp_server_name": "auth", "message": "Autentique-se",
+           "mode": "url", "url": "https://auth.example.com/login?x=1"}
+_out_u, _seen_u = _run_elicit_handler(_ev_url, 0)
+chk("R10 modo URL: a URL vai no texto ao Telegram (baseline: sem URL)",
+    "ok" if "https://auth.example.com/login?x=1" in _seen_u.get("prompt", "") else "fail", "ok")
+chk("R10 modo URL: botao diz que concluiu no navegador",
+    "ok" if "navegador" in (_seen_u.get("labels") or [""])[0] else "fail", "ok")
+chk("R10 modo URL: concluiu -> accept",
+    _out_u.get("hookSpecificOutput", {}).get("action", ""), "accept")
+_out_nu, _seen_nu = _run_elicit_handler({**_ev_url, "url": "javascript:alert(1)"}, 0)
+chk("R10 modo URL sem https: fica no terminal, nao pergunta",
+    "ok" if not _seen_nu and not _out_nu else "fail", "ok")
+_out_pf, _seen_pf = _run_elicit_handler(_ev_plano, 0)
+chk("R10 formulario plano com campos fica no terminal (nao aceita vazio)",
+    "ok" if not _seen_pf and not _out_pf else "fail", "ok")
 
 def _run_choice(taps, timeout=5):
     calls = []

@@ -1,0 +1,64 @@
+"""Fragmento managed: onFailure block e validação antes de gravar (Rodada 10, Fase 9)."""
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from suite_core import managed_settings as ms  # noqa: E402
+
+SPECS = [
+    ("PreToolUse", "gk", {"matcher": "Bash", "hooks": [{"type": "command", "command": "python gk.py"}]}, False),
+    ("PermissionRequest", "gk", {"matcher": ".*", "hooks": [{"type": "command", "command": "python gk.py"}]}, False),
+    ("Stop", "sv", {"hooks": [{"type": "command", "command": "python stop.py"}]}, False),
+]
+
+
+class FragmentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="frag-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_block_so_nos_eventos_que_decidem(self):
+        # Baseline: nenhum hook levava onFailure (falha do guardiao deixava a ferramenta passar).
+        frag = ms.build_fragment(SPECS, block_on_failure=True)
+        self.assertEqual(frag["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block")
+        self.assertEqual(frag["hooks"]["PermissionRequest"][0]["hooks"][0]["onFailure"], "block")
+        self.assertNotIn("onFailure", frag["hooks"]["Stop"][0]["hooks"][0])
+
+    def test_sem_flag_fica_como_antes(self):
+        frag = ms.build_fragment(SPECS)
+        self.assertNotIn("onFailure", json.dumps(frag))
+
+    def test_versao_decide_o_padrao(self):
+        with mock.patch.object(ms, "installed_claude_version", return_value=(2, 1, 294)):
+            caminho = ms.install_fragment(SPECS, override=str(self.tmp))
+        self.assertNotIn("onFailure", caminho.read_text(encoding="utf-8"))
+        with mock.patch.object(ms, "installed_claude_version", return_value=(2, 1, 296)):
+            caminho = ms.install_fragment(SPECS, override=str(self.tmp))
+        self.assertIn('"onFailure": "block"', caminho.read_text(encoding="utf-8"))
+
+    def test_fragmento_invalido_nao_substitui_o_arquivo(self):
+        caminho = ms.install_fragment(SPECS, override=str(self.tmp), block_on_failure=False)
+        antes = caminho.read_text(encoding="utf-8")
+        ruim = [("PreToolUse", "x", {"hooks": [{"type": "command"}]}, False)]
+        with self.assertRaises(ms.ManagedSettingsError):
+            ms.install_fragment(ruim, override=str(self.tmp), block_on_failure=False)
+        self.assertEqual(caminho.read_text(encoding="utf-8"), antes)
+
+    def test_parse_da_versao(self):
+        saida = mock.Mock(stdout="2.1.296 (Claude Code)\n")
+        with mock.patch("shutil.which", return_value="claude"):
+            self.assertEqual(ms.installed_claude_version(run=lambda *a, **k: saida), (2, 1, 296))
+        with mock.patch("shutil.which", return_value=None):
+            self.assertIsNone(ms.installed_claude_version())
+
+
+if __name__ == "__main__":
+    unittest.main()

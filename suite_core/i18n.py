@@ -119,6 +119,7 @@ GATEKEEPER = {
     "btn_terminal_short": {"pt": "✖ Terminal", "en": "✖ Terminal"},
     "btn_accept": {"pt": "✔ Aceitar", "en": "✔ Accept"},
     "btn_decline": {"pt": "✖ Recusar", "en": "✖ Decline"},
+    "btn_url_done": {"pt": "✔ Já concluí no navegador", "en": "✔ Done in the browser"},
     # Arco C: unico rotulo novo da Mini App no chat (a linha aditiva de teclado).
     "btn_open_miniapp": {"pt": "📱 Abrir na Mini App", "en": "📱 Open in Mini App"},
 

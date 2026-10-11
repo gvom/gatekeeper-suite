@@ -145,7 +145,7 @@ class InstallerTestCase(unittest.TestCase):
         self.assertEqual(len(aviso), 1)
         evento, identificador, bloco, _prepend = aviso[0]
         self.assertEqual(identificador, "gatekeeper.py::TerminalWaiting")
-        self.assertEqual(bloco["matcher"], "permission_prompt|elicitation_dialog")
+        self.assertEqual(bloco["matcher"], "permission_prompt|elicitation_dialog|elicitation_url_dialog")
         self.assertIn("gatekeeper.py", bloco["hooks"][0]["command"])
         self.assertLessEqual(bloco["hooks"][0]["timeout"], 15)
 

@@ -5405,7 +5405,8 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
 
     Anti-recursao em 3 camadas:
       1. env GATEKEEPER_INSIDE=1 (checado no topo de main -> sai sem output)
-      2. --allowedTools "" (subprocesso nao usa ferramentas -> PreToolUse nunca dispara)
+      2. --tools "" + --strict-mcp-config com config vazia (Rodada 10: `--allowedTools ""` so
+         PRE-APROVAVA; medido no 2.1.296, `--tools ""` sozinho ainda expunha todas as MCP)
       3. --settings com hooks vazios + cwd em temp (nao carrega .claude/ do projeto)
 
     Transporte medido: o system prompt vai por `--system-prompt-file` e o user prompt por
@@ -5455,8 +5456,15 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
     else:
         cmd = [binary, "-p", system_text + "\n\n" + stdin_text]
         stdin_arg = None
-    cmd += ["--model", CLAUDE_HEADLESS_MODEL,
-            "--output-format", "json", "--allowedTools", ""]
+    cmd += ["--model", CLAUDE_HEADLESS_MODEL, "--output-format", "json",
+            "--tools", "", "--permission-mode", "dontAsk"]
+    empty_mcp = os.path.join(tempfile.gettempdir(), "qg_empty_mcp.json")
+    try:
+        with open(empty_mcp, "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {}}, f)
+        cmd += ["--strict-mcp-config", "--mcp-config", empty_mcp]
+    except OSError:
+        cmd += ["--disallowedTools", "mcp__*"]
     if empty_settings:
         cmd += ["--settings", empty_settings]
     try:
@@ -6942,6 +6950,7 @@ _FALLBACK_PT = {
     "btn_terminal_short": "✖ Terminal",
     "btn_accept": "✔ Aceitar",
     "btn_decline": "✖ Recusar",
+    "btn_url_done": "✔ Já concluí no navegador",
     "btn_open_miniapp": "📱 Abrir na Mini App",
     # P06: rótulos de estado sem "Allow +" — mudar autônomo/piso não decide a permissão.
     "btn_auto_on": "🤖  Autônomo",
@@ -8146,20 +8155,35 @@ def _question_ask_remote(questions: List[dict], deadline: float,
 ELICITATION_FIELD_KEYS = ("requestedSchema", "requested_schema", "schema", "fields", "properties")
 
 
+def _elicitation_fields(event: dict) -> dict:
+    """Campos da elicitacao. Rodada 10: a doc atual (2.1.296) manda os campos PLANOS no evento
+    (`mcp_server_name`, `message`, `mode`, `url`, `requested_schema`); o handler so lia o formato
+    aninhado `event["elicitation"]`, e um formulario com campos virava Aceitar vazio."""
+    aninhado = event.get("elicitation") if isinstance(event.get("elicitation"), dict) else {}
+    juntos = {**aninhado, **{k: v for k, v in event.items() if k in (
+        "message", "mode", "url", "elicitation_id", "requested_schema", "mcp_server_name")}}
+    juntos["server"] = event.get("mcp_server_name") or event.get("server") or ""
+    return juntos
+
+
 def _elicitation_text(event: dict) -> str:
-    elicitation = event.get("elicitation") if isinstance(event.get("elicitation"), dict) else {}
+    elicitation = _elicitation_fields(event)
     for candidate in ("message", "prompt", "title", "description"):
         value = elicitation.get(candidate)
         if value:
             return str(value)
-    server = event.get("server") or "servidor MCP"
+    server = elicitation.get("server") or "servidor MCP"
     return f"{server} pediu confirmação para {event.get('tool_name') or 'uma ação'}"
 
 
 def _elicitation_has_fields(event: dict) -> bool:
     """Formulário com campos não pode ser preenchido às cegas pelo Telegram."""
-    elicitation = event.get("elicitation") if isinstance(event.get("elicitation"), dict) else {}
-    return any(elicitation.get(key) for key in ELICITATION_FIELD_KEYS)
+    elicitation = _elicitation_fields(event)
+    schema = elicitation.get("requested_schema")
+    if isinstance(schema, dict) and not schema.get("properties"):
+        schema = None
+    return bool(schema) or any(elicitation.get(key) for key in ELICITATION_FIELD_KEYS
+                               if key != "requested_schema")
 
 
 def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Optional[int]:
@@ -8255,20 +8279,34 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
 
 def _handle_elicitation_event_inner(event: dict) -> None:
     """Elicitação de servidor MCP. Sem output = diálogo normal no terminal."""
+    campos = _elicitation_fields(event)
     if _elicitation_has_fields(event):
         # Preencher campos arbitrários pelo Telegram exigiria conhecer o schema.
         log("[ELICIT] elicitação com campos; mantendo no terminal")
         sys.exit(0)
+    modo_url = str(campos.get("mode") or "").lower() == "url"
+    url = str(campos.get("url") or "")
+    if modo_url and not url.startswith("https://"):
+        # Modo URL sem link https: nada a mostrar no celular. Aceitar diria ao servidor que um
+        # fluxo de navegador terminou sem ele ter existido.
+        log("[ELICIT] modo URL sem link https; mantendo no terminal")
+        sys.exit(0)
     prompt = (
-        "<b>Um servidor MCP pede confirmação</b>\n"
-        f"Servidor: {_html_escape(event.get('server'))}\n"
-        f"Ferramenta: {_html_escape(event.get('tool_name'))}\n\n"
-        f"{_html_escape(_elicitation_text(event))}"
+        ("<b>Um servidor MCP pede que você abra um link</b>\n" if modo_url
+         else "<b>Um servidor MCP pede confirmação</b>\n")
+        + f"Servidor: {_html_escape(campos.get('server'))}\n"
+        + (f"Ferramenta: {_html_escape(event.get('tool_name'))}\n" if event.get("tool_name") else "")
+        + f"\n{_html_escape(_elicitation_text(event))}"
+        + (f"\n\n{_html_escape(url)}" if modo_url else "")
     )
+    # Modo URL (2.1.287+): `accept` pula o diálogo e o terminal nunca abre o link. Por isso o botão
+    # diz que o dono já concluiu no navegador; sem isso, a resposta certa é recusar.
+    rotulos = ([_t("btn_url_done"), _t("btn_decline")] if modo_url
+               else [_t("btn_accept"), _t("btn_decline")])
     picked = None
     if REMOTE_ENABLED:
         try:
-            picked = _remote_choice(prompt, [_t("btn_accept"), _t("btn_decline")], time.time() + REMOTE_TIMEOUT)
+            picked = _remote_choice(prompt, rotulos, time.time() + REMOTE_TIMEOUT)
         except Exception as e:
             log(f"[ELICIT] fluxo remoto falhou: {type(e).__name__}: {e}")
     if picked is None:
@@ -8287,9 +8325,10 @@ def _handle_elicitation_event_inner(event: dict) -> None:
 def _handle_elicitation_event(event: dict) -> None:
     """`_handle_elicitation_event_inner` com a confirmacao registrada no manifesto."""
     sessao = str(event.get("session_id") or "")
-    interacao = f"elicit-{hashlib.sha256((str(event.get("server")) + str(event.get("tool_name"))).encode("utf-8")).hexdigest()[:16]}"
+    servidor = _elicitation_fields(event).get("server")
+    interacao = f"elicit-{hashlib.sha256((str(servidor) + str(event.get("elicitation_id") or event.get("tool_name"))).encode("utf-8")).hexdigest()[:16]}"
     _manifest_open_interaction(sessao, interacao, "ELICITATION",
-                               description=f"{event.get('server')}: {event.get('tool_name')}",
+                               description=f"{servidor}: {event.get('tool_name') or event.get('message') or ''}"[:200],
                                options=("Aceitar", "Recusar"))
     try:
         return _handle_elicitation_event_inner(event)

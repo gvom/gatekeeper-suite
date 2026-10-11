@@ -86,17 +86,68 @@ def fragment_path(*, override: Optional[str] = None) -> Path:
     return policy_root(override=override) / "managed-settings.d" / FRAGMENT_NAME
 
 
-def build_fragment(hook_specs) -> dict:
+# Rodada 10: `onFailure: "block"` (2.1.295) fecha a ferramenta quando o hook falha, trava ou
+# estoura o prazo. So nos eventos que DECIDEM; num Stop ou SessionStart, bloquear por falha do
+# hook travaria a sessao sem proteger nada.
+ON_FAILURE_EVENTS = ("PreToolUse", "PermissionRequest")
+ON_FAILURE_MIN_VERSION = (2, 1, 295)
+
+
+def installed_claude_version(run=None) -> Optional[tuple]:
+    """(major, minor, patch) do `claude --version`, ou None."""
+    import re
+    import shutil
+    import subprocess
+    binario = shutil.which("claude")
+    if not binario:
+        return None
+    try:
+        saida = (run or subprocess.run)([binario, "--version"], capture_output=True, text=True,
+                                        timeout=20, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    achado = re.search(r"(\d+)\.(\d+)\.(\d+)", str(getattr(saida, "stdout", "") or ""))
+    return tuple(int(x) for x in achado.groups()) if achado else None
+
+
+def build_fragment(hook_specs, *, block_on_failure: bool = False) -> dict:
     """Converte as especificações de hook da suite no formato de managed settings.
 
     `allowManagedHooksOnly` **não** é escrito aqui, de propósito. Ele derrubaria todo hook de
     `settings.json` — inclusive os de terceiros do usuário — e a medição mostrou que não é
     necessário para o gate ser irremovível: managed já roda sempre.
+
+    `block_on_failure` so deve vir True com Claude Code >= 2.1.295: num fragmento managed, campo
+    que a versao nao conhece pode invalidar a politica, e desde a 2.1.285 politica ilegivel para
+    TODAS as sessoes.
     """
     hooks: Dict[str, List[dict]] = {}
     for evento, _identificador, bloco, _prepend in hook_specs:
-        hooks.setdefault(evento, []).append(json.loads(json.dumps(bloco)))
+        copia = json.loads(json.dumps(bloco))
+        if block_on_failure and evento in ON_FAILURE_EVENTS:
+            for gancho in copia.get("hooks") or []:
+                if isinstance(gancho, dict) and gancho.get("type") in ("command", "http"):
+                    gancho["onFailure"] = "block"
+        hooks.setdefault(evento, []).append(copia)
     return {"hooks": hooks}
+
+
+def validate_fragment(conteudo: str) -> None:
+    """Confere a forma antes de substituir o arquivo. Fragmento corrompido para todas as sessoes
+    (2.1.285), entao nada que nao seja um mapa de eventos com blocos de hooks chega ao disco."""
+    dados = json.loads(conteudo)
+    hooks = dados.get("hooks") if isinstance(dados, dict) else None
+    if not isinstance(hooks, dict) or not hooks:
+        raise ManagedSettingsError("fragmento sem hooks")
+    for evento, blocos in hooks.items():
+        if not isinstance(blocos, list) or not blocos:
+            raise ManagedSettingsError(f"evento {evento} sem blocos")
+        for bloco in blocos:
+            ganchos = bloco.get("hooks") if isinstance(bloco, dict) else None
+            if not isinstance(ganchos, list) or not ganchos or not all(
+                    isinstance(g, dict) and g.get("type") and (g.get("command") or g.get("url"))
+                    for g in ganchos):
+                raise ManagedSettingsError(f"bloco invalido em {evento}")
 
 
 @dataclass(frozen=True)
@@ -198,12 +249,18 @@ def inspect(*, override: Optional[str] = None) -> PolicyState:
         return PolicyState(root=raiz, fragment=fragmento, error=str(erro))
 
 
-def install_fragment(hook_specs, *, override: Optional[str] = None) -> Path:
+def install_fragment(hook_specs, *, override: Optional[str] = None,
+                     block_on_failure: Optional[bool] = None) -> Path:
     """Grava o fragmento. Levanta quando não há permissão — nunca finge que instalou."""
     alvo = fragment_path(override=override)
+    if block_on_failure is None:
+        versao = installed_claude_version()
+        block_on_failure = bool(versao and versao >= ON_FAILURE_MIN_VERSION)
+    conteudo = json.dumps(build_fragment(hook_specs, block_on_failure=block_on_failure),
+                          ensure_ascii=False, indent=2) + "\n"
+    validate_fragment(conteudo)
     try:
         alvo.parent.mkdir(parents=True, exist_ok=True)
-        conteudo = json.dumps(build_fragment(hook_specs), ensure_ascii=False, indent=2) + "\n"
         temporario = alvo.with_suffix(".tmp")
         temporario.write_text(conteudo, encoding="utf-8")
         os.replace(temporario, alvo)
