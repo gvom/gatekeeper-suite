@@ -25,6 +25,7 @@
     "governor_barrier.py",
     "governor_monitor_start.py",
     "governor_inflight_end.py",
+    "mods/",
     ".env.example",
     "settings.example.json",
     "README.md",
@@ -33,7 +34,7 @@
     "docs/"
   ],
   "scripts": {
-    "test": "node --test tests-node/*.test.js",
+    "test": "node --test tests-node/*.test.js tests-node/*.test.mjs",
     "test:npm": "node --test tests-node/*.test.js",
     "verify:package": "node scripts/verify-npm-package.js",
     "prepack": "node scripts/verify-npm-package.js"

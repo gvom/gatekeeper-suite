@@ -155,7 +155,42 @@ def live_toggle(verified, body: dict, session_id: str) -> Tuple[int, dict]:
     return 200, {"ok": True, "live": live_mirror.session_enabled(session_id)}
 
 
+ROUTE_SESSIONS_PROMPT_PREFIX = ROUTE_PREFIX + "sessions-prompt/"
+
+
+def sessions_prompt(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """Play (Rodada 10, Fase 6): manda o texto do dono como proximo prompt de uma sessao ociosa.
+
+    So para sessao `idle`: numa sessao trabalhando o texto entraria no meio do turno. A entrega
+    e do mod `gatekeeper-session` dentro do Claude Code; a API so grava a entrada assinada."""
+    from .. import session_inbox
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    if viva.status != "idle":
+        return 409, {"ok": False, "code": "not_idle", "status": viva.status}
+    texto = body.get("text") if isinstance(body, dict) else None
+    if isinstance(texto, str) and len(texto) > 4096:
+        return 400, {"ok": False, "code": "text_too_long"}
+    try:
+        registro = session_inbox.post(session_id, "play", texto)
+    except session_inbox.InboxError as erro:
+        return (503 if erro.code == "no_key" else 400), {"ok": False, "code": erro.code}
+    except OSError:
+        return 503, {"ok": False, "code": "write_failed"}
+    try:
+        from ..telemetry import record_event
+        # Auditoria sem o texto: hash e tamanho bastam para conferir o que foi enviado.
+        record_event("miniapp_session_prompt", {"session": session_id[:8], "origin": "miniapp-dono",
+                                                "length": registro["length"],
+                                                "sha256": registro["sha256"]})
+    except Exception:
+        pass
+    return 200, {"ok": True, "queued": True}
+
+
 def register_all(server) -> None:
+    server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)
     server.add_prefix_route("GET", ROUTE_LIVE_PREFIX, live_get)

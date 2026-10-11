@@ -83,6 +83,12 @@ def main(argv=None) -> int:
         if directory.is_dir():
             shutil.rmtree(directory, ignore_errors=True)
             print(f"  removed: {directory.name}/")
+    try:
+        from suite_core.session_mod import uninstall as _uninstall_mod
+        _ok_mod, _detalhe_mod = _uninstall_mod()
+        print(f"  session mod: {_detalhe_mod}")
+    except Exception as exc:
+        print(f"  session mod: not removed ({exc})")
 
     settings = cfg / "settings.json"
     if settings.exists():

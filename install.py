@@ -821,6 +821,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--check", action="store_true", help="run prerequisite checks and exit")
     parser.add_argument("--configure-only", action="store_true", help="update hooks/config without copying code or installing deps")
+    parser.add_argument("--skip-session-mod", action="store_true",
+                        help="do not install the Claude Code session mod (Mini App play and session links)")
     parser.add_argument("--skip-deps", action="store_true", help="do not run pip install")
     parser.add_argument("--no-config", action="store_true", help="skip the configuration wizard and preserve environment settings")
     parser.add_argument("--force", action="store_true", help="continue even when a required preflight check fails")
@@ -1309,6 +1311,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     backends=getattr(args, "plan_review_backends", None), prompt=prompt)
             except Exception as exc:
                 prompt.warning(f"plan review configuration failed: {exc}")
+
+        # Rodada 10: mod `gatekeeper-session` (play e link da Mini App). Fora da transacao e sem
+        # desfazer nada se falhar: sem ele so o play e o link ficam indisponiveis.
+        if plan.gatekeeper_enabled and not args.configure_only \
+                and not getattr(args, "skip_session_mod", False):
+            try:
+                from pathlib import Path as _Path
+                from suite_core.session_mod import install as _install_mod
+                ok_mod, detalhe_mod = _install_mod(_Path(os.path.dirname(os.path.abspath(__file__))))
+                if ok_mod:
+                    prompt.info("session mod installed (Mini App play and session links); "
+                                "open sessions load it after /reload-plugins or a restart.")
+                else:
+                    prompt.warning(f"session mod not installed: {detalhe_mod}. Play and session "
+                                   "links stay unavailable; the rest of the suite works.")
+            except Exception as exc:
+                prompt.warning(f"session mod not installed: {exc}")
 
         prompt.section("Completed")
         prompt.success(f"gatekeeper-suite {manifest.version} setup completed.")

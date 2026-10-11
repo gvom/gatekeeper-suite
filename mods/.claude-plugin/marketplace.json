@@ -1,0 +1,13 @@
+{
+  "name": "gatekeeper-suite-mods",
+  "owner": {
+    "name": "Gabriel Meneses"
+  },
+  "plugins": [
+    {
+      "name": "gatekeeper-session",
+      "source": "./gatekeeper-session",
+      "description": "Gatekeeper Suite session mod: delivers signed prompts from the Mini App (play) and messages between linked sessions."
+    }
+  ]
+}
