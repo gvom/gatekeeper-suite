@@ -1558,14 +1558,15 @@ try:
     _pnonce, _pending = qg._remote_ask_active(
         qg._ask_scope(_ev_pre.get("session_id", ""), _key))
     chk("pedido remoto registrado", "ok" if _pnonce and _pending else "fail", "ok")
-    # 2a passagem (PermissionRequest): reaproveita a mensagem viva, sem reenviar. O prazo
-    # conta do envio (nao por evento), e a 1a passagem já o consumiu — logo devolve 'ask'
-    # de imediato, sem uma segunda espera. O clique tardio é tratado no bloco de deadline.
+    # 2a passagem (PermissionRequest) com o prazo da 1a ja consumido. Ate a Rodada 9 devolvia
+    # 'ask' sem reenviar, e o dono ficava sem botao enquanto o dialogo esperava no terminal.
+    # Rodada 10 (pedido do dono): o pedido vencido e encerrado e um card NOVO sai com botoes.
+    # O clique no nonce antigo nao decide o card novo — sem clique valido, volta 'ask'.
     _reply["data"] = f"a:{_pnonce}"
     _d2, _ = qg.remote_ask(_ev_perm, "Bash", _ev_perm["decision_context"]["tool_input"],
                            "high", "motivo", _key)
     chk("2a passagem sem prazo restante -> ask", _d2, "ask")
-    chk("2a passagem nao reenviou mensagem", str(_sent["n"]), "1")
+    chk("2a passagem (PermissionRequest) reenviou com botoes", str(_sent["n"]), "2")
     # O registro sobrevive ao prazo, agora com estado explicito, para que o teclado ainda
     # possa ser retirado e um callback tardio seja reconhecido e recusado.
     _e2 = qg._remote_ask_by_nonce(_pnonce)
@@ -1576,7 +1577,7 @@ try:
     _reply["data"] = None
     qg.remote_ask(_ev_other, "Bash", _ev_other["tool_input"], "high", "motivo",
                   qg.make_cache_key(_ev_other))
-    chk("comando diferente envia nova mensagem", str(_sent["n"]), "2")
+    chk("comando diferente envia nova mensagem", str(_sent["n"]), "3")
 
     # D12: o dono RESPONDE na 1a passagem e a regra `ask` nativa re-pergunta em seguida.
     # Medido 2026-08-13 20:33: o allow autenticado era jogado fora pela janela anti-reenvio e o
@@ -1844,7 +1845,7 @@ chk("timeout -> contexto original preservado para auditoria",
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── deadline compartilhado entre eventos ──")
 
-def _remote_reuse(ts_offset, reply=True, timeout=2):
+def _remote_reuse(ts_offset, reply=True, timeout=2, hook_event=None, reply_nonce="n0"):
     """remote_ask reaproveitando marcador com ts = agora + ts_offset."""
     calls = []
     tmp = os.path.join(_tempfile.mkdtemp(prefix="gk-deadline-"), "remote_asks.json")
@@ -1852,18 +1853,30 @@ def _remote_reuse(ts_offset, reply=True, timeout=2):
     qg.REMOTE_TOKEN = "fake"; qg.REMOTE_CHAT_ID = "123"; qg.REMOTE_TIMEOUT = timeout
     qg.REMOTE_ASK_FILE = tmp
     ev = {"tool_name": "Bash", "tool_input": {"command": "rm w.txt"}, "cwd": "/p"}
+    if hook_event:
+        ev["hook_event_name"] = hook_event
     key = qg.make_cache_key(ev)
     os.makedirs(os.path.dirname(tmp), exist_ok=True)
     with open(tmp, "w", encoding="utf-8") as fh:
         _json.dump({key: {"nonce": "n0", "message_id": 900, "ts": _time.time() + ts_offset}}, fh)
+    _enviados = {"n": 0}
     def _api(m, p, t, **_kw):
         calls.append((m, p))
         if m == "getUpdates" and reply:
-            return {"ok": True, "result": [{"update_id": 21, "callback_query": {
-                "id": "cqK", "from": {"id": 123}, "data": "a:n0",
-                "message": {"message_id": 900, "text": "pedido"},
+            # Antes do 1o envio so ha o descarte; depois do reenvio, responde com o nonce novo.
+            _alvo = reply_nonce
+            if reply_nonce == "novo":
+                _env = [pp for (mm, pp) in calls if mm == "sendMessage"]
+                if not _env:
+                    return {"ok": True, "result": []}
+                _btn = _env[-1].get("reply_markup", {}).get("inline_keyboard", [[{}]])[0][0]
+                _alvo = str(_btn.get("callback_data", "")).split(":", 1)[-1]
+            return {"ok": True, "result": [{"update_id": 21 + len(calls), "callback_query": {
+                "id": "cqK", "from": {"id": 123}, "data": "a:" + _alvo,
+                "message": {"message_id": 901 if reply_nonce == "novo" else 900, "text": "pedido"},
             }}]}
         if m == "sendMessage":
+            _enviados["n"] += 1
             return {"ok": True, "result": {"message_id": 901}}
         return {"ok": True, "result": []}
     qg._tg_api = _api
@@ -1892,6 +1905,24 @@ chk("prazo esgotado -> retorna imediatamente",
     "ok" if _el < 1.0 else "fail", "ok")
 chk("prazo esgotado -> nao reenviou mensagem",
     "ok" if not [1 for (m, _p) in _calls if m == "sendMessage"] else "fail", "ok")
+
+# Rodada 10, Fase 2: no PermissionRequest o dialogo nativo ja esta no terminal. Pedido vencido
+# deixava o dono sem botao (so `[TERMINAL-WAIT]` em texto). Agora sai um card novo com botoes, e
+# o clique decide o dialogo. Baseline: nenhum sendMessage, decisao "ask".
+_dec, _calls, _el, _left = _remote_reuse(-30, reply=True, hook_event="PermissionRequest",
+                                         reply_nonce="novo")
+chk("R10 PermissionRequest com pedido vencido -> reenvia com botoes",
+    str(len([1 for (m, _p) in _calls if m == "sendMessage"])), "1")
+chk("R10 PermissionRequest com pedido vencido -> clique no card novo decide", _dec, "allow")
+chk("R10 PermissionRequest -> card antigo encerrado (teclado retirado)",
+    "ok" if [1 for (m, p) in _calls
+             if m in ("editMessageText", "editMessageReplyMarkup") and p.get("message_id") == 900]
+    else "fail", "ok")
+# Card ainda vivo: aguarda sem segundo envio, tambem no PermissionRequest (anti pergunta dupla).
+_dec, _calls, _el, _left = _remote_reuse(-0.2, hook_event="PermissionRequest")
+chk("R10 PermissionRequest com card vivo -> nao reenvia",
+    "ok" if not [1 for (m, _p) in _calls if m == "sendMessage"] else "fail", "ok")
+chk("R10 PermissionRequest com card vivo -> honra clique", _dec, "allow")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Despacho da permissao remota por modo
@@ -2681,11 +2712,25 @@ def _run_question_hook(hook_event, session="sess-q", questions=None, tool_use_id
 
 _forms = lambda calls: [1 for (m, _p) in calls if m in ("form", "sendMessage")]
 
-# Sem resposta gravada: PermissionRequest nao reenvia e se abstem (dialogo nativo decide)
+# Sem resposta gravada (Rodada 10): o dialogo nativo ja esta no terminal e o formulario remoto
+# venceu. Antes o PermissionRequest se abstinha sem reenviar (a decisao "sumia" do Telegram).
+# Agora reenvia; sem resposta no reenvio, se abstem e o dialogo nativo decide.
 _out_pr, _calls_pr = _run_question_hook("PermissionRequest", session="sess-vazia")
-chk("PermissionRequest nao reenvia formulario", "ok" if not _forms(_calls_pr) else "fail", "ok")
+chk("R10 PermissionRequest sem resposta reenvia o formulario",
+    "ok" if _forms(_calls_pr) else "fail", "ok")
 chk("PermissionRequest sem resposta gravada se abstem",
     "ok" if "hookSpecificOutput" not in _out_pr else "fail", "ok")
+_out_rv, _ = _run_question_hook("PermissionRequest", session="sess-reenvio", remote_choice={0: [1]})
+_dec_rv = _out_rv.get("hookSpecificOutput", {}).get("decision", {})
+chk("R10 resposta no reenvio decide o dialogo (allow)", _dec_rv.get("behavior", ""), "allow")
+chk("R10 resposta no reenvio vai em decision.updatedInput",
+    "ok" if _dec_rv.get("updatedInput", {}).get("answers") else "fail", "ok")
+# O dono escolheu "decidir no terminal" no PreToolUse: nada de reenvio.
+qg._question_record("sess-local", [_Q_SINGLE], qg.QUESTION_OUTCOME_TERMINAL, source="dono-local")
+_out_lc, _calls_lc = _run_question_hook("PermissionRequest", session="sess-local", remote_choice={0: [1]})
+chk("R10 dono escolheu terminal -> nao reenvia", "ok" if not _forms(_calls_lc) else "fail", "ok")
+chk("R10 dono escolheu terminal -> se abstem",
+    "ok" if "hookSpecificOutput" not in _out_lc else "fail", "ok")
 
 # PreToolUse respondido no Telegram -> PermissionRequest entrega a resposta dentro de `decision`
 _out_pre, _ = _run_question_hook("PreToolUse", session="sess-a", tool_use_id="tu-1", remote_choice={0: [1]})

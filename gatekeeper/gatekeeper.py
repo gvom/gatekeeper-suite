@@ -7875,6 +7875,11 @@ def _escopo_consumidor(nome: str):
     return escopo
 
 
+# Como o ultimo formulario remoto terminou sem resposta: "local" (o dono tocou em decidir no
+# terminal) ou "prazo". So o primeiro impede o reenvio no PermissionRequest (Rodada 10, Fase 2).
+_QUESTION_LAST_EXIT = {"motivo": ""}
+
+
 def _question_ask_remote(questions: List[dict], deadline: float,
                          context: str = "", session_id: str = "") -> Optional[dict]:
     """Conduz o formulario no Telegram.
@@ -7964,6 +7969,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     log("[QUESTION] prazo esgotado; decisao fica no terminal")
+                    _QUESTION_LAST_EXIT["motivo"] = "prazo"
                     return None
                 wait = int(min(_miniapp_poll_cap() if _card_id else 25, max(1, remaining)))
                 try:
@@ -7999,6 +8005,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                     if action == "x":
                         _question_ack(query, "Combinado: decida no terminal.")
                         log("[QUESTION] dono escolheu decidir no terminal")
+                        _QUESTION_LAST_EXIT["motivo"] = "local"
                         return None
                     if action == "t" and len(parts) == 4 and parts[2] == str(index):
                         try:
@@ -8493,6 +8500,38 @@ def _question_autonomous_notice(event: dict, answers: dict, fonte: str) -> None:
         log(f"[QUESTION] aviso autonomo falhou: {type(e).__name__}: {e}")
 
 
+def _question_resend_on_dialog(event: dict, questions: List[dict], sessao: str) -> Optional[dict]:
+    """Reenvia a pergunta vencida enquanto o dialogo espera no terminal. updated_input ou None."""
+    folga = max(0.0, float(_hook_remaining()) - 15.0)
+    prazo = min(float(REMOTE_TIMEOUT), folga)
+    if prazo < 10.0:
+        log("[QUESTION] PermissionRequest: sem tempo de hook para reenviar; terminal decide")
+        return None
+    log("[QUESTION] PermissionRequest: formulario anterior venceu; reenviando com botoes")
+    try:
+        contexto = _question_transcript_context(event)
+    except Exception:
+        contexto = ""
+    try:
+        chosen = _question_ask_remote(questions, time.time() + prazo, contexto, session_id=sessao)
+    except Exception as e:
+        log(f"[QUESTION] reenvio falhou: {type(e).__name__}: {e}")
+        return None
+    if not chosen or len(chosen) != len(questions):
+        return None
+    answers = _question_answers(questions, chosen)
+    if len(answers) != len(questions):
+        return None
+    _tn, tool_input = _resolve_tool_info(event)
+    updated = dict(tool_input) if isinstance(tool_input, dict) else {"questions": questions}
+    updated["answers"] = answers
+    _question_record(sessao, questions, QUESTION_OUTCOME_ANSWERED, updated_input=updated,
+                     tool_use_id=str(event.get("tool_use_id") or ""), source="telegram-reenvio")
+    _question_mark_used(sessao, questions)
+    log(f"[QUESTION] respondido no reenvio: {answers}")
+    return updated
+
+
 def _handle_question_event_inner(event: dict) -> None:
     """Decisoes interativas do Claude. Resolve e encerra o processo.
 
@@ -8517,6 +8556,16 @@ def _handle_question_event_inner(event: dict) -> None:
             log(f"[QUESTION] {hook_event}: entregando a resposta gravada ({gravada.get('source') or '?'})")
             _emit_question_output(build_output(hook_event, "allow",
                                                _t("reason_question_answered"), resposta))
+        # Rodada 10: o dialogo nativo ja esta no terminal e o formulario remoto venceu sem o dono
+        # escolher o terminal. Reenvia ao Telegram com botoes e espera dentro do que resta do
+        # hook; a resposta decide o dialogo. "Decidir no terminal" escolhido pelo dono vale.
+        if (hook_event == "PermissionRequest" and REMOTE_ENABLED and questions
+                and (gravada or {}).get("source") != "dono-local"
+                and not _is_autonomous(sessao)):
+            reenvio = _question_resend_on_dialog(event, questions, sessao)
+            if reenvio:
+                _emit_question_output(build_output(hook_event, "allow",
+                                                   _t("reason_question_answered"), reenvio))
         # Sem resposta: abster (sem hookSpecificOutput) e o dialogo nativo decide. Um `allow`
         # sozinho nao basta para AskUserQuestion (doc) e so poluia o terminal.
         log(f"[QUESTION] {hook_event}: sem resposta gravada; terminal decide")
@@ -8585,7 +8634,8 @@ def _handle_question_event_inner(event: dict) -> None:
                          QUESTION_OUTCOME_ANSWERED if updated_input else QUESTION_OUTCOME_TERMINAL,
                          updated_input=updated_input,
                          tool_use_id=str(event.get("tool_use_id") or ""),
-                         source="telegram" if updated_input else "")
+                         source="telegram" if updated_input else (
+                             "dono-local" if _QUESTION_LAST_EXIT.get("motivo") == "local" else ""))
     _emit_question_output(build_output("PreToolUse", "allow", reason, updated_input))
 
 
@@ -8959,6 +9009,13 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         "l": ("ask",   _t("reason_remote_local")),
     }
 
+    # Rodada 10: no PermissionRequest o dialogo nativo ja esta no terminal. Se o pedido anterior
+    # desta chamada venceu, devolver `ask` sem reenviar deixava o dono sem botao nenhum no
+    # celular (so o aviso `[TERMINAL-WAIT]` em texto) — "permissoes que so aparecem no terminal".
+    # Aqui o pedido vencido e encerrado e um novo sai com botoes; a resposta decide o dialogo.
+    _dialogo_no_terminal = event.get("hook_event_name") == "PermissionRequest"
+    _reenviar_vencido = False
+
     if _active and str(_active.get("state")) == ASK_PENDING:
         nonce = str(_active_nonce or "")
         message_id = _active.get("message_id")
@@ -8976,21 +9033,31 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # Prazo vencido no reaproveitamento: marca expirado e deixa o `finally` retirar o
             # teclado. Antes este ramo devolvia "ask" SEM tocar na mensagem, e era um dos dois
             # pontos em que o teclado ficava vivo para sempre.
-            if time.time() < deadline:
-                log(f"[REMOTE] reuso com resto <{_piso_reuso:.0f}s; expirando agora")
+            if _dialogo_no_terminal:
+                log("[REMOTE] pedido anterior venceu com o dialogo no terminal; reenviando com botoes")
+                try:
+                    _remote_ask_expire(nonce, message_id)
+                except Exception as _e_exp:
+                    log(f"[REMOTE] expiracao do pedido anterior falhou: {type(_e_exp).__name__}")
+                nonce, message_id, _reused, _reenviar_vencido = "", None, False, True
+                deadline = time.time() + REMOTE_TIMEOUT
             else:
-                log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
-            _soltar_poll()
-            return "ask", reason
-        log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")
-    else:
+                if time.time() < deadline:
+                    log(f"[REMOTE] reuso com resto <{_piso_reuso:.0f}s; expirando agora")
+                else:
+                    log("[REMOTE] prazo do pedido remoto esgotado; ask local sem nova espera")
+                _soltar_poll()
+                return "ask", reason
+        else:
+            log("[REMOTE] pedido remoto ainda vivo; aguardando resposta sem reenviar")
+    if not _reused:
         # Janela anti-reenvio: um pedido desta cache_key que ja venceu suprime um envio novo
         # dentro de 2*REMOTE_TIMEOUT. Sem isso, o PermissionRequest que chega logo depois do
         # prazo mandaria uma segunda mensagem e o dono esperaria o dobro por duas perguntas.
         # `unsent` esta de fora: aquele registro nunca confirmou um envio, entao suprimir o
         # reenvio por causa dele nao evita pergunta duplicada — so garante que o dono nao
         # receba nenhuma.
-        if (_active and str(_active.get("state")) != ASK_UNSENT
+        if (not _reenviar_vencido and _active and str(_active.get("state")) != ASK_UNSENT
                 and time.time() < _remote_ask_resend_block(_active)):
             # D12 (medido 2026-08-13 20:33): o dono respondeu `allow` no PreToolUse e a regra
             # `ask` nativa re-perguntou 1s depois; este ramo devolvia `ask` local e jogava fora
@@ -9005,9 +9072,12 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 log(f"[REMOTE] reusando decisao remota recente desta chamada: {_reuso[0]}")
                 _soltar_poll()
                 return _reuso
-            log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
-            _soltar_poll()
-            return "ask", reason
+            if _dialogo_no_terminal:
+                log("[REMOTE] pedido recente desta chamada venceu; dialogo no terminal, reenviando com botoes")
+            else:
+                log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")
+                _soltar_poll()
+                return "ask", reason
         # Varredura ancorada AQUI e so aqui: este ramo ja fala com o Telegram (getUpdates +
         # sendMessage), entao o custo marginal e de um request. Nao pode ir para o ramo de
         # reaproveitamento, que tem teste exigindo zero rede, nem para o UserPromptSubmit,
