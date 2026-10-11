@@ -189,7 +189,60 @@ def sessions_prompt(verified, body: dict, session_id: str) -> Tuple[int, dict]:
     return 200, {"ok": True, "queued": True}
 
 
+ROUTE_SESSIONS_NEW = ROUTE_PREFIX + "sessions-new"
+ROUTE_SESSIONS_NEW_DIRS = ROUTE_PREFIX + "sessions-new-dirs"
+_SPAWN_LIMITE = 3
+_SPAWN_JANELA_S = 60.0
+_spawn_recentes: list = []
+
+
+def _cwds_vivos() -> list:
+    from .. import session_registry
+    return [v.cwd for v in session_registry.live_sessions() if v.cwd]
+
+
+def sessions_new_dirs(verified, body: dict) -> Tuple[int, dict]:
+    from .. import session_spawn
+    vivos = _cwds_vivos()
+    try:
+        session_spawn.remember_dirs(vivos)
+    except OSError:
+        pass
+    return 200, {"ok": True, "enabled": session_spawn.enabled(),
+                 "dirs": session_spawn.allowed_dirs(vivos)}
+
+
+def sessions_new(verified, body: dict, *, clock=time.monotonic) -> Tuple[int, dict]:
+    """Botao + (Rodada 10, Fase 7): abre o Claude Code num Windows Terminal novo, na pasta
+    escolhida, com o pedido do dono. Bucket proprio de 3 por minuto, alem do limite de escrita
+    geral do servidor."""
+    from .. import session_spawn
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "code": "bad_body"}
+    agora = clock()
+    _spawn_recentes[:] = [t for t in _spawn_recentes if agora - t < _SPAWN_JANELA_S]
+    if len(_spawn_recentes) >= _SPAWN_LIMITE:
+        return 429, {"ok": False, "code": "rate_limited"}
+    try:
+        aberto = session_spawn.spawn(body.get("cwd"), body.get("prompt"), live_cwds=_cwds_vivos())
+    except session_spawn.SpawnError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    _spawn_recentes.append(agora)
+    try:
+        import hashlib
+        from ..telemetry import record_event
+        texto = str(body.get("prompt") or "")
+        record_event("miniapp_session_new", {
+            "cwd": aberto["cwd"], "length": len(texto),
+            "sha256": hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]})
+    except Exception:
+        pass
+    return 200, {"ok": True, "cwd": aberto["cwd"]}
+
+
 def register_all(server) -> None:
+    server.add_route("GET", ROUTE_SESSIONS_NEW_DIRS, sessions_new_dirs)
+    server.add_route("POST", ROUTE_SESSIONS_NEW, sessions_new)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)

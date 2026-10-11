@@ -501,6 +501,16 @@ _OUTROS = {
     "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE":
         "Por quanto tempo um initData assinado pelo Telegram continua aceito. Curto obriga a reabrir "
         "o app com mais frequencia; longo alarga a janela de replay de um initData vazado. So CLI.",
+    "GATEKEEPER_MINIAPP_SPAWN":
+        "Liga o botao + da Mini App, que abre uma janela do Windows Terminal com uma sessao nova do "
+        "Claude Code executando o pedido digitado. E execucao de comando a partir do celular, por "
+        "isso so muda pela CLI. A sessao nova nasce em modo manual.",
+    "GATEKEEPER_MINIAPP_SPAWN_DIRS":
+        "Pastas, separadas por ponto e virgula, que o botao + aceita alem das pastas de sessoes que "
+        "ja estiveram abertas nesta maquina. Pasta fora da lista e recusada. So CLI.",
+    "GATEKEEPER_MINIAPP_HIDE_CWD":
+        "Sessoes cuja pasta contem um destes trechos (separados por ponto e virgula) ficam fora da "
+        "Mini App. O padrao esconde as sessoes de observacao do claude-mem.",
     "GATEKEEPER_MINIAPP_POLL_CAP_S":
         "Enquanto existe um card da Mini App aguardando resposta, o laco do hook consulta o Telegram "
         "neste intervalo (em vez de ~25s) para honrar a decisao vinda do app mais rapido. Menor = "

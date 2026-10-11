@@ -288,6 +288,16 @@ HELP_EN: Dict[str, str] = {
     "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE":
         "How long a Telegram-signed initData stays accepted. Shorter forces reopening the app more "
         "often; longer widens the replay window of a leaked initData. CLI only.",
+    "GATEKEEPER_MINIAPP_SPAWN":
+        "Turns on the Mini App + button, which opens a Windows Terminal window with a new Claude "
+        "Code session running the typed request. It is command execution from the phone, so it "
+        "only changes through the CLI. The new session starts in manual mode.",
+    "GATEKEEPER_MINIAPP_SPAWN_DIRS":
+        "Semicolon-separated folders the + button accepts besides the folders of sessions already "
+        "seen on this machine. A folder outside the list is refused. CLI only.",
+    "GATEKEEPER_MINIAPP_HIDE_CWD":
+        "Sessions whose folder contains one of these semicolon-separated fragments stay out of the "
+        "Mini App. The default hides the claude-mem observer sessions.",
     "GATEKEEPER_MINIAPP_POLL_CAP_S":
         "While a Mini App card is waiting for an answer, the hook loop polls Telegram at this "
         "interval (instead of ~25s) to honour the app's decision sooner. Lower = more responsive "

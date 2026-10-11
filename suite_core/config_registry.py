@@ -525,6 +525,17 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_MINIAPP_INITDATA_MAX_AGE", "remoto", "duration_s", "3600",
        "Idade maxima do initData aceito pela API.",
        minimum=60, maximum=86400, sensitivity="critical"),
+    # Rodada 10. Abrir sessao nova pelo celular e execucao de comando a partir do telefone:
+    # liga/desliga e as pastas permitidas so pela CLI, como as demais chaves criticas.
+    _s("GATEKEEPER_MINIAPP_SPAWN", "remoto", "bool", "false",
+       "Permite abrir uma sessao nova do Claude Code pelo botao + da Mini App.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_MINIAPP_SPAWN_DIRS", "remoto", "text", "",
+       "Pastas extras (separadas por ;) que o botao + pode usar, alem das pastas de sessoes ja vistas.",
+       sensitivity="critical"),
+    _s("GATEKEEPER_MINIAPP_HIDE_CWD", "remoto", "text", ".claude-mem",
+       "Trechos de pasta (separados por ;) cujas sessoes nao aparecem na Mini App.",
+       remote_editable=True),
     _s("GATEKEEPER_MINIAPP_POLL_CAP_S", "remoto", "int", "5",
        "Intervalo do getUpdates enquanto ha um card da Mini App aberto (decisao do dono, C2).",
        minimum=2, maximum=25, sensitivity="critical"),

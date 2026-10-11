@@ -194,6 +194,9 @@ exactly the same messages and keyboards it sent before; enabling the Mini App on
 | `GATEKEEPER_MINIAPP_API_URL` | — | Stable public HTTPS URL of the API (named tunnel). Empty uses the URL announced by the tunnel client. CLI only. |
 | `GATEKEEPER_MINIAPP_TUNNEL` | `none` | `cloudflared` makes the governor daemon start `cloudflared tunnel --url http://127.0.0.1:<port>`; `none` means you run the tunnel yourself. |
 | `GATEKEEPER_MINIAPP_INITDATA_MAX_AGE` | `3600` | Max age (s) of an accepted `initData`. CLI only. |
+| `GATEKEEPER_MINIAPP_SPAWN` | `false` | Allows the Mini App + button to open a new Claude Code session in Windows Terminal. CLI only. |
+| `GATEKEEPER_MINIAPP_SPAWN_DIRS` | _(empty)_ | Extra folders (`;`-separated) the + button accepts, besides folders of sessions already seen. CLI only. |
+| `GATEKEEPER_MINIAPP_HIDE_CWD` | `.claude-mem` | Folder fragments (`;`-separated) whose sessions stay out of the Mini App. |
 | `GATEKEEPER_MINIAPP_POLL_CAP_S` | `5` | `getUpdates` interval while a Mini App card is open (Phase 6). CLI only. |
 
 The API process (`python -m suite_core.miniapp.api_server`) binds `127.0.0.1` only, never
