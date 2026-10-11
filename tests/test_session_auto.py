@@ -122,6 +122,19 @@ class GatekeeperTests(_Base):
         self.assertTrue(gk._is_autonomous("legada"))
         self.assertEqual(gk._auto_floor("legada"), "balanced")
 
+    def test_trocar_piso_nao_desliga_autonomo_legado(self):
+        # Revisao (MEDIUM): registro so com piso fazia is_enabled devolver False.
+        gk = self._gk()
+        import time as _t
+        Path(gk.SESSION_FILE).write_text(json.dumps({
+            "session_id": "legada", "ts": _t.time(),
+            "autonomous": {"enabled": True, "sig": gk._autonomous_sig("legada"), "ts": _t.time()}}),
+            encoding="utf-8")
+        session_auto.set_floor("legada", "open")
+        self.assertTrue(gk._is_autonomous("legada"))
+        self.assertEqual(gk._auto_floor("legada"), "open")
+        self.assertTrue(session_auto.effective_enabled("legada", ttl_s=3600))
+
     def test_shift_floor_por_sessao(self):
         gk = self._gk()
         gk._apply_floor("s-a", "strict")

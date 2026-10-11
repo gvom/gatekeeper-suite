@@ -157,10 +157,27 @@ def create_invite(sid: str, public_url: str, *, clock=time.time) -> str:
     return base64.urlsafe_b64encode(bruto.encode()).decode().rstrip("=")
 
 
+def _invite_lease():
+    from .locks import FileLease
+    links_dir().mkdir(parents=True, exist_ok=True)
+    return FileLease("link-invites", directory=links_dir(), stale_after=10.0)
+
+
 def consume_invite(token: str, *, clock=time.time) -> Optional[str]:
-    """sid de quem convidou, ou None. Uso único: o convite some ao ser aceito."""
+    """sid de quem convidou, ou None. Uso único sob lease: dois accepts simultâneos com o mesmo
+    token não criam dois links."""
     if not isinstance(token, str) or not token or len(token) > 128:
         return None
+    lease = _invite_lease()
+    if not lease.acquire(timeout=5.0):
+        return None
+    try:
+        return _consume_invite_locked(token, clock)
+    finally:
+        lease.release()
+
+
+def _consume_invite_locked(token: str, clock) -> Optional[str]:
     agora = clock()
     convites = _load_invites(agora)
     alvo = hashlib.sha256(token.encode()).hexdigest()

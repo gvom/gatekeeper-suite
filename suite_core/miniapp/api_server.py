@@ -117,6 +117,9 @@ class MiniAppServer:
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
         self._escrita = _Bucket(AUTH_WRITE_LIMIT_PER_MIN, clock)
         self._relay: Optional[Callable[[str, dict], Tuple[int, dict]]] = None
+        # Bucket proprio: compartilhar o anonimo deixava quem conhece a URL do tunel esgotar o
+        # limite da Mini App do dono com POSTs no relay (revisao de seguranca da Rodada 10).
+        self._relay_bucket = _Bucket(ANON_LIMIT_PER_MIN, clock)
         self._heartbeat_s = max(0.01, float(heartbeat_s))
         self._parar = threading.Event()
         self._hb_thread: Optional[threading.Thread] = None
@@ -275,7 +278,7 @@ class MiniAppServer:
             def _relay(self) -> None:
                 """Pipeline proprio do relay: rate limit anonimo + tarpit, corpo pequeno, e 404
                 uniforme para qualquer falha — quem sonda nao aprende o que errou."""
-                if servidor._relay is None or not servidor._anon.permitir():
+                if servidor._relay is None or not servidor._relay_bucket.permitir():
                     time.sleep(_TARPIT_S)
                     self._vazio(404)
                     self._registrar(404, "relay_limit")

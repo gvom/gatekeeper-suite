@@ -53,13 +53,14 @@ def auto_state(session_id: str, cwd: str) -> dict:
     from .. import session_auto
     fixado_auto = _autonomo_fixado(cwd)
     ligado = session_auto.is_enabled(session_id, ttl_s=_ttl())
+    efetivo = session_auto.effective_enabled(session_id, ttl_s=_ttl())
     piso_fixado = _piso_fixado(cwd)
     piso = (piso_fixado or session_auto.floor_for(session_id)
             or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "strict").lower())
     if piso not in session_auto.FLOORS:
         piso = "strict"
     return {
-        "enabled": bool(fixado_auto) if fixado_auto is not None else bool(ligado),
+        "enabled": bool(fixado_auto) if fixado_auto is not None else efetivo,
         "enabledPinned": fixado_auto is not None,
         "floor": piso,
         "floorPinned": bool(piso_fixado),

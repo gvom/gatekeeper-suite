@@ -2465,7 +2465,7 @@ _GUARD_STATE_RE = re.compile(
 
 _GUARD_STATE_SUITE_RE = (
     r"(?:gatekeeper-suite/(?:links|inbox|mods)(?:/|$)"
-    r"|gatekeeper-suite/live_flags\.json$"
+    r"|gatekeeper-suite/(?:live_flags|spawn_seen_dirs)\.json$"
     r"|plugins/(?:cache|marketplaces)/gatekeeper-suite(?:[^/]*)(?:/|$))"
 )
 
@@ -9186,7 +9186,10 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 log(f"[REMOTE] reusando decisao remota recente desta chamada: {_reuso[0]}")
                 _soltar_poll()
                 return _reuso
-            if _dialogo_no_terminal:
+            # So pedido que VENCEU sem resposta e reenviado. "Decidir no terminal" (answered com
+            # `l`) e cancelado sao escolhas do dono, e reenviar contradiria a escolha.
+            if _dialogo_no_terminal and str(_active.get("state")) in (
+                    ASK_EXPIRED, ASK_CLEANED, ASK_UNRECOVERABLE):
                 log("[REMOTE] pedido recente desta chamada venceu; dialogo no terminal, reenviando com botoes")
             else:
                 log("[REMOTE] pedido recente desta chamada ja venceu; ask local sem reenviar")

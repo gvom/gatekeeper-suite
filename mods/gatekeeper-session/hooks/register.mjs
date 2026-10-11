@@ -110,14 +110,15 @@ async function poll($) {
   if (!keyText) return
   const now = await $.clock.now()
   const consumed = await loadConsumed($, now)
-  let changed = false
   for (const item of entries) {
     let raw
     try { raw = await $.fs.read(dir + '/' + item.name) } catch (e) { continue }
     const entry = await verifyEntry(raw, { keyText, sessionId, now, consumed })
     if (!entry) continue
+    // Grava o consumo ANTES de entregar: dois polls sobrepostos (clock.every de 2s) entregariam
+    // a mesma entrada duas vezes se o registro só fosse salvo no fim do laço.
     consumed[entry.nonce] = now
-    changed = true
+    await $.store.set(CONSUMED_KEY, consumed)
     const prompt = entry.kind === 'play'
       ? { text: entry.text, asUser: true }
       : { text: linkEnvelope(entry), asUser: false }
@@ -125,7 +126,6 @@ async function poll($) {
     $.prompt.submit(prompt).catch((err) => $.ui.log('gatekeeper: entrega falhou (' + err + ')'))
     $.ui.toast(entry.kind === 'play' ? 'Prompt recebido da Mini App' : 'Mensagem da sessão vinculada')
   }
-  if (changed) await $.store.set(CONSUMED_KEY, consumed)
 }
 
 // ─── link_send (Fase 8) ─────────────────────────────────────────────────────────

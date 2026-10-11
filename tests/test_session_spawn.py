@@ -56,6 +56,15 @@ class SpawnTests(_Base):
         self.assertEqual(kw["cwd"], str(self.proj.resolve()))
         self.assertNotIn("shell", kw)
 
+    def test_ponto_e_virgula_nao_vira_subcomando_do_wt(self):
+        # Revisao (HIGH): `;` separa subcomandos do wt mesmo depois de `--`.
+        self.abre(str(self.proj), "x; new-tab -d C:\\ cmd /c calc")
+        argv, _kw = self.chamadas[0]
+        self.assertEqual(argv[-1], "x\\; new-tab -d C:\\ cmd /c calc")
+        self.assertEqual(sum(1 for a in argv if a == "new-tab"), 1)
+        with self.assertRaises(session_spawn.SpawnError):
+            session_spawn.build_argv("C:\\a;b", "oi", wt="wt", claude="claude")
+
     def test_flag_desligada_403(self):
         os.environ["GATEKEEPER_MINIAPP_SPAWN"] = "false"
         with self.assertRaises(session_spawn.SpawnError) as ctx:

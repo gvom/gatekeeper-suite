@@ -67,7 +67,9 @@ def clean_text(text: object) -> str:
     limpo = _CONTROLES.sub("", text).strip()
     if not limpo:
         raise InboxError("empty_text")
-    if len(limpo) > MAX_TEXT:
+    # Mesmo critério do mod (`text.length` em JS = unidades UTF-16): um emoji conta 2. Contar
+    # code points aqui deixava passar texto que o mod descartava em silêncio.
+    if len(limpo.encode("utf-16-le")) // 2 > MAX_TEXT:
         raise InboxError("text_too_long")
     return limpo
 

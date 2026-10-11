@@ -119,8 +119,13 @@ def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str) -> List
     `start` do cmd exigiria passar o pedido por um shell."""
     if not wt:
         raise SpawnError("no_terminal", 503)
+    # O wt separa subcomandos por `;` mesmo depois de `--` (`x; new-tab cmd /c ...` abriria outra
+    # aba executando outra coisa). `\;` e o escape documentado: chega ao claude como `;` literal.
+    # Pasta com `;` nao tem escape no `-d`: recusada.
+    if ";" in cwd:
+        raise SpawnError("dir_not_allowed")
     return [wt, "-w", "new", "new-tab", "-d", cwd, "--title", "Claude (Mini App)",
-            claude, "--", prompt]
+            claude, "--", prompt.replace(";", "\\;")]
 
 
 def validate(cwd: object, prompt: object, live_cwds: Optional[List[str]] = None) -> tuple:

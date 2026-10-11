@@ -92,3 +92,28 @@ ferramenta que passa por PreToolUse ou PermissionRequest é bloqueada. A saída 
 - parse da versão.
 
 `tests/test_installer.py`: o matcher de Notification inclui `elicitation_url_dialog`.
+
+## Revisão final da rodada (correção + segurança, `8574962..f1712f5`)
+
+| Achado | Severidade | Correção |
+|---|---|---|
+| `;` no pedido do botão "+" vira subcomando do `wt` (abriria outra aba executando outra coisa) | HIGH | O `;` é escapado como `\;` (escape documentado do wt). Pasta com `;` é recusada. Teste. |
+| Trocar só o piso criava registro por sessão sem `enabled` e desligava o autônomo legado em silêncio | MEDIUM | `is_enabled` devolve `None` quando o registro não tem `enabled`. Teste. |
+| A Mini App mostrava "desligado" para sessão autônoma pelo formato antigo | MEDIUM | `legacy_enabled`/`effective_enabled`, com a mesma assinatura e TTL do hook. |
+| O reenvio no PermissionRequest ignorava "decidir no terminal" | MEDIUM | Só reenvia o que **expirou**. Teste RED → verde. |
+| `onFailure: block` em pergunta e plano, que esperam o dono por minutos | MEDIUM | Esses hooks (AskUserQuestion, ExitPlanMode, `plan_gate`) ficam sem `block`. Teste. |
+| O relay dividia o rate limit anônimo com a Mini App do dono (DoS) | MEDIUM | O relay ganhou bucket próprio. |
+| `spawn_seen_dirs.json` gravável pelo agente | LOW | Entrou no `guard_state`. |
+| Convite consumido sem lock | LOW | `FileLease` ao consumir. |
+| Polls sobrepostos podiam entregar a mesma entrada duas vezes | LOW | O mod grava o nonce consumido antes de entregar. |
+| Limite de 8192 contado em code points no Python e em UTF-16 no JS | LOW | O Python passou a contar em UTF-16. |
+
+**Residual (configuração do dono):** o segredo do link remoto, em `links/<id>.json`, fica legível
+pelo agente via `Read`. O hook do gatekeeper não intercepta `Read`, e o bloqueio pede uma regra de
+deny no `settings.json` do dono: `"Read(~/.claude/gatekeeper-suite/links/**)"`. O impacto fica
+restrito ao par daquele link, porque o `link_send` já dá poder equivalente.
+
+**Suítes:**
+- `python -m pytest tests/`: 2188 passed.
+- `gatekeeper/test_gatekeeper.py`: 867 OK.
+- `npm test`: 27 passed.

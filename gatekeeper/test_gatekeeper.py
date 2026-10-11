@@ -1856,7 +1856,7 @@ chk("timeout -> contexto original preservado para auditoria",
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── deadline compartilhado entre eventos ──")
 
-def _remote_reuse(ts_offset, reply=True, timeout=2, hook_event=None, reply_nonce="n0"):
+def _remote_reuse(ts_offset, reply=True, timeout=2, hook_event=None, reply_nonce="n0", extra=None):
     """remote_ask reaproveitando marcador com ts = agora + ts_offset."""
     calls = []
     tmp = os.path.join(_tempfile.mkdtemp(prefix="gk-deadline-"), "remote_asks.json")
@@ -1869,7 +1869,15 @@ def _remote_reuse(ts_offset, reply=True, timeout=2, hook_event=None, reply_nonce
     key = qg.make_cache_key(ev)
     os.makedirs(os.path.dirname(tmp), exist_ok=True)
     with open(tmp, "w", encoding="utf-8") as fh:
-        _json.dump({key: {"nonce": "n0", "message_id": 900, "ts": _time.time() + ts_offset}}, fh)
+        if extra:
+            # Formato novo da store: o antigo e migrado so pela idade e perderia o estado.
+            _esc = qg._ask_scope(ev.get("session_id", ""), key)
+            _json.dump({"asks": {"n0": dict({"cache_key": _esc, "message_id": 900,
+                                              "ts": _time.time() + ts_offset, "text": "",
+                                              "attempts": 0}, **extra)},
+                        "active": {_esc: "n0"}}, fh)
+        else:
+            _json.dump({key: {"nonce": "n0", "message_id": 900, "ts": _time.time() + ts_offset}}, fh)
     _enviados = {"n": 0}
     def _api(m, p, t, **_kw):
         calls.append((m, p))
@@ -1929,6 +1937,13 @@ chk("R10 PermissionRequest -> card antigo encerrado (teclado retirado)",
     "ok" if [1 for (m, p) in _calls
              if m in ("editMessageText", "editMessageReplyMarkup") and p.get("message_id") == 900]
     else "fail", "ok")
+# Revisao (MEDIUM): o dono escolheu "decidir no terminal" (answered com `l`): nada de reenvio.
+_dec, _calls, _el, _left = _remote_reuse(-30, reply=True, hook_event="PermissionRequest",
+                                         reply_nonce="novo",
+                                         extra={"state": qg.ASK_ANSWERED, "outcome": "l"})
+chk("R10 PermissionRequest depois de 'terminal' -> nao reenvia",
+    "ok" if not [1 for (m, _p) in _calls if m == "sendMessage"] else "fail", "ok")
+chk("R10 PermissionRequest depois de 'terminal' -> ask local", _dec, "ask")
 # Card ainda vivo: aguarda sem segundo envio, tambem no PermissionRequest (anti pergunta dupla).
 _dec, _calls, _el, _left = _remote_reuse(-0.2, hook_event="PermissionRequest")
 chk("R10 PermissionRequest com card vivo -> nao reenvia",

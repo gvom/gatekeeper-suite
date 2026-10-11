@@ -85,7 +85,9 @@ def is_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) ->
     registro adulterado não pode fazer a leitura cair no formato antigo e herdar o estado dele.
     """
     registro = state_for(session_id)
-    if registro is None:
+    if registro is None or "enabled" not in registro:
+        # Sem registro, ou registro só com piso (trocar o piso não pode desligar o autônomo
+        # que vem do formato antigo): quem decide é o formato antigo.
         return None
     if not registro.get("enabled"):
         return False
@@ -95,6 +97,26 @@ def is_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) ->
     if ttl_s and ((now or time.time()) - float(registro.get("ts") or 0)) > ttl_s:
         return False
     return True
+
+
+def legacy_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) -> bool:
+    """Autônomo pelo formato antigo (`gatekeeper_session.json`), com a mesma checagem do hook:
+    mesma sessão, assinatura `HMAC(chave, sid)` e TTL. Para a Mini App mostrar o estado real."""
+    dados = load_json(os.path.join(str(config_base_dir()), "gatekeeper_session.json"), {})
+    if not isinstance(dados, dict) or dados.get("session_id") != session_id:
+        return False
+    auto = dados.get("autonomous")
+    if not isinstance(auto, dict) or not auto.get("enabled"):
+        return False
+    esperado = sign(session_id)
+    if not esperado or not hmac.compare_digest(str(auto.get("sig", "")), esperado):
+        return False
+    return not (ttl_s and ((now or time.time()) - float(auto.get("ts") or 0)) > ttl_s)
+
+
+def effective_enabled(session_id: str, *, ttl_s: float) -> bool:
+    por_sessao = is_enabled(session_id, ttl_s=ttl_s)
+    return por_sessao if por_sessao is not None else legacy_enabled(session_id, ttl_s=ttl_s)
 
 
 def floor_for(session_id: str) -> Optional[str]:

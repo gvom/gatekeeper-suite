@@ -62,3 +62,18 @@ class FragmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EsperaLongaTests(unittest.TestCase):
+    def test_pergunta_e_plano_ficam_sem_block(self):
+        specs = SPECS + [
+            ("PreToolUse", "q", {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "python gk.py"}]}, False),
+            ("PreToolUse", "p", {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "python plan_gate.py"}]}, False),
+            ("PermissionRequest", "pg", {"matcher": ".*", "hooks": [{"type": "command", "command": "python plan_gate.py"}]}, False),
+        ]
+        frag = ms.build_fragment(specs, block_on_failure=True)
+        pre = frag["hooks"]["PreToolUse"]
+        self.assertEqual(pre[0]["hooks"][0].get("onFailure"), "block")
+        self.assertNotIn("onFailure", pre[1]["hooks"][0])
+        self.assertNotIn("onFailure", pre[2]["hooks"][0])
+        self.assertNotIn("onFailure", frag["hooks"]["PermissionRequest"][1]["hooks"][0])

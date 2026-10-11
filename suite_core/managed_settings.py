@@ -91,6 +91,7 @@ def fragment_path(*, override: Optional[str] = None) -> Path:
 # hook travaria a sessao sem proteger nada.
 ON_FAILURE_EVENTS = ("PreToolUse", "PermissionRequest")
 ON_FAILURE_MIN_VERSION = (2, 1, 295)
+ON_FAILURE_SKIP_MATCHERS = ("AskUserQuestion", "ExitPlanMode")
 
 
 def installed_claude_version(run=None) -> Optional[tuple]:
@@ -124,7 +125,12 @@ def build_fragment(hook_specs, *, block_on_failure: bool = False) -> dict:
     hooks: Dict[str, List[dict]] = {}
     for evento, _identificador, bloco, _prepend in hook_specs:
         copia = json.loads(json.dumps(bloco))
-        if block_on_failure and evento in ON_FAILURE_EVENTS:
+        # Pergunta e plano esperam o dono por minutos: um timeout ali deve cair no dialogo do
+        # terminal, nao bloquear a ferramenta (revisao da Rodada 10).
+        espera_longa = str(copia.get("matcher") or "") in ON_FAILURE_SKIP_MATCHERS or any(
+            "plan_gate" in str(g.get("command") or "") for g in copia.get("hooks") or []
+            if isinstance(g, dict))
+        if block_on_failure and evento in ON_FAILURE_EVENTS and not espera_longa:
             for gancho in copia.get("hooks") or []:
                 if isinstance(gancho, dict) and gancho.get("type") in ("command", "http"):
                     gancho["onFailure"] = "block"
