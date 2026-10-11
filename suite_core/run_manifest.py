@@ -429,7 +429,9 @@ class ManifestStore:
                 manifesto = RunManifest.from_dict(dados)
             except Exception:
                 continue
-            if manifesto.pending():
+            # Rodada 10: fechamento logico vence fase pendente. Um manifesto COMPLETED/ABANDONED com
+            # uma fase que o parser criou e ninguem concluiu continuava listado como aberto.
+            if manifesto.pending() and manifesto.lifecycle not in CLOSED_LIFECYCLES:
                 abertas.append(manifesto)
         return abertas
 
@@ -479,7 +481,13 @@ class ManifestStore:
             manifesto = self.load(session_id)
             if manifesto is None:
                 raise ManifestWriteError(f"nenhum manifesto para a sessao {session_id}")
-            return self._persist(funcao(manifesto), caminho)
+            novo = funcao(manifesto)
+            if novo is manifesto:
+                # Mutacao sem efeito nao regrava. `expire_interactions` roda de hora em hora no
+                # daemon e devolvia o mesmo objeto; o `_persist` carimbava `updatedAt` mesmo assim,
+                # e todo manifesto parecia fresco para sempre (Rodada 10, sessao morta na home).
+                return manifesto
+            return self._persist(novo, caminho)
         finally:
             lease.release()
 

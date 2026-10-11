@@ -184,32 +184,60 @@ def pending(verified, body: dict) -> Tuple[int, dict]:
 ROUTE_SESSIONS = ROUTE_PREFIX + "sessions"
 
 
-def sessions(verified, body: dict) -> Tuple[int, dict]:
-    """Fase 11 do redesign de UX (Rodada 2): todas as execucoes com trabalho aberto, nao so a
-    'melhor' entre elas (isso e o que `session_status.default_payload()` faz pro chat, que so
-    precisa de uma). `ManifestStore.open_runs()` ja e a lista completa, mais recente primeiro."""
+def _fase_corrente(manifesto) -> str:
+    pendentes = manifesto.pending()
+    corrente = next((f for f in pendentes if f.status == "running"), None)
+    if corrente is not None:
+        return f"{corrente.id}: {corrente.title}"
+    if pendentes:
+        return f"{pendentes[0].id} ({pendentes[0].status})"
+    return ""
+
+
+def _manifestos_por_sessao() -> dict:
     from ..run_manifest import ManifestStore
+    return {m.session_id: m for m in ManifestStore().open_runs()}
+
+
+def _pendentes_por_sessao() -> dict:
+    from . import decision_inbox
+    contagem: dict = {}
+    for card in decision_inbox.list_open():
+        sid = card.get("sessionId") or ""
+        contagem[sid] = contagem.get(sid, 0) + 1
+    return contagem
+
+
+def _atividade(viva, pendentes_por_sessao: dict) -> str:
+    """`waiting` (pedido aberto esperando o dono), `busy` (turno em andamento) ou `idle`.
+
+    Diferente de pausar/continuar: isto e o que a sessao esta fazendo, nao o que o dono mandou."""
+    if pendentes_por_sessao.get(viva.session_id):
+        return "waiting"
+    if viva.status in ("busy", "idle"):
+        return viva.status
+    return ""
+
+
+def sessions(verified, body: dict) -> Tuple[int, dict]:
+    """Sessoes abertas agora (Rodada 10): registro de processos vivos do Claude Code, nao
+    manifestos. O manifesto, quando existe, so acrescenta objetivo e fase."""
+    from .. import session_registry
+    manifestos = _manifestos_por_sessao()
+    pendentes = _pendentes_por_sessao()
     itens = []
-    for manifesto in ManifestStore().open_runs():
-        pendentes = manifesto.pending()
-        corrente = next((f for f in pendentes if f.status == "running"), None)
-        if corrente is not None:
-            fase = f"{corrente.id}: {corrente.title}"
-        elif pendentes:
-            fase = f"{pendentes[0].id} ({pendentes[0].status})"
-        else:
-            fase = ""
-        itens.append({"sessionId": manifesto.session_id, "goal": manifesto.goal,
-                      "state": manifesto.state, "pendingInteraction": manifesto.pending_interaction,
-                      "currentPhase": fase})
+    for viva in session_registry.live_sessions():
+        manifesto = manifestos.get(viva.session_id)
+        itens.append({"sessionId": viva.session_id, "name": viva.name, "cwd": viva.cwd,
+                      "activity": _atividade(viva, pendentes),
+                      "goal": manifesto.goal if manifesto else "",
+                      "state": manifesto.state if manifesto else "",
+                      "pendingInteraction": manifesto.pending_interaction if manifesto else "",
+                      "currentPhase": _fase_corrente(manifesto) if manifesto else ""})
     return 200, {"ok": True, "sessions": itens}
 
 
 ROUTE_DASHBOARD = ROUTE_PREFIX + "dashboard"
-# Sessao "aberta" sem atualizacao ha mais de 1 dia nao entra na agregacao -- mesmo achado do
-# GATE-20260906-04 (list_open() do Decision Inbox listava card zumbi por gc() nunca ter rodado;
-# aqui o risco equivalente e o manifesto de um processo que ja morreu).
-_FRESCOR_ATIVO_S = 24 * 3600.0
 
 
 def _janela(windows, nome):
@@ -217,17 +245,6 @@ def _janela(windows, nome):
     if not isinstance(dados, dict):
         return None
     return {"utilization": dados.get("utilization"), "resetsAt": dados.get("resetsAt")}
-
-
-def _idade_s(iso: str, agora: float):
-    if not iso:
-        return None
-    from datetime import datetime
-    try:
-        marcado = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
-        return None
-    return max(0.0, agora - marcado.timestamp())
 
 
 def dashboard(verified, body: dict) -> Tuple[int, dict]:
@@ -242,7 +259,7 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
     import time as _time
     from governor.config import load_config
     from governor.state_store import GlobalPauseStateStore, PAUSED_WAITING_FOR_RESET
-    from ..run_manifest import ManifestStore
+    from .. import session_registry
     from . import session_pause, session_usage
 
     estado = GlobalPauseStateStore(load_config()).read()
@@ -251,32 +268,37 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
     utilizacao_semanal = janela_semanal.get("utilization") if janela_semanal else None
 
     agora = _time.time()
-    ativos = []
-    for manifesto in ManifestStore().open_runs():
-        idade_atualizacao = _idade_s(manifesto.updated_at, agora)
-        if idade_atualizacao is not None and idade_atualizacao > _FRESCOR_ATIVO_S:
-            continue
-        ativos.append(manifesto)
+    # Rodada 10: so o que esta aberto AGORA (processo vivo do Claude Code). Antes era o manifesto
+    # com fase aberta, que sobrevive ao terminal fechado: a sessao morta ficava na home.
+    vivas = session_registry.live_sessions()
+    manifestos = _manifestos_por_sessao()
+    pendentes = _pendentes_por_sessao()
 
-    tokens_por_sessao = {m.session_id: session_usage.tokens_for_session(m.session_id).total
-                        for m in ativos}
+    tokens_por_sessao = {v.session_id: session_usage.tokens_for_session(v.session_id).total
+                        for v in vivas}
     total_tokens_ativos = sum(tokens_por_sessao.values())
 
     sessoes = []
-    for manifesto in ativos:
+    for viva in vivas:
+        manifesto = manifestos.get(viva.session_id)
         if esperando_reset:
             status = "waiting_reset"
-        elif session_pause.is_paused(manifesto.session_id):
+        elif session_pause.is_paused(viva.session_id):
             status = "paused"
         else:
             status = "running"
-        tokens = tokens_por_sessao.get(manifesto.session_id, 0)
+        tokens = tokens_por_sessao.get(viva.session_id, 0)
         pct_estimado = None
         if utilizacao_semanal is not None and total_tokens_ativos > 0:
             pct_estimado = round(tokens / total_tokens_ativos * utilizacao_semanal, 2)
+        inicio = viva.started_at_ms / 1000.0 if viva.started_at_ms else None
         sessoes.append({
-            "sessionId": manifesto.session_id, "goal": manifesto.goal, "status": status,
-            "elapsedS": _idade_s(manifesto.created_at, agora), "tokens": tokens,
+            "sessionId": viva.session_id, "name": viva.name, "cwd": viva.cwd,
+            "goal": manifesto.goal if manifesto else "",
+            "currentPhase": _fase_corrente(manifesto) if manifesto else "",
+            "status": status, "activity": _atividade(viva, pendentes),
+            "pending": pendentes.get(viva.session_id, 0),
+            "elapsedS": max(0.0, agora - inicio) if inicio else None, "tokens": tokens,
             "estimatedPercent": pct_estimado, "estimated": pct_estimado is not None,
         })
 
@@ -291,8 +313,8 @@ ROUTE_SESSIONS_RESUME_PREFIX = ROUTE_PREFIX + "sessions-resume/"
 
 
 def _sessao_existe(session_id: str) -> bool:
-    from ..run_manifest import ManifestStore
-    return any(m.session_id == session_id for m in ManifestStore().open_runs())
+    from .. import session_registry
+    return session_registry.find(session_id) is not None
 
 
 def sessions_pause(verified, body: dict, session_id: str) -> Tuple[int, dict]:

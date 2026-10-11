@@ -2916,6 +2916,25 @@ chk("predicado casa hooks/ sob a config",
     "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, "hooks", "x.py")) else "fail", "ok")
 chk("predicado casa settings.json da config",
     "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, "settings.json")) else "fail", "ok")
+# Rodada 10: estado de sessao e codigo do mod da suite. Baseline: nenhum casava.
+for _rel in (("gatekeeper-suite", "links", "l1.json"), ("gatekeeper-suite", "inbox", "s", "x.json"),
+             ("gatekeeper-suite", "live_flags.json"), ("gatekeeper-suite", "mods", "register.js"),
+             ("plugins", "cache", "gatekeeper-suite-mods", "gatekeeper-session", "x.js")):
+    chk(f"R10 predicado casa {'/'.join(_rel)}",
+        "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, *_rel)) else "fail", "ok")
+chk("R10 runs/ da suite NAO e guard_state (manifesto e do Stop hook)",
+    "ok" if not qg._is_guard_state_path(os.path.join(_CFG_DIR, "gatekeeper-suite", "runs", "a.json"))
+    else "fail", "ok")
+_R10_LINK = os.path.join(_CFG_DIR, "gatekeeper-suite", "links", "l1.json")
+for _floor in ("strict", "balanced", "open"):
+    chk(f"R10 piso {_floor}: Write em link -> hard-stop",
+        "ok" if qg._floor_hard_stop({"tool_name": "Write", "cwd": CWD,
+                                     "tool_input": {"file_path": _R10_LINK, "content": "x"}}, _floor)
+        else "fail", "ok")
+    chk(f"R10 piso {_floor}: rm do inbox -> hard-stop",
+        "ok" if qg._floor_hard_stop({"tool_name": "Bash", "cwd": CWD, "tool_input": {
+            "command": "rm -rf " + os.path.join(_CFG_DIR, "gatekeeper-suite", "inbox")}}, _floor)
+        else "fail", "ok")
 # o ponto central: segredo genérico NAO e estado do guard
 chk("token_service.ts NAO e estado do guard",
     "ok" if not qg._is_guard_state_path("/repo/src/auth/token_service.ts") else "fail", "ok")

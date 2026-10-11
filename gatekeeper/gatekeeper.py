@@ -2401,6 +2401,13 @@ _GUARD_STATE_RE = re.compile(
 )
 
 
+_GUARD_STATE_SUITE_RE = (
+    r"(?:gatekeeper-suite/(?:links|inbox|mods)(?:/|$)"
+    r"|gatekeeper-suite/live_flags\.json$"
+    r"|plugins/(?:cache|marketplaces)/gatekeeper-suite(?:[^/]*)(?:/|$))"
+)
+
+
 def _is_guard_state_path(value: str) -> bool:
     """Se `value` aponta para estado do guard (nome proprio ou arvore de config)."""
     text = str(value or "")
@@ -2416,7 +2423,12 @@ def _is_guard_state_path(value: str) -> bool:
     if not expanded.lower().startswith(config.lower() + os.sep):
         return False
     relative = expanded[len(config) + 1:].replace("\\", "/").lower()
-    return relative.startswith("hooks/") or re.match(r"settings[^/]*\.json$", relative) is not None
+    if relative.startswith("hooks/") or re.match(r"settings[^/]*\.json$", relative) is not None:
+        return True
+    # Rodada 10: estado das sessoes (links, inbox assinado, live por sessao) e o codigo do mod
+    # da suite, que roda dentro do Claude Code e le a chave. Reescrever qualquer um deles e
+    # mudar o que o guard decide ou entrega.
+    return re.match(_GUARD_STATE_SUITE_RE, relative) is not None
 
 
 def _command_touches_guard_state(command: str, cwd: str) -> bool:

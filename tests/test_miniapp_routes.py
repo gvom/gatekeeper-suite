@@ -21,6 +21,16 @@ UID = 987654321
 VERIFIED = VerifiedInitData(user_id=UID, auth_date=1)
 
 
+def _registra_viva(session_id: str) -> None:
+    """Rodada 10: sessao aberta = processo vivo no registro do Claude Code, nao manifesto."""
+    import json as _json
+    base = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / f"{session_id}.json").write_text(_json.dumps({
+        "pid": os.getpid(), "sessionId": session_id, "cwd": "C:\\p", "kind": "interactive",
+        "entrypoint": "cli", "status": "idle", "startedAt": 1000}), encoding="utf-8")
+
+
 class PlanCurrentRouteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="routes-"))
@@ -371,6 +381,8 @@ class SessionsRouteTests(unittest.TestCase):
         loja.record_phase("sess-1", "f1", "running")
         loja.open_run(session_id="sess-2", goal="objetivo dois", plan_path="p",
                       phases=[{"id": "f1", "title": "Fase A"}], planned_tests=(), acceptance=())
+        _registra_viva("sess-1")
+        _registra_viva("sess-2")
         status, corpo = routes.sessions(VERIFIED, {})
         self.assertEqual(status, 200)
         por_sessao = {s["sessionId"]: s for s in corpo["sessions"]}
@@ -395,8 +407,10 @@ class DashboardRouteTests(unittest.TestCase):
             os.environ["CLAUDE_CONFIG_DIR"] = self.anterior
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _abre_sessao(self, session_id, *, created_at=None, updated_at=None):
+    def _abre_sessao(self, session_id, *, created_at=None, updated_at=None, viva=True):
         from suite_core.run_manifest import ManifestStore, manifest_path
+        if viva:
+            _registra_viva(session_id)
         loja = ManifestStore()
         loja.open_run(session_id=session_id, goal="g-" + session_id, plan_path="p",
                       phases=[{"id": "f1", "title": "Fase 1"}], planned_tests=(), acceptance=())
@@ -456,7 +470,8 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(corpo["sessions"][0]["status"], "running")
 
     def test_sessao_zumbi_sem_atualizacao_recente_e_excluida(self):
-        self._abre_sessao("sess-velha", updated_at="2020-01-01T00:00:00+0000")
+        # Rodada 10: o criterio deixou de ser a idade do manifesto. Zumbi = sem processo vivo.
+        self._abre_sessao("sess-velha", updated_at="2020-01-01T00:00:00+0000", viva=False)
         self._abre_sessao("sess-nova")
         status, corpo = routes.dashboard(VERIFIED, {})
         ids = {s["sessionId"] for s in corpo["sessions"]}
@@ -518,6 +533,7 @@ class SessionsPauseRouteTests(unittest.TestCase):
 
     def _abre_sessao(self, session_id):
         from suite_core.run_manifest import ManifestStore
+        _registra_viva(session_id)
         ManifestStore().open_run(session_id=session_id, goal="g", plan_path="p",
                                  phases=[{"id": "f1", "title": "Fase 1"}], planned_tests=(),
                                  acceptance=())
