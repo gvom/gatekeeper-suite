@@ -99,10 +99,16 @@ def _fases_esperando(fases: Tuple[Phase, ...]) -> Tuple[Phase, ...]:
                  if f.status == "running" else f for f in fases)
 
 
-def _fases_retomadas(fases: Tuple[Phase, ...]) -> Tuple[Phase, ...]:
-    """`waiting_user` -> `running`. O caminho de volta, simétrico."""
+def _fases_retomadas(fases: Tuple[Phase, ...], ids: Sequence[str]) -> Tuple[Phase, ...]:
+    """`waiting_user` -> `running`, só para as fases que a interação pausou (`ids`).
+
+    Antes retomava TODA fase `waiting_user`: uma fase que o agente marcou esperando o dono (por
+    exemplo, a instalação manual) voltava a `running` ao fechar qualquer pergunta, e o Stop hook
+    recusava encerrar de novo (achado do gate da Rodada 10).
+    """
+    alvo = set(ids)
     return tuple(replace(f, status="running", updated_at=_now())
-                 if f.status == "waiting_user" else f for f in fases)
+                 if f.status == "waiting_user" and f.id in alvo else f for f in fases)
 
 
 def _slug(texto: str) -> str:
@@ -221,6 +227,8 @@ class Interaction:
     resolution: str = ""
     created_at: str = ""
     resolved_at: str = ""
+    # Fases que ESTA interação moveu de `running` para `waiting_user`; só elas voltam ao fechar.
+    paused_phases: Tuple[str, ...] = ()
 
     def is_open(self) -> bool:
         return self.status in INTERACTION_OPEN_STATUSES
@@ -243,7 +251,8 @@ class Interaction:
         return {"id": self.id, "type": self.type, "status": self.status,
                 "description": self.description, "options": list(self.options),
                 "channel": self.channel, "resolution": self.resolution,
-                "createdAt": self.created_at, "resolvedAt": self.resolved_at}
+                "createdAt": self.created_at, "resolvedAt": self.resolved_at,
+                "pausedPhases": list(self.paused_phases)}
 
     @staticmethod
     def from_dict(d: dict) -> "Interaction":
@@ -254,7 +263,8 @@ class Interaction:
             options=tuple(str(o) for o in (d.get("options") or ())),
             channel=str(d.get("channel") or ""), resolution=str(d.get("resolution") or ""),
             created_at=str(d.get("createdAt") or ""),
-            resolved_at=str(d.get("resolvedAt") or ""))
+            resolved_at=str(d.get("resolvedAt") or ""),
+            paused_phases=tuple(str(x) for x in (d.get("pausedPhases") or ())))
 
 
 @dataclass(frozen=True)
@@ -717,7 +727,9 @@ class ManifestStore:
                 options=tuple(limpar(o) for o in options), channel=str(channel or ""),
                 created_at=(atual.created_at if atual is not None else _now()),
                 resolution=(atual.resolution if atual is not None else ""),
-                resolved_at=(atual.resolved_at if atual is not None else ""))
+                resolved_at=(atual.resolved_at if atual is not None else ""),
+                paused_phases=(atual.paused_phases if atual is not None else ())
+                + (tuple(f.id for f in m.phases if f.status == "running") if status in INTERACTION_OPEN_STATUSES else ()))
             if atual == nova and m.pending_interaction == (interaction_id if nova.is_open()
                                                           else m.pending_interaction):
                 return m
@@ -751,10 +763,16 @@ class ManifestStore:
             pendente = "" if m.pending_interaction == interaction_id else m.pending_interaction
             # Só volta a andar quando NADA mais está esperando. Com duas interações abertas, fechar
             # uma delas não retoma a fase — a outra continua sendo motivo para parar.
-            restantes = [i for i in (outras + (fechada,)) if i.is_open()]
-            fases = m.phases if (pendente or restantes) else _fases_retomadas(m.phases)
-            return replace(m, interactions=outras + (fechada,), pending_interaction=pendente,
-                           phases=fases)
+            todas = outras + (fechada,)
+            restantes = [i for i in todas if i.is_open()]
+            if pendente or restantes:
+                return replace(m, interactions=todas, pending_interaction=pendente)
+            # Retoma só o que as perguntas pausaram, e esquece a lista: uma interação antiga não
+            # pode reabrir depois uma fase que alguém marcou como esperando o dono.
+            pausadas = [fid for i in todas for fid in i.paused_phases]
+            todas = tuple(replace(i, paused_phases=()) if i.paused_phases else i for i in todas)
+            return replace(m, interactions=todas, pending_interaction=pendente,
+                           phases=_fases_retomadas(m.phases, pausadas))
 
         return self._mutate(session_id, aplicar)
 

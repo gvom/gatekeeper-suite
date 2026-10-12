@@ -62,3 +62,27 @@ O push está adiado pelo Push Protection na `feat/remote-modes`, então a decis�
 | k | Elicitation form/url | Aceitar vazio, sem URL | form fica no terminal; URL aparece com "Já concluí no navegador" |
 | l | Plano | só feedback em texto | anotar por toque e "Pedir mudanças" envia o feedback numerado |
 | m | Permissão (UI) | 3 botões | botão dividido; "Negar com motivo" envia a nota |
+
+## Achado durante o gate: fase "aguardando o dono" reaberta ao fechar uma pergunta
+
+**Sintoma:** a fase 11 foi marcada como `waiting_user`, porque esperava a instalação manual. Depois
+de qualquer `AskUserQuestion`, ela voltava a `running`, e o Stop hook recusava encerrar com "Fases
+pendentes".
+
+**Causa:** `resolve_interaction` chamava `_fases_retomadas`, que movia **toda** fase `waiting_user`
+para `running`, inclusive as que a interação não tinha pausado.
+
+**Correção (`suite_core/run_manifest.py`):**
+- A interação guarda `paused_phases`, as fases que ela mesma moveu de `running` para `waiting_user`.
+- Ao fechar a última interação aberta, só essas fases voltam a `running`, e a lista é zerada.
+- Uma fase marcada manualmente com `manifest phase … waiting_user` continua como está.
+
+**Testes:** `tests/test_manifest_interactions.py::TestFaseAguardandoDono`.
+
+| Caso | Antes → depois |
+|---|---|
+| fase marcada pelo agente | reaberta → continua `waiting_user` (RED → verde) |
+| fase pausada pela própria pergunta | volta a rodar (preservado) |
+| duas perguntas | só o fechamento da última retoma |
+
+Suítes do manifesto: 374 passed; `gatekeeper/test_gatekeeper.py`: 867 OK.

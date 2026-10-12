@@ -464,3 +464,31 @@ class TestInteracaoPresa(Base):
     def test_o_daemon_varre_interacoes_presas(self):
         fonte = (RAIZ / "governor" / "monitor.py").read_text(encoding="utf-8")
         self.assertIn("expire_interactions", fonte)
+
+
+class TestFaseAguardandoDono(Base):
+    """Achado do gate da Rodada 10: fechar uma pergunta voltava para `running` uma fase que o
+    agente tinha marcado como `waiting_user` (esperando o dono instalar), e o Stop hook bloqueava
+    o encerramento de novo. A interacao so pode retomar o que ela mesma pausou."""
+
+    def test_fase_marcada_aguardando_continua_aguardando_apos_pergunta(self):
+        self.store.record_phase("s", "f1", "waiting_user")
+        self.abrir()
+        m = self.store.resolve_interaction("s", "i1", status="RESOLVED_ALLOW")
+        self.assertEqual(m.phases[0].status, "waiting_user")
+
+    def test_fase_pausada_pela_pergunta_volta_a_rodar(self):
+        self.store.record_phase("s", "f1", "running")
+        m = self.abrir()
+        self.assertEqual(m.phases[0].status, "waiting_user")
+        m = self.store.resolve_interaction("s", "i1", status="RESOLVED_ALLOW")
+        self.assertEqual(m.phases[0].status, "running")
+
+    def test_duas_perguntas_so_a_ultima_retoma(self):
+        self.store.record_phase("s", "f1", "running")
+        self.abrir("i1")
+        self.abrir("i2")
+        m = self.store.resolve_interaction("s", "i1", status="RESOLVED_ALLOW")
+        self.assertEqual(m.phases[0].status, "waiting_user")
+        m = self.store.resolve_interaction("s", "i2", status="RESOLVED_ALLOW")
+        self.assertEqual(m.phases[0].status, "running")
