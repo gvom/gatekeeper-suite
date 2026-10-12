@@ -86,3 +86,38 @@ para `running`, inclusive as que a interação não tinha pausado.
 | duas perguntas | só o fechamento da última retoma |
 
 Suítes do manifesto: 374 passed; `gatekeeper/test_gatekeeper.py`: 867 OK.
+
+## Resultado do gate: parte conferida pelo agente (2026-10-12)
+
+**Instalação** (dono, 2026-10-11 19:20):
+- Arquivos novos estão em `~/.claude/hooks/suite_core`.
+- O fragmento hardened tem 5 hooks com `onFailure: "block"` e o matcher com
+  `elicitation_url_dialog`.
+- `claude plugin list` mostra `gatekeeper-session@gatekeeper-suite-mods` como ✔ enabled.
+- A API da Mini App (pid 243380) e o monitor (pid 242748) foram iniciados às 00:28 de 12/10, depois
+  da instalação, então rodam o código novo.
+- **Mini App:** o GitHub Pages serve `screens_sessions.js?v=31`.
+
+| # | Item | Resultado |
+|---|---|---|
+| a | Home | **OK.** O `dashboard`, pelo código instalado, lista só as 2 sessões abertas: `d0c57859` (gatekeeper-suite) e `e9380c74` (Langgo). As 2 de observação do claude-mem ficaram ocultas, e a sessão velha que aparecia antes sumiu. |
+| b | Chip de atividade | **OK.** As duas sessões aparecem como `busy`, o que bate com os terminais. |
+| d | Autônomo/piso | **OK** na leitura: `auto` e `floor` vêm por sessão. |
+| g | Ferramenta `link_send` | **OK.** Registrada pelo mod nesta sessão interativa. Sem link, responde "Nenhum link ativo para esta sessão." |
+| i | Retomada | **OK.** Desde 00:28 houve 4 `RESUME condition_cleared` (oscilação da janela semanal em 95–100%). Nenhuma deveria ir ao Telegram, e o dono confirma no chat. |
+
+**Achado lateral (fora do escopo):** com a janela semanal em 95–100%, o governor alterna `PAUSE
+metrics_unavailable_near_limit` e `RESUME condition_cleared` a cada ~5 min. Não notifica mais, mas a
+pausa é real.
+
+**Pendente de reinstalação:** a correção `paused_phases` (commit `6eb5ea9`) veio depois da instalação.
+
+**Itens que dependem do dono no celular:**
+- c: play
+- e: live
+- f: botão "+"
+- g: link entre duas sessões
+- j: permissão vencida
+- k: elicitation
+- l: plano anotado
+- m: botão dividido
