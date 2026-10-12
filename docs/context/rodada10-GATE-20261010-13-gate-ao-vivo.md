@@ -121,3 +121,17 @@ pausa é real.
 - k: elicitation
 - l: plano anotado
 - m: botão dividido
+
+## Resultado do dono no celular (2026-10-12)
+
+| # | Item | Resultado |
+|---|---|---|
+| a | Home só com as sessões abertas e o chip de atividade | **APROVADO** |
+| e | Switch Live e "Ver live" abrindo só a sessão tocada | **APROVADO** |
+| c | "Continuar" numa sessão parada inicia o turno (`$.prompt.submit` interativo, que a sondagem não cobria) | **APROVADO** |
+| d, g | Autônomo/piso por card; link entre duas sessões | não testado |
+| f | Botão "+" (precisa de `GATEKEEPER_MINIAPP_SPAWN=true`) | não testado |
+| j, k, l, m | Permissão vencida, elicitation, plano anotado, botão dividido | não testado. Depende de surgir um pedido real. |
+
+**Estado:** parcial. Os itens a, b, c, e e i foram aprovados ao vivo. O restante fica para quando a
+situação real aparecer.
