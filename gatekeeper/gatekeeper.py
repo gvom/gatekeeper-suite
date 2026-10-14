@@ -44,7 +44,6 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
   CLAUDE_HEADLESS       "true" habilita fallback `claude -p` p/ risco alto (default true)
   CLAUDE_HEADLESS_MODEL modelo do headless (default haiku)
   CLAUDE_HEADLESS_TIMEOUT  timeout do headless, seg
-  AUTONOMOUS_TTL        expiração do modo autônomo, seg (default 18000 = 5h; 0 = sem expirar)
   REMOTE_ENABLED        "true" habilita ask remoto via Telegram
   REMOTE_TOKEN          bot token do Telegram
   REMOTE_CHAT_ID        chat_id autorizado (única origem aceita p/ decisões remotas)
@@ -914,6 +913,11 @@ def _save_session_full(session_id: str, history: list, existing: dict) -> None:
     """Salva sessao preservando campos extras (intent_log, active_task, modified_files_session)."""
     try:
         data = dict(existing)
+        if data.get('session_id') not in (None, session_id):
+            # Arquivo adotado de outra sessao (_load_session aceita <4h): o autonomo e o piso
+            # dela nao viajam junto, senao a assinatura fica de uma sessao e o id de outra.
+            data.pop('autonomous', None)
+            data.pop('auto_floor', None)
         data['session_id'] = session_id
         data['history'] = history
         data['ts'] = time.time()
@@ -926,9 +930,8 @@ def _save_session_full(session_id: str, history: list, existing: dict) -> None:
 # que expira). Protegido por HMAC(session_id) — flag forjado/copiado é inválido.
 # O session file e o secret estão em SENSITIVE_PATH_PATTERNS: o próprio agente
 # não consegue escrever neles via Bash/Edit (viraria 'ask'/veto).
-# Default 5h (P02, decisão do dono 2026-08-18): 1h expirava no meio de sessões longas e o
-# "desativou sozinho" parecia bug — o cabeçalho remoto agora mostra a expiração restante.
-AUTONOMOUS_TTL   = int(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", "18000"))  # 0 = sem expiração
+# Rodada 11 (decisão do dono 2026-10-14): liga/desliga, sem prazo. O TTL de 5h vencia em
+# silêncio e o dono reativava várias vezes por dia; agora fica ligado até alguém desligar.
 _SECRET_KEY_FILE = _gatekeeper_path("gatekeeper_secret.key")
 
 def _get_or_create_secret() -> bytes:
@@ -968,9 +971,6 @@ def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
     if not hmac.compare_digest(str(a.get("sig", "")), _autonomous_sig(session_id)):
         log("[AUTO] assinatura de modo autonomo invalida; ignorando flag")
         return False
-    if AUTONOMOUS_TTL and (time.time() - a.get("ts", 0)) > AUTONOMOUS_TTL:
-        log("[AUTO] modo autonomo expirou (TTL)")
-        return False
     return True
 
 def _session_auto_module():
@@ -987,7 +987,7 @@ def _session_auto_enabled(session_id: str) -> Optional[bool]:
     if modulo is None:
         return None
     try:
-        return modulo.is_enabled(session_id, ttl_s=AUTONOMOUS_TTL)
+        return modulo.is_enabled(session_id)
     except Exception as e:
         log(f"[AUTO] estado por sessao ilegivel ({type(e).__name__}); formato antigo")
         return None
@@ -6937,7 +6937,6 @@ _FALLBACK_PT = {
     "ask_header": "🛡 Guardian pede confirmacao",
     "ask_tool": "Ferramenta",
     "ask_session": "Sessao",
-    "ask_auto_on": "autonomo: ativo, piso {floor} · expira ~{min}min",
     "ask_auto_on_noexp": "autonomo: ativo, piso {floor}",
     "ask_auto_off": "autonomo: inativo",
     "ask_risk": "Risco",
@@ -6966,8 +6965,6 @@ _FALLBACK_PT = {
     "ack_received": "Recebido pelo Guardian",
     "ack_state_duplicate": "Já aplicado ou pedido resolvido",
     "ack_state_unavailable": "Nao consegui registrar agora; toque de novo",
-    "ack_auto_on": ("🤖 Autonomo ATIVADO (sessao {sid}, expira em ~{min} min). "
-                    "Decida: Allow/Deny/Local."),
     "ack_auto_on_noexp": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
     "ack_auto_on_fail": "Falha ao ativar o autonomo: {msg}",
     "ack_auto_on_error": "Falha ao ativar: {err}",
@@ -6988,7 +6985,6 @@ _FALLBACK_PT = {
                                  "Verifique permissao de escrita em {path}."),
     "gk_auto_on_ok": ("[OK] Modo autonomo ATIVADO (sessao {sid}{ttl}) -- piso '{floor}': "
                       "{legend}. Troque com 'gk floor <nivel>'."),
-    "gk_auto_ttl": " (expira em ~{min} min)",
     "gk_auto_off_not_persisted": ("[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
                                   "Verifique permissao de escrita em {path}."),
     "gk_auto_off_ok": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
@@ -7411,8 +7407,6 @@ def _apply_remote_state_code(code: str, sid_estado: str) -> str:
             _sid8 = str(sid_estado)[:8] or "?"
             if _amsg.startswith("[ERRO"):
                 _ack = _t("ack_auto_on_fail", msg=_amsg[:120])
-            elif AUTONOMOUS_TTL:
-                _ack = _t("ack_auto_on", sid=_sid8, min=AUTONOMOUS_TTL // 60)
             else:
                 _ack = _t("ack_auto_on_noexp", sid=_sid8)
         except Exception as e:
@@ -8996,14 +8990,8 @@ def _ask_session_line(event: dict) -> str:
     estado = _t("ask_auto_off")
     try:
         if sid and _is_autonomous(sid):
-            data = _load_session(sid)
-            fl = _auto_floor(sid, data)
-            if AUTONOMOUS_TTL:
-                ts = float((data.get("autonomous") or {}).get("ts") or 0)
-                resta = max(0, int((AUTONOMOUS_TTL - (time.time() - ts)) // 60))
-                estado = _t("ask_auto_on", floor=fl, min=resta)
-            else:
-                estado = _t("ask_auto_on_noexp", floor=fl)
+            # Sem prazo (Rodada 11): o piso vem do estado desta sessao, nao do arquivo legado.
+            estado = _t("ask_auto_on_noexp", floor=_auto_floor(sid))
     except Exception:
         pass
     return f"{_t('ask_session')}: {redact(origem)} · {estado}"
@@ -9758,8 +9746,7 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         # nao resolve. O erro cala em vez de gritar, que e a pior forma de errar aqui.
         if not _is_autonomous(sid):
             return _t("gk_auto_on_not_persisted", path=SESSION_FILE)
-        ttl = _t("gk_auto_ttl", min=AUTONOMOUS_TTL // 60) if AUTONOMOUS_TTL else ""
-        return _t("gk_auto_on_ok", sid=sid[:8], ttl=ttl, floor=fl,
+        return _t("gk_auto_on_ok", sid=sid[:8], ttl="", floor=fl,
                   legend=_floor_legend(fl))
     if sub in ("off", "disable", "false", "0"):
         if not _session_auto_write(sid, enabled=False):

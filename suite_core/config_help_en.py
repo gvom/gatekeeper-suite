@@ -16,10 +16,6 @@ HELP_EN: Dict[str, str] = {
         "on this machine one dead task silenced 24 consecutive finishes over two days. "
         "A task still writing output is never discarded, however long it takes. Raising "
         "tolerates long quiet tasks; lowering recovers the notice sooner.",
-    "GATEKEEPER_AUTONOMOUS_TTL":
-        "How long autonomous mode stays valid after being turned on. Once expired, the "
-        "guardian goes back to asking on its own. Shortening it is the safety net "
-        "against forgetting the mode enabled.",
     "GATEKEEPER_AUTO_FLOOR":
         "How much the guardian resolves on its own in autonomous mode. `strict` releases "
         "little, `open` resolves almost everything except touching the guardian itself. "

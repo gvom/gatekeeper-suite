@@ -58,31 +58,42 @@ class StoreTests(_Base):
         session_auto.set_enabled("s-a", True, floor="open")
         session_auto.set_enabled("s-b", False)
         session_auto.set_floor("s-b", "balanced")
-        self.assertTrue(session_auto.is_enabled("s-a", ttl_s=3600))
-        self.assertFalse(session_auto.is_enabled("s-b", ttl_s=3600))
+        self.assertTrue(session_auto.is_enabled("s-a"))
+        self.assertFalse(session_auto.is_enabled("s-b"))
         self.assertEqual(session_auto.floor_for("s-a"), "open")
         self.assertEqual(session_auto.floor_for("s-b"), "balanced")
 
     def test_sem_registro_devolve_none(self):
-        self.assertIsNone(session_auto.is_enabled("nunca", ttl_s=3600))
+        self.assertIsNone(session_auto.is_enabled("nunca"))
 
     def test_assinatura_adulterada_conta_como_desligado(self):
         session_auto.set_enabled("s-a", True)
         dados = json.loads(Path(session_auto.store_path()).read_text(encoding="utf-8"))
         dados["s-a"]["sig"] = "0" * 64
         Path(session_auto.store_path()).write_text(json.dumps(dados), encoding="utf-8")
-        self.assertIs(session_auto.is_enabled("s-a", ttl_s=3600), False)
+        self.assertIs(session_auto.is_enabled("s-a"), False)
 
     def test_assinatura_copiada_de_outra_sessao_nao_vale(self):
         session_auto.set_enabled("s-a", True)
         dados = json.loads(Path(session_auto.store_path()).read_text(encoding="utf-8"))
         dados["s-b"] = dict(dados["s-a"])
         Path(session_auto.store_path()).write_text(json.dumps(dados), encoding="utf-8")
-        self.assertIs(session_auto.is_enabled("s-b", ttl_s=3600), False)
+        self.assertIs(session_auto.is_enabled("s-b"), False)
 
-    def test_ttl_vencido(self):
+    def test_sem_prazo_ligado_ha_muito_tempo_continua_ligado(self):
+        # Rodada 11: autônomo é liga/desliga. O prazo de 5h vencia em silêncio e o dono
+        # reativava várias vezes por dia.
         session_auto.set_enabled("s-a", True)
-        self.assertIs(session_auto.is_enabled("s-a", ttl_s=1, now=9e12), False)
+        self.assertIs(session_auto.is_enabled("s-a"), True)
+        self.assertTrue(session_auto.effective_enabled("s-a"))
+
+    def test_legado_sem_prazo(self):
+        import time as _t
+        Path(self.tmp / "gatekeeper_session.json").write_text(json.dumps({
+            "session_id": "legada", "ts": _t.time(),
+            "autonomous": {"enabled": True, "sig": session_auto.sign("legada", create=True), "ts": 1.0}}),
+            encoding="utf-8")
+        self.assertTrue(session_auto.legacy_enabled("legada"))
 
     def test_session_id_com_caminho_recusado(self):
         for ruim in ("..", ".", "a/b", "a\\b", ""):
@@ -133,7 +144,7 @@ class GatekeeperTests(_Base):
         session_auto.set_floor("legada", "open")
         self.assertTrue(gk._is_autonomous("legada"))
         self.assertEqual(gk._auto_floor("legada"), "open")
-        self.assertTrue(session_auto.effective_enabled("legada", ttl_s=3600))
+        self.assertTrue(session_auto.effective_enabled("legada"))
 
     def test_shift_floor_por_sessao(self):
         gk = self._gk()
@@ -143,6 +154,26 @@ class GatekeeperTests(_Base):
         self.assertTrue(subiu)
         self.assertEqual(piso, "balanced")
         self.assertEqual(gk._auto_floor("s-b"), "open")
+
+    def test_arquivo_legado_de_outra_sessao_nao_leva_o_autonomo(self):
+        # Rodada 11: _save_session_full trocava o session_id e mantinha o bloco autonomous da
+        # outra sessao (assinatura invalida em loop no log).
+        gk = self._gk()
+        import time as _t
+        alheio = {"session_id": "outra", "ts": _t.time(), "auto_floor": "open",
+                  "autonomous": {"enabled": True, "sig": gk._autonomous_sig("outra"), "ts": _t.time()}}
+        gk._save_session_full("minha", [], alheio)
+        gravado = json.loads(Path(gk.SESSION_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(gravado["session_id"], "minha")
+        self.assertNotIn("autonomous", gravado)
+        self.assertNotIn("auto_floor", gravado)
+
+    def test_cabecalho_do_pedido_sem_prazo(self):
+        gk = self._gk()
+        gk._apply_autonomous("s-a", "on", "balanced")
+        cabecalho = gk._ask_session_line({"session_id": "s-a", "cwd": str(self.proj)})
+        self.assertIn("balanced", cabecalho)
+        self.assertNotIn("expira", cabecalho)
 
     def test_endurecido_mantem_politica_de_projeto_acima_da_sessao(self):
         (self.proj / ".gatekeeper-suite.json").write_text(

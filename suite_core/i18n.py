@@ -103,8 +103,6 @@ GATEKEEPER = {
     # com várias sessões pedindo ao mesmo chat, sem esta linha o dono não sabe de onde veio o
     # pedido nem que o autonômo que ativou vale só para uma delas.
     "ask_session": {"pt": "Sessao", "en": "Session"},
-    "ask_auto_on": {"pt": "autonomo: ativo, piso {floor} · expira ~{min}min",
-                    "en": "autonomous: on, {floor} floor · expires ~{min}min"},
     "ask_auto_on_noexp": {"pt": "autonomo: ativo, piso {floor}",
                           "en": "autonomous: on, {floor} floor"},
     "ask_auto_off": {"pt": "autonomo: inativo", "en": "autonomous: off"},
@@ -148,9 +146,6 @@ GATEKEEPER = {
                             "en": "Already applied or request resolved"},
     "ack_state_unavailable": {"pt": "Nao consegui registrar agora; toque de novo",
                               "en": "Could not record it now; tap again"},
-    "ack_auto_on": {
-        "pt": "🤖 Autonomo ATIVADO (sessao {sid}, expira em ~{min} min). Decida: Allow/Deny/Local.",
-        "en": "🤖 Autonomous ENABLED (session {sid}, expires in ~{min} min). Decide: Allow/Deny/Local."},
     "ack_auto_on_noexp": {
         "pt": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
         "en": "🤖 Autonomous ENABLED (this session {sid} only). Decide: Allow/Deny/Local."},
@@ -188,7 +183,6 @@ GATEKEEPER = {
     "gk_auto_on_ok": {
         "pt": "[OK] Modo autonomo ATIVADO (sessao {sid}{ttl}) -- piso '{floor}': {legend}. Troque com 'gk floor <nivel>'.",
         "en": "[OK] Autonomous mode ENABLED (session {sid}{ttl}) -- floor '{floor}': {legend}. Change it with 'gk floor <level>'."},
-    "gk_auto_ttl": {"pt": " (expira em ~{min} min)", "en": " (expires in ~{min} min)"},
     "gk_auto_off_not_persisted": {
         "pt": "[ERRO] o modo autonomo NAO desligou; segue ATIVO. Verifique permissao de escrita em {path}.",
         "en": "[ERROR] autonomous mode did NOT turn off; still ACTIVE. Check write permission on {path}."},

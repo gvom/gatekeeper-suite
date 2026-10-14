@@ -143,12 +143,12 @@ class ApplyRemoteStateCodeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.qg = _carrega()
 
-    def test_codigo_a_liga_autonomo_com_ttl(self):
-        with mock.patch.object(self.qg, "_apply_autonomous", return_value="ligado") as m, \
-             mock.patch.object(self.qg, "AUTONOMOUS_TTL", 1800):
+    def test_codigo_a_liga_autonomo_sem_prazo(self):
+        with mock.patch.object(self.qg, "_apply_autonomous", return_value="ligado") as m:
             ack = self.qg._apply_remote_state_code("A", "sid12345")
         m.assert_called_once_with("sid12345", "on")
-        self.assertIn("30", ack)
+        self.assertIn("sid12345", ack)
+        self.assertNotIn("expira", ack)
 
     def test_codigo_a_com_erro_da_apply_autonomous_reporta_falha(self):
         with mock.patch.object(self.qg, "_apply_autonomous", return_value="[ERRO] falhou"):

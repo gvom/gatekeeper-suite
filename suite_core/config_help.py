@@ -92,9 +92,6 @@ _GUARDIAO = {
     "GATEKEEPER_SUSPICIOUS_TIMEOUT":
         "Prazo para decidir uma edicao classificada como suspeita. Maior que o de edicao normal, "
         "porque aqui vale gastar mais tempo antes de decidir.",
-    "GATEKEEPER_AUTONOMOUS_TTL":
-        "Quanto tempo o modo autonomo vale depois de ligado. Expirado, o guardiao volta a perguntar "
-        "sozinho. Encurtar e a rede de seguranca contra esquecer o modo ligado.",
     "GATEKEEPER_CACHE_TTL":
         "Validade do cache de decisoes. O mesmo comando no mesmo diretorio reusa a decisao por este "
         "periodo. Aumentar economiza inferencia e demora mais a refletir mudanca de configuracao.",

@@ -507,9 +507,9 @@ chk("autonomo assinatura valida", "ok" if qg._is_autonomous("sess-x", _data_ok) 
 _data_forge = {"session_id": "sess-x", "autonomous": {"enabled": True, "sig": "forjado", "ts": _t.time()}}
 chk("autonomo assinatura forjada", "ok" if not qg._is_autonomous("sess-x", _data_forge) else "fail", "ok")
 _data_exp = {"session_id": "sess-x", "autonomous": {"enabled": True, "sig": _sig, "ts": _t.time() - 999999}}
-_saved_ttl = qg.AUTONOMOUS_TTL; qg.AUTONOMOUS_TTL = 3600
-chk("autonomo TTL expirado", "ok" if not qg._is_autonomous("sess-x", _data_exp) else "fail", "ok")
-qg.AUTONOMOUS_TTL = _saved_ttl
+# Rodada 11: liga/desliga, sem prazo. Ligado ha muito tempo continua ligado.
+chk("autonomo sem prazo", "ok" if qg._is_autonomous("sess-x", _data_exp) else "fail", "ok")
+chk("sem constante de TTL", "ok" if not hasattr(qg, "AUTONOMOUS_TTL") else "fail", "ok")
 chk("session file e sensivel", "ok" if qg.is_sensitive_word("x/gatekeeper_session.json") else "fail", "ok")
 chk("secret key e sensivel", "ok" if qg.is_sensitive_word("gatekeeper_secret.key") else "fail", "ok")
 # compat: arquivos de estado legados (qwen_guardian_*) continuam protegidos
@@ -4017,7 +4017,6 @@ finally:
 
 # ── P02: linha `Sessao:` no cabeçalho + desfecho com escopo + TTL 5h ──
 print("\n── P02: sessao de origem e estado do autonomo na permissao ──")
-chk("TTL default 5h", "ok" if qg.AUTONOMOUS_TTL == 18000 or os.environ.get("GATEKEEPER_AUTONOMOUS_TTL") else "fail", "ok")
 
 _ev_p02 = {"session_id": _FULL, "cwd": CWD,
            "tool_name": "Bash", "tool_input": {"command": "echo x"}}
@@ -4029,7 +4028,7 @@ chk("inativo por default", "ok" if "inativo" in _linha or "off" in _linha else f
 qg._apply_autonomous(_FULL, "on")
 _linha = qg._ask_session_line(_ev_p02)
 chk("ativo mostra piso", "ok" if ("ativo" in _linha and "strict" in _linha) else f"fail: {_linha}", "ok")
-chk("ativo mostra expiracao em min", "ok" if "min" in _linha else f"fail: {_linha}", "ok")
+chk("ativo sem prazo (Rodada 11)", "ok" if "expira" not in _linha else f"fail: {_linha}", "ok")
 _linha_b = qg._ask_session_line({"session_id": "b" * 36, "cwd": CWD,
                                  "tool_name": "Bash", "tool_input": {"command": "echo x"}})
 chk("sessao B nao mostra o estado de A", "ok" if "inativo" in _linha_b or "off" in _linha_b else "fail", "ok")

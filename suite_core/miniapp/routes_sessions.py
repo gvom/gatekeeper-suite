@@ -12,20 +12,11 @@ from typing import Optional, Tuple
 from .api_server import ROUTE_PREFIX
 
 ROUTE_SESSIONS_AUTO_PREFIX = ROUTE_PREFIX + "sessions-auto/"
-_TTL_PADRAO_S = 18000.0
 
 
 def _viva(session_id: str):
     from .. import session_registry
     return session_registry.find(session_id)
-
-
-def _ttl() -> float:
-    import os
-    try:
-        return float(os.getenv("GATEKEEPER_AUTONOMOUS_TTL", str(int(_TTL_PADRAO_S))))
-    except ValueError:
-        return _TTL_PADRAO_S
 
 
 def _piso_fixado(cwd: str) -> Optional[str]:
@@ -52,8 +43,8 @@ def auto_state(session_id: str, cwd: str) -> dict:
     import os
     from .. import session_auto
     fixado_auto = _autonomo_fixado(cwd)
-    ligado = session_auto.is_enabled(session_id, ttl_s=_ttl())
-    efetivo = session_auto.effective_enabled(session_id, ttl_s=_ttl())
+    ligado = session_auto.is_enabled(session_id)
+    efetivo = session_auto.effective_enabled(session_id)
     piso_fixado = _piso_fixado(cwd)
     piso = (piso_fixado or session_auto.floor_for(session_id)
             or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "strict").lower())

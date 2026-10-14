@@ -78,10 +78,10 @@ def state_for(session_id: str) -> Optional[dict]:
     return dict(registro) if isinstance(registro, dict) else None
 
 
-def is_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) -> Optional[bool]:
+def is_enabled(session_id: str) -> Optional[bool]:
     """True/False quando há registro desta sessão; None quando não há.
 
-    Assinatura inválida ou TTL vencido contam como desligado, nunca como "sem registro": um
+    Assinatura inválida conta como desligado, nunca como "sem registro": um
     registro adulterado não pode fazer a leitura cair no formato antigo e herdar o estado dele.
     """
     registro = state_for(session_id)
@@ -94,14 +94,13 @@ def is_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) ->
     esperado = sign(session_id)
     if not esperado or not hmac.compare_digest(str(registro.get("sig", "")), esperado):
         return False
-    if ttl_s and ((now or time.time()) - float(registro.get("ts") or 0)) > ttl_s:
-        return False
+    # Liga/desliga, sem prazo (Rodada 11): fica ligado até alguém desligar.
     return True
 
 
-def legacy_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None) -> bool:
+def legacy_enabled(session_id: str) -> bool:
     """Autônomo pelo formato antigo (`gatekeeper_session.json`), com a mesma checagem do hook:
-    mesma sessão, assinatura `HMAC(chave, sid)` e TTL. Para a Mini App mostrar o estado real."""
+    mesma sessão, assinatura `HMAC(chave, sid)`. Para a Mini App mostrar o estado real."""
     dados = load_json(os.path.join(str(config_base_dir()), "gatekeeper_session.json"), {})
     if not isinstance(dados, dict) or dados.get("session_id") != session_id:
         return False
@@ -111,12 +110,12 @@ def legacy_enabled(session_id: str, *, ttl_s: float, now: Optional[float] = None
     esperado = sign(session_id)
     if not esperado or not hmac.compare_digest(str(auto.get("sig", "")), esperado):
         return False
-    return not (ttl_s and ((now or time.time()) - float(auto.get("ts") or 0)) > ttl_s)
+    return True
 
 
-def effective_enabled(session_id: str, *, ttl_s: float) -> bool:
-    por_sessao = is_enabled(session_id, ttl_s=ttl_s)
-    return por_sessao if por_sessao is not None else legacy_enabled(session_id, ttl_s=ttl_s)
+def effective_enabled(session_id: str) -> bool:
+    por_sessao = is_enabled(session_id)
+    return por_sessao if por_sessao is not None else legacy_enabled(session_id)
 
 
 def floor_for(session_id: str) -> Optional[str]:
