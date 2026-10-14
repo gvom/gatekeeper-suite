@@ -326,6 +326,15 @@ class Monitor:
             linhas.append(f"Erro durante a retomada: {erro}")
         return "\n".join(linhas)
 
+    @staticmethod
+    def _reset_previsto_passou(current) -> bool:
+        previsto = _parse_iso(getattr(current, "expected_reset_at", None))
+        if previsto is None:
+            return False
+        if previsto.tzinfo is None:
+            previsto = previsto.replace(tzinfo=timezone.utc)
+        return previsto <= datetime.now(timezone.utc)
+
     def _detector(self, name: str) -> ResetDetector:
         if name not in self._detectors:
             self._detectors[name] = ResetDetector(self._config)
@@ -798,6 +807,11 @@ class Monitor:
         # `resource_status == "unknown"` keeps the pause: missing data is never evidence of
         # capacity. A confirmed reset overrides the dwell — the window genuinely rolled.
         condition_cleared = dwelled and resource_status != "unknown" and others_clear
+        if condition_cleared and not reset_detected and self._reset_previsto_passou(current):
+            # Rodada 11: o detector vive em memoria. Monitor reiniciado ou maquina que dormiu
+            # perdem a amostra anterior, e um reset real virava `condition_cleared` sem aviso.
+            # O instante previsto gravado na pausa ja passou: isso e o reset.
+            reset_detected = True
         if (reset_detected and others_clear) or condition_cleared:
             # A contagem vem ANTES de limpar: depois do `clear` ela é sempre zero, e a mensagem
             # diria "0 chamadas liberadas" justamente quando havia trabalho retido.
@@ -834,7 +848,8 @@ class Monitor:
             self._pause_started_at = None
             self._last_heartbeat = None
             try:
-                self._recovery.check_and_notify(True)
+                # So um reset real tem algo a recuperar; antes saia em toda retomada.
+                self._recovery.check_and_notify(reset_detected)
             except Exception:
                 pass
             return

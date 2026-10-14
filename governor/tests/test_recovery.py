@@ -49,6 +49,43 @@ class TestRecovery(GovernorTestCase):
         self.assertIsNone(self.rec.check_and_notify(True))
         self.assertEqual(len(self.captured), 1)
 
+    def _abandona(self, sid):
+        rec = SessionRecoveryManager(self.cfg, notifier=lambda c, m: None)
+        barrier.write_checkpoint(self.cfg, {"session_id": sid, "cwd": os.getcwd()}, "Bash")
+        rec.mark_abandoned()
+
+    def test_doze_registros_da_mesma_sessao_viram_uma_mensagem(self):
+        # Rodada 11: no reset de 13/10 16:00 sairam 12 mensagens iguais (um registro por
+        # chamada presa na barreira, uma mensagem por registro).
+        for _ in range(12):
+            self._abandona("sess-MESMA")
+        self._abandona("sess-OUTRA")
+        msg = self.rec.check_and_notify(True)
+        self.assertEqual(len(self.captured), 1)
+        self.assertEqual(msg.count("claude --resume sess-MESMA"), 1)
+        self.assertIn("claude --resume sess-OUTRA", msg)
+        self.assertIsNone(self.rec.pending())
+
+    def test_retomada_sem_reset_nao_avisa(self):
+        self._abandona("sess-X")
+        self.assertIsNone(self.rec.check_and_notify(False))
+        self.assertEqual(self.captured, [])
+
+    def test_barreira_reaproveita_registro_da_mesma_sessao(self):
+        os.environ["GOVERNOR_HOOK_WAIT_TIMEOUT_MS"] = "1000"
+        cfg = self.reload_cfg()
+        store = GlobalPauseStateStore(cfg)
+        store.request_pause("usage_limit", 99.0, None)
+        tc = {"t": 0.0}
+        for _ in range(5):
+            barrier.run({"session_id": "sess-REP", "cwd": os.getcwd(), "tool_name": "Bash"},
+                        env={}, store=store, config=cfg,
+                        sleep_fn=lambda _: tc.__setitem__("t", tc["t"] + 0.6),
+                        clock=lambda: tc["t"])
+        from suite_core.recovery_journal import RecoveryJournal
+        da_sessao = [r for r in RecoveryJournal().list() if r.session_id == "sess-REP"]
+        self.assertEqual(len(da_sessao), 1)
+
     def test_default_notifier_writes_notice(self):
         rec = SessionRecoveryManager(self.cfg)  # notifier default
         self._make_checkpoint(sid="sess-NOTE")

@@ -83,17 +83,47 @@ class SessionRecoveryManager:
             "The command restores conversation history, not the exact pending tool invocation."
         )
 
+    def build_grouped_notice(self, checkpoints: list) -> str:
+        """Uma mensagem para varias sessoes: um comando por sessao, sem repetir."""
+        if len(checkpoints) == 1:
+            return self.build_notice(checkpoints[0])
+        linhas = [
+            "Governor: the usage limit reset, but paused calls in these sessions could not be "
+            "resumed automatically. Resume their context with:"]
+        for checkpoint in checkpoints:
+            command = self.resume_command(checkpoint) or "claude --resume <session-id-unavailable>"
+            branch = (checkpoint.get("repository") or {}).get("branch") or "unknown"
+            linhas.append(f"- {command} (branch {branch})")
+        linhas.append("The command restores conversation history, not the exact pending tool "
+                      "invocation.")
+        return "\n".join(linhas)
+
     def check_and_notify(self, reset_happened: bool) -> Optional[str]:
+        """Um aviso por reset, agrupado por sessao (Rodada 11).
+
+        A barreira deixava um registro por chamada presa e cada um virava uma mensagem: 12 iguais
+        no reset de 13/10. Agora a sessao aparece uma vez e todos os registros dela sao fechados.
+        """
         if not reset_happened:
             return None
-        messages = []
-        for record in self._journal.list({ST_ABANDONED}):
+        registros = self._journal.list({ST_ABANDONED})
+        por_sessao: dict = {}
+        for record in registros:
             payload = record.to_dict()
-            message = self.build_notice(payload)
-            try:
-                self._notifier(self._config, message)
-            except Exception:
-                pass
-            self._journal.update(record.record_id, ST_RESUMED, self.resume_command(payload))
-            messages.append(message)
-        return "\n\n".join(messages) if messages else None
+            # Lista ordenada por id (carimbo de tempo): o registro mais recente da sessao vence.
+            por_sessao[payload.get("sessionId") or payload.get("recordId")] = payload
+        if not por_sessao:
+            return None
+        message = self.build_grouped_notice(list(por_sessao.values()))
+        try:
+            self._notifier(self._config, message)
+        except Exception:
+            pass
+        for record in registros:
+            self._journal.update(record.record_id, ST_RESUMED,
+                                 self.resume_command(record.to_dict()))
+        try:
+            self._journal.prune()
+        except Exception:
+            pass
+        return message

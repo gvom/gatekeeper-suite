@@ -197,6 +197,56 @@ class ResumeNoticeTests(GovernorTestCase):
         self.assertEqual(len(self.remote.por_evento("resume")), 2)
 
 
+class RecoveryNoticeOnceTests(GovernorTestCase):
+    """Rodada 11: o aviso de recuperacao saia em toda retomada, inclusive sem reset."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = GlobalPauseStateStore(self.cfg)
+        self.remote = Notificador()
+        self.provider = FakeProvider()
+        self.clock = _Clock()
+
+    def _monitor(self):
+        return Monitor(config=self.cfg, provider=self.provider, store=self.store,
+                       remote=self.remote, clock=self.clock)
+
+    def _abandona(self, sid="s-rec"):
+        from suite_core.recovery_journal import RecoveryJournal
+        diario = RecoveryJournal()
+        diario.create(session_id=sid, transcript_path=None, tool="Bash", repository={})
+        diario.mark_all_abandoned()
+
+    def test_retomada_sem_reset_nao_manda_aviso_de_recuperacao(self):
+        reset = datetime.now(timezone.utc) + timedelta(hours=2)
+        monitor = self._monitor()
+        self.provider.set(99.0, reset)
+        monitor.run_once()
+        self._abandona()
+        # Mesmo instante de reset, uso caiu abaixo da histerese mas menos que a queda minima de
+        # reset (20 pontos): condicao limpa, nao reset.
+        self.clock.advance(self.cfg.pause_min_dwell_ms / 1000.0 + 60)
+        self.provider.set(85.0, reset)
+        monitor.run_once()
+        self.assertFalse(self.store.read().is_paused())
+        self.assertEqual(self.remote.por_evento("recovery"), [])
+
+    def test_reset_com_o_monitor_parado_e_reconhecido(self):
+        # A pausa previa o reset para 1h atras; o monitor reiniciou (detector sem amostra) e o
+        # uso ja caiu. Antes virava `condition_cleared` sem aviso de reset.
+        passado = datetime.now(timezone.utc) - timedelta(hours=1)
+        self.store.request_pause("usage_threshold", 99.0, passado.isoformat(),
+                                 pressure_window="five_hour", pause_ceiling=95.0)
+        self._abandona()
+        monitor = self._monitor()
+        self.clock.advance(self.cfg.pause_min_dwell_ms / 1000.0 + 60)
+        self.provider.set(2.0, passado + timedelta(hours=5))
+        monitor.run_once()
+        self.assertFalse(self.store.read().is_paused())
+        self.assertEqual(len(self.remote.por_evento("resume")), 1)
+        self.assertEqual(len(self.remote.por_evento("recovery")), 1)
+
+
 class TaskContextTests(GovernorTestCase):
     """A retomada diz qual tarefa continua, quando existe manifesto para dizer."""
 

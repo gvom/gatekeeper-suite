@@ -70,10 +70,27 @@ def _record_start(config) -> None:
         pass
 
 
+def _reuse_recovery(journal, session_id):
+    """Registro aberto da mesma sessao, reaberto como `waiting` (Rodada 11).
+
+    Sem isto, cada chamada presa criava um registro novo, e no reset cada um virava uma mensagem.
+    """
+    if not session_id:
+        return None
+    abertos = [r for r in journal.list({"waiting", "abandoned"}) if r.session_id == session_id]
+    if not abertos:
+        return None
+    ultimo = abertos[-1]
+    if ultimo.status != "waiting":
+        ultimo = journal.update(ultimo.record_id, "waiting") or ultimo
+    return ultimo
+
+
 def _create_recovery(data: dict, tool: str, config=None):
     try:
         from suite_core.recovery_journal import RecoveryJournal
-        record = RecoveryJournal().create(
+        journal = RecoveryJournal()
+        record = _reuse_recovery(journal, data.get("session_id")) or journal.create(
             session_id=data.get("session_id"),
             transcript_path=data.get("transcript_path"),
             tool=tool,
