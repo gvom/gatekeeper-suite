@@ -92,6 +92,7 @@ def fragment_path(*, override: Optional[str] = None) -> Path:
 ON_FAILURE_EVENTS = ("PreToolUse", "PermissionRequest")
 ON_FAILURE_MIN_VERSION = (2, 1, 295)
 ON_FAILURE_SKIP_MATCHERS = ("AskUserQuestion", "ExitPlanMode")
+ON_FAILURE_SKIP_SCRIPTS = ("plan_gate", "governor_barrier")
 
 
 def installed_claude_version(run=None) -> Optional[tuple]:
@@ -127,9 +128,11 @@ def build_fragment(hook_specs, *, block_on_failure: bool = False) -> dict:
         copia = json.loads(json.dumps(bloco))
         # Pergunta e plano esperam o dono por minutos: um timeout ali deve cair no dialogo do
         # terminal, nao bloquear a ferramenta (revisao da Rodada 10).
+        # A barreira do governor tambem e espera: segura a ferramenta durante a pausa e solta no
+        # proprio prazo. Timeout dela virando bloqueio quebrou a liberacao (GATE-20261013-01).
         espera_longa = str(copia.get("matcher") or "") in ON_FAILURE_SKIP_MATCHERS or any(
-            "plan_gate" in str(g.get("command") or "") for g in copia.get("hooks") or []
-            if isinstance(g, dict))
+            any(nome in str(g.get("command") or "") for nome in ON_FAILURE_SKIP_SCRIPTS)
+            for g in copia.get("hooks") or [] if isinstance(g, dict))
         if block_on_failure and evento in ON_FAILURE_EVENTS and not espera_longa:
             for gancho in copia.get("hooks") or []:
                 if isinstance(gancho, dict) and gancho.get("type") in ("command", "http"):

@@ -60,20 +60,48 @@ class BlindPolicyTests(GovernorTestCase):
                         store=GlobalPauseStateStore(self.cfg)),
                 GlobalPauseStateStore(self.cfg))
 
+    def _clocked(self, provider):
+        from governor.monitor import Monitor
+        from governor.state_store import GlobalPauseStateStore
+        relogio = {"t": 1000.0}
+        monitor = Monitor(config=self.cfg, provider=provider, store=GlobalPauseStateStore(self.cfg),
+                          clock=lambda: relogio["t"])
+        return monitor, GlobalPauseStateStore(self.cfg), relogio
+
     def test_metrics_loss_after_a_critical_reading_pauses_rather_than_fails_open(self):
         # 601 times in production the monitor went blind and carried on. If the last thing it
         # saw was near the ceiling, carrying on is the exact behaviour that ends in a block.
+        # GATE-20261013-01: only once the blindness PERSISTS — see the next test.
         from governor.tests.fakes import FakeProvider, base_dt
         provider = FakeProvider()
-        monitor, store = self._monitor(provider)
+        monitor, store, relogio = self._clocked(provider)
         provider.set(90.0, base_dt())          # under the 92 ceiling, but close
         monitor.run_once()
         self.assertFalse(store.read().is_paused())
         provider.fail()
+        relogio["t"] += monitor.blind_pause_after_s() + 1
         monitor.run_once()
         state = store.read()
         self.assertTrue(state.is_paused(), "blind and close to the ceiling must hold")
         self.assertEqual(state.reason, "metrics_unavailable_near_limit")
+
+    def test_one_isolated_429_near_the_ceiling_does_not_pause(self):
+        # GATE-20261013-01: a single 429 paused, the next good reading (same value) released,
+        # and the session stopped every ~5 minutes at 95% of the weekly window.
+        # Baseline: paused on the first failure.
+        from governor.tests.fakes import FakeProvider, base_dt
+        provider = FakeProvider()
+        monitor, store, relogio = self._clocked(provider)
+        provider.set(90.0, base_dt())
+        monitor.run_once()
+        provider.fail()
+        relogio["t"] += self.cfg.monitoring_interval_ms / 1000.0
+        monitor.run_once()
+        self.assertFalse(store.read().is_paused())
+        provider.set(90.0, base_dt())
+        relogio["t"] += 30
+        monitor.run_once()
+        self.assertFalse(store.read().is_paused())
 
     def test_metrics_loss_after_a_comfortable_reading_still_fails_open(self):
         # Blocking every time the endpoint hiccups would make the suite unusable.
@@ -117,3 +145,27 @@ class BlindPolicyTests(GovernorTestCase):
         monitor.run_once()
         self.assertGreater(monitor.next_interval_s(), base,
                            "polling at the same rate through a 429 just extends it")
+
+
+class RateLimitMemoryTests(GovernorTestCase):
+    def test_after_a_429_the_good_reading_keeps_a_slower_pace_for_a_while(self):
+        # GATE-20261013-01: the first good reading reset the cadence to 30s and the endpoint
+        # refused again ~6 min later. Baseline: back to base right after the success.
+        from governor.monitor import Monitor, RATE_LIMIT_MEMORY_S
+        from governor.state_store import GlobalPauseStateStore
+        from governor.tests.fakes import FakeProvider, base_dt
+        relogio = {"t": 1000.0}
+        provider = FakeProvider()
+        monitor = Monitor(config=self.cfg, provider=provider, store=GlobalPauseStateStore(self.cfg),
+                          clock=lambda: relogio["t"])
+        base = self.cfg.monitoring_interval_ms / 1000.0
+        provider.set(20.0, base_dt())
+        monitor.run_once()
+        provider.fail()
+        monitor.run_once()
+        provider.set(20.0, base_dt())
+        relogio["t"] += 60
+        monitor.run_once()
+        self.assertGreater(monitor.next_interval_s(), base)
+        relogio["t"] += RATE_LIMIT_MEMORY_S
+        self.assertEqual(monitor.next_interval_s(), base)

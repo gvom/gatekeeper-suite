@@ -77,3 +77,15 @@ class EsperaLongaTests(unittest.TestCase):
         self.assertNotIn("onFailure", pre[1]["hooks"][0])
         self.assertNotIn("onFailure", pre[2]["hooks"][0])
         self.assertNotIn("onFailure", frag["hooks"]["PermissionRequest"][1]["hooks"][0])
+
+
+class BarreiraTests(unittest.TestCase):
+    def test_barreira_do_governor_fica_sem_block(self):
+        # GATE-20261013-01 (D): a barreira e hook de ESPERA; timeout dela deve liberar, nao
+        # bloquear. Baseline: recebia onFailure block e a ferramenta falhava apos 6h de pausa.
+        specs = [("PreToolUse", "gov", {"matcher": "*", "hooks": [
+            {"type": "command", "command": "python governor_barrier.py"}]}, False)] + SPECS
+        frag = ms.build_fragment(specs, block_on_failure=True)
+        pre = frag["hooks"]["PreToolUse"]
+        self.assertNotIn("onFailure", pre[0]["hooks"][0])
+        self.assertEqual(pre[1]["hooks"][0].get("onFailure"), "block")

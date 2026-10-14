@@ -155,6 +155,9 @@ class SingleInstanceLock:
         self._acquired = False
 
 
+RATE_LIMIT_MEMORY_S = 600.0
+
+
 class Monitor:
     def __init__(self, config: Optional[GovernorConfig] = None, provider: Optional[UsageMetricsProvider] = None, store: Optional[GlobalPauseStateStore] = None, burn: Optional[UsageBurnRateCalculator] = None, predictor: Optional[UsageLimitPredictor] = None, engine: Optional[PauseDecisionEngine] = None, recovery: Optional[SessionRecoveryManager] = None, remote: Optional[RemoteInteractionBridge] = None, inflight: Optional[InflightTracker] = None, clock=time.monotonic):
         self._config = config or load_config()
@@ -388,20 +391,36 @@ class Monitor:
         """
         base = max(1.0, self._config.monitoring_interval_ms / 1000.0)
         if not self._metrics_failures:
+            # Memoria do 429 (GATE-20261013-01): a primeira leitura boa zerava a cadencia e o
+            # endpoint voltava a recusar ~6 min depois. Por um tempo apos a recusa, metade do ritmo.
+            ultima = getattr(self, "_last_rate_limited_at", None)
+            if ultima is not None and self._clock() - ultima < RATE_LIMIT_MEMORY_S:
+                return 2.0 * base
             return base
         retry_after = getattr(self._provider, "_retry_after", None)
         return max(base, backoff_seconds(self._metrics_failures, base=base,
                                          retry_after=retry_after))
 
+    def blind_pause_after_s(self) -> float:
+        """Quanto tempo sem leitura boa conta como cegueira de verdade.
+
+        Um 429 isolado nao e cegueira: o endpoint de uso recusa uma chamada a cada ~6 min, e
+        pausar no primeiro deixava a sessao parada a cada ciclo quando a janela estava em 95%
+        (GATE-20261013-01). Tres ciclos de monitoramento, com piso de 90s.
+        """
+        return max(90.0, 3.0 * self._config.monitoring_interval_ms / 1000.0)
+
     def _metrics_failure(self, error: Exception) -> None:
         state = self._store.read()
         self._metrics_failures += 1
+        self._last_rate_limited_at = self._clock()
         try:
             self._provider.note_failure()
         except Exception:
             pass
         _log(self._config, f"metrics unavailable ({error}); preserving state")
-        if not state.is_paused():
+        cego_ha = self._clock() - self._last_successful_metrics
+        if not state.is_paused() and cego_ha >= self.blind_pause_after_s():
             # Going blind is not permission. If the last thing seen was near a ceiling, hold:
             # 601 times in production the monitor lost the metric and carried on, and the
             # window where it could not see was exactly the window where it could not protect.

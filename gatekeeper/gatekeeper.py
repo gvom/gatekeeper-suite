@@ -77,7 +77,7 @@ import time
 import traceback
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 # ─── Compat de env: GATEKEEPER_* (canônico) ↔ QWEN_GUARDIAN_* (legado) ────────
@@ -10017,6 +10017,32 @@ def _fmt_reset(iso: Optional[str]) -> str:
     except Exception:
         return str(iso)[:16]
 
+def _governor_usage_snapshot(max_age_s: float = 120.0) -> Optional[dict]:
+    """Uso que o monitor do governor ja leu, no formato do endpoint, ou None se velho/ausente.
+
+    Cada `gk status` chamava `/api/oauth/usage` por conta propria, somando chamadas a um endpoint
+    que ja recusa com 429 a cada ~6 min (GATE-20261013-01). Leitura com menos de 2 min do monitor
+    vale o mesmo e nao gasta chamada nenhuma.
+    """
+    caminho = os.getenv("GOVERNOR_STATE_FILE_PATH") or os.path.join(
+        _gatekeeper_config_dir(), "governor", "state.json")
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            estado = json.load(f)
+        lido = datetime.fromisoformat(str(estado.get("lastMetricsAt")).replace("Z", "+00:00"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if lido.tzinfo is None:
+        lido = lido.replace(tzinfo=timezone.utc)
+    if (datetime.now(timezone.utc) - lido).total_seconds() > max_age_s:
+        return None
+    janelas = estado.get("windows") if isinstance(estado.get("windows"), dict) else {}
+    saida = {nome: {"utilization": dados.get("utilization"), "resets_at": dados.get("resetsAt")}
+             for nome, dados in janelas.items()
+             if isinstance(dados, dict) and dados.get("utilization") is not None}
+    return saida or None
+
+
 def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     """Painel de status: backend + uso (5h/7d) + modo autonomo. usage injetavel p/ teste."""
     lines = [_t("gk_status_title")]
@@ -10026,7 +10052,7 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
                         chain=", ".join(chain) or _t("gk_status_none")))
     except Exception:
         pass
-    u = usage if usage is not None else _fetch_oauth_usage()
+    u = usage if usage is not None else (_governor_usage_snapshot() or _fetch_oauth_usage())
     if not isinstance(u, dict) or u.get("error"):
         err = (u or {}).get("error", "desconhecido")
         lines.append(_t("gk_status_usage_unavailable", err=err))
