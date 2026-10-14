@@ -308,12 +308,19 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
         on_undecided=atual.on_undecided, decision_timeout_s=atual.decision_timeout_s,
         panel_enabled=atual.panel_enabled, max_cost_usd=atual.max_cost_usd,
         mutable_mcp_tools=atual.mutable_mcp_tools,
-        backends=_parse_review_backends(backends, atual.backends))
+        backends=_parse_review_backends(backends, atual.backends),
+        remote_buttons=atual.remote_buttons)
     caminho = write_config(alvo)
     escolha = ("todos os saudaveis" if alvo.backends is None
                else (", ".join(alvo.backends) if alvo.backends else "nenhum (so headless)"))
     ui.write(f"  plan review: enabled={str(alvo.enabled).lower()} | backends: {escolha} "
              f"({caminho})")
+    if not alvo.enabled:
+        # Rodada 11: a reinstalacao preservava `enabled: false` sem dizer nada, e o dono so via
+        # o aviso de plano pronto, sem botoes. Agora os botoes saem mesmo assim; o aviso explica.
+        ui.write("  plan review desligada: o plano pronto vai ao Telegram com botoes "
+                 f"({'ligados' if alvo.remote_buttons else 'desligados'}); "
+                 "para revisao completa use --plan-review")
 
     resultado = {"enabled": alvo.enabled, "securityMode": security_mode, "policy": None}
     if security_mode != "hardened":

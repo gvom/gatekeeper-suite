@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from typing import Optional
 
 HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 if HOOKS_DIR not in sys.path:
@@ -203,6 +204,8 @@ def main(stdin_text=None) -> int:
     except Exception:
         return _deny_bruto(_FALHA_INFRA)
     if not configuracao.is_active():
+        if configuracao.buttons_only():
+            return _so_botoes(configuracao, stdin_text)
         return 0
 
     loja = None
@@ -263,6 +266,61 @@ def main(stdin_text=None) -> int:
                 loja.close()
             except Exception:
                 pass
+
+
+def _so_botoes(configuracao, stdin_text: Optional[str]) -> int:
+    """Revisao desligada: o plano pronto ainda vai ao Telegram com botoes (Rodada 11).
+
+    Diferente do gate ligado, aqui nada e fail-closed: o dono desligou a revisao, entao qualquer
+    falha (payload estranho, canal fora, banco ilegivel) devolve o caso ao prompt nativo em vez de
+    bloquear. Sem resposta no prazo, `defer` — o terminal decide.
+    """
+    loja = None
+    try:
+        from plan_review import protocol
+        from plan_review.manual import build_channel, build_panel_runner
+        from plan_review.store import PlanReviewStore
+
+        bruto = (sys.stdin.buffer.read().decode("utf-8", "replace")
+                 if stdin_text is None else stdin_text)
+        payload = json.loads(bruto or "{}")
+        if not isinstance(payload, dict) or payload.get("hook_event_name") == "PostToolUse":
+            return 0
+        canal = build_channel(configuracao)
+        if canal is None or not canal.available():
+            return 0
+        pedido = protocol.build_request(payload)
+        loja = PlanReviewStore()
+        painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id)
+        decisao = resolve(pedido, store=loja, on_undecided="defer", channel=canal,
+                          panel_available=painel is not None, run_panel=painel)
+        if decisao.kind == protocol.PENDING:
+            return 0
+        _marca_card_enviado(pedido)
+        return _emit(protocol.to_hook_output(decisao,
+                                             hook_event_name=pedido.hook_event_name
+                                             or "PreToolUse"))
+    except BaseException as erro:  # noqa: BLE001 - revisao desligada nunca bloqueia
+        try:
+            sys.stderr.write(f"plan_gate: botoes indisponiveis ({type(erro).__name__})" + chr(10))
+        except Exception:
+            pass
+        return 0
+    finally:
+        if loja is not None:
+            try:
+                loja.close()
+            except Exception:
+                pass
+
+
+def _marca_card_enviado(pedido) -> None:
+    """Avisa o gatekeeper que o card com botoes ja saiu, para ele nao mandar o aviso solto."""
+    try:
+        from suite_core.plan_notice import mark_buttons_sent
+        mark_buttons_sent(pedido.session_id, pedido.plan)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

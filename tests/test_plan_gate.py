@@ -208,6 +208,99 @@ class InertTests(GateTestCase):
         self.assertFalse((self.suite / "plan_review.db").exists())
 
 
+class _CanalFalso:
+    def __init__(self, resposta, disponivel=True):
+        self.resposta = resposta
+        self.disponivel = disponivel
+        self.perguntas = []
+
+    def available(self):
+        return self.disponivel
+
+    def ask_decision(self, prompt, *, offer_panel=False, context=None):
+        self.perguntas.append({"prompt": prompt, "offer_panel": offer_panel})
+        return self.resposta
+
+
+class RemoteButtonsTests(GateTestCase):
+    """Rodada 11: com a revisao desligada, o plano pronto ainda chega com botoes no Telegram.
+
+    Antes, `enabled: false` deixava o gate inerte e so sobrava o aviso do gatekeeper."""
+
+    def _com_canal(self, canal):
+        from unittest import mock
+        return mock.patch("plan_review.manual.build_channel", return_value=canal)
+
+    def test_revisao_desligada_com_canal_pergunta_e_executar_libera(self):
+        from plan_review.telegram import Answer, EXECUTE
+        self._configura(enabled=False)
+        canal = _CanalFalso(Answer(kind=EXECUTE))
+        with self._com_canal(canal):
+            _codigo, envelope = self._roda()
+        self.assertEqual(len(canal.perguntas), 1)
+        self.assertFalse(canal.perguntas[0]["offer_panel"], "sem painel, sem Auto revisar")
+        self.assertEqual(self._decisao(envelope), "allow")
+        self.assertIn("updatedInput", envelope["hookSpecificOutput"])
+
+    def test_revisao_desligada_sem_resposta_devolve_ao_terminal(self):
+        from plan_review.telegram import Answer
+        self._configura(enabled=False, on_undecided="deny")
+        with self._com_canal(_CanalFalso(Answer())):
+            _codigo, envelope = self._roda()
+        # Sem a revisao ligada, silencio nunca bloqueia: o terminal decide.
+        self.assertEqual(self._decisao(envelope), "defer")
+
+    def test_pedir_mudancas_nega_com_o_texto(self):
+        from plan_review.telegram import Answer, MODIFY
+        self._configura(enabled=False)
+        with self._com_canal(_CanalFalso(Answer(kind=MODIFY, feedback="troque a etapa 1"))):
+            _codigo, envelope = self._roda()
+        self.assertEqual(self._decisao(envelope), "deny")
+        self.assertIn("troque a etapa 1", json.dumps(envelope, ensure_ascii=False))
+
+    def test_botoes_desligados_mantem_o_gate_inerte(self):
+        from plan_review.telegram import Answer, EXECUTE
+        self._configura(enabled=False, remote_buttons=False)
+        canal = _CanalFalso(Answer(kind=EXECUTE))
+        with self._com_canal(canal):
+            _codigo, envelope = self._roda()
+        self.assertIsNone(envelope)
+        self.assertEqual(canal.perguntas, [])
+
+    def test_canal_indisponivel_nao_cria_o_banco(self):
+        self._configura(enabled=False)
+        with self._com_canal(_CanalFalso(None, disponivel=False)):
+            _codigo, envelope = self._roda()
+        self.assertIsNone(envelope)
+        self.assertFalse((self.suite / "plan_review.db").exists())
+
+    def test_post_tool_use_com_revisao_desligada_continua_inerte(self):
+        self._configura(enabled=False)
+        with self._com_canal(_CanalFalso(None)):
+            _codigo, envelope = self._roda(payload(evento="PostToolUse"))
+        self.assertIsNone(envelope)
+
+    def test_card_enviado_silencia_o_aviso_solto_do_gatekeeper(self):
+        # Contrato com `_notify_plan_ready`: mesma chave, mesmo arquivo.
+        from plan_review.telegram import Answer
+        import hashlib
+        self._configura(enabled=False)
+        with self._com_canal(_CanalFalso(Answer())):
+            self._roda()
+        vistos = json.loads((self.tmp / "gatekeeper_plan_notify.json").read_text(encoding="utf-8"))
+        chave = hashlib.sha256(f"s1:{PLANO}".encode("utf-8")).hexdigest()[:16]
+        self.assertIn(chave, vistos)
+        fonte = (ROOT / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        self.assertIn('PLAN_NOTIFY_FILE = _gatekeeper_path("gatekeeper_plan_notify.json")', fonte)
+        self.assertIn('hashlib.sha256(f"{sid}:{plano}".encode("utf-8")).hexdigest()[:16]', fonte)
+
+    def test_remote_buttons_vai_e_volta_na_configuracao(self):
+        self._configura(enabled=False, remote_buttons=False)
+        self.assertFalse(cfgmod.load_config().remote_buttons)
+        self._configura(enabled=False)
+        self.assertTrue(cfgmod.load_config().remote_buttons)
+
+
 class EncodingTests(GateTestCase):
     def test_an_accented_plan_survives_a_subprocess_with_cp1252_stdout(self):
         import subprocess

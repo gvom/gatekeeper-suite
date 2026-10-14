@@ -54,9 +54,16 @@ class PlanReviewConfig:
     # vazia significa "escolhi nenhum", e a revisao passa a usar so o headless. Colapsar os dois em
     # `()` faria toda instalacao existente perder os backends no primeiro upgrade.
     backends: Optional[Tuple[str, ...]] = None
+    # Rodada 11: com a revisao desligada, o plano pronto ainda vai ao Telegram com botoes
+    # (Executar / Pedir mudancas). Sem resposta, o terminal decide; nunca bloqueia.
+    remote_buttons: bool = True
 
     def is_active(self) -> bool:
         return self.present and self.enabled
+
+    def buttons_only(self) -> bool:
+        """Revisao desligada, mas o plano ainda pergunta pelo Telegram."""
+        return not self.is_active() and self.remote_buttons
 
 
 def config_path() -> Path:
@@ -108,11 +115,14 @@ def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
         if not isinstance(escolhidos, list) or any(not isinstance(x, str) for x in escolhidos):
             raise ConfigError("backends deve ser lista de texto ou ausente")
         escolhidos = tuple(x.strip().lower() for x in escolhidos if x.strip())
+    botoes = bloco.get("remoteButtons", True)
+    if not isinstance(botoes, bool):
+        raise ConfigError("remoteButtons deve ser booleano")
     return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
                             decision_timeout_s=prazo, panel_enabled=painel,
                             max_cost_usd=float(custo),
                             mutable_mcp_tools=tuple(ferramentas),
-                            backends=escolhidos)
+                            backends=escolhidos, remote_buttons=botoes)
 
 
 def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
@@ -127,6 +137,7 @@ def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
         "panelEnabled": bool(config.panel_enabled),
         "maxCostUsd": config.max_cost_usd,
         "mutableMcpTools": list(config.mutable_mcp_tools),
+        "remoteButtons": bool(config.remote_buttons),
         # Omitida quando `None`: gravar `[]` para quem nunca escolheu transformaria "nao configurei"
         # em "nao quero nenhum", e a revisao perderia os backends sem ninguem ter pedido.
         **({} if config.backends is None else {"backends": list(config.backends)}),
