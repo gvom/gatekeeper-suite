@@ -182,3 +182,17 @@ test('limite por minuto no link', async () => {
   assert.match(await sendOnLink(f.$, { text: 'demais' }), /Limite/)
   assert.equal(f.sent.length, SEND_PER_MIN)
 })
+
+// ─── uso para o governor (GATE-20261013-01, C) ──────────────────────────────────
+import { usagePayload, usagePath } from '../mods/gatekeeper-session/hooks/register.mjs'
+
+test('usagePayload grava so as janelas da conta, com resetsAt', () => {
+  const p = JSON.parse(usagePayload([
+    { kind: 'seven_day', percentUsed: 98.5, resetsAt: '2026-10-13T16:00:00Z' },
+    { kind: 'spend_limit', percentUsed: 3 },
+    { kind: 'five_hour', percentUsed: 'x' }], 123))
+  assert.equal(p.at, 123)
+  assert.deepEqual(p.rateLimits, [{ kind: 'seven_day', percentUsed: 98.5, resetsAt: '2026-10-13T16:00:00Z' }])
+  assert.equal(usagePayload([], 1), null)
+  assert.equal(usagePath('C:/c'), 'C:/c/gatekeeper-suite/usage/mod.json')
+})

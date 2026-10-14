@@ -1,7 +1,7 @@
 # GATE-20261013-01 — Governor alternando pausa/retomada perto do limite semanal (investigação)
 
 **Origem:** achado do gate ao vivo da Rodada 10 ([GATE-13](rodada10-GATE-20261010-13-gate-ao-vivo.md)).
-**Estado:** investigado; correção depende da decisão do dono.
+**Estado:** corrigido (A–D, decisão do dono 2026-10-13); pendente de reinstalação para valer.
 
 ## Evidência (`~/.claude/governor/governor.log`, 11–12/10)
 
@@ -56,3 +56,20 @@ e depois `still paused util=98.0` até o reset de 13/10, 16:00 UTC. Não é osci
 | B | Backoff com decaimento: depois de um 429, a cadência volta ao normal aos poucos, em vez de zerar na primeira leitura boa; e um cache em arquivo compartilhado pelo `gk status` e pela CLI | Menos 429 na origem |
 | C | Fonte oficial do uso: o mod `gatekeeper-session` grava `$.session.usage().rateLimits` (evento `session.measure`) num arquivo, e o monitor lê esse arquivo antes do endpoint OAuth | Elimina o endpoint não documentado quando há sessão aberta |
 | D | Tirar o `governor_barrier.py` do `onFailure: block` | Timeout de espera volta a liberar, como antes |
+
+## Implementado (decisão do dono: A, B, C e D)
+
+| # | O que mudou | Teste (antes → depois) |
+|---|---|---|
+| D | `ON_FAILURE_SKIP_SCRIPTS = ("plan_gate", "governor_barrier")` em `managed_settings.py`: a barreira não recebe `onFailure: block` | `BarreiraTests`: com block → sem block |
+| A | `Monitor.blind_pause_after_s()` = max(90s, 3 ciclos). `metrics_unavailable_near_limit` só pausa depois desse tempo sem leitura boa | `test_one_isolated_429_near_the_ceiling_does_not_pause`: pausava → não pausa. A cegueira persistente continua pausando. |
+| B | Memória do 429: por 10 min depois de uma recusa (`RATE_LIMIT_MEMORY_S`), a cadência fica em 2× a base. O `gk status` usa `_governor_usage_snapshot()`, o estado do monitor com menos de 2 min, e só chama o endpoint se a leitura estiver velha. | `RateLimitMemoryTests`; `tests/test_gk_status_governor_cache.py` (3) |
+| C | O mod grava `rateLimits` em `<config>/gatekeeper-suite/usage/mod.json` no `session.measure`. `UsageMetricsProvider.fetch_usage` lê esse arquivo antes do endpoint (≤120s). `usage/` entra no `guard_state`, porque um uso forjado por baixo burlaria o governor. O instalador cria a pasta. | `tests/test_governor_mod_usage.py` (4, com o contrato JS↔Python); node +1; guard_state +1 |
+
+**Suítes:**
+- `gatekeeper/test_gatekeeper.py`: 868 OK.
+- `npm test`: 28 passed.
+- `governor/tests`: as mesmas 4 falhas de antes (`test_config_ui` ×2, `TestWatchdogDeInatividade` ×2), nenhuma nova.
+
+**Para valer:** reinstalar (`install.py … --security-mode hardened`, como admin). Isso atualiza o
+governor, o fragmento sem block na barreira e o mod. Nas sessões abertas, rodar `/reload-plugins`.

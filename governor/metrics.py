@@ -123,6 +123,43 @@ def _parse_windows(payload: dict) -> Dict[str, UsageWindow]:
     return result
 
 
+# GATE-20261013-01 (C): fonte oficial do uso. O mod `gatekeeper-session` grava aqui o
+# `rateLimits` que o proprio Claude Code recebe a cada resposta (evento `session.measure`):
+# `{at: ms, rateLimits: [{kind: five_hour|seven_day, percentUsed, resetsAt}]}`. Com sessao ativa,
+# isto substitui o `/api/oauth/usage`, endpoint nao documentado que devolve 429 a cada ~6 min.
+MOD_USAGE_MAX_AGE_S = 120.0
+
+
+def mod_usage_path() -> str:
+    return os.path.join(config_base_dir(), "gatekeeper-suite", "usage", "mod.json")
+
+
+def read_mod_usage(*, max_age_s: float = MOD_USAGE_MAX_AGE_S,
+                   now: Optional[float] = None) -> Optional[UsageSnapshot]:
+    """Leitura do mod se recente e bem formada; None em qualquer duvida (o endpoint assume)."""
+    try:
+        with open(mod_usage_path(), encoding="utf-8") as handle:
+            dados = json.load(handle)
+        idade = (time.time() if now is None else now) - float(dados.get("at")) / 1000.0
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if idade < -5 or idade > max_age_s:
+        return None
+    janelas: Dict[str, UsageWindow] = {}
+    for item in dados.get("rateLimits") or []:
+        if not isinstance(item, dict) or item.get("kind") not in ("five_hour", "seven_day"):
+            continue
+        try:
+            uso = float(item.get("percentUsed"))
+        except (TypeError, ValueError):
+            continue
+        janelas[item["kind"]] = UsageWindow(item["kind"], uso, _parse_resets_at(item.get("resetsAt")))
+    if not janelas:
+        return None
+    return UsageSnapshot(janelas, time.monotonic(),
+                         datetime.fromtimestamp(float(dados["at"]) / 1000.0, timezone.utc))
+
+
 def _claude_binary() -> Optional[str]:
     found = shutil.which("claude")
     if found:
@@ -188,6 +225,11 @@ class UsageMetricsProvider:
             age = (now - self._cache.fetched_at_monotonic) * 1000.0
             if age < self._config.metrics_cache_ttl_ms:
                 return self._cache
+        if not force:
+            do_mod = read_mod_usage()
+            if do_mod is not None:
+                self._cache = do_mod
+                return do_mod
         token = read_access_token()
         payload = None
         refreshed = False

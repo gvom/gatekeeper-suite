@@ -64,6 +64,8 @@ def install(repo_root: Path, *, run: Callable = subprocess.run) -> Tuple[bool, s
     if not binario:
         return False, "claude CLI not found on PATH"
     destino = copy_mod(repo_root)
+    # Pasta onde o mod grava o uso da conta para o governor (`$.fs.write` nao cria diretorio).
+    (suite_dir() / "usage").mkdir(parents=True, exist_ok=True)
     # `marketplace add` de um caminho já registrado devolve erro; tratar como sucesso.
     ok, texto = _run([binario, "plugin", "marketplace", "add", str(destino)], run)
     if not ok and "already" not in texto.lower():

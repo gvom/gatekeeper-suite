@@ -209,7 +209,38 @@ export async function sendOnLink($, input) {
   return resp.ok ? 'Entregue ao outro computador.' : 'Não entregue (HTTP ' + resp.status + ').'
 }
 
+// ─── uso da conta para o governor (GATE-20261013-01, C) ─────────────────────────
+
+export function usagePath(base) {
+  return base + '/gatekeeper-suite/usage/mod.json'
+}
+
+// `rateLimits` vem do proprio Claude Code (o que a ultima resposta reportou). O governor le
+// este arquivo antes do endpoint OAuth nao documentado, que vive devolvendo 429.
+export function usagePayload(rateLimits, now) {
+  const janelas = (rateLimits || []).filter((r) => r && (r.kind === 'five_hour' || r.kind === 'seven_day')
+    && typeof r.percentUsed === 'number')
+  if (!janelas.length) return null
+  return JSON.stringify({ at: now, rateLimits: janelas.map((r) => ({
+    kind: r.kind, percentUsed: r.percentUsed, resetsAt: r.resetsAt || null })) })
+}
+
+async function recordUsage($, rateLimits) {
+  const texto = usagePayload(rateLimits, await $.clock.now())
+  if (!texto) return
+  const base = configDir({
+    CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR'),
+    USERPROFILE: await $.env.get('USERPROFILE'),
+    HOME: await $.env.get('HOME'),
+  })
+  await $.fs.write(usagePath(base), texto)
+}
+
 export function register(on) {
+  on('session.measure', async ($, e, next) => {
+    try { await recordUsage($, e.rateLimits) } catch (err) { /* o governor cai no endpoint */ }
+    return next(e)
+  })
   on('session.start', async ($, e, next) => {
     // `claude -p` (including the Gatekeeper's own headless fallback) is not a session the owner
     // drives from the Mini App.

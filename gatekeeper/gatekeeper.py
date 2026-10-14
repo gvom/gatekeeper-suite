@@ -2464,7 +2464,7 @@ _GUARD_STATE_RE = re.compile(
 
 
 _GUARD_STATE_SUITE_RE = (
-    r"(?:gatekeeper-suite/(?:links|inbox|mods)(?:/|$)"
+    r"(?:gatekeeper-suite/(?:links|inbox|mods|usage)(?:/|$)"
     r"|gatekeeper-suite/(?:live_flags|spawn_seen_dirs)\.json$"
     r"|plugins/(?:cache|marketplaces)/gatekeeper-suite(?:[^/]*)(?:/|$))"
 )

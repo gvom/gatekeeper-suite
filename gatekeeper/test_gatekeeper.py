@@ -2993,6 +2993,7 @@ chk("predicado casa settings.json da config",
 # Rodada 10: estado de sessao e codigo do mod da suite. Baseline: nenhum casava.
 for _rel in (("gatekeeper-suite", "links", "l1.json"), ("gatekeeper-suite", "inbox", "s", "x.json"),
              ("gatekeeper-suite", "live_flags.json"), ("gatekeeper-suite", "mods", "register.js"),
+             ("gatekeeper-suite", "usage", "mod.json"),
              ("plugins", "cache", "gatekeeper-suite-mods", "gatekeeper-session", "x.js")):
     chk(f"R10 predicado casa {'/'.join(_rel)}",
         "ok" if qg._is_guard_state_path(os.path.join(_CFG_DIR, *_rel)) else "fail", "ok")
