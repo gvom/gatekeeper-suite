@@ -115,6 +115,15 @@ HELP_EN: Dict[str, str] = {
         "Telegram.",
     "GATEKEEPER_CUSTOM_MODEL":
         "Model name on the self-hosted backend, as the backend itself publishes it.",
+    "GATEKEEPER_OMNIROUTE_URL":
+        "Local OmniRoute endpoint (`omniroute serve`). The default points at port 20128 on this "
+        "machine; the governor monitor starts and stops the service as sessions come and go.",
+    "GATEKEEPER_OMNIROUTE_API_KEY":
+        "OmniRoute key (OMNIROUTE_API_KEY in ~/.omniroute/.env). Needed when OmniRoute requires "
+        "a key; without it calls come back 401.",
+    "GATEKEEPER_OMNIROUTE_MODEL":
+        "Model requested from OmniRoute. `auto` lets OmniRoute pick and switch providers when "
+        "one fails.",
     "GATEKEEPER_CUSTOM_URL":
         "Self-hosted backend endpoint, OpenAI API compatible. It is the path to using "
         "your own model without code leaving your network.",

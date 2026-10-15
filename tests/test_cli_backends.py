@@ -92,7 +92,7 @@ class TestProvidersEnableDisable(unittest.TestCase):
         self.assertIn("backends", dados)
         nomes = {item["backend"] for item in dados["backends"]}
         self.assertIn("openrouter", nomes)
-        self.assertEqual(len(dados["backends"]), 8)
+        self.assertEqual(len(dados["backends"]), 9)  # + omniroute (Rodada 11)
 
 
 if __name__ == "__main__":

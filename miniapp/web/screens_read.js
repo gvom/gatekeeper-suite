@@ -183,7 +183,7 @@
   // config_registry.py) -- essa chave e deprecated, entao nunca chega na resposta /config (mesmo
   // achado da Fase 15 com FALLBACK_BACKEND); precisa de copia propria aqui.
   var BACKEND_CHAIN_CONHECIDOS = ['ollama', 'gemini', 'cerebras', 'custom', 'claude', 'openai',
-    'openrouter', 'huggingface'];
+    'openrouter', 'huggingface', 'omniroute'];
 
   // Fase 15 do redesign (Rodada 3): `notifications.py` ja trata qualquer valor fora de "vazio ou
   // 0-23" como desligado silenciosamente -- a validacao aqui e so pra avisar o dono na hora em vez
@@ -201,6 +201,7 @@
     GATEKEEPER_OPENAI_MODEL: 'openai',
     GATEKEEPER_OPENROUTER_MODEL: 'openrouter',
     GATEKEEPER_CLAUDE_MODEL: 'claude',
+    GATEKEEPER_OMNIROUTE_MODEL: 'omniroute',
     GATEKEEPER_CLAUDE_HEADLESS_MODEL: 'claude'
   };
   function horaValida(v) {

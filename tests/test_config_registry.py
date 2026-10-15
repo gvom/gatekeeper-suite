@@ -111,7 +111,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(fallback.kind, "enum")
         self.assertEqual(fallback.choices,
                           ("", "ollama", "gemini", "cerebras", "custom", "claude", "openai",
-                           "openrouter", "huggingface"))
+                           "openrouter", "huggingface", "omniroute"))
 
     def test_openrouter_key_is_registered_under_its_provider(self):
         # `OPENROUTER_API_KEY` nao segue o prefixo `GATEKEEPER_`; sem alias cairia em "outros"

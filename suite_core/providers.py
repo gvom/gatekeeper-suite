@@ -49,6 +49,7 @@ SPECS: Dict[str, ProviderSpec] = {
     "openai": ProviderSpec("openai", "OPENAI_API_KEY", "GATEKEEPER_OPENAI_MODEL", None),
     "claude": ProviderSpec("claude", "ANTHROPIC_API_KEY", "GATEKEEPER_CLAUDE_MODEL", None),
     "custom": ProviderSpec("custom", "GATEKEEPER_CUSTOM_URL", "GATEKEEPER_CUSTOM_MODEL", None),
+    "omniroute": ProviderSpec("omniroute", "GATEKEEPER_OMNIROUTE_API_KEY", "GATEKEEPER_OMNIROUTE_MODEL", "auto"),
 }
 
 
@@ -72,6 +73,9 @@ def _configured(spec: ProviderSpec, env: Mapping[str, str]) -> bool:
         return True
     if spec.backend == "custom":
         return bool(str(env.get("GATEKEEPER_CUSTOM_URL") or "").strip())
+    if spec.backend == "omniroute":
+        # Mesma regra do gatekeeper: a URL basta (padrao local); a chave pode nao ser exigida.
+        return bool(str(env.get("GATEKEEPER_OMNIROUTE_URL") or "http://localhost:20128/v1").strip())
     return bool(spec.credential_key and str(env.get(spec.credential_key) or "").strip())
 
 
@@ -94,6 +98,9 @@ def _models_endpoint(backend: str, env: Mapping[str, str]) -> Tuple[str, Dict[st
     if backend == "cerebras":
         base = str(env.get("GATEKEEPER_CEREBRAS_URL") or "https://api.cerebras.ai/v1").rstrip("/")
         return base + "/models", {"Authorization": "Bearer " + str(env.get("GATEKEEPER_CEREBRAS_API_KEY") or "")}
+    if backend == "omniroute":
+        base = str(env.get("GATEKEEPER_OMNIROUTE_URL") or "http://localhost:20128/v1").rstrip("/")
+        return base + "/models", {"Authorization": "Bearer " + str(env.get("GATEKEEPER_OMNIROUTE_API_KEY") or "")}
     if backend == "openrouter":
         return "https://openrouter.ai/api/v1/models", {"Authorization": "Bearer " + str(env.get("OPENROUTER_API_KEY") or "")}
     if backend == "openai":

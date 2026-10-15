@@ -25,7 +25,7 @@ from .paths import load_json, settings_path
 
 # Espelham os defaults do gatekeeper.py — mudou la, mude aqui.
 KNOWN_BACKENDS = ("ollama", "claude", "openai", "openrouter", "huggingface",
-                  "custom", "cerebras", "gemini")
+                  "custom", "cerebras", "gemini", "omniroute")
 DEFAULT_BACKEND = "ollama"
 DEFAULT_PER_BACKEND_TIMEOUT = 20
 DEFAULT_HEADLESS_TIMEOUT = 180

@@ -181,6 +181,15 @@ _BACKENDS = {
         "modelo proprio sem o codigo sair da sua rede.",
     "GATEKEEPER_CUSTOM_MODEL":
         "Nome do modelo no backend self-hosted, como ele mesmo o publica.",
+    "GATEKEEPER_OMNIROUTE_URL":
+        "Endpoint do OmniRoute local (`omniroute serve`). O padrao aponta para a porta 20128 da "
+        "propria maquina; o monitor do governor sobe e desce o servico conforme as sessoes.",
+    "GATEKEEPER_OMNIROUTE_API_KEY":
+        "Chave do OmniRoute (OMNIROUTE_API_KEY do ~/.omniroute/.env). Necessaria quando o "
+        "OmniRoute exige chave; sem ela as chamadas voltam 401.",
+    "GATEKEEPER_OMNIROUTE_MODEL":
+        "Modelo pedido ao OmniRoute. `auto` deixa o proprio OmniRoute escolher e trocar de "
+        "provedor quando um falha.",
     "GATEKEEPER_OPENAI_BASE_URL":
         "Endpoint da OpenAI. Altere para proxy ou para um servico compativel.",
     "GATEKEEPER_OPENAI_MODEL":

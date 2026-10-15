@@ -38,6 +38,7 @@ BACKENDS = (
     ("openai", "OpenAI-compatible OpenAI API"),
     ("claude", "Anthropic Claude API"),
     ("custom", "Custom OpenAI-compatible endpoint"),
+    ("omniroute", "OmniRoute (local router, port 20128)"),
 )
 
 MANAGED_ENV_KEYS = frozenset({
@@ -51,6 +52,9 @@ MANAGED_ENV_KEYS = frozenset({
     "GATEKEEPER_GEMINI_MODEL",
     "GATEKEEPER_CEREBRAS_API_KEY",
     "GATEKEEPER_CEREBRAS_MODEL",
+    "GATEKEEPER_OMNIROUTE_URL",
+    "GATEKEEPER_OMNIROUTE_API_KEY",
+    "GATEKEEPER_OMNIROUTE_MODEL",
     "OPENROUTER_API_KEY",
     "GATEKEEPER_OPENROUTER_MODEL",
     "OPENAI_API_KEY",
@@ -776,6 +780,14 @@ def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] 
             env["GATEKEEPER_CEREBRAS_MODEL"] = prompt.text(
                 "Cerebras model", existing.get("GATEKEEPER_CEREBRAS_MODEL", "gpt-oss-120b")
             )
+        elif backend == "omniroute":
+            env["GATEKEEPER_OMNIROUTE_URL"] = prompt.text(
+                "OmniRoute base URL", existing.get("GATEKEEPER_OMNIROUTE_URL", "http://localhost:20128/v1")
+            )
+            _set_secret(env, "GATEKEEPER_OMNIROUTE_API_KEY", prompt, "OmniRoute API key", existing)
+            env["GATEKEEPER_OMNIROUTE_MODEL"] = prompt.text(
+                "OmniRoute model", existing.get("GATEKEEPER_OMNIROUTE_MODEL", "auto")
+            )
         elif backend == "openrouter":
             _set_secret(env, "OPENROUTER_API_KEY", prompt, "OpenRouter API key", existing)
             env["GATEKEEPER_OPENROUTER_MODEL"] = prompt.text(
@@ -1129,6 +1141,7 @@ def backend_diagnostics(env: Dict[str, str]) -> List[CheckResult]:
         "gemini": "GATEKEEPER_GEMINI_API_KEY", "cerebras": "GATEKEEPER_CEREBRAS_API_KEY",
         "openrouter": "OPENROUTER_API_KEY", "openai": "OPENAI_API_KEY",
         "claude": "ANTHROPIC_API_KEY", "custom": "GATEKEEPER_CUSTOM_URL",
+        "omniroute": "GATEKEEPER_OMNIROUTE_URL",
     }
     for backend in chain:
         if backend == "ollama":

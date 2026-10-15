@@ -290,7 +290,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     # ─── backends ───────────────────────────────────────────────────────────────
     _s("GATEKEEPER_BACKEND", "backends", "enum", "ollama", "Backend primario.",
        choices=("ollama", "gemini", "cerebras", "custom", "claude", "openai",
-                "openrouter", "huggingface"), remote_editable=True,
+                "openrouter", "huggingface", "omniroute"), remote_editable=True,
        deprecated="GATEKEEPER_BACKEND_CHAIN"),
     # Fase 17 do redesign de UX (Rodada 3): destravada -- so pela Mini App, com um controle que
     # so aceita backends de uma allowlist conhecida (nunca texto livre), reforcado por validate()
@@ -310,7 +310,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_FALLBACK_BACKEND", "backends", "enum", "",
        "Backend de fallback quando nao ha cadeia.",
        choices=("", "ollama", "gemini", "cerebras", "custom", "claude", "openai",
-                "openrouter", "huggingface"),
+                "openrouter", "huggingface", "omniroute"),
        deprecated="GATEKEEPER_BACKEND_CHAIN", remote_editable=True),
     _s("GATEKEEPER_MODEL", "backends", "text", "qwen2.5", "Modelo do Ollama local.",
        essential=True, remote_editable=True),
@@ -339,6 +339,12 @@ _INVENTORY: Tuple[Setting, ...] = (
        remote_editable=True),
     _s("GATEKEEPER_CEREBRAS_URL", "backends", "text", "https://api.cerebras.ai/v1",
        "Endpoint da Cerebras."),
+    _s("GATEKEEPER_OMNIROUTE_URL", "backends", "text", "http://localhost:20128/v1",
+       "Endpoint do OmniRoute local."),
+    _s("GATEKEEPER_OMNIROUTE_API_KEY", "backends", "text", "", "Credencial do OmniRoute.",
+       sensitivity="sensitive"),
+    _s("GATEKEEPER_OMNIROUTE_MODEL", "backends", "text", "auto",
+       "Modelo no OmniRoute (auto = roteamento do proprio OmniRoute).", remote_editable=True),
     _s("GATEKEEPER_CUSTOM_API_KEY", "backends", "text", "",
        "Credencial do backend self-hosted.", sensitivity="sensitive"),
     _s("GATEKEEPER_CUSTOM_URL", "backends", "text", "", "Endpoint do backend self-hosted."),

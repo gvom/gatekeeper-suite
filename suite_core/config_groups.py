@@ -38,6 +38,7 @@ OTHERS = "outros"
 _PROVIDER_LABELS = {
     "ollama": "Ollama", "gemini": "Gemini", "cerebras": "Cerebras", "custom": "Self-hosted",
     "openai": "OpenAI", "openrouter": "OpenRouter", "hf": "HuggingFace", "claude": "Claude",
+    "omniroute": "OmniRoute",
 }
 
 # Chaves de backend que não trazem o provedor no nome.

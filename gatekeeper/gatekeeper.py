@@ -31,6 +31,9 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
   CEREBRAS_API_KEY      chave Cerebras (cloud.cerebras.ai — gratuito, sem cartão)
   CEREBRAS_MODEL        modelo Cerebras (default llama-3.3-70b)
   CEREBRAS_URL          base URL (default https://api.cerebras.ai/v1)
+  OMNIROUTE_URL         OmniRoute local (default http://localhost:20128/v1)
+  OMNIROUTE_API_KEY     chave do OmniRoute (OMNIROUTE_API_KEY do ~/.omniroute/.env)
+  OMNIROUTE_MODEL       modelo no OmniRoute (default auto = roteamento do proprio OmniRoute)
   GEMINI_API_KEY        chave Google AI Studio (aistudio.google.com/apikey — gratuito)
   GEMINI_MODEL          modelo Gemini (default gemini-2.5-flash)
   GEMINI_URL            base URL (default .../v1beta/openai)
@@ -284,10 +287,18 @@ GEMINI_MODEL    = os.getenv("GATEKEEPER_GEMINI_MODEL", "gemini-flash-latest")
 GEMINI_BASE_URL = os.getenv(
     "GATEKEEPER_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
 
+# OmniRoute (roteador local OpenAI-compativel, `omniroute serve`, porta 20128). Roda na maquina,
+# mas repassa a provedores de terceiros: conta como terceiro para a redacao do payload.
+# Modelo `auto` = roteamento inteligente do proprio OmniRoute (Rodada 11).
+OMNIROUTE_URL     = os.getenv("GATEKEEPER_OMNIROUTE_URL", "http://localhost:20128/v1")
+OMNIROUTE_API_KEY = os.getenv("GATEKEEPER_OMNIROUTE_API_KEY", "")
+OMNIROUTE_MODEL   = os.getenv("GATEKEEPER_OMNIROUTE_MODEL", "auto")
+
 # Backends que enviam dados a TERCEIROS (nao self-hosted / nao local). Usados para
 # decidir se o payload deve ser redigido (minimal) por privacidade. 'custom' e
 # considerado privado (self-hosted pelo dono); ollama e local.
-THIRD_PARTY_BACKENDS = frozenset({"cerebras", "gemini", "openrouter", "openai", "claude", "huggingface"})
+THIRD_PARTY_BACKENDS = frozenset({"cerebras", "gemini", "openrouter", "openai", "claude", "huggingface",
+                                  "omniroute"})
 # Redacao minimal p/ backend de terceiros: envia metadados + linhas de risco, nunca
 # o corpo completo de codigo-fonte. Desligavel via env (padrao: ligado).
 THIRD_PARTY_MINIMAL = os.getenv("GATEKEEPER_THIRD_PARTY_MINIMAL", "true").lower() == "true"
@@ -323,10 +334,12 @@ def _backend_has_credentials(backend: str) -> bool:
         return bool(CEREBRAS_API_KEY)
     if backend == "gemini":
         return bool(GEMINI_API_KEY)
+    if backend == "omniroute":
+        return bool(OMNIROUTE_URL)
     return False
 
 _KNOWN_BACKENDS = ("ollama", "claude", "openai", "openrouter", "huggingface",
-                   "custom", "cerebras", "gemini")
+                   "custom", "cerebras", "gemini", "omniroute")
 
 
 def _disabled_backends() -> frozenset:
@@ -350,6 +363,7 @@ _BACKEND_CRED_HINT = {
     "custom": "GATEKEEPER_CUSTOM_URL",
     "cerebras": "GATEKEEPER_CEREBRAS_API_KEY",
     "gemini": "GATEKEEPER_GEMINI_API_KEY",
+    "omniroute": "GATEKEEPER_OMNIROUTE_URL",
 }
 
 
@@ -369,6 +383,7 @@ def _backend_identity(backend: str) -> str:
         "custom": (CUSTOM_API_KEY, CUSTOM_API_URL),
         "cerebras": (CEREBRAS_API_KEY, ""),
         "gemini": (GEMINI_API_KEY, ""),
+        "omniroute": (OMNIROUTE_API_KEY, OMNIROUTE_URL),
         "ollama": ("", OLLAMA_URL),
     }.get(backend, ("", ""))
     seed = "\x1f".join(str(p or "") for p in parts)
@@ -5095,6 +5110,13 @@ def _dispatch_backend(
         if not GEMINI_API_KEY:
             raise ValueError("GATEKEEPER_GEMINI_API_KEY nao configurada")
         return _call_openai_compat(system_prompt, user_prompt, GEMINI_MODEL, GEMINI_API_KEY, GEMINI_BASE_URL, timeout)
+    if backend == "omniroute":
+        if not OMNIROUTE_URL:
+            raise ValueError("GATEKEEPER_OMNIROUTE_URL nao configurada")
+        # json_mode=False: o roteador repassa a varios provedores e nem todos aceitam
+        # response_format; o parser ja extrai o JSON da resposta (mesmo caso do `custom`).
+        return _call_openai_compat(system_prompt, user_prompt, OMNIROUTE_MODEL, OMNIROUTE_API_KEY,
+                                   OMNIROUTE_URL.rstrip("/"), timeout, json_mode=False)
     # default: ollama
     return _call_ollama_adapter(system_prompt, user_prompt, timeout, keep_system=keep_system)
 
