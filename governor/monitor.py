@@ -509,6 +509,24 @@ class Monitor:
             _log(self._config,
                  f"[REMOTE] broker: {'ok' if ok else 'INDISPONIVEL'} — {motivo}")
 
+    def _ensure_local_services(self) -> None:
+        """Rodada 11: Ollama e OmniRoute sobem com sessao viva e descem sem demanda.
+
+        So mexe no que esta na cadeia e no que a propria suite iniciou; falha aqui nunca derruba o
+        ciclo do governor.
+        """
+        try:
+            from suite_core.local_services import ensure_local_services
+            acoes = ensure_local_services(governor_paused=self._store.read().is_paused())
+        except Exception as erro:
+            acoes = []
+            assinatura = f"erro {type(erro).__name__}"
+            if assinatura != getattr(self, "_local_services_last_error", None):
+                self._local_services_last_error = assinatura
+                _log(self._config, f"[LOCAL] servicos locais: {assinatura}")
+        for acao in acoes:
+            _log(self._config, f"[LOCAL] {acao.service}: {acao.kind} {acao.detail}".rstrip())
+
     _MINIAPP_SPAWN_COOLDOWN_S = 120.0
 
     def _ensure_miniapp_if_enabled(self) -> None:
@@ -710,6 +728,7 @@ class Monitor:
     def run_once(self) -> None:
         self._ensure_broker_if_hybrid()
         self._ensure_miniapp_if_enabled()
+        self._ensure_local_services()
         self._serve_config_ui()
         self._sweep_abandoned_runs()
         self._notice_idle_runs()

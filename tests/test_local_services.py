@@ -1,0 +1,133 @@
+"""Rodada 11, Fase 5: Ollama e OmniRoute sobem com sessão viva e descem sem demanda."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
+from suite_core import local_services as ls  # noqa: E402
+
+ENV = {"GATEKEEPER_BACKEND_CHAIN": "omniroute,gemini,ollama"}
+
+
+class _Mundo:
+    """Serviços falsos: quem está de pé, quem foi iniciado e parado."""
+
+    def __init__(self, de_pe=()):
+        self.de_pe = set(de_pe)
+        self.iniciados = []
+        self.parados = []
+
+    def healthy(self, s):
+        return s in self.de_pe
+
+    def start(self, s):
+        self.iniciados.append(s)
+        self.de_pe.add(s)
+        return 4242
+
+    def stop(self, s, marca):
+        self.parados.append(s)
+        self.de_pe.discard(s)
+        return True
+
+    def ciclo(self, estado, *, demanda, agora, env=ENV):
+        return ls.reconcile(env, demand=demanda, state=estado, now=agora,
+                            healthy=self.healthy, start=self.start, stop=self.stop)
+
+
+class ReconcileTests(unittest.TestCase):
+    def test_sessao_viva_e_servico_parado_inicia_os_dois(self):
+        mundo = _Mundo()
+        estado, acoes = mundo.ciclo({}, demanda=True, agora=1000)
+        self.assertEqual(sorted(mundo.iniciados), ["ollama", "omniroute"])
+        self.assertTrue(estado["ollama"]["startedBySuite"])
+        self.assertEqual({a.kind for a in acoes}, {"start"})
+
+    def test_sem_demanda_para_so_depois_da_carencia(self):
+        mundo = _Mundo()
+        estado, _ = mundo.ciclo({}, demanda=True, agora=1000)
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1010)
+        self.assertEqual(mundo.parados, [], "carencia evita oscilar")
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1010 + ls.DEFAULT_IDLE_S)
+        self.assertEqual(sorted(mundo.parados), ["ollama", "omniroute"])
+        self.assertEqual(estado, {})
+
+    def test_demanda_volta_dentro_da_carencia_cancela_a_parada(self):
+        mundo = _Mundo()
+        estado, _ = mundo.ciclo({}, demanda=True, agora=1000)
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1010)
+        estado, _ = mundo.ciclo(estado, demanda=True, agora=1100)
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1100 + ls.DEFAULT_IDLE_S - 1)
+        self.assertEqual(mundo.parados, [])
+
+    def test_servico_de_terceiros_nunca_e_parado(self):
+        mundo = _Mundo(de_pe={"omniroute"})  # tarefa agendada ja subiu
+        estado, _ = mundo.ciclo({}, demanda=True, agora=1000)
+        self.assertEqual(mundo.iniciados, ["ollama"])
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1000)
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1000 + 10 * ls.DEFAULT_IDLE_S)
+        self.assertEqual(mundo.parados, ["ollama"])
+        self.assertIn("omniroute", mundo.de_pe)
+
+    def test_fora_da_cadeia_nao_inicia(self):
+        mundo = _Mundo()
+        mundo.ciclo({}, demanda=True, agora=1000, env={"GATEKEEPER_BACKEND_CHAIN": "gemini"})
+        self.assertEqual(mundo.iniciados, [])
+
+    def test_manage_false_desliga_o_gerenciamento(self):
+        mundo = _Mundo()
+        env = dict(ENV, GATEKEEPER_OLLAMA_MANAGE="false")
+        mundo.ciclo({}, demanda=True, agora=1000, env=env)
+        self.assertEqual(mundo.iniciados, ["omniroute"])
+
+    def test_desativado_pelo_dono_nao_inicia(self):
+        mundo = _Mundo()
+        env = dict(ENV, GATEKEEPER_BACKEND_DISABLED="omniroute")
+        mundo.ciclo({}, demanda=True, agora=1000, env=env)
+        self.assertEqual(mundo.iniciados, ["ollama"])
+
+    def test_partida_falhada_espera_antes_de_tentar_de_novo(self):
+        mundo = _Mundo()
+        mundo.start = lambda s: (mundo.iniciados.append(s), None)[1]
+        estado, acoes = mundo.ciclo({}, demanda=True, agora=1000)
+        self.assertEqual({a.kind for a in acoes}, {"spawn_failed"})
+        mundo.ciclo(estado, demanda=True, agora=1030)
+        self.assertEqual(len(mundo.iniciados), 2, "sem nova tentativa dentro de SPAWN_RETRY_S")
+
+
+class DemandaTests(unittest.TestCase):
+    def _s(self, sid):
+        return SimpleNamespace(session_id=sid)
+
+    def test_sem_sessao_nao_ha_demanda(self):
+        self.assertFalse(ls.has_demand([], governor_paused=False, session_paused=lambda s: False))
+
+    def test_governor_pausado_nao_ha_demanda(self):
+        self.assertFalse(ls.has_demand([self._s("a")], governor_paused=True,
+                                       session_paused=lambda s: False))
+
+    def test_todas_pausadas_nao_ha_demanda(self):
+        self.assertFalse(ls.has_demand([self._s("a"), self._s("b")], governor_paused=False,
+                                       session_paused=lambda s: True))
+
+    def test_uma_rodando_basta(self):
+        self.assertTrue(ls.has_demand([self._s("a"), self._s("b")], governor_paused=False,
+                                      session_paused=lambda s: s == "a"))
+
+
+class UrlsTests(unittest.TestCase):
+    def test_sondas(self):
+        self.assertEqual(ls.health_url("ollama", {}), "http://localhost:11434/api/tags")
+        self.assertEqual(ls.health_url("omniroute", {}), "http://localhost:20128/api/health")
+        self.assertEqual(ls.health_url("omniroute", {"GATEKEEPER_OMNIROUTE_URL": "http://h:9/v1/"}),
+                         "http://h:9/api/health")
+
+
+if __name__ == "__main__":
+    unittest.main()

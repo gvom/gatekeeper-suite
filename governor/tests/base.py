@@ -18,7 +18,10 @@ _PATH_ENVS = (
 # `env` do settings.json injetado no shell), os testes que resolvem transporte de verdade
 # herdavam o modo e exigiam um BROKER vivo — quatro testes de `test_remote.py` reprovavam na
 # máquina do dono e passavam no CI, o mesmo modo de falha documentado abaixo para GOVERNOR_*.
-_TUNING_ENVS = ("GATEKEEPER_REMOTE", "GATEKEEPER_REMOTE_MODE")
+_TUNING_ENVS = ("GATEKEEPER_REMOTE", "GATEKEEPER_REMOTE_MODE",
+                "GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE")
+# Rodada 11: o monitor sobe Ollama/OmniRoute de verdade quando ve sessao viva. Em teste, nunca.
+_SERVICOS_LOCAIS_DESLIGADOS = ("GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE")
 
 
 def _envs_a_neutralizar():
@@ -58,6 +61,8 @@ class GovernorTestCase(unittest.TestCase):
         # O modo remoto é CONGELADO por processo (`active_mode`): sem o reset, o primeiro teste
         # que resolveu transporte congela o modo da máquina para toda a suíte, e neutralizar o
         # env acima não desfaz nada.
+        for k in _SERVICOS_LOCAIS_DESLIGADOS:
+            os.environ[k] = "false"
         self._reset_remote_mode()
         self.cfg = load_config()
 

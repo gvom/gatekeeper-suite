@@ -1,0 +1,229 @@
+"""Serviços locais de LLM (Ollama, OmniRoute) sob demanda das sessões (Rodada 11, Fase 5).
+
+Regra:
+- **gerenciado** quando o backend está na cadeia, não está desativado e
+  `GATEKEEPER_<SVC>_MANAGE` não é `false`;
+- **inicia** quando há demanda (sessão viva não pausada e governor rodando) e o serviço não
+  responde;
+- **para** depois de `GATEKEEPER_LOCAL_SERVICE_IDLE_S` (padrão 300s) sem demanda, e **só** se foi a
+  suíte que o iniciou. Serviço que já estava de pé (tarefa agendada do OmniRoute, app de bandeja do
+  Ollama) nunca é tocado.
+
+A decisão (`reconcile`) é pura: sondas, partida, parada e relógio entram por parâmetro. O monitor do
+governor chama `ensure_local_services` a cada ciclo.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Mapping, Optional
+
+from .paths import atomic_write_json, load_json, suite_dir
+
+STATE_FILE = "local_services.json"
+DEFAULT_IDLE_S = 300.0
+SPAWN_RETRY_S = 120.0
+SERVICES = ("ollama", "omniroute")
+
+
+@dataclass(frozen=True)
+class Action:
+    service: str
+    kind: str      # start | stop | spawn_failed
+    detail: str = ""
+
+
+def _env_bool(env: Mapping[str, str], key: str, default: bool = True) -> bool:
+    valor = str(env.get(key) or "").strip().lower()
+    if not valor:
+        return default
+    return valor not in ("0", "false", "no", "off")
+
+
+def idle_seconds(env: Mapping[str, str]) -> float:
+    try:
+        return max(0.0, float(env.get("GATEKEEPER_LOCAL_SERVICE_IDLE_S") or DEFAULT_IDLE_S))
+    except (TypeError, ValueError):
+        return DEFAULT_IDLE_S
+
+
+def managed_services(env: Mapping[str, str]) -> List[str]:
+    from .providers import configured_chain
+    cadeia = configured_chain(env)
+    return [s for s in SERVICES
+            if s in cadeia and _env_bool(env, f"GATEKEEPER_{s.upper()}_MANAGE")]
+
+
+def has_demand(sessions, *, governor_paused: bool,
+               session_paused: Callable[[str], bool]) -> bool:
+    """Alguma sessão viva que não esteja pausada, com o governor liberando execução."""
+    if governor_paused:
+        return False
+    return any(not session_paused(getattr(s, "session_id", "")) for s in sessions)
+
+
+def reconcile(env: Mapping[str, str], *, demand: bool, state: dict, now: float,
+              healthy: Callable[[str], bool], start: Callable[[str], Optional[int]],
+              stop: Callable[[str, dict], bool]) -> tuple:
+    """Devolve `(novo_estado, ações)`. Não toca em nada além do que `start`/`stop` fazem."""
+    novo = {k: dict(v) for k, v in (state or {}).items() if isinstance(v, dict)}
+    acoes: List[Action] = []
+    geridos = set(managed_services(env))
+    ocioso_s = idle_seconds(env)
+    for servico in SERVICES:
+        marca = novo.get(servico, {})
+        nosso = bool(marca.get("startedBySuite"))
+        if demand and servico in geridos:
+            marca.pop("idleSince", None)
+            if not healthy(servico):
+                ultima = float(marca.get("lastSpawnAt") or 0.0)
+                if now - ultima >= SPAWN_RETRY_S:
+                    pid = start(servico)
+                    marca["lastSpawnAt"] = now
+                    if pid is None:
+                        acoes.append(Action(servico, "spawn_failed"))
+                    else:
+                        marca.update(startedBySuite=True, pid=pid)
+                        acoes.append(Action(servico, "start", f"pid {pid}"))
+            novo[servico] = marca
+            continue
+        if not nosso:
+            novo.pop(servico, None)
+            continue
+        desde = float(marca.get("idleSince") or now)
+        marca["idleSince"] = desde
+        if now - desde >= ocioso_s:
+            stop(servico, marca)
+            acoes.append(Action(servico, "stop", f"ocioso ha {int(now - desde)}s"))
+            novo.pop(servico, None)
+        else:
+            novo[servico] = marca
+    return novo, acoes
+
+
+# ─── sondas, partida e parada reais ────────────────────────────────────────────
+
+def _ollama_base(env: Mapping[str, str]) -> str:
+    url = str(env.get("GATEKEEPER_OLLAMA_URL") or "http://localhost:11434/api/chat")
+    partes = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((partes.scheme or "http", partes.netloc or "localhost:11434",
+                                    "", "", ""))
+
+
+def _omniroute_base(env: Mapping[str, str]) -> str:
+    url = str(env.get("GATEKEEPER_OMNIROUTE_URL") or "http://localhost:20128/v1").rstrip("/")
+    return url[:-3] if url.endswith("/v1") else url
+
+
+def health_url(service: str, env: Mapping[str, str]) -> str:
+    if service == "ollama":
+        return _ollama_base(env) + "/api/tags"
+    return _omniroute_base(env) + "/api/health"
+
+
+def probe(service: str, env: Mapping[str, str], *, timeout: float = 1.5) -> bool:
+    try:
+        with urllib.request.urlopen(health_url(service, env), timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _ollama_exe() -> Optional[str]:
+    achado = shutil.which("ollama")
+    if achado:
+        return achado
+    local = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+    return local if os.path.isfile(local) else None
+
+
+def _detached_kwargs() -> dict:
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                    "stderr": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # detached, grupo, sem janela
+    else:
+        kwargs["start_new_session"] = True
+    return kwargs
+
+
+def start_service(service: str, env: Mapping[str, str]) -> Optional[int]:
+    if service == "ollama":
+        exe = _ollama_exe()
+        comando = [exe, "serve"] if exe else None
+    else:
+        exe = shutil.which("omniroute")
+        porta = urllib.parse.urlsplit(_omniroute_base(env)).port or 20128
+        comando = [exe, "serve", "--port", str(porta), "--no-open", "--daemon"] if exe else None
+    if not comando:
+        return None
+    try:
+        return subprocess.Popen(comando, **_detached_kwargs()).pid
+    except OSError:
+        return None
+
+
+def stop_service(service: str, marker: dict) -> bool:
+    try:
+        if service == "omniroute":
+            exe = shutil.which("omniroute")
+            if not exe:
+                return False
+            subprocess.run([exe, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=30, check=False)
+            return True
+        pid = int(marker.get("pid") or 0)
+        if pid <= 0:
+            return False
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, check=False)
+        else:
+            os.kill(pid, 15)
+        return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def ensure_local_services(env: Optional[Mapping[str, str]] = None, *, governor_paused: bool,
+                          sessions=None, session_paused=None, now: Optional[float] = None,
+                          base_dir=None) -> List[Action]:
+    """Um ciclo de reconciliação com o mundo real. Devolve as ações tomadas."""
+    from .config_registry import effective
+    ambiente: Dict[str, str] = dict(env) if env is not None else {}
+    if env is None:
+        for chave in ("GATEKEEPER_BACKEND_CHAIN", "GATEKEEPER_BACKEND", "GATEKEEPER_BACKEND_DISABLED",
+                      "GATEKEEPER_OLLAMA_URL", "GATEKEEPER_OMNIROUTE_URL",
+                      "GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE",
+                      "GATEKEEPER_LOCAL_SERVICE_IDLE_S"):
+            try:
+                ambiente[chave] = str(effective(chave)[0] or "")
+            except Exception:
+                ambiente[chave] = os.environ.get(chave, "")
+    if not managed_services(ambiente) and not load_json(_state_path(base_dir), {}):
+        return []
+    if sessions is None:
+        from .session_registry import live_sessions
+        sessions = live_sessions()
+    if session_paused is None:
+        from .miniapp.session_pause import is_paused as session_paused
+    demanda = has_demand(sessions, governor_paused=governor_paused, session_paused=session_paused)
+    estado = load_json(_state_path(base_dir), {})
+    novo, acoes = reconcile(
+        ambiente, demand=demanda, state=estado if isinstance(estado, dict) else {},
+        now=time.time() if now is None else now,
+        healthy=lambda s: probe(s, ambiente),
+        start=lambda s: start_service(s, ambiente),
+        stop=stop_service)
+    if novo != estado:
+        atomic_write_json(_state_path(base_dir), novo)
+    return acoes
+
+
+def _state_path(base_dir=None):
+    return (base_dir or suite_dir()) / STATE_FILE

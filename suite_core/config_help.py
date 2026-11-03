@@ -181,6 +181,15 @@ _BACKENDS = {
         "modelo proprio sem o codigo sair da sua rede.",
     "GATEKEEPER_CUSTOM_MODEL":
         "Nome do modelo no backend self-hosted, como ele mesmo o publica.",
+    "GATEKEEPER_OLLAMA_MANAGE":
+        "Com o Ollama na cadeia, o monitor do governor o inicia quando ha sessao rodando e o para "
+        "quando nao ha mais (ou todas pausadas/esperando limite). So para o que ele mesmo iniciou.",
+    "GATEKEEPER_OMNIROUTE_MANAGE":
+        "Com o OmniRoute na cadeia, o monitor do governor o inicia quando ha sessao rodando e o "
+        "para quando nao ha mais. Um OmniRoute iniciado por outro programa nunca e parado.",
+    "GATEKEEPER_LOCAL_SERVICE_IDLE_S":
+        "Quanto tempo sem sessao rodando antes de parar Ollama/OmniRoute iniciados pela suite. "
+        "Evita derrubar e subir de novo entre uma pausa curta e outra.",
     "GATEKEEPER_OMNIROUTE_URL":
         "Endpoint do OmniRoute local (`omniroute serve`). O padrao aponta para a porta 20128 da "
         "propria maquina; o monitor do governor sobe e desce o servico conforme as sessoes.",

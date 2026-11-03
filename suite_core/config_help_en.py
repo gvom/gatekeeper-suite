@@ -115,6 +115,15 @@ HELP_EN: Dict[str, str] = {
         "Telegram.",
     "GATEKEEPER_CUSTOM_MODEL":
         "Model name on the self-hosted backend, as the backend itself publishes it.",
+    "GATEKEEPER_OLLAMA_MANAGE":
+        "With Ollama in the chain, the governor monitor starts it while a session is running and "
+        "stops it when none is (or all are paused/waiting for limits). It only stops what it started.",
+    "GATEKEEPER_OMNIROUTE_MANAGE":
+        "With OmniRoute in the chain, the governor monitor starts it while a session is running "
+        "and stops it when none is. An OmniRoute started by another program is never stopped.",
+    "GATEKEEPER_LOCAL_SERVICE_IDLE_S":
+        "How long with no running session before stopping an Ollama/OmniRoute the suite started. "
+        "Avoids tearing down and restarting between short pauses.",
     "GATEKEEPER_OMNIROUTE_URL":
         "Local OmniRoute endpoint (`omniroute serve`). The default points at port 20128 on this "
         "machine; the governor monitor starts and stops the service as sessions come and go.",
