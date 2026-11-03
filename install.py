@@ -53,8 +53,13 @@ from installer_wizard import (
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable or "python"
+# Rodada 11: os hooks chamam o lancador, que importa `gatekeeper` como modulo (usa o .pyc).
+# O nome contem "gatekeeper.py" de proposito: health, uninstall e a deteccao de hooks da suite
+# procuram esse trecho no comando.
+GATEKEEPER_LAUNCHER = "run_gatekeeper.py"
 MANAGED_SCRIPTS = (
     "gatekeeper.py",
+    GATEKEEPER_LAUNCHER,
     "governor_barrier.py",
     "governor_monitor_start.py",
     "governor_inflight_end.py",
@@ -189,6 +194,10 @@ def copy_code(
         # Remove runtime package installation and normalize state paths on the installed copy.
         harden_gatekeeper_file(__import__("pathlib").Path(dst))
         copied.append(dst)
+        lancador = os.path.join(hooks_dir, GATEKEEPER_LAUNCHER)
+        _copy_with_transaction(os.path.join(REPO, "gatekeeper", GATEKEEPER_LAUNCHER), lancador, ui, transaction)
+        copied.append(lancador)
+        _precompile(dst)
         for nome in ("plan_gate.py", "plan_mutation_gate.py"):
             gate = os.path.join(hooks_dir, nome)
             _copy_with_transaction(os.path.join(REPO, nome), gate, ui, transaction)
@@ -399,6 +408,15 @@ def hooks_dir_for_policy() -> str:
     return os.path.join(config_dir(), "hooks")
 
 
+def _precompile(path: str) -> None:
+    """Deixa o .pyc pronto: o primeiro hook depois da instalacao ja nao paga a compilacao."""
+    try:
+        import py_compile
+        py_compile.compile(path, doraise=False, quiet=1)
+    except Exception:
+        pass
+
+
 def _cmd(hooks_dir: str, script: str) -> str:
     return f'"{PY}" "{os.path.join(hooks_dir, script)}"'
 
@@ -493,6 +511,9 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                         "type": "command",
                         "command": _cmd(hooks_dir, "governor_inflight_end.py"),
                         "timeout": 10,
+                        # Rodada 11: so registra o fim da chamada; em segundo plano ele deixa de
+                        # segurar ~0,8s cada ferramenta (sondagem 0.5: `async` em hook command).
+                        "async": True,
                     }],
                 },
                 False,
@@ -505,7 +526,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::Bash",
                 {
                     "matcher": "Bash",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -514,7 +535,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::Edit",
                 {
                     "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -525,7 +546,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::Question",
                 {
                     "matcher": "AskUserQuestion",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -535,7 +556,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::Elicitation",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -546,7 +567,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::TerminalWaiting",
                 {
                     "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 15}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": 15}],
                 },
                 False,
             ),
@@ -606,7 +627,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
                 },
                 False,
             ),
@@ -620,7 +641,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py::CloseOnLocal",
                 {
                     "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 30}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": 30}],
                 },
                 False,
             ),
@@ -629,7 +650,7 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 "gatekeeper.py",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, "gatekeeper.py"), "timeout": 10}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": 10}],
                 },
                 False,
             ),

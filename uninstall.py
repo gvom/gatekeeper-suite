@@ -14,7 +14,7 @@ from installer_wizard import MANAGED_ENV_KEYS
 from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, load_json, suite_dir
 
 SCRIPTS = (
-    "gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
+    "gatekeeper.py", "run_gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
     "stop_verifier.py", "manifest_bootstrap.py", "plan_gate.py", "plan_mutation_gate.py",
 )
 

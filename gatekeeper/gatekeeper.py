@@ -104,12 +104,33 @@ try:
 except ImportError:
     HAS_JSON_REPAIR = False
 
+# ─── Import tardio (Rodada 11) ──────────────────────────────────────────────
+# bashlex (200-500ms, reconstroi as tabelas LALR) e httpx (~300ms) eram importados em TODO
+# processo de hook, inclusive PostToolUse/UserPromptSubmit/Read, que nao usam nenhum dos dois.
+# O proxy so importa no primeiro acesso a um atributo; a disponibilidade sai do `find_spec`.
+class _LazyModule:
+    def __init__(self, name: str):
+        self._lazy_name = name
+        self._lazy_mod = None
+
+    def __getattr__(self, attr):
+        if self._lazy_mod is None:
+            import importlib
+            self._lazy_mod = importlib.import_module(self._lazy_name)
+        return getattr(self._lazy_mod, attr)
+
+
+def _module_available(name: str) -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 # ─── Pré-filtro local (bashlex) ──────────────────────────────────────────────
-try:
-    import bashlex
-    HAS_BASHLEX = True
-except ImportError:
-    HAS_BASHLEX = False
+HAS_BASHLEX = _module_available("bashlex")
+bashlex = _LazyModule("bashlex")
 
 # ─── Lock de arquivo (best-effort, Unix-only) ────────────────────────────────
 try:
@@ -120,11 +141,9 @@ except ImportError:
 
 # ─── httpx (HTTP client com streaming e timeouts segmentados) ─────────────────
 def _ensure_httpx():
-    try:
-        import httpx as _h
-        return _h, True
-    except ImportError:
-        pass
+    # Tardio (Rodada 11): instalado -> proxy, importado so na primeira chamada HTTP.
+    if _module_available("httpx"):
+        return _LazyModule("httpx"), True
     try:
         import subprocess as _sp
         _sp.run(
@@ -6374,8 +6393,28 @@ def _validate_config_once() -> None:
     if _CONFIG_VALIDATED:
         return
     _CONFIG_VALIDATED = True
-    for w in _validate_config():
+    avisos = _validate_config()
+    if not avisos:
+        return
+    # Rodada 11: "once" era por processo, e cada hook e um processo novo (969 linhas iguais no
+    # log em 3 dias). Agora o mesmo conjunto de avisos sai uma vez por dia.
+    marca = _gatekeeper_path("gatekeeper_config_warned.json")
+    assinatura = hashlib.sha256("\n".join(avisos).encode("utf-8")).hexdigest()[:16]
+    hoje = time.strftime("%Y-%m-%d")
+    try:
+        with open(marca, encoding="utf-8") as f:
+            anterior = json.load(f)
+        if anterior.get("sig") == assinatura and anterior.get("day") == hoje:
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    for w in avisos:
         log(f"[CONFIG] {w}")
+    try:
+        with open(marca, "w", encoding="utf-8") as f:
+            json.dump({"sig": assinatura, "day": hoje}, f)
+    except OSError:
+        pass
 
 # ─── Ask remoto via Telegram (Fase 5B) ───────────────────────────────────────
 # Classes de desfecho de uma chamada ao Telegram. Sem elas nao existe "nova tentativa

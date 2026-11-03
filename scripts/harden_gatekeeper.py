@@ -66,12 +66,10 @@ def harden_text(source: str) -> str:
         re.DOTALL,
     )
     replacement = '''def _ensure_httpx():
-    """Import httpx if installed; never invoke pip from a Claude Code hook."""
-    try:
-        import httpx as _h
-        return _h, True
-    except ImportError:
-        return None, False
+    """Lazy httpx if installed; never invoke pip from a Claude Code hook."""
+    if _module_available("httpx"):
+        return _LazyModule("httpx"), True
+    return None, False
 
 httpx, HAS_HTTPX = _ensure_httpx()'''
     updated, count = ensure_pattern.subn(replacement, source, count=1)

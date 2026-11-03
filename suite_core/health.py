@@ -68,6 +68,7 @@ class SuiteHealthReport:
 
 MANAGED_SCRIPTS = (
     "gatekeeper.py",
+    "run_gatekeeper.py",
     "governor_barrier.py",
     "governor_monitor_start.py",
     "governor_inflight_end.py",
