@@ -88,6 +88,7 @@ def list_open(base_dir=None, *, clock: Callable[[], float] = time.time) -> list:
     if not pasta.is_dir():
         return []
     agora = float(clock())
+    _gc_periodico(base_dir, agora)
     achados = []
     for caminho in pasta.glob("*.json"):
         dados = _ler(caminho)
@@ -200,6 +201,27 @@ def close(card_id: str, *, base_dir=None, clock: Callable[[], float] = time.time
         dados["state"] = CLOSED
         return True
     _cas(card_id, base_dir, clock, _mut)
+
+
+# Rodada 11: `gc()` existia e ninguem chamava — 501 cards acumulados, e cada `list_open` (home a
+# cada 5s, Acoes) parseava todos. Agora a propria listagem recolhe, no maximo a cada 10 min.
+GC_INTERVAL_S = 600.0
+_ULTIMO_GC = {"ts": None}
+
+
+def reset_gc_clock() -> None:
+    _ULTIMO_GC["ts"] = None
+
+
+def _gc_periodico(base_dir, agora: float) -> None:
+    ultimo = _ULTIMO_GC["ts"]
+    if ultimo is not None and 0 <= agora - ultimo < GC_INTERVAL_S:
+        return
+    _ULTIMO_GC["ts"] = agora
+    try:
+        gc(base_dir=base_dir, clock=lambda: agora)
+    except Exception:
+        pass
 
 
 def gc(*, base_dir=None, clock: Callable[[], float] = time.time) -> int:

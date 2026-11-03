@@ -51,25 +51,64 @@ def _soma_usage(registro: dict, acc: dict) -> None:
             acc[campo_acc] = acc.get(campo_acc, 0) + int(valor)
 
 
+# Rodada 11: o transcript so cresce (append). A API da Mini App e um processo longo e o dashboard
+# chama isto a cada 5s; reler 52MB custava 446ms por chamada. O cache guarda, por arquivo, o
+# offset ja somado e a soma — so o trecho novo e lido. Arquivo menor que o offset = recomeca.
+_CACHE: dict = {}
+_LIDOS = {"bytes": 0}
+
+
+def reset_cache() -> None:
+    _CACHE.clear()
+    _LIDOS["bytes"] = 0
+
+
+def bytes_read() -> int:
+    """Total de bytes lidos do disco por este modulo (medicao e teste)."""
+    return _LIDOS["bytes"]
+
+
+def _somar_linhas(bloco: bytes, acc: dict) -> None:
+    for bruta in bloco.split(b"\n"):
+        if b'"type":"assistant"' not in bruta and b'"type": "assistant"' not in bruta:
+            # Filtro barato antes do parse, mesmo truque de plan_review/transcript.py.
+            continue
+        try:
+            registro = json.loads(bruta.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if isinstance(registro, dict) and registro.get("type") == "assistant":
+            _soma_usage(registro, acc)
+
+
+def _acc_incremental(alvo: Path) -> dict:
+    chave = str(alvo.resolve())
+    tamanho = alvo.stat().st_size
+    estado = _CACHE.get(chave)
+    if estado is None or tamanho < estado["offset"]:
+        estado = {"offset": 0, "acc": {}}
+    if tamanho > estado["offset"]:
+        with open(alvo, "rb") as handle:
+            handle.seek(estado["offset"])
+            novo = handle.read(tamanho - estado["offset"])
+        _LIDOS["bytes"] += len(novo)
+        fim = novo.rfind(b"\n")
+        if fim >= 0:
+            # So linhas completas; a ultima, ainda sendo escrita, fica para a proxima leitura.
+            acc = dict(estado["acc"])
+            _somar_linhas(novo[:fim], acc)
+            estado = {"offset": estado["offset"] + fim + 1, "acc": acc}
+    _CACHE[chave] = estado
+    return estado["acc"]
+
+
 def tokens_for_transcript(transcript_path, *, session_id: str = "") -> SessionTokens:
-    """Lê o arquivo INTEIRO e soma `usage` de toda linha `assistant` — não só o fim."""
+    """Soma `usage` de TODA linha `assistant` do arquivo — lendo do disco só o trecho novo."""
     alvo = Path(str(transcript_path or ""))
     if not alvo.is_file():
         return SessionTokens(session_id=session_id, available=False)
-    acc: dict = {}
     try:
-        with open(alvo, encoding="utf-8", errors="replace") as handle:
-            for linha in handle:
-                if '"type":"assistant"' not in linha and '"type": "assistant"' not in linha:
-                    # Filtro barato antes do parse, mesmo truque de plan_review/transcript.py.
-                    continue
-                try:
-                    registro = json.loads(linha)
-                except ValueError:
-                    continue
-                if registro.get("type") != "assistant":
-                    continue
-                _soma_usage(registro, acc)
+        acc = _acc_incremental(alvo)
     except OSError:
         return SessionTokens(session_id=session_id, available=False)
     return SessionTokens(session_id=session_id, input_tokens=acc.get("input_tokens", 0),
