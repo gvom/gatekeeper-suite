@@ -211,6 +211,14 @@
 
   var ORDEM_PISO = { strict: 0, balanced: 1, open: 2 };
 
+  // Rodada 11: a tela de decisão (app.js) usa o mesmo select de piso e a mesma confirmação.
+  window.GK_UI = {
+    floorSelect: floorSelect,
+    confirm: confirmar,
+    lowersFloor: function (de, para) { return ORDEM_PISO[para] > ORDEM_PISO[de]; },
+    lowerFloorQuestion: function (piso) { return L.lowerFloorQ + piso + L.confirmQ; }
+  };
+
   function postAuto(ctx, h, s, corpo, rollback) {
     return h.api(ctx, 'POST', 'sessions-auto/' + encodeURIComponent(s.sessionId), corpo)
       .then(function (r) { s.auto = r.auto; haptic('success'); })
@@ -244,10 +252,13 @@
     });
   }
 
-  function liveSwitch(ctx, h, s) {
+  function liveSwitch(ctx, h, s, redraw) {
     return switchRow(h, L.live, null, s.live, false, function (ligado, sw) {
       h.api(ctx, 'POST', 'live-toggle/' + encodeURIComponent(s.sessionId), { enabled: ligado })
-        .then(function () { s.live = ligado; haptic('success'); })
+        .then(function () {
+          // Rodada 11: o botão "Ver live" só aparecia depois de recarregar a tela.
+          s.live = ligado; haptic('success'); sw.blur(); if (redraw) redraw();
+        })
         .catch(function (erro) {
           sw.checked = !ligado;
           h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger');
@@ -255,12 +266,12 @@
     });
   }
 
-  function autoControls(ctx, h, s) {
+  function autoControls(ctx, h, s, redraw) {
     var caixa = h.el('div', 'session-controls');
     var auto = s.auto || { enabled: false, floor: 'strict' };
     caixa.appendChild(autoSwitch(ctx, h, s, auto));
     caixa.appendChild(floorControl(ctx, h, s, auto));
-    caixa.appendChild(liveSwitch(ctx, h, s));
+    caixa.appendChild(liveSwitch(ctx, h, s, redraw));
     return caixa;
   }
 
@@ -350,9 +361,16 @@
     if (s.goal) card.appendChild(h.el('p', 'session-goal', s.goal));
     if (s.currentPhase) card.appendChild(h.el('p', 'session-phase', s.currentPhase));
     card.appendChild(sessionMeta(h, s));
-    card.appendChild(autoControls(ctx, h, s));
+    var acoes = sessionActions(ctx, h, s, refresh);
+    // Redesenha só a barra de ações deste card (ex.: "Ver live" ao ligar o live), sem esperar o
+    // próximo polling nem roubar o foco dos outros controles.
+    card.appendChild(autoControls(ctx, h, s, function () {
+      var nova = sessionActions(ctx, h, s, refresh);
+      card.replaceChild(nova, acoes);
+      acoes = nova;
+    }));
     (s.links || []).forEach(function (l) { card.appendChild(linkRow(ctx, h, s, l, refresh)); });
-    card.appendChild(sessionActions(ctx, h, s, refresh));
+    card.appendChild(acoes);
     return card;
   }
 
@@ -381,7 +399,10 @@
     }
     function ocupado() {
       var foco = document.activeElement;
-      return window.__gkSheetOpen || (foco && /^(SELECT|TEXTAREA|INPUT)$/.test(foco.tagName));
+      // Checkbox/switch e select fechado não estão "em edição": antes, o foco que ficava no
+      // switch tocado bloqueava todo redesenho da home até tocar em outro lugar.
+      if (!foco || foco.type === 'checkbox' || foco.tagName === 'SELECT') return !!window.__gkSheetOpen;
+      return window.__gkSheetOpen || /^(TEXTAREA|INPUT)$/.test(foco.tagName);
     }
     function carregar() {
       return h.api(ctx, 'GET', 'dashboard').then(function (resp) {
@@ -393,7 +414,7 @@
       if (!resp || resp.ok !== true) { h.fallback(undefined, function () { h.go('home'); }); return; }
       root.appendChild(lista);
       desenhar(resp);
-      h.every(5000, function () { carregar().catch(function () { /* próximo ciclo tenta */ }); });
+      h.poll(5000, carregar);
     }).catch(function () { limpar(); h.fallback(undefined, function () { h.go('home'); }); });
   };
 
@@ -419,12 +440,17 @@
     root.appendChild(partes.sub);
     root.appendChild(partes.tela);
     root.appendChild(partes.rodape);
-    liveRefresh(ctx, h, sid, partes).then(function () {
-      h.every(3000, function () { liveRefresh(ctx, h, sid, partes).catch(function () {}); });
-    }).catch(function (erro) {
-      var st = httpStatus(erro);
-      partes.tela.textContent = st === '409' ? L.liveOff : (L.fail + st + L.failEnd);
-    });
+    // Rodada 11: o polling nasce sempre (antes só se a 1ª chamada desse certo), não sobrepõe
+    // chamadas, pausa com o app em segundo plano e recua depois de erro.
+    partes.tela.textContent = L.liveEmpty;
+    h.poll(3000, function () {
+      return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
+        var st = httpStatus(erro);
+        if (st === '409') partes.tela.textContent = L.liveOff;
+        else partes.rodape.textContent = L.fail + st + L.failEnd;
+        throw erro;
+      });
+    }, { immediate: true });
   };
 
   function sheetButtons(h, rotuloOk, aoOk, fechar) {

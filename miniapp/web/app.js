@@ -24,7 +24,7 @@
           permAllow: 'Permitir',
           permAlreadyChat: 'Já decidido pelo chat.',
           permAutoOn: 'Ativar automático', permAutoOff: 'Desligar automático',
-          permFloorUp: 'Subir piso', permFloorDown: 'Descer piso', permFloorNow: 'Piso atual: ',
+          permFloorNow: 'Piso atual: ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
           permApplying: 'Aplicando…',
           permStateFail: 'Não foi possível aplicar agora — tente de novo.', retry: 'Tentar de novo',
           actions: 'Ações', emptyActions: 'Nada pendente por aqui agora.',
@@ -53,7 +53,7 @@
           permAllow: 'Allow',
           permAlreadyChat: 'Already decided in chat.',
           permAutoOn: 'Turn autonomous on', permAutoOff: 'Turn autonomous off',
-          permFloorUp: 'Raise floor', permFloorDown: 'Lower floor', permFloorNow: 'Current floor: ',
+          permFloorNow: 'Current floor: ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
           permApplying: 'Applying…',
           permStateFail: 'Could not apply now — try again.', retry: 'Try again',
           actions: 'Actions', emptyActions: 'Nothing pending here right now.',
@@ -485,6 +485,29 @@
     root.appendChild(backLink(ctx));
     var cardId = ctx.card || '';
     var limpar = h.skeleton(root);
+    // Select de piso compartilhado com a home (`window.GK_UI`, screens_sessions.js). Sem sessao
+    // conhecida ou sem o modulo, nao ha select: o piso segue visivel so como texto.
+    function floorPicker(ctx2, sid, estado, aoAplicar) {
+      var ui = window.GK_UI;
+      if (!sid || !ui || typeof ui.floorSelect !== 'function') return null;
+      var caixa = ui.floorSelect(helpers(ctx2), estado.floor, false, function (piso, sel) {
+        var anterior = estado.floor;
+        var aplicar = function () {
+          sel.disabled = true;
+          api(ctx2, 'POST', 'sessions-auto/' + encodeURIComponent(sid), { floor: piso })
+            .then(function () { aoAplicar(piso); })
+            .catch(function () { sel.value = anterior; showToast(L.permStateFail, 'danger'); })
+            .then(function () { sel.disabled = false; });
+        };
+        if (ui.lowersFloor(anterior, piso)) {
+          ui.confirm(ui.lowerFloorQuestion(piso)).then(function (ok) {
+            if (ok) aplicar(); else sel.value = anterior;
+          });
+        } else { aplicar(); }
+      });
+      caixa.classList.add('perm-floor');
+      return caixa;
+    }
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
       limpar();
       if (json.kind !== 'permission') { root.appendChild(h.el('p', 'err', L.permUnavailable)); return; }
@@ -501,8 +524,12 @@
       stateBar.className = 'actions state-actions';
       var floorLabel = h.el('p', 'meta', '');
       var autoBtn = document.createElement('button');
-      var upBtn = iconLabel('button', 'arrow-up', L.permFloorUp);
-      var downBtn = iconLabel('button', 'arrow-down', L.permFloorDown);
+      // Rodada 11: o piso virou um select (o mesmo da home), visivel so com o autonomo ativo, e
+      // grava direto por `sessions-auto/<sid>` em vez de subir/descer um passo pelo laco do hook.
+      var floorBox = floorPicker(ctx, json.sessionId, estado, function (piso) {
+        estado.floor = piso;
+        floorLabel.textContent = L.permFloorNow + piso;
+      });
 
       function refreshEstado(auto, floor) {
         estado.auto = !!auto;
@@ -510,10 +537,14 @@
         clear(autoBtn);
         autoBtn.appendChild(icon(estado.auto ? 'x' : 'play'));
         autoBtn.appendChild(document.createTextNode(' ' + (estado.auto ? L.permAutoOff : L.permAutoOn)));
-        floorLabel.textContent = L.permFloorNow + estado.floor;
+        floorLabel.textContent = estado.auto ? L.permFloorNow + estado.floor : '';
+        if (floorBox) {
+          floorBox.hidden = !estado.auto;
+          floorBox.querySelector('select').value = estado.floor;
+        }
       }
       function setBusy(v) {
-        autoBtn.disabled = v; upBtn.disabled = v; downBtn.disabled = v;
+        autoBtn.disabled = v;
         if (v) floorLabel.textContent = L.permApplying;
       }
       // O laco que aplica a acao (gatekeeper.py) leva uns 5-10s de verdade (varias voltas do
@@ -542,14 +573,11 @@
           .then(function () { setBusy(false); });
       }
       autoBtn.onclick = function () { sendState(estado.auto ? 'C' : 'A'); };
-      upBtn.onclick = function () { sendState('U'); };
-      downBtn.onclick = function () { sendState('B'); };
       refreshEstado(payload.auto, payload.floor);
       root.appendChild(floorLabel);
       stateBar.appendChild(autoBtn);
-      stateBar.appendChild(upBtn);
-      stateBar.appendChild(downBtn);
       root.appendChild(stateBar);
+      if (floorBox) root.appendChild(floorBox);
     }).catch(function () { limpar(); h.fallback(undefined, function () { renderScreen(ctx); }); });
   };
 
@@ -669,14 +697,50 @@
     return { el: el, clear: clear, api: api, L: L, fallback: showFallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
              every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
+             poll: poll,
              backLink: function () { return backLink(ctx); } };
   }
 
   // Rodada 10: timers de polling (home 5s, live 3s) vivem só enquanto a tela está aberta.
   var screenTimers = [];
+  // Rodada 11: cada tela ganha um token. Um polling que nasce depois de `stopTimers` (resposta
+  // lenta da 1a chamada) nao vaza para a tela seguinte: confere o token e morre sozinho.
+  var screenToken = 0;
   function stopTimers() {
-    screenTimers.forEach(function (id) { clearInterval(id); });
+    screenToken += 1;
+    screenTimers.forEach(function (id) { clearInterval(id); clearTimeout(id); });
     screenTimers = [];
+  }
+
+  // initData vale 1h no servidor (initdata.py); depois toda chamada volta 404 vazio, de
+  // proposito. Sem este aviso, live e home paravam de atualizar em silencio.
+  var INITDATA_MAX_AGE_S = 3600;
+  var avisoVencido = false;
+  function avisarSeVencido() {
+    var auth = 0;
+    try { auth = Number(new URLSearchParams((tg && tg.initData) || '').get('auth_date') || 0); }
+    catch (e) { auth = 0; }
+    if (avisoVencido || !auth || (Date.now() / 1000 - auth) < INITDATA_MAX_AGE_S - 30) return;
+    avisoVencido = true;
+    showToast(L.sessionExpired, 'danger');
+  }
+  // `fn` devolve uma Promise. Uma chamada por vez; pausa com o app em segundo plano; recua
+  // (dobra ate 30s) depois de erro e volta ao ritmo normal no primeiro acerto.
+  function poll(ms, fn, opcoes) {
+    var meu = screenToken;
+    var falhas = 0;
+    function agendar(atraso) {
+      if (meu === screenToken) screenTimers.push(setTimeout(rodar, atraso));
+    }
+    function rodar() {
+      if (meu !== screenToken) return;
+      if (document.hidden) { agendar(ms); return; }
+      var p;
+      try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
+      p.then(function () { falhas = 0; }, function () { falhas += 1; avisarSeVencido(); })
+        .then(function () { agendar(falhas ? Math.min(ms * Math.pow(2, falhas), 30000) : ms); });
+    }
+    if (opcoes && opcoes.immediate) rodar(); else agendar(ms);
   }
   function go(screen, extra) {
     var novo = { api: currentCtx.api, who: currentCtx.who, screen: screen, card: '', session: '' };

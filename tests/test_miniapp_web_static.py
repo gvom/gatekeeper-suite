@@ -119,6 +119,29 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("localStorage", plano)                      # rascunho
         self.assertIn("clearDraft", plano)                        # limpo ao enviar
 
+    def test_rodada11_live_e_home_atualizam_e_piso_e_select(self):
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        sessoes = (WEB / "screens_sessions.js").read_text(encoding="utf-8")
+        # Polling com token de tela, sem sobreposicao, pausa em segundo plano e recuo.
+        self.assertIn("function poll(ms, fn, opcoes)", js)
+        self.assertIn("screenToken", js)
+        self.assertIn("document.hidden", js)
+        self.assertIn("sessionExpired", js)
+        # Live: polling nasce sempre (antes so apos o 1o acerto); home usa o mesmo poll.
+        self.assertIn("h.poll(3000", sessoes)
+        self.assertIn("h.poll(5000, carregar)", sessoes)
+        self.assertNotIn("h.every(", sessoes)
+        # Ligar o live redesenha a barra do card na hora; checkbox em foco nao trava a home.
+        self.assertIn("card.replaceChild(nova, acoes)", sessoes)
+        self.assertIn("foco.type === 'checkbox'", sessoes)
+        # Decisao: select de piso compartilhado, so com autonomo; sem botoes subir/descer.
+        self.assertIn("window.GK_UI", sessoes)
+        self.assertIn("floorBox.hidden = !estado.auto", js)
+        self.assertNotIn("permFloorUp", js)
+        self.assertNotIn("sendState('U')", js)
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn("app.js?v=32", html)
+
     def test_chips_de_backend_ativado_desativado_existem(self):
         # Rodada 6: GATEKEEPER_BACKEND_DISABLED ganha o mesmo componente de chips da Fase 15
         # (multi-selecao), semantica invertida (chip = ativado, valor gravado = desativados).

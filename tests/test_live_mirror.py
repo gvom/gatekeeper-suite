@@ -49,6 +49,36 @@ class ApiFake:
         return {"ok": True}
 
 
+class TestRenderActivity(unittest.TestCase):
+    """Rodada 11: o live da Mini App ficava parado durante ferramentas longas e subagentes."""
+
+    def _linhas(self):
+        return [
+            _assistant({"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}}),
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "content": "\n  42 passed in 3s\nmais"}]}},
+        ]
+
+    def test_resultado_so_com_activity(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = _transcript(d, self._linhas())
+            self.assertNotIn("42 passed", lm.render(path))  # chat do Telegram: igual a antes
+            self.assertIn("  ⎿ 42 passed in 3s", lm.render(path, activity=True))
+
+    def test_subagente_ativo_aparece(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = _transcript(d, self._linhas())
+            pasta = os.path.join(d, "t", "subagents")
+            os.makedirs(pasta)
+            _transcript(pasta, [_assistant({"type": "tool_use", "name": "Grep",
+                                            "input": {"pattern": "def render"}})])
+            texto = lm.render(path, activity=True)
+            self.assertIn("↳ subagente ● Grep(def render)", texto)
+            self.assertNotIn("subagente", lm.render(path))
+
+
 class TestRender(unittest.TestCase):
     def test_texto_e_tool_colapsado_sem_resultado(self):
         import tempfile

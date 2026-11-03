@@ -170,24 +170,57 @@ def _tool_target(entrada: dict) -> str:
     return ""
 
 
-def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
-           redact: Optional[Callable[[str], str]] = None) -> str:
-    """Texto do exemplo do dono: assistant integral + `● Tool(alvo)`; sem resultados.
+def _tool_result_line(bloco: dict) -> str:
+    """Primeira linha não vazia de um tool_result, curta (só no live da Mini App)."""
+    conteudo = bloco.get("content")
+    if isinstance(conteudo, list):
+        conteudo = "\n".join(str(c.get("text") or "") for c in conteudo
+                             if isinstance(c, dict) and c.get("type") == "text")
+    for linha in str(conteudo or "").splitlines():
+        linha = linha.strip()
+        if linha:
+            return "  ⎿ " + (linha[:117] + "…" if len(linha) > 118 else linha)
+    return ""
 
-    Lê só a CAUDA do transcript (256KB) e devolve os ÚLTIMOS `budget` chars após o
-    redact — o transcript pode conter QUALQUER coisa; redigir ANTES do corte é a
-    mesma regra do P09.
-    """
-    if not transcript_path or not str(transcript_path).lower().endswith(".jsonl"):
-        return ""
+
+def _read_tail(caminho: str, limite: int = 262_144) -> str:
     try:
-        with open(transcript_path, "rb") as f:
+        with open(caminho, "rb") as f:
             f.seek(0, os.SEEK_END)
             tamanho = f.tell()
-            f.seek(max(0, tamanho - 262_144))
-            bruto = f.read().decode("utf-8", errors="replace")
+            f.seek(max(0, tamanho - limite))
+            return f.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _subagent_lines(transcript_path: str, *, now: Optional[float] = None,
+                    recent_s: float = 600.0, per_agent: int = 4) -> List[str]:
+    """Últimas ferramentas dos subagentes ativos (`<sessao>/subagents/*.jsonl` recentes)."""
+    pasta = os.path.join(os.path.splitext(transcript_path)[0], "subagents")
+    try:
+        nomes = [n for n in os.listdir(pasta) if n.endswith(".jsonl")]
+    except OSError:
+        return []
+    agora = time.time() if now is None else now
+    recentes = []
+    for nome in nomes:
+        caminho = os.path.join(pasta, nome)
+        try:
+            mtime = os.path.getmtime(caminho)
+        except OSError:
+            continue
+        if agora - mtime <= recent_s:
+            recentes.append((mtime, caminho))
+    linhas: List[str] = []
+    for _mtime, caminho in sorted(recentes)[-3:]:
+        ferramentas = [l for l in _parts(_read_tail(caminho, 65_536), activity=False)
+                       if l.startswith("● ")][-per_agent:]
+        linhas.extend("  ↳ subagente " + l for l in ferramentas)
+    return linhas
+
+
+def _parts(bruto: str, *, activity: bool) -> List[str]:
     partes: List[str] = []
     for linha in bruto.splitlines():
         linha = linha.strip()
@@ -197,9 +230,20 @@ def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
             entrada = json.loads(linha)
         except ValueError:
             continue
-        if not isinstance(entrada, dict) or entrada.get("type") != "assistant":
-            continue  # resultado de ferramenta/usuário NÃO entram no espelho
+        if not isinstance(entrada, dict):
+            continue
         conteudo = (entrada.get("message") or {}).get("content")
+        if entrada.get("type") == "user":
+            # Resultado de ferramenta: só com `activity`, e só a primeira linha.
+            if activity and isinstance(conteudo, list):
+                for bloco in conteudo:
+                    if isinstance(bloco, dict) and bloco.get("type") == "tool_result":
+                        resumo = _tool_result_line(bloco)
+                        if resumo:
+                            partes.append(resumo)
+            continue
+        if entrada.get("type") != "assistant":
+            continue
         if isinstance(conteudo, str):
             if conteudo.strip():
                 partes.append(conteudo.strip())
@@ -215,6 +259,29 @@ def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
                 nome = str(bloco.get("name") or "?")
                 alvo = _tool_target(bloco)
                 partes.append(f"● {nome}({alvo})" if alvo else f"● {nome}()")
+    return partes
+
+
+def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
+           redact: Optional[Callable[[str], str]] = None, activity: bool = False) -> str:
+    """Texto do exemplo do dono: assistant integral + `● Tool(alvo)`; sem resultados.
+
+    Lê só a CAUDA do transcript (256KB) e devolve os ÚLTIMOS `budget` chars após o
+    redact — o transcript pode conter QUALQUER coisa; redigir ANTES do corte é a
+    mesma regra do P09.
+
+    `activity=True` (Rodada 11, só a tela live da Mini App): acrescenta a primeira linha de cada
+    resultado de ferramenta e as últimas ferramentas dos subagentes ativos. O chat do Telegram
+    chama sem `activity` e recebe exatamente o texto de antes.
+    """
+    if not transcript_path or not str(transcript_path).lower().endswith(".jsonl"):
+        return ""
+    bruto = _read_tail(transcript_path)
+    if not bruto:
+        return ""
+    partes = _parts(bruto, activity=activity)
+    if activity:
+        partes.extend(_subagent_lines(transcript_path))
     texto = "\n".join(partes).strip()
     if not texto:
         return ""

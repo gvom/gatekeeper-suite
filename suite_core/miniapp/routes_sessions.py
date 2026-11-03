@@ -128,7 +128,8 @@ def live_get(verified, body: dict, session_id: str) -> Tuple[int, dict]:
         # Sem redator, o transcript nao sai da maquina (mesma regra do Stop hook).
         return 503, {"ok": False, "code": "no_redactor"}
     caminho = transcript_for_session(session_id)
-    texto = live_mirror.render(str(caminho or ""), redact=redact_text, budget=12000) if caminho else ""
+    texto = (live_mirror.render(str(caminho or ""), redact=redact_text, budget=12000, activity=True)
+             if caminho else "")
     return 200, {"ok": True, "sessionId": session_id, "name": viva.name, "cwd": viva.cwd,
                  "status": viva.status, "text": texto, "ts": time.time()}
 

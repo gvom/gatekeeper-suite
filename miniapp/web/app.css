@@ -413,4 +413,4 @@ pre.cmd { font-size: 12px; user-select: all; }
 .ann-note { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
 /* `display:flex` do #tabs vencia o atributo `hidden`: nas telas contextuais (plano, permissão,
    live) sobrava uma faixa fixa vazia cobrindo o fim do conteúdo. */
-#tabs[hidden], [hidden].sheet-backdrop, .decision-panel[hidden] { display: none; }
+#tabs[hidden], [hidden].sheet-backdrop, .decision-panel[hidden], .perm-floor[hidden] { display: none; }
