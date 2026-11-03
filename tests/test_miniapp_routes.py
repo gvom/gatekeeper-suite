@@ -199,6 +199,32 @@ class CardRoutesTests(unittest.TestCase):
         status, corpo = routes.card_answer(VERIFIED, {"answers": {"0": [0]}}, card.id)
         self.assertEqual((status, corpo["code"]), (409, "not_open"))
 
+    def test_answer_question_outro_e_nota(self):
+        # Rodada 11: "Outro" com texto livre e nota por pergunta, como no prompt do Claude Code.
+        from suite_core.miniapp import decision_inbox as inbox
+        card = self._card()
+        corpo = {"answers": {"0": {"options": [], "other": "nenhuma, use X", "notes": "pensei\nmelhor"}}}
+        self.assertEqual(routes.card_answer(VERIFIED, corpo, card.id)[0], 200)
+        carga = inbox.take(card.id)
+        self.assertEqual(carga["answers"], {"0": []})
+        self.assertEqual(carga["other"], {"0": "nenhuma, use X"})
+        self.assertEqual(carga["notes"], {"0": "pensei\nmelhor"})
+
+    def test_answer_question_formato_novo_recusa_o_invalido(self):
+        card = self._card()
+        for ruim in ({"0": {"options": []}},                          # nada escolhido nem escrito
+                     {"0": {"options": [0], "other": "x" * 2001}},   # texto acima do teto
+                     {"0": {"options": [0], "notes": 5}},             # nota nao e texto
+                     {"0": {"options": [9]}}):                        # indice fora
+            self.assertEqual(routes.card_answer(VERIFIED, {"answers": ruim}, card.id)[0], 400, ruim)
+
+    def test_answer_question_remove_controles_do_texto(self):
+        from suite_core.miniapp import decision_inbox as inbox
+        card = self._card()
+        corpo = {"answers": {"0": {"options": [1], "other": "a\x1b[31mb\x00c"}}}
+        self.assertEqual(routes.card_answer(VERIFIED, corpo, card.id)[0], 200)
+        self.assertEqual(inbox.take(card.id)["other"], {"0": "a[31mbc"})
+
     def test_answer_plan(self):
         card = self._card(kind="plan", options=["execute", "modify"], payload={})
         self.assertEqual(routes.card_answer(VERIFIED, {"value": "auto_review"}, card.id)[0], 400)

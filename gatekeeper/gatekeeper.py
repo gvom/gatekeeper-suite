@@ -7622,19 +7622,40 @@ def _question_options(question: dict) -> List[dict]:
     return [o for o in options if isinstance(o, dict) and o.get("label")]
 
 
-def _question_answers(questions: List[dict], chosen: dict) -> dict:
+def _question_answers(questions: List[dict], chosen: dict,
+                      other: Optional[dict] = None) -> dict:
     """Monta o mapa `answers` (pergunta -> label, ou lista quando multiSelect).
 
-    `chosen` mapeia indice da pergunta -> lista de indices de opcao.
+    `chosen` mapeia indice da pergunta -> lista de indices de opcao. `other` (Rodada 11) mapeia
+    indice -> texto livre do "Outro": em pergunta simples ele E a resposta; em multiSelect entra
+    no fim da lista, como no prompt do Claude Code.
     """
+    other = other or {}
     answers: dict = {}
     for index, question in enumerate(questions):
         options = _question_options(question)
         picks = [options[i]["label"] for i in chosen.get(index, []) if 0 <= i < len(options)]
+        livre = str(other.get(index) or "").strip()
+        if livre:
+            picks = (picks + [livre]) if question.get("multiSelect") else [livre]
         if not picks:
             continue
         answers[str(question.get("question", ""))] = picks if question.get("multiSelect") else picks[0]
     return answers
+
+
+# Extras da ultima resposta da Mini App (Rodada 11): "Outro" e notas por indice de pergunta.
+_QUESTION_EXTRAS: dict = {"other": {}, "notes": {}}
+
+
+def _question_annotations(questions: List[dict], notes: Optional[dict]) -> dict:
+    """`annotations` do AskUserQuestion: pergunta -> {"notes": texto}."""
+    saida: dict = {}
+    for index, question in enumerate(questions):
+        nota = str((notes or {}).get(index) or "").strip()
+        if nota:
+            saida[str(question.get("question", ""))] = {"notes": nota}
+    return saida
 
 
 # Respostas do formulario, para a passagem `PermissionRequest` do MESMO AskUserQuestion. Medido
@@ -7804,8 +7825,11 @@ def _miniapp_question_card(questions: List[dict], context: str, session_id: str 
         payload = {"questions": [{"header": str(q.get("header") or ""),
                                   "question": str(q.get("question") or ""),
                                   "multiSelect": bool(q.get("multiSelect")),
+                                  # Rodada 11: `preview` passa (redigido, com teto) para a Mini
+                                  # mostrar a previa da opcao como o prompt do Claude Code.
                                   "options": [{"label": str(o.get("label") or ""),
-                                               "description": str(o.get("description") or "")}
+                                               "description": str(o.get("description") or ""),
+                                               "preview": redact(str(o.get("preview") or ""))[:2000]}
                                               for o in _question_options(q)]} for q in questions],
                    "context": redact(str(context or ""))[:QUESTION_CONTEXT_CHARS or 1500]}
         card = inbox.post_card("question", payload, opcoes, float(REMOTE_TIMEOUT),
@@ -7832,12 +7856,25 @@ def _miniapp_take_answers(card_id: str, questions: List[dict]) -> Optional[dict]
     respostas = carga.get("answers")
     if not isinstance(respostas, dict) or len(respostas) != len(questions):
         return None
+    # Rodada 11: "Outro" (texto livre) e nota por pergunta. Ficam em `_QUESTION_EXTRAS` para a
+    # montagem final do `updatedInput` (answers + annotations).
+    outros = carga.get("other") if isinstance(carga.get("other"), dict) else {}
+    notas = carga.get("notes") if isinstance(carga.get("notes"), dict) else {}
+    _QUESTION_EXTRAS["other"] = {int(k): str(v)[:2000] for k, v in outros.items()
+                                 if str(k).isdigit() and str(v).strip()}
+    _QUESTION_EXTRAS["notes"] = {int(k): str(v)[:2000] for k, v in notas.items()
+                                 if str(k).isdigit() and str(v).strip()}
     saida: dict = {}
     for indice, question in enumerate(questions):
         options = _question_options(question)
         escolha = respostas.get(str(indice))
-        if not isinstance(escolha, list) or not escolha:
+        if not isinstance(escolha, list):
             return None
+        if not escolha:
+            if indice not in _QUESTION_EXTRAS["other"]:
+                return None
+            saida[indice] = []
+            continue
         try:
             picks = sorted({int(x) for x in escolha})
         except (TypeError, ValueError):
@@ -8749,11 +8786,14 @@ def _handle_question_event_inner(event: dict) -> None:
             chosen = None
         # Resposta parcial confundiria o Claude: só assume o formulario completo.
         if chosen and len(chosen) == len(questions):
-            answers = _question_answers(questions, chosen)
+            answers = _question_answers(questions, chosen, _QUESTION_EXTRAS.get("other"))
             if len(answers) == len(questions):
                 _tn, tool_input = _resolve_tool_info(event)
                 updated_input = dict(tool_input)
                 updated_input["answers"] = answers
+                anotacoes = _question_annotations(questions, _QUESTION_EXTRAS.get("notes"))
+                if anotacoes:
+                    updated_input["annotations"] = anotacoes
                 reason = _t("reason_question_answered")
                 log(f"[QUESTION] respondido remotamente: {answers}")
                 _note_interaction_outcome("RESOLVED_ALLOW", "respondido via Telegram")

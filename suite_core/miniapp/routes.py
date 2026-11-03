@@ -99,25 +99,58 @@ def card_get(verified, body: dict, card_id: str):
                  "sessionId": str(dados.get("session_id") or "")}
 
 
+QUESTION_TEXT_MAX = 2000
+
+
+def _texto_livre(valor) -> "str | None":
+    """Texto do "Outro"/nota: string, sem controles (menos quebra de linha/tab), com teto."""
+    if valor is None:
+        return ""
+    if not isinstance(valor, str) or len(valor) > QUESTION_TEXT_MAX:
+        return None
+    limpo = "".join(c for c in valor if c in "\n\t" or ord(c) >= 32)
+    return limpo.strip()
+
+
+def _validate_question(options: list, respostas: dict):
+    """Rodada 11: cada pergunta aceita a lista antiga de indices OU
+    `{options: [...], other: "texto", notes: "texto"}`. "Outro" sozinho vale como resposta."""
+    if not isinstance(respostas, dict) or len(respostas) != len(options):
+        return None
+    saida, outros, notas = {}, {}, {}
+    for indice_q, opcoes in enumerate(options):
+        escolha = respostas.get(str(indice_q))
+        outro = nota = ""
+        if isinstance(escolha, dict):
+            outro, nota = _texto_livre(escolha.get("other")), _texto_livre(escolha.get("notes"))
+            if outro is None or nota is None:
+                return None
+            escolha = escolha.get("options") or []
+        if not isinstance(escolha, list) or (not escolha and not outro):
+            return None
+        try:
+            escolhidos = sorted({int(x) for x in escolha})
+        except (TypeError, ValueError):
+            return None
+        if any(not 0 <= i < len(opcoes) for i in escolhidos):
+            return None
+        saida[str(indice_q)] = escolhidos
+        if outro:
+            outros[str(indice_q)] = outro
+        if nota:
+            notas[str(indice_q)] = nota
+    resultado = {"answers": saida}
+    if outros:
+        resultado["other"] = outros
+    if notas:
+        resultado["notes"] = notas
+    return resultado
+
+
 def _validate_answer(kind: str, options: list, body: dict):
     """Devolve o payload normalizado ou None quando a forma nao bate com as opcoes do card."""
     if kind == "question":
-        respostas = body.get("answers")
-        if not isinstance(respostas, dict) or len(respostas) != len(options):
-            return None
-        saida = {}
-        for indice_q, opcoes in enumerate(options):
-            escolha = respostas.get(str(indice_q))
-            if not isinstance(escolha, list) or not escolha:
-                return None
-            try:
-                escolhidos = sorted({int(x) for x in escolha})
-            except (TypeError, ValueError):
-                return None
-            if any(not 0 <= i < len(opcoes) for i in escolhidos):
-                return None
-            saida[str(indice_q)] = escolhidos
-        return {"answers": saida}
+        return _validate_question(options, body.get("answers"))
     if kind == "plan":
         valor = str(body.get("value") or "")
         feedback = str(body.get("feedback") or "")

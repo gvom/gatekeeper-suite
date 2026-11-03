@@ -414,3 +414,55 @@ pre.cmd { font-size: 12px; user-select: all; }
 /* `display:flex` do #tabs vencia o atributo `hidden`: nas telas contextuais (plano, permissão,
    live) sobrava uma faixa fixa vazia cobrindo o fim do conteúdo. */
 #tabs[hidden], [hidden].sheet-backdrop, .decision-panel[hidden], .perm-floor[hidden] { display: none; }
+
+/* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
+.q-context { margin: var(--space-2) 0; color: var(--hint); font-size: var(--font-sm); }
+.q-context summary { cursor: pointer; padding: var(--space-1) 0; }
+.q-tabs { display: flex; gap: var(--space-2); align-items: center; overflow-x: auto;
+  padding: var(--space-1) 0 var(--space-2); scrollbar-width: none; }
+.q-progress { flex: 0 0 auto; color: var(--hint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.q-tab { width: auto; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent;
+  color: var(--hint); font-size: var(--font-sm); }
+.q-tab svg { width: 14px; height: 14px; }
+.q-tab-done { color: var(--fg); }
+.q-tab-on { background: var(--btn); border-color: var(--btn); color: var(--btn-fg); }
+.q-card { padding: var(--space-4); }
+.q-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.q-chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px;
+  font-weight: 600; letter-spacing: .02em; background: rgba(109, 94, 248, .18); color: #b3aaff; }
+.q-badge { color: var(--hint); font-size: 12px; }
+.q-title { margin: var(--space-3) 0 var(--space-3); font-size: var(--font-lg); line-height: 1.35;
+  font-weight: 600; }
+.q-options { display: flex; flex-direction: column; gap: var(--space-2); }
+.q-option { display: flex; align-items: flex-start; gap: var(--space-3); width: 100%; text-align: left;
+  min-height: 48px; padding: var(--space-3); border-radius: var(--radius-md);
+  border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+  transition: border-color var(--transition-fast), background var(--transition-fast); }
+.q-option:active { background: rgba(109, 94, 248, .10); }
+.q-option-on { border-color: var(--btn); background: rgba(109, 94, 248, .12); }
+.q-mark { flex: 0 0 22px; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
+  border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; }
+.q-mark-box { border-radius: 6px; }
+.q-option-on .q-mark { border-color: var(--btn); background: var(--btn); color: var(--btn-fg); }
+.q-mark svg { width: 14px; height: 14px; }
+.q-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.q-option-label { font-weight: 600; }
+.q-option-desc { color: var(--hint); font-size: var(--font-sm); line-height: 1.35; }
+.q-textarea { display: block; width: 100%; margin-top: var(--space-2); padding: var(--space-3);
+  border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg);
+  color: var(--fg); font: inherit; font-size: 15px; resize: vertical; }
+.q-textarea:focus { outline: none; border-color: var(--btn); }
+.q-note-toggle { margin-top: var(--space-3); display: inline-flex; align-items: center; gap: 6px; }
+.q-preview { margin-top: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md);
+  overflow: hidden; }
+.q-preview-label { display: block; padding: 6px var(--space-3); font-size: 12px; color: var(--hint);
+  border-bottom: 1px solid var(--border); }
+.q-preview-body { margin: 0; padding: var(--space-3); max-height: 40vh; overflow: auto;
+  font: 12.5px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre; }
+.q-nav { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+.q-nav button { flex: 1; min-height: 48px; }
+.q-review-item { padding: var(--space-3) 0; }
+.q-review-item + .q-review-item { border-top: 1px solid var(--border); }
+.q-review-q { margin: var(--space-2) 0 2px; color: var(--hint); font-size: var(--font-sm); }
+.q-review-a { margin: 0; font-weight: 600; }

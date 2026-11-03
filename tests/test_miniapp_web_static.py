@@ -13,7 +13,7 @@ WEB = Path(__file__).resolve().parent.parent / "miniapp" / "web"
 class WebStaticTests(unittest.TestCase):
     def test_arquivos_existem(self):
         for nome in ("index.html", "app.js", "app.css", "screens_read.js", "empty.svg",
-                     "screens_sessions.js", "screens_plan.js"):
+                     "screens_sessions.js", "screens_plan.js", "screens_question.js"):
             self.assertTrue((WEB / nome).is_file(), nome)
 
     def test_empty_svg_e_ilustracao_pura_sem_script(self):
@@ -28,7 +28,8 @@ class WebStaticTests(unittest.TestCase):
             self.assertNotIn(proibido, baixo, proibido)
 
     def test_sem_innerhtml_nem_eval(self):
-        for nome in ("app.js", "screens_read.js", "screens_sessions.js", "screens_plan.js"):
+        for nome in ("app.js", "screens_read.js", "screens_sessions.js", "screens_plan.js",
+                     "screens_question.js"):
             js = (WEB / nome).read_text(encoding="utf-8")
             for proibido in ("innerHTML", "outerHTML", "eval(", "document.write", "insertAdjacentHTML"):
                 self.assertNotIn(proibido, js, f"{nome}: {proibido}")
@@ -40,6 +41,7 @@ class WebStaticTests(unittest.TestCase):
         # Rodada 10: as telas novas sobrescrevem/usam o registro de app.js, entao vem depois dele.
         self.assertLess(html.index('src="app.js'), html.index('src="screens_sessions.js'))
         self.assertLess(html.index('src="screens_sessions.js'), html.index('src="screens_plan.js'))
+        self.assertLess(html.index('src="app.js'), html.index('src="screens_question.js'))
 
     def test_csp_no_html(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
@@ -141,6 +143,21 @@ class WebStaticTests(unittest.TestCase):
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn("app.js?v=32", html)
+
+    def test_rodada11_pergunta_no_padrao_do_claude_code(self):
+        q = (WEB / "screens_question.js").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("S.question = function", q)
+        self.assertNotIn("SCREENS.question = function", js)   # tela antiga saiu do app.js
+        self.assertIn("'q-chip'", q)                          # cabecalho como chip
+        self.assertIn("L.other", q)                           # "Outro" com texto livre
+        self.assertIn("notes: est.note.trim()", q)            # nota por pergunta
+        self.assertIn("alvo.preview", q)                      # previa da opcao
+        self.assertIn("function abas(", q)                    # uma pergunta por vez + abas
+        self.assertIn("function revisao(", q)                 # revisao antes de enviar
+        self.assertIn("mb.offClick(aoTocar)", q)              # MainButton limpo ao sair
+        self.assertIn("onLeave:", js)
+        self.assertIn("q-send'", q)                          # envio sem depender do MainButton
 
     def test_chips_de_backend_ativado_desativado_existem(self):
         # Rodada 6: GATEKEEPER_BACKEND_DISABLED ganha o mesmo componente de chips da Fase 15
