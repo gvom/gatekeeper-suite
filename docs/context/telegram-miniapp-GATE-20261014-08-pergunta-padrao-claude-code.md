@@ -72,7 +72,18 @@ exibe perguntas, e montar a tela com os melhores componentes. O dono escolheu:
 | `tests/test_miniapp_web_static.py` (+1) | chip, "Outro", nota, prévia, abas, revisão, limpeza do MainButton, `onLeave`, botão próprio; sem `innerHTML`; ordem dos scripts |
 
 **Resultados:**
-- Rotas e hook (antes de o Bash cair): 54 + 4 passed.
-- Ainda não rodaram, porque o Bash caiu por um hook do Docker fora da suíte:
-  - estáticos e `npm test`;
-  - smoke visual.
+- Rotas, hook e estáticos: 73 passed.
+- `npm test`: 28 passed.
+- `gatekeeper/test_gatekeeper.py`: 868 OK.
+
+**Smoke visual** (Chrome headless, 390×844, Telegram e API simulados; harness no scratchpad):
+- 5 capturas:
+  - pergunta 1 com prévia;
+  - pergunta 2 multiSelect com "Outro" e nota;
+  - revisão;
+  - decisão com o select de piso.
+- Nenhum erro de JS.
+- O POST enviado tem o formato esperado: `{options, other, notes}` por pergunta.
+- Ajustes feitos depois das capturas:
+  - o progresso da revisão mostra quantas foram respondidas;
+  - "Piso atual" só aparece quando não há select.
