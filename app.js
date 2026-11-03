@@ -15,10 +15,7 @@
           home: 'Início', preparing: 'Tela em preparação — use o chat.',
           proto: 'Versão do app e do servidor não batem. Atualize.',
           status: 'Status', config: 'Configuração', plan: 'Plano', question: 'Pergunta', permission: 'Permissão',
-          back: 'Voltar',
-          qUnavailable: 'Pergunta indisponível — responda pelo chat.', qAnswered: 'Esta pergunta já foi respondida.',
-          qSend: 'Enviar resposta', qAnswerAll: 'Responda todas as perguntas.',
-          qAlreadyChat: 'Já respondida pelo chat.', qSendFail: 'Não foi possível enviar (HTTP ',
+          back: 'Voltar', qSendFail: 'Não foi possível enviar (HTTP ',
           planConfirm: 'Confirmar:',
           permUnavailable: 'Pedido indisponível — decida pelo chat.', permAnswered: 'Este pedido já foi decidido.',
           permAllow: 'Permitir',
@@ -44,10 +41,7 @@
           home: 'Home', preparing: 'Screen in preparation — use chat.',
           proto: 'App and server versions differ. Update.',
           status: 'Status', config: 'Settings', plan: 'Plan', question: 'Question', permission: 'Permission',
-          back: 'Back',
-          qUnavailable: 'Question unavailable — answer in chat.', qAnswered: 'This question was already answered.',
-          qSend: 'Send answer', qAnswerAll: 'Answer every question.',
-          qAlreadyChat: 'Already answered in chat.', qSendFail: 'Could not send (HTTP ',
+          back: 'Back', qSendFail: 'Could not send (HTTP ',
           planConfirm: 'Confirm:',
           permUnavailable: 'Request unavailable — decide in chat.', permAnswered: 'This request was already decided.',
           permAllow: 'Allow',
@@ -277,91 +271,7 @@
     return a;
   }
 
-  // Fase 6b (Task 11): formulario da pergunta, respondido pela Mini App. `ctx.card` vem do
-  // fragmento (#screen=question&card=<id>), ja decodificado por `parseHash`.
-  SCREENS.question = function (ctx, root, h) {
-    root.appendChild(backLink(ctx));
-    var cardId = ctx.card || '';
-    var limpar = h.skeleton(root);
-    h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
-      limpar();
-      if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.qAnswered)); return; }
-      var perguntas = (json.payload && json.payload.questions) || [];
-      if (json.payload && json.payload.context) {
-        root.appendChild(h.el('pre', 'ctx', json.payload.context));
-      }
-      // Fase 4 do redesign: feedback de validacao inline (marcador por pergunta) e indicador de
-      // progresso (com mais de uma pergunta) — antes so se descobria o que faltava ao tentar
-      // enviar (tg.showAlert). Aditivo: o alerta final continua como rede de seguranca.
-      var progresso = perguntas.length > 1 ? h.el('p', 'meta', '') : null;
-      if (progresso) root.appendChild(progresso);
-      var form = document.createElement('form');
-      var marcadores = [];
-      perguntas.forEach(function (q, qi) {
-        var fs = document.createElement('fieldset');
-        var titulo = (q.header ? q.header + ' — ' : '') + q.question;
-        var legend = document.createElement('legend');
-        var marcador = document.createElement('span');
-        legend.appendChild(marcador);
-        legend.appendChild(document.createTextNode(' ' + titulo));
-        marcadores.push(marcador);
-        fs.appendChild(legend);
-        (q.options || []).forEach(function (o, oi) {
-          var label = document.createElement('label');
-          var input = document.createElement('input');
-          input.type = q.multiSelect ? 'checkbox' : 'radio';
-          input.name = 'q' + qi; input.value = String(oi);
-          label.appendChild(input);
-          var texto = ' ' + o.label + (o.description ? ' — ' + o.description : '');
-          label.appendChild(document.createTextNode(texto));
-          fs.appendChild(label);
-        });
-        form.appendChild(fs);
-      });
-      function atualizaValidacao() {
-        var respondidas = 0;
-        perguntas.forEach(function (q, qi) {
-          var ok = form.querySelectorAll('input[name="q' + qi + '"]:checked').length > 0;
-          if (ok) respondidas += 1;
-          h.clear(marcadores[qi]);
-          if (ok) marcadores[qi].appendChild(h.icon('check'));
-        });
-        if (progresso) progresso.textContent = respondidas + ' / ' + perguntas.length;
-      }
-      form.addEventListener('change', atualizaValidacao);
-      atualizaValidacao();
-      root.appendChild(form);
-      var mb = tg && tg.MainButton;
-      if (!mb) return;
-      mb.setText(L.qSend);
-      mb.show();
-      mb.onClick(function () {
-        var answers = {};
-        var ok = true;
-        perguntas.forEach(function (q, qi) {
-          var marcados = Array.prototype.slice
-            .call(form.querySelectorAll('input[name="q' + qi + '"]:checked'))
-            .map(function (i) { return Number(i.value); });
-          if (!marcados.length) ok = false;
-          answers[String(qi)] = marcados;
-        });
-        if (!ok) { showToast(L.qAnswerAll, 'warning'); return; }
-        mb.showProgress();
-        h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { answers: answers })
-          .then(function () {
-            mb.hideProgress();
-            tg.HapticFeedback.notificationOccurred('success');
-            tg.close();
-          })
-          .catch(function (erro) {
-            mb.hideProgress();
-            var status = String((erro && erro.message) || '').replace('http_', '');
-            if (status === '409') showToast(L.qAlreadyChat, 'danger');
-            else showToast(L.qSendFail + status + ').', 'danger');
-          });
-      });
-    }).catch(function () { limpar(); root.appendChild(h.el('p', 'err', L.qUnavailable)); });
-  };
+  // Rodada 11: a tela de pergunta mora em screens_question.js (padrao do prompt do Claude Code).
 
   // Fase 6d (Task 15): decisao de permissao (allow/deny/local) via card `kind=permission`.
   // `payload.text`/`.tool`/`.tier`/`.reason` sao dados do dono (o comando que ele mesmo digitou,
@@ -528,7 +438,6 @@
       // grava direto por `sessions-auto/<sid>` em vez de subir/descer um passo pelo laco do hook.
       var floorBox = floorPicker(ctx, json.sessionId, estado, function (piso) {
         estado.floor = piso;
-        floorLabel.textContent = L.permFloorNow + piso;
       });
 
       function refreshEstado(auto, floor) {
@@ -537,7 +446,8 @@
         clear(autoBtn);
         autoBtn.appendChild(icon(estado.auto ? 'x' : 'play'));
         autoBtn.appendChild(document.createTextNode(' ' + (estado.auto ? L.permAutoOff : L.permAutoOn)));
-        floorLabel.textContent = estado.auto ? L.permFloorNow + estado.floor : '';
+        // Com o select visivel, o texto "Piso atual" so repetiria o valor dele.
+        floorLabel.textContent = estado.auto && !floorBox ? L.permFloorNow + estado.floor : '';
         if (floorBox) {
           floorBox.hidden = !estado.auto;
           floorBox.querySelector('select').value = estado.floor;
@@ -698,8 +608,13 @@
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
              every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
              poll: poll,
+             onLeave: function (fn) { screenCleanups.push(fn); },
              backLink: function () { return backLink(ctx); } };
   }
+
+  // Rodada 11: limpezas ao sair da tela (ex.: MainButton global da pergunta, que ficava na
+  // home com o handler velho).
+  var screenCleanups = [];
 
   // Rodada 10: timers de polling (home 5s, live 3s) vivem só enquanto a tela está aberta.
   var screenTimers = [];
@@ -710,6 +625,9 @@
     screenToken += 1;
     screenTimers.forEach(function (id) { clearInterval(id); clearTimeout(id); });
     screenTimers = [];
+    var limpezas = screenCleanups;
+    screenCleanups = [];
+    limpezas.forEach(function (fn) { try { fn(); } catch (e) { /* limpeza nunca derruba a troca */ } });
   }
 
   // initData vale 1h no servidor (initdata.py); depois toda chamada volta 404 vazio, de
