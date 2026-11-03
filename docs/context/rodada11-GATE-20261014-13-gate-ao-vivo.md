@@ -1,0 +1,83 @@
+# GATE-20261014-13 — Gate ao vivo da Rodada 11 (Fase 11)
+
+**Plano:** `C:\Users\gvome\.claude\plans\clever-meandering-glade.md` (Rodada 11).
+**Estado:** pendente. Instalação, publicação e checklist dependem do dono.
+
+## Commits da rodada (`feat/remote-modes`, sem push)
+
+| Fase | Commit | Doc |
+|---|---|---|
+| 1 Autônomo liga/desliga | `12708f7` | [GATE-02](autonomo-GATE-20261014-02-liga-desliga.md) |
+| 2 Plano com botões | `770a7da` | [GATE-03](plan-review-GATE-20261014-03-botoes-com-revisao-desligada.md) |
+| 3 Reset único | `5841dfa` | [GATE-04](governor-GATE-20261014-04-aviso-de-reset-unico.md) |
+| 4 Backend OmniRoute | `1524bf6` | [GATE-05](llm-cadeia-GATE-20261014-05-backend-omniroute.md) |
+| 5 Ollama/OmniRoute sob demanda | `7e7f849` | [GATE-06](llm-cadeia-GATE-20261014-06-servicos-locais-sob-demanda.md) |
+| 6 Live/home vivos, piso como select | `900df42` | [GATE-07](telegram-miniapp-GATE-20261014-07-live-e-home-vivos.md) |
+| 7 Pergunta no padrão do Claude Code | `fe89900`, `c094235` | [GATE-08](telegram-miniapp-GATE-20261014-08-pergunta-padrao-claude-code.md) |
+| 8 Hooks mais leves | `b53762f` | [GATE-09](desempenho-GATE-20261014-09-hooks-mais-leves.md) |
+| 9 Menos LLM | `e2601ab` | [GATE-10](desempenho-GATE-20261014-10-menos-chamadas-ao-llm.md) |
+| 10 Mini App rápida | `fc8ef79` | [GATE-11](telegram-miniapp-GATE-20261014-11-mini-app-rapida.md) |
+| 11 Cadeia recomendada | este commit | [GATE-12](llm-cadeia-GATE-20261014-12-cadeia-recomendada.md) |
+
+## Suítes (antes do gate)
+
+| Suíte | Resultado |
+|---|---|
+| `python -m pytest tests/` | 2174 passed, 6 skipped (sem `test_broker_server`/`test_miniapp_api_server`, que precisam de loopback; a falha ambiental do transcript real fica de fora) |
+| `gatekeeper/test_gatekeeper.py` | 869 OK (sob carga, 1–2 testes de polling remoto variam, e a base sem a rodada também) |
+| `governor/tests` | 359 passed; as mesmas 4 falhas antigas (`test_config_ui` ×2, `TestWatchdogDeInatividade` ×2) |
+| `npm test` | 28 passed |
+| Smoke visual (pergunta + decisão) | sem erro de JS; POST no formato novo |
+
+## 1. Instalação (dono, terminal de administrador)
+
+```
+python install.py --non-interactive --skip-deps --security-mode hardened
+```
+
+Depois, rode `/reload-plugins` nas sessões abertas, ou reinicie as sessões.
+
+**O que muda ao reinstalar:**
+- O comando dos hooks do gatekeeper passa a ser `run_gatekeeper.py`, com `.pyc` pré-compilado.
+- O `governor_inflight_end` passa a rodar com `async`.
+- Entra o governor novo, com o aviso de reset único e os serviços locais sob demanda.
+- A cópia endurecida passa a importar `httpx` e `bashlex` só no uso.
+- Também entram as correções pendentes da Rodada 10 (`6eb5ea9`, `cd1aa39`, `8699c87`).
+
+## 2. Cadeia (dono)
+
+Aplique os comandos de [GATE-12](llm-cadeia-GATE-20261014-12-cadeia-recomendada.md).
+
+## 3. Publicação da Mini App (`?v=33`)
+
+```
+git subtree split --prefix=miniapp/web -b gh-pages-tmp
+git push origin gh-pages-tmp:gh-pages --force
+git branch -D gh-pages-tmp
+```
+
+## 4. Checklist ao vivo (baseline → esperado)
+
+| # | Item | Baseline | Esperado |
+|---|---|---|---|
+| a | Plano pronto | só aviso | card com Executar/Pedir mudanças no Telegram; Executar libera o terminal; sem resposta, o terminal decide |
+| b | Autônomo | some depois de 5h | fica até desligar; o cabeçalho mostra "autonomo: ativo, piso X" |
+| c | Reset de limite | 12 mensagens iguais | 1 mensagem, cada sessão uma vez |
+| d | OmniRoute | fora da cadeia | `providers check` ok; decisões `[omniroute]` no log |
+| e | Serviços locais | nunca sobem/descem | Ollama sobe com sessão viva, para ~5 min depois da última; o OmniRoute da tarefa agendada nunca é parado; o log mostra `[LOCAL]` |
+| f | Live | precisa recarregar | atualiza sozinho, com resultados de ferramenta e subagentes; depois de 1h, aviso "reabra" |
+| g | Home | "Ver live" só ao recarregar | aparece/some na hora |
+| h | Piso na decisão | botões subir/descer | select, só com o autônomo ativo |
+| i | Pergunta | formulário cru | passo a passo, chip, prévia, "Outro", nota, revisão; MainButton não fica na home |
+| j | Lentidão | ~1s por hook; LLM com mediana de 18s | prompt comum ~0,4–0,8s; Bash na whitelist ~0,6–1,3s; decisões de LLM em segundos com a cadeia nova |
+
+## Pendências e achados
+
+- **Card antecipado no Telegram** (Fase 9): não feito. Mandaria card para cada decisão que o LLM
+  liberaria sozinho. Fica para o dono decidir se quer no tier `high`.
+- **`plan_mutation_gate` + `onFailure: block`** (Fase 8): bloqueou um Edit num pico de carga. O dono
+  decide se ele entra em `ON_FAILURE_SKIP_SCRIPTS` quando a revisão está desligada.
+- **Hook `docker_guard`** (fora da suíte): as aspas escapadas em `~/.claude/settings.json` derrubavam
+  todo comando Bash. O dono corrigiu.
+- **Arquivos temporários meus** `C:\Users\gvome\gk5.txt` e `gk6.txt`: o gatekeeper vetou apagá-los,
+  porque estão fora do projeto. Podem ser removidos à mão.
