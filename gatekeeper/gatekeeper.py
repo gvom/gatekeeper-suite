@@ -689,6 +689,10 @@ GIT_PRE_FILTER_SAFE_OPS = {
     "fetch", "pull", "stash", "branch", "tag", "describe",
     "rev-parse", "blame", "ls-files",
 }
+# Substituicao de comando que o bashlex nao analisa: dentro de `${...}` ou num heredoc.
+_SUBST_ESCONDIDA = re.compile(r"\$\{[^}]*(?:\$\(|`)|<<.*(?:\$\(|`)", re.DOTALL)
+# Flags que fazem um subcomando "de leitura" executar programa externo (Rodada 11, revisao).
+GIT_EXEC_FLAGS = {"--ext-diff", "--textconv", "--open-files-in-pager", "-O"}
 OLLAMA_SAFE_SUBCOMMANDS = {"list", "ls", "ps", "show", "version", "help"}
 MVN_RISKY_GOALS = {"deploy", "release"}
 RTK_DANGEROUS_SUBCOMMANDS = {"rm", "del", "rmdir", "dd", "fdisk", "format", "drop", "truncate"}
@@ -1860,17 +1864,34 @@ def _regra_timeout(visitor, n, parts) -> str:
     return ""
 
 
-# awk que so le e imprime. Bloqueia: system(), pipe para comando, redirecionamento de saida,
-# getline (le de comando), @include/@load, script em arquivo (-f), inplace (-i), extensao (-l),
-# e -E/--exec (script em arquivo no gawk).
+# awk que so le e imprime. Segunda camada, no programa: system(), pipe para comando,
+# redirecionamento de saida, getline (le de comando), @include/@load.
 _AWK_PROIBIDO = ("system", "|", ">", "getline", "@include", "@load")
-_AWK_FLAG_PREFIXOS = ("-f", "-i", "-l", "-E", "--file", "--include", "--load", "--exec")
 
 
 def _regra_awk(_visitor, _n, parts) -> str:
-    for w in (_get_word(p) for p in parts[1:]):
-        if w.startswith(_AWK_FLAG_PREFIXOS):
-            return f"awk com flag {w[:20]!r} (script externo/inplace/extensao)"
+    """Lista do que e PERMITIDO (revisao): antes do programa, so `-F` e `-v` (juntos ou com o
+    valor separado) e `--`. O gawk aceita abreviacao de opcao longa (`--fil=`) e `-W opcao`,
+    entao bloquear prefixos conhecidos deixava passar script em arquivo e sobrescrita."""
+    palavras = [_get_word(p) for p in parts[1:]]
+    i = 0
+    while i < len(palavras):
+        w = palavras[i]
+        if w == "--":
+            i += 1
+            break
+        if w in ("-F", "-v"):
+            i += 2
+            continue
+        if w.startswith(("-F", "-v")):
+            i += 1
+            continue
+        if w.startswith("-"):
+            return f"awk com opcao {w[:20]!r} fora da lista (so -F e -v)"
+        break
+    if i >= len(palavras):
+        return "awk sem programa reconhecivel"
+    for w in palavras[:i + 1]:
         if any(t in w for t in _AWK_PROIBIDO):
             return "awk com system/pipe/redirect/getline no programa"
     return ""
@@ -1941,6 +1962,15 @@ def _make_safe_visitor():
                     elif subcmd not in GIT_READ_ONLY:
                         self.safe = False
                         self.reasons.append(f"subcomando git fora da read-only list: {subcmd}")
+                    else:
+                        # Revisao (Rodada 11): subcomando de leitura com flag que grava arquivo
+                        # (`--output=`) ou executa programa (`--ext-diff`, `--textconv`).
+                        for parte in parts[2:]:
+                            flag = _get_word(parte).strip('"\'')
+                            if flag.startswith("--output") or flag in GIT_EXEC_FLAGS:
+                                self.safe = False
+                                self.reasons.append(f"git {subcmd} com {flag[:20]!r}")
+                                break
                 return
 
             if clean == "find":
@@ -2434,6 +2464,11 @@ def quick_decision_command(command: str) -> Optional[Tuple[str, str]]:
 
         if not whitelist_failed_technical:
             if visitor.safe and not visitor.has_output_redirect:
+                if _SUBST_ESCONDIDA.search(command):
+                    # bashlex nao abre `$(...)`/crase dentro de `${...}` nem no corpo de heredoc:
+                    # o visitor nunca ve esses comandos, entao a whitelist nao pode liberar.
+                    log("Whitelist rejeitou: substituicao de comando fora do alcance do parser")
+                    return None
                 return "allow", "[Pré-filtro] whitelist + score=0, sem redirect"
 
             # Se a unica razao e python -c E os inline scripts sao read-only -> allow
@@ -7953,6 +7988,8 @@ def _miniapp_question_card(questions: List[dict], context: str, session_id: str 
 def _miniapp_take_answers(card_id: str, questions: List[dict]) -> Optional[dict]:
     """Resposta do card REVALIDADA contra as perguntas: len == total, indices em range, uma
     escolha em pergunta simples. A API ja validou; o hook valida DE NOVO porque e ele quem decide."""
+    # Revisao: estado global por processo; zera antes de qualquer saida antecipada.
+    _QUESTION_EXTRAS["other"], _QUESTION_EXTRAS["notes"] = {}, {}
     if not card_id:
         return None
     try:
@@ -7970,9 +8007,9 @@ def _miniapp_take_answers(card_id: str, questions: List[dict]) -> Optional[dict]
     outros = carga.get("other") if isinstance(carga.get("other"), dict) else {}
     notas = carga.get("notes") if isinstance(carga.get("notes"), dict) else {}
     _QUESTION_EXTRAS["other"] = {int(k): str(v)[:2000] for k, v in outros.items()
-                                 if str(k).isdigit() and str(v).strip()}
+                                 if str(k).isascii() and str(k).isdigit() and str(v).strip()}
     _QUESTION_EXTRAS["notes"] = {int(k): str(v)[:2000] for k, v in notas.items()
-                                 if str(k).isdigit() and str(v).strip()}
+                                 if str(k).isascii() and str(k).isdigit() and str(v).strip()}
     saida: dict = {}
     for indice, question in enumerate(questions):
         options = _question_options(question)

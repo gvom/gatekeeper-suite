@@ -68,28 +68,42 @@ def has_demand(sessions, *, governor_paused: bool,
 
 
 def reconcile(env: Mapping[str, str], *, demand: bool, state: dict, now: float,
-              healthy: Callable[[str], bool], start: Callable[[str], Optional[int]],
-              stop: Callable[[str, dict], bool]) -> tuple:
-    """Devolve `(novo_estado, ações)`. Não toca em nada além do que `start`/`stop` fazem."""
+              healthy: Callable[[str], bool], start: Callable[[str], Optional[dict]],
+              stop: Callable[[str, dict], bool],
+              confirm: Callable[[str, dict], bool] = lambda s, m: True,
+              alive: Callable[[dict], bool] = lambda m: True) -> tuple:
+    """Devolve `(novo_estado, ações)`. Não toca em nada além do que `start`/`stop` fazem.
+
+    Revisão: a marca `startedBySuite` só nasce depois de `confirm` (saúde + pid vivo) e morre
+    quando o pid gravado não está mais vivo — senão um serviço de outro dono que subisse depois
+    seria parado como se fosse da suíte.
+    """
     novo = {k: dict(v) for k, v in (state or {}).items() if isinstance(v, dict)}
     acoes: List[Action] = []
     geridos = set(managed_services(env))
     ocioso_s = idle_seconds(env)
     for servico in SERVICES:
         marca = novo.get(servico, {})
+        if marca.get("startedBySuite") and not alive(marca):
+            marca = {k: v for k, v in marca.items() if k == "lastSpawnAt"}
         nosso = bool(marca.get("startedBySuite"))
         if demand and servico in geridos:
             marca.pop("idleSince", None)
             if not healthy(servico):
                 ultima = float(marca.get("lastSpawnAt") or 0.0)
                 if now - ultima >= SPAWN_RETRY_S:
-                    pid = start(servico)
+                    iniciado = start(servico)
                     marca["lastSpawnAt"] = now
-                    if pid is None:
+                    if iniciado is None:
                         acoes.append(Action(servico, "spawn_failed"))
+                    elif not confirm(servico, iniciado):
+                        # Subiu e nao ficou saudavel (porta ocupada por outro, falha de boot):
+                        # derruba o que ESTA chamada criou e nao grava marca nenhuma.
+                        stop(servico, iniciado)
+                        acoes.append(Action(servico, "spawn_failed", "sem saude apos iniciar"))
                     else:
-                        marca.update(startedBySuite=True, pid=pid)
-                        acoes.append(Action(servico, "start", f"pid {pid}"))
+                        marca.update(startedBySuite=True, **iniciado)
+                        acoes.append(Action(servico, "start", f"pid {iniciado.get('pid')}"))
             novo[servico] = marca
             continue
         if not nosso:
@@ -98,7 +112,8 @@ def reconcile(env: Mapping[str, str], *, demand: bool, state: dict, now: float,
         desde = float(marca.get("idleSince") or now)
         marca["idleSince"] = desde
         if now - desde >= ocioso_s:
-            stop(servico, marca)
+            if alive(marca):
+                stop(servico, marca)
             acoes.append(Action(servico, "stop", f"ocioso ha {int(now - desde)}s"))
             novo.pop(servico, None)
         else:
@@ -152,33 +167,62 @@ def _detached_kwargs() -> dict:
     return kwargs
 
 
-def start_service(service: str, env: Mapping[str, str]) -> Optional[int]:
+def _proc_start(pid: int) -> str:
+    """Instante de criacao do processo (Windows), para conferir depois que o pid ainda e o nosso."""
+    try:
+        from .session_registry import _windows_creation_filetime
+        criado = _windows_creation_filetime(pid) if os.name == "nt" else None
+        return str(criado) if criado else ""
+    except Exception:
+        return ""
+
+
+def marker_alive(marker: dict) -> bool:
+    """Pid gravado vivo E com o mesmo instante de criacao (pid reaproveitado nao conta)."""
+    try:
+        from .session_registry import pid_alive
+        return pid_alive(int(marker.get("pid") or 0), marker.get("procStart") or None)
+    except Exception:
+        return False
+
+
+def start_service(service: str, env: Mapping[str, str]) -> Optional[dict]:
     if service == "ollama":
         exe = _ollama_exe()
         comando = [exe, "serve"] if exe else None
     else:
         exe = shutil.which("omniroute")
         porta = urllib.parse.urlsplit(_omniroute_base(env)).port or 20128
-        comando = [exe, "serve", "--port", str(porta), "--no-open", "--daemon"] if exe else None
+        # Sem `--daemon` (revisao): a arvore fica sob o pid gravado, e parar e matar ESSA arvore,
+        # nunca `omniroute stop`, que derrubaria tambem o OmniRoute da tarefa agendada.
+        comando = [exe, "serve", "--port", str(porta), "--no-open"] if exe else None
     if not comando:
         return None
     try:
-        return subprocess.Popen(comando, **_detached_kwargs()).pid
+        pid = subprocess.Popen(comando, **_detached_kwargs()).pid
     except OSError:
         return None
+    return {"pid": pid, "procStart": _proc_start(pid)}
+
+
+def confirm_started(service: str, marker: dict, env: Mapping[str, str], *,
+                    timeout_s: float = 20.0, sleep=time.sleep) -> bool:
+    """Saudavel E com o nosso processo vivo. Porta ocupada por outro faz o nosso sair: falso."""
+    prazo = time.monotonic() + timeout_s
+    while time.monotonic() < prazo:
+        if not marker_alive(marker):
+            return False
+        if probe(service, env):
+            return marker_alive(marker)
+        sleep(0.5)
+    return False
 
 
 def stop_service(service: str, marker: dict) -> bool:
+    """Mata so a arvore do pid gravado, e so se ele ainda e o mesmo processo (pid + criacao)."""
     try:
-        if service == "omniroute":
-            exe = shutil.which("omniroute")
-            if not exe:
-                return False
-            subprocess.run([exe, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=30, check=False)
-            return True
         pid = int(marker.get("pid") or 0)
-        if pid <= 0:
+        if pid <= 0 or not marker_alive(marker):
             return False
         if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
@@ -219,7 +263,9 @@ def ensure_local_services(env: Optional[Mapping[str, str]] = None, *, governor_p
         now=time.time() if now is None else now,
         healthy=lambda s: probe(s, ambiente),
         start=lambda s: start_service(s, ambiente),
-        stop=stop_service)
+        stop=stop_service,
+        confirm=lambda s, m: confirm_started(s, m, ambiente),
+        alive=marker_alive)
     if novo != estado:
         atomic_write_json(_state_path(base_dir), novo)
     return acoes

@@ -72,6 +72,25 @@ class WhitelistR11Tests(unittest.TestCase):
         self.assertFalse(self._allow("echo $(cat /etc/hosts | sh)"))
         self.assertFalse(self._allow("cat <(curl -s exemplo)"))  # process substitution continua fora
 
+    def test_revisao_awk_so_aceita_F_e_v(self):
+        # Revisao (HIGH): o gawk aceita abreviacao de opcao longa e `-W opcao`; a lista de
+        # bloqueio deixava passar script em arquivo e sobrescrita de arquivo.
+        for ruim in ("awk --fil=x.awk", "awk -W file=x.awk", "awk -Wfile=x",
+                     "awk --pro=/tmp/x 'BEGIN{}'", "awk -d/tmp/x 'BEGIN{}'",
+                     "awk --dump-variables=/tmp/x 'BEGIN{}'", "awk -p /tmp/x 'x'",
+                     "awk -o f 'x'", "awk -e 'BEGIN{}'"):
+            self.assertFalse(self._allow(ruim), ruim)
+        self.assertTrue(self._allow("awk -F '\\t' -v n=3 -- '{print $n}' a.tsv"))
+
+    def test_revisao_git_flags_que_gravam_ou_executam(self):
+        for ruim in ("git -C x log --output=/tmp/x", "git diff --output=/tmp/x",
+                     "git -C x log -p --ext-diff", "git log --textconv"):
+            self.assertFalse(self._allow(ruim), ruim)
+
+    def test_revisao_substituicao_escondida(self):
+        for ruim in ("echo ${x:=$(rm y)}", "echo ${x:-`rm y`}", "cat <<EOF\n$(rm x)\nEOF"):
+            self.assertFalse(self._allow(ruim), ruim)
+
     def test_comportamento_antigo_preservado(self):
         self.assertTrue(self._allow("git status"))
         self.assertFalse(self._allow("rm -rf build"))

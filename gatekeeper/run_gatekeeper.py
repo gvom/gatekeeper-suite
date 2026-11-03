@@ -46,7 +46,9 @@ def fast_exit(event: dict) -> bool:
     """True quando o gatekeeper completo não teria nada a fazer com este evento."""
     nome = event.get("hook_event_name")
     if nome == "UserPromptSubmit":
-        return not PROMPT_CMD_RE.match(str(event.get("prompt") or ""))
+        # Mesmas chaves de `gatekeeper._handle_prompt_command`.
+        prompt = event.get("prompt") or event.get("user_prompt") or event.get("prompt_text") or ""
+        return isinstance(prompt, str) and not PROMPT_CMD_RE.match(prompt)
     if nome == "PostToolUse":
         return not _post_tool_use_has_work(event)
     return False

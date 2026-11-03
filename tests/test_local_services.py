@@ -22,23 +22,33 @@ class _Mundo:
         self.de_pe = set(de_pe)
         self.iniciados = []
         self.parados = []
+        self.vivos = set()       # pids "nossos" ainda vivos
+        self.confirma = True
 
     def healthy(self, s):
         return s in self.de_pe
 
     def start(self, s):
         self.iniciados.append(s)
-        self.de_pe.add(s)
-        return 4242
+        pid = 4000 + len(self.iniciados)
+        self.vivos.add(pid)
+        if self.confirma:
+            self.de_pe.add(s)
+        return {"pid": pid, "procStart": "1"}
 
     def stop(self, s, marca):
         self.parados.append(s)
         self.de_pe.discard(s)
+        self.vivos.discard(marca.get("pid"))
         return True
+
+    def alive(self, marca):
+        return marca.get("pid") in self.vivos
 
     def ciclo(self, estado, *, demanda, agora, env=ENV):
         return ls.reconcile(env, demand=demanda, state=estado, now=agora,
-                            healthy=self.healthy, start=self.start, stop=self.stop)
+                            healthy=self.healthy, start=self.start, stop=self.stop,
+                            confirm=lambda s, m: self.confirma, alive=self.alive)
 
 
 class ReconcileTests(unittest.TestCase):
@@ -99,6 +109,29 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual({a.kind for a in acoes}, {"spawn_failed"})
         mundo.ciclo(estado, demanda=True, agora=1030)
         self.assertEqual(len(mundo.iniciados), 2, "sem nova tentativa dentro de SPAWN_RETRY_S")
+
+
+class RevisaoMarcaTests(unittest.TestCase):
+    """Revisao (HIGH): a marca `startedBySuite` nao pode fazer a suite parar servico alheio."""
+
+    def test_sem_saude_apos_iniciar_nao_grava_marca_e_derruba_o_que_criou(self):
+        mundo = _Mundo()
+        mundo.confirma = False
+        estado, acoes = mundo.ciclo({}, demanda=True, agora=1000)
+        self.assertEqual(estado.get("ollama", {}).get("startedBySuite"), None)
+        self.assertEqual(sorted(mundo.parados), ["ollama", "omniroute"])
+        self.assertEqual({a.kind for a in acoes}, {"spawn_failed"})
+
+    def test_pid_morto_descarta_a_marca_e_nao_para_o_servico_de_outro(self):
+        mundo = _Mundo()
+        estado, _ = mundo.ciclo({}, demanda=True, agora=1000)
+        mundo.vivos.clear()          # o nosso morreu; outro dono subiu o servico
+        mundo.de_pe = {"ollama", "omniroute"}
+        mundo.parados.clear()
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1010)
+        estado, _ = mundo.ciclo(estado, demanda=False, agora=1010 + 10 * ls.DEFAULT_IDLE_S)
+        self.assertEqual(mundo.parados, [])
+        self.assertEqual(mundo.de_pe, {"ollama", "omniroute"})
 
 
 class DemandaTests(unittest.TestCase):

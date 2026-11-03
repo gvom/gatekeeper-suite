@@ -70,6 +70,9 @@ class LancadorTests(unittest.TestCase):
         self.assertTrue(rg.fast_exit({"hook_event_name": "UserPromptSubmit", "prompt": "faz o deploy"}))
         self.assertFalse(rg.fast_exit({"hook_event_name": "UserPromptSubmit", "prompt": "gk status"}))
         self.assertFalse(rg.fast_exit({"hook_event_name": "PreToolUse", "tool_name": "Bash"}))
+        # Revisao: mesmas chaves que `_handle_prompt_command` aceita.
+        self.assertFalse(rg.fast_exit({"hook_event_name": "UserPromptSubmit", "user_prompt": "gk auto on"}))
+        self.assertFalse(rg.fast_exit({"hook_event_name": "UserPromptSubmit", "prompt_text": "gk live on"}))
 
     def test_post_tool_use_com_live_da_sessao_nao_pula(self):
         sys.path.insert(0, str(RAIZ / "gatekeeper"))
