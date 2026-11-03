@@ -615,13 +615,14 @@ class _RemoteTransportUnavailable(RuntimeError):
 # --- Fallback final: subagente claude -p headless (Fase 5C) ------------------
 CLAUDE_HEADLESS_FALLBACK = os.getenv("GATEKEEPER_CLAUDE_HEADLESS", "true").lower() == "true"
 CLAUDE_HEADLESS_MODEL    = os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MODEL", "haiku")
-# 180s, nao 90: a latencia medida de uma chamada headless nesta plataforma e 94-118s
-# (wall clock), sendo ~56-60s de overhead fixo de spawn/startup do CLI. Com 90s a chamada era
-# morta antes de responder — o caminho nunca produziu decisao.
-CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "180"))
+# Rodada 11: 60s. Os ~56-60s de overhead fixo medidos antes eram os plugins e hooks de USUARIO
+# carregados no filho (claude-mem etc.). Com `--setting-sources project,local` a mesma chamada
+# caiu de 62,1s para 17,8s (API 1,0-1,8s) nesta maquina. 180s so fazia a falha demorar mais:
+# 28 de 29 tentativas estouravam o tempo.
+CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "60"))
 # Orcamento minimo restante para valer a pena tentar. Abaixo do piso real medido, a tentativa
 # so queima o resto do deadline e devolve None.
-CLAUDE_HEADLESS_MIN_BUDGET = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "100"))
+CLAUDE_HEADLESS_MIN_BUDGET = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "45"))
 CLAUDE_CLI_PATH          = os.getenv("GATEKEEPER_CLAUDE_CLI", "claude")
 
 # --- HTTP layer (timeouts segmentados, streaming, retry) ----------------------
@@ -1835,6 +1836,50 @@ def _get_word(part) -> str:
 def _normalize_command(word: str) -> str:
     return re.sub(r'["\'\\]', '', word).split('/')[-1]
 
+# ─── Regras de comandos com forma segura (Rodada 11) ─────────────────────────
+_DURACAO_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
+
+
+def _regra_sleep(_visitor, _n, parts) -> str:
+    palavras = [_get_word(p) for p in parts[1:]]
+    if palavras and all(_DURACAO_RE.fullmatch(w) for w in palavras):
+        return ""
+    return "sleep com argumento nao numerico"
+
+
+def _regra_timeout(visitor, n, parts) -> str:
+    """`timeout [-k N] [-s SIG] DURACAO cmd...`: seguro se `cmd` e seguro pela mesma regra."""
+    resto = list(parts[1:])
+    while resto and _get_word(resto[0]).startswith("-"):
+        flag = _get_word(resto.pop(0))
+        if flag in ("-k", "-s", "--kill-after", "--signal") and resto:
+            resto.pop(0)
+    if len(resto) < 2 or not _DURACAO_RE.fullmatch(_get_word(resto[0])):
+        return "timeout sem duracao e comando reconheciveis"
+    visitor.visitcommand(n, resto[1:])
+    return ""
+
+
+# awk que so le e imprime. Bloqueia: system(), pipe para comando, redirecionamento de saida,
+# getline (le de comando), @include/@load, script em arquivo (-f), inplace (-i), extensao (-l),
+# e -E/--exec (script em arquivo no gawk).
+_AWK_PROIBIDO = ("system", "|", ">", "getline", "@include", "@load")
+_AWK_FLAG_PREFIXOS = ("-f", "-i", "-l", "-E", "--file", "--include", "--load", "--exec")
+
+
+def _regra_awk(_visitor, _n, parts) -> str:
+    for w in (_get_word(p) for p in parts[1:]):
+        if w.startswith(_AWK_FLAG_PREFIXOS):
+            return f"awk com flag {w[:20]!r} (script externo/inplace/extensao)"
+        if any(t in w for t in _AWK_PROIBIDO):
+            return "awk com system/pipe/redirect/getline no programa"
+    return ""
+
+
+WRAPPER_RULES = {"sleep": _regra_sleep, "timeout": _regra_timeout,
+                 "awk": _regra_awk, "gawk": _regra_awk}
+
+
 # ─── SafeVisitor ─────────────────────────────────────────────────────────────
 def _make_safe_visitor():
     if not HAS_BASHLEX:
@@ -1861,12 +1906,33 @@ def _make_safe_visitor():
             cmd_word = _get_word(parts[0])
             clean = _normalize_command(cmd_word)
 
+            # Rodada 11: comandos inofensivos que caiam no LLM (sleep, timeout, awk). Cada
+            # um so passa na forma segura; o resto continua indo ao LLM.
+            if clean in WRAPPER_RULES:
+                motivo = WRAPPER_RULES[clean](self, n, parts)
+                if motivo:
+                    self.safe = False
+                    self.reasons.append(motivo)
+                return
+
             if clean not in SAFE_COMMANDS:
                 self.safe = False
                 self.reasons.append(f"comando fora da whitelist: {clean}")
                 return
 
             if clean == "git":
+                # Rodada 11: `git -C <dir>` e `--no-pager` nao mudam o que o subcomando faz.
+                # `-c chave=valor` NAO entra: core.pager/sshCommand executam programa.
+                idx = 1
+                while idx < len(parts):
+                    opcao = _get_word(parts[idx]).strip('"\'')
+                    if opcao == "-C" and idx + 1 < len(parts):
+                        idx += 2
+                    elif opcao == "--no-pager":
+                        idx += 1
+                    else:
+                        break
+                parts = [parts[0]] + list(parts[idx:])
                 if len(parts) >= 2:
                     subcmd = _get_word(parts[1]).strip('"\'')
                     if subcmd in GIT_AMBIGUOUS:
@@ -1970,9 +2036,10 @@ def _make_safe_visitor():
             self.reasons.append("process substitution: sub-shell não inspecionável pelo whitelist")
 
         def visitcommandsubstitution(self, n, command):
-            # Command substitution $(cmd)/`cmd` contém sub-shell não inspecionável — delegar ao LLM
-            self.safe = False
-            self.reasons.append("command substitution: sub-shell não inspecionável pelo whitelist")
+            # Rodada 11: o visitor desce nos comandos de dentro de $(cmd)/`cmd` e julga cada um
+            # pela mesma regra (`echo $(touch x)` continua indo ao LLM por causa do `touch`). So
+            # a substituicao na POSICAO DE COMANDO (`$(echo rm) -rf`) e recusada, em visitcommand.
+            pass
 
         def visitparameter(self, n, value):
             pass
@@ -5508,6 +5575,9 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
         cmd += ["--disallowedTools", "mcp__*"]
     if empty_settings:
         cmd += ["--settings", empty_settings]
+    # Sem as settings de USUARIO: plugins habilitados nelas (e os hooks deles) nao sobem no
+    # filho. A credencial OAuth nao vem de settings, entao continua valendo (medido, rc=0).
+    cmd += ["--setting-sources", "project,local"]
     try:
         r = subprocess.run(
             cmd, env=env, cwd=tempfile.gettempdir(), input=stdin_arg,

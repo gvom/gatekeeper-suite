@@ -40,8 +40,8 @@ checked for reachability when used.
 | `GATEKEEPER_THIRD_PARTY_MINIMAL` | `true` | Sends a minimal/redacted payload to non-local providers. |
 | `GATEKEEPER_CLAUDE_HEADLESS` | `true` | Allows isolated `claude -p` fallback; consumes the Claude account limit. |
 | `GATEKEEPER_CLAUDE_HEADLESS_MODEL` | `haiku` | Model alias for the headless fallback. |
-| `GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT` | `180` | Headless fallback timeout in seconds. One measured call costs 94-118 s of wall clock on Windows, of which ~56-60 s is fixed CLI startup, so the previous `90` killed every attempt before it answered. |
-| `GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET` | `100` | Minimum remaining chain budget before the headless fallback is attempted at all. Below it the call cannot finish, so it is skipped instead of burning the rest of the deadline. |
+| `GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT` | `60` | Headless fallback timeout in seconds. The child runs with `--setting-sources project,local`, so user plugins and their hooks no longer start in it: a measured call dropped from 62 s to 18 s (API 1-2 s). |
+| `GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET` | `45` | Minimum remaining chain budget before the headless fallback is attempted at all. Below it the call cannot finish, so it is skipped instead of burning the rest of the deadline. |
 | `GATEKEEPER_CLAUDE_CLI` | resolved | Explicit path to the Claude Code binary. When unset it is resolved through `PATH` and then `%APPDATA%\npm\claude.cmd\|.exe`, because Windows `CreateProcess` only appends `.exe` and never finds the npm shim from the bare name. |
 
 ### Wizard presets

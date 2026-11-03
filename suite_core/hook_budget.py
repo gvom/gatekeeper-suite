@@ -28,7 +28,7 @@ KNOWN_BACKENDS = ("ollama", "claude", "openai", "openrouter", "huggingface",
                   "custom", "cerebras", "gemini", "omniroute")
 DEFAULT_BACKEND = "ollama"
 DEFAULT_PER_BACKEND_TIMEOUT = 20
-DEFAULT_HEADLESS_TIMEOUT = 180
+DEFAULT_HEADLESS_TIMEOUT = 60
 DEFAULT_REMOTE_TIMEOUT = 200
 
 # Custo fixo de uma invocacao fora das chamadas LLM: subir o Python, ler stdin,

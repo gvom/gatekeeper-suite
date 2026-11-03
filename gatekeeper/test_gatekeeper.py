@@ -3053,10 +3053,15 @@ chk("legenda do open atualizada",
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── fallback headless: orcamento e binario ──")
 
+# Rodada 11: piso medido caiu de 94-118s para ~18s com `--setting-sources project,local` (sem os
+# plugins/hooks de usuario no filho). Timeout >= 3x e orcamento minimo >= 2x esse piso.
 chk("timeout default acima do piso medido",
-    "ok" if qg.CLAUDE_HEADLESS_TIMEOUT >= 120 else "fail", "ok")
+    "ok" if qg.CLAUDE_HEADLESS_TIMEOUT >= 54 else "fail", "ok")
 chk("orcamento minimo cobre o piso medido",
-    "ok" if qg.CLAUDE_HEADLESS_MIN_BUDGET >= 100 else "fail", "ok")
+    "ok" if qg.CLAUDE_HEADLESS_MIN_BUDGET >= 36 else "fail", "ok")
+chk("headless sem settings de usuario",
+    "ok" if '["--setting-sources", "project,local"]' in open(qg.__file__, encoding="utf-8").read()
+    else "fail", "ok")
 chk("minimo nao excede o timeout",
     "ok" if qg.CLAUDE_HEADLESS_MIN_BUDGET <= qg.CLAUDE_HEADLESS_TIMEOUT else "fail", "ok")
 
