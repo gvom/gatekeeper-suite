@@ -19,7 +19,6 @@ import shutil
 import subprocess
 import time
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Mapping, Optional
 
@@ -135,17 +134,20 @@ def _omniroute_base(env: Mapping[str, str]) -> str:
     return url[:-3] if url.endswith("/v1") else url
 
 
-def health_url(service: str, env: Mapping[str, str]) -> str:
-    if service == "ollama":
-        return _ollama_base(env) + "/api/tags"
-    return _omniroute_base(env) + "/api/health"
+def service_address(service: str, env: Mapping[str, str]) -> tuple:
+    base = _ollama_base(env) if service == "ollama" else _omniroute_base(env)
+    partes = urllib.parse.urlsplit(base)
+    return (partes.hostname or "localhost", partes.port or (11434 if service == "ollama" else 20128))
 
 
-def probe(service: str, env: Mapping[str, str], *, timeout: float = 1.5) -> bool:
+def port_open(service: str, env: Mapping[str, str], *, timeout: float = 1.0) -> bool:
+    """De pe = a porta aceita conexao (gate ao vivo 2026-11-03). A sonda HTTP de 1,5s dava por
+    morto um OmniRoute so lento, e a suite subia outro a cada ~2,5 min."""
+    import socket
     try:
-        with urllib.request.urlopen(health_url(service, env), timeout=timeout) as resp:
-            return resp.status == 200
-    except Exception:
+        with socket.create_connection(service_address(service, env), timeout=timeout):
+            return True
+    except OSError:
         return False
 
 
@@ -207,12 +209,14 @@ def start_service(service: str, env: Mapping[str, str]) -> Optional[dict]:
 
 def confirm_started(service: str, marker: dict, env: Mapping[str, str], *,
                     timeout_s: float = 20.0, sleep=time.sleep) -> bool:
-    """Saudavel E com o nosso processo vivo. Porta ocupada por outro faz o nosso sair: falso."""
+    """Porta aberta E o nosso processo ainda vivo alguns segundos depois. So e chamado com a
+    porta fechada antes da partida, entao quem abriu a porta foi o nosso."""
     prazo = time.monotonic() + timeout_s
     while time.monotonic() < prazo:
         if not marker_alive(marker):
             return False
-        if probe(service, env):
+        if port_open(service, env):
+            sleep(3.0)  # quem perde a disputa pela porta sai logo
             return marker_alive(marker)
         sleep(0.5)
     return False
@@ -261,7 +265,7 @@ def ensure_local_services(env: Optional[Mapping[str, str]] = None, *, governor_p
     novo, acoes = reconcile(
         ambiente, demand=demanda, state=estado if isinstance(estado, dict) else {},
         now=time.time() if now is None else now,
-        healthy=lambda s: probe(s, ambiente),
+        healthy=lambda s: port_open(s, ambiente),
         start=lambda s: start_service(s, ambiente),
         stop=stop_service,
         confirm=lambda s, m: confirm_started(s, m, ambiente),

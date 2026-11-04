@@ -154,12 +154,29 @@ class DemandaTests(unittest.TestCase):
                                       session_paused=lambda s: s == "a"))
 
 
-class UrlsTests(unittest.TestCase):
-    def test_sondas(self):
-        self.assertEqual(ls.health_url("ollama", {}), "http://localhost:11434/api/tags")
-        self.assertEqual(ls.health_url("omniroute", {}), "http://localhost:20128/api/health")
-        self.assertEqual(ls.health_url("omniroute", {"GATEKEEPER_OMNIROUTE_URL": "http://h:9/v1/"}),
-                         "http://h:9/api/health")
+class SondaPorPortaTests(unittest.TestCase):
+    """Gate ao vivo (2026-11-03): o OmniRoute da tarefa agendada as vezes demora >1,5s no HTTP;
+    a sonda o dava por morto e a suite subia outro a cada ~2,5 min (porta ocupada, morria, e
+    repetia). "De pe" agora e a porta aceitar conexao — lento nao e morto."""
+
+    def test_enderecos(self):
+        self.assertEqual(ls.service_address("ollama", {}), ("localhost", 11434))
+        self.assertEqual(ls.service_address("omniroute", {}), ("localhost", 20128))
+        self.assertEqual(ls.service_address("omniroute", {"GATEKEEPER_OMNIROUTE_URL": "http://h:9/v1/"}),
+                         ("h", 9))
+
+    def test_porta_aberta_conta_como_de_pe_mesmo_sem_responder_http(self):
+        import socket
+        servidor = socket.socket()
+        servidor.bind(("127.0.0.1", 0))
+        servidor.listen(1)  # aceita conexao e nunca responde HTTP
+        porta = servidor.getsockname()[1]
+        try:
+            env = {"GATEKEEPER_OLLAMA_URL": f"http://127.0.0.1:{porta}/api/chat"}
+            self.assertTrue(ls.port_open("ollama", env))
+        finally:
+            servidor.close()
+        self.assertFalse(ls.port_open("ollama", env))
 
 
 if __name__ == "__main__":

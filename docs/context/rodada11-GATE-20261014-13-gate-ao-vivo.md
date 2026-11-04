@@ -116,6 +116,31 @@ git branch -D gh-pages-tmp
 - pytest: **2182 passed**.
 - `gatekeeper/test_gatekeeper.py`: **869 OK**.
 
+## Gate pelos logs reais (segunda reinstalação, 2026-11-03/04)
+
+**Instalação conferida:** o `plan_mutation_gate` está sem `onFailure: block`; `_auto_since`,
+`_SUBST_ESCONDIDA` e `GIT_EXEC_FLAGS` estão na cópia instalada; `marker_alive` está em
+`local_services`.
+
+| # | Item | Resultado pelos logs |
+|---|---|---|
+| c | Reset | **OK.** Nenhuma linha `[recovery]` depois da reinstalação (as 14 do log são anteriores à linha do `monitor started` de 22:49). Houve 2 pares PAUSE/RESUME por `condition_cleared`, sem aviso de recuperação. |
+| d | OmniRoute | **OK, com ressalva.** 17 decisões `[omniroute]`. Falhas por `HTTP 429` do próprio OmniRoute e cota do Gemini; o headless cobriu 15. As 21 decisões `[openrouter]` vieram de sessões abertas antes da troca da cadeia (ambiente herdado). |
+| e | Serviços locais | **FALHOU → corrigido.** O OmniRoute da tarefa agendada às vezes passa de 1,5s no `/api/health` (picos de 8,6s medidos). A sonda o dava por morto e a suíte subia outro a cada ~2,5 min: porta ocupada, `spawn_failed`, repetia (≈35 tentativas entre 23:03 e 01:01). O Ollama subiu de verdade, pela suíte, às 00:07 e às 00:54. |
+| j | Lentidão | **OK.** 319 Bash desde 19:45: **mediana 1s, p90 13s, máximo 80s**. Antes (3 dias): mediana 3s, p90 31s, máximo 597s. 182 decididos pelo pré-filtro, sem LLM. |
+
+**Correção do item e:**
+- "De pé" agora é **a porta aceitar conexão** (`port_open`, 1s). Antes era o HTTP responder em
+  1,5s.
+- A suíte só sobe o serviço com a porta fechada.
+- `confirm_started` exige a porta aberta e o nosso pid vivo 3s depois, porque quem perde a disputa
+  pela porta sai logo.
+- Testes:
+  - porta que aceita e nunca responde HTTP conta como de pé;
+  - porta fechada conta como fora;
+  - endereços de padrão e de override.
+- **Exige reinstalar.**
+
 ## Pendências e achados
 
 - **Card antecipado no Telegram** (Fase 9): não feito. Mandaria card para cada decisão que o LLM
