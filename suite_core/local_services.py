@@ -163,7 +163,14 @@ def _detached_kwargs() -> dict:
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
                     "stderr": subprocess.DEVNULL}
     if os.name == "nt":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # detached, grupo, sem janela
+        # Sem DETACHED_PROCESS (dono, 2026-11-04): ele anula o CREATE_NO_WINDOW, e cada filho de
+        # console (node, runner do ollama) abria um terminal visivel. Console oculto herdado,
+        # grupo proprio para nao receber o Ctrl+C de quem iniciou.
+        kwargs["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = info
     else:
         kwargs["start_new_session"] = True
     return kwargs
@@ -188,16 +195,29 @@ def marker_alive(marker: dict) -> bool:
         return False
 
 
+def _omniroute_command(env: Mapping[str, str]) -> Optional[list]:
+    """`node <npm>/node_modules/omniroute/bin/omniroute.mjs serve ...`, sem o `omniroute.cmd`:
+    o shim abre um cmd.exe a mais. Sem o .mjs ao lado do shim, usa o shim mesmo."""
+    shim = shutil.which("omniroute")
+    if not shim:
+        return None
+    porta = urllib.parse.urlsplit(_omniroute_base(env)).port or 20128
+    args = ["serve", "--port", str(porta), "--no-open"]
+    mjs = os.path.join(os.path.dirname(shim), "node_modules", "omniroute", "bin", "omniroute.mjs")
+    node = shutil.which("node")
+    if node and os.path.isfile(mjs):
+        return [node, mjs] + args
+    return [shim] + args
+
+
 def start_service(service: str, env: Mapping[str, str]) -> Optional[dict]:
     if service == "ollama":
         exe = _ollama_exe()
         comando = [exe, "serve"] if exe else None
     else:
-        exe = shutil.which("omniroute")
-        porta = urllib.parse.urlsplit(_omniroute_base(env)).port or 20128
         # Sem `--daemon` (revisao): a arvore fica sob o pid gravado, e parar e matar ESSA arvore,
         # nunca `omniroute stop`, que derrubaria tambem o OmniRoute da tarefa agendada.
-        comando = [exe, "serve", "--port", str(porta), "--no-open"] if exe else None
+        comando = _omniroute_command(env)
     if not comando:
         return None
     try:

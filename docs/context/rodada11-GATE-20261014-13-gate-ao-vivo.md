@@ -141,6 +141,36 @@ git branch -D gh-pages-tmp
   - endereços de padrão e de override.
 - **Exige reinstalar.**
 
+## Relato do dono (2026-11-04): OmniRoute iniciado toda hora, com janela de terminal
+
+**"Iniciado toda hora":**
+- Não era por requisição. O gatekeeper nunca inicia serviço, só o monitor do governor.
+- A causa foi o vaivém do item **e** acima: a sonda HTTP de 1,5s via o OmniRoute da tarefa agendada
+  como "morto", e o monitor tentava subir outro a cada ~2,5 min.
+- Corrigido em `e2c16bd`:
+  - de pé = porta aceita conexão;
+  - só sobe com a porta fechada.
+- **Ciclo de vida pretendido, agora sim:**
+  - sobe uma vez quando aparece a primeira sessão rodando (e só se ninguém já o tiver de pé);
+  - fica até não haver mais sessão rodando, ou até todas estarem pausadas ou esperando limite;
+  - para 5 min depois disso (`GATEKEEPER_LOCAL_SERVICE_IDLE_S`).
+
+**Janela de terminal:**
+- `DETACHED_PROCESS` anula o `CREATE_NO_WINDOW`. Com isso, o `omniroute.cmd` (cmd.exe → node)
+  e os filhos de console ganhavam terminal visível.
+- **Correção:**
+  - `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` com `STARTUPINFO` `SW_HIDE`;
+  - o OmniRoute roda `node …/omniroute/bin/omniroute.mjs serve …` direto, sem o `cmd.exe`
+    intermediário.
+- **Validação real** (porta 20199, para não tocar no da tarefa agendada):
+  - subiu com 4 processos na árvore;
+  - **0 janelas visíveis** (EnumWindows na árvore);
+  - `stop_service` derrubou tudo e a porta fechou.
+- Testes:
+  - flags sem `DETACHED_PROCESS`, com `CREATE_NO_WINDOW` e `SW_HIDE`;
+  - comando `node` + `.mjs`.
+- 18 passed.
+
 ## Pendências e achados
 
 - **Card antecipado no Telegram** (Fase 9): não feito. Mandaria card para cada decisão que o LLM

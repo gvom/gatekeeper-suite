@@ -1,10 +1,13 @@
 """Rodada 11, Fase 5: Ollama e OmniRoute sobem com sessão viva e descem sem demanda."""
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:
@@ -152,6 +155,30 @@ class DemandaTests(unittest.TestCase):
     def test_uma_rodando_basta(self):
         self.assertTrue(ls.has_demand([self._s("a"), self._s("b")], governor_paused=False,
                                       session_paused=lambda s: s == "a"))
+
+
+class SemJanelaTests(unittest.TestCase):
+    """Dono (2026-11-04): iniciar o OmniRoute abria um terminal. DETACHED_PROCESS anula o
+    CREATE_NO_WINDOW, e o `omniroute.cmd` (cmd.exe -> node) ganhava console visivel."""
+
+    @unittest.skipUnless(os.name == "nt", "flags do Windows")
+    def test_console_oculto_sem_detached(self):
+        kw = ls._detached_kwargs()
+        self.assertFalse(kw["creationflags"] & 0x00000008, "DETACHED_PROCESS anula o sem-janela")
+        self.assertTrue(kw["creationflags"] & 0x08000000)  # CREATE_NO_WINDOW
+        self.assertEqual(kw["startupinfo"].wShowWindow, 0)  # SW_HIDE
+
+    def test_omniroute_roda_o_node_direto_sem_cmd(self):
+        pasta = Path(tempfile.mkdtemp(prefix="omni-"))
+        (pasta / "node_modules" / "omniroute" / "bin").mkdir(parents=True)
+        (pasta / "node_modules" / "omniroute" / "bin" / "omniroute.mjs").write_text("", encoding="utf-8")
+        cmd = pasta / "omniroute.cmd"
+        cmd.write_text("", encoding="utf-8")
+        with mock.patch("shutil.which", side_effect=lambda n: {"omniroute": str(cmd), "node": "node.exe"}.get(n)):
+            comando = ls._omniroute_command({})
+        self.assertEqual(comando[0], "node.exe")
+        self.assertTrue(comando[1].endswith("omniroute.mjs"))
+        self.assertEqual(comando[2:], ["serve", "--port", "20128", "--no-open"])
 
 
 class SondaPorPortaTests(unittest.TestCase):
