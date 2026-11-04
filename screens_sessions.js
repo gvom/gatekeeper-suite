@@ -13,15 +13,15 @@
           noSessionsHint: 'Abra o Claude Code num terminal ou toque em + para começar uma.',
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
           paused: 'Pausada', waitingReset: 'Esperando reset do limite',
-          auto: 'Modo autônomo', manual: 'Manual', floor: 'Piso', live: 'Live',
+          mode: 'Modo', live: 'Live',
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
           play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
-          floorStrict: 'strict — só o seguro passa sozinho',
-          floorBalanced: 'balanced — riscos médios passam',
-          floorOpen: 'open — quase tudo passa sozinho',
-          lowerFloorQ: 'Baixar o piso desta sessão para ', confirmQ: '?',
-          autoOnQ: 'Ligar o modo autônomo nesta sessão?',
+          modeManual: 'Manual — você decide cada pedido',
+          modeAuto: 'Autônomo — decide sozinho, nega se a análise falhar',
+          modeTotal: 'Autônomo total — decide tudo, libera se a análise se esgotar',
+          modeAutoQ: 'Ligar o Autônomo nesta sessão?',
+          modeTotalQ: 'Ligar o Autônomo total nesta sessão? Ele libera até o que a análise não conseguir avaliar.',
           playTitle: 'Próximo prompt', playHint: 'Vai como se você tivesse digitado no terminal desta sessão.',
           send: 'Enviar', cancel: 'Cancelar', sent: 'Enviado. A sessão começa em instantes.',
           notIdle: 'A sessão voltou a trabalhar; espere ela parar.',
@@ -49,15 +49,15 @@
           noSessionsHint: 'Open Claude Code in a terminal or tap + to start one.',
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
           paused: 'Paused', waitingReset: 'Waiting for limit reset',
-          auto: 'Autonomous mode', manual: 'Manual', floor: 'Floor', live: 'Live',
+          mode: 'Mode', live: 'Live',
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
           play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
-          floorStrict: 'strict — only the safe passes alone',
-          floorBalanced: 'balanced — medium risks pass',
-          floorOpen: 'open — almost everything passes alone',
-          lowerFloorQ: 'Lower this session floor to ', confirmQ: '?',
-          autoOnQ: 'Turn autonomous mode on for this session?',
+          modeManual: 'Manual — you decide each request',
+          modeAuto: 'Autonomous — decides alone, denies if the analysis fails',
+          modeTotal: 'Full autonomous — decides everything, allows if the analysis is exhausted',
+          modeAutoQ: 'Turn Autonomous on for this session?',
+          modeTotalQ: 'Turn Full autonomous on for this session? It allows even what the analysis could not assess.',
           playTitle: 'Next prompt', playHint: 'Sent as if you had typed it in this session terminal.',
           send: 'Send', cancel: 'Cancel', sent: 'Sent. The session starts in a moment.',
           notIdle: 'The session is working again; wait for it to stop.',
@@ -188,35 +188,64 @@
     return linha;
   }
 
-  function floorSelect(h, atual, travado, aoMudar) {
+  // Três modos (GATE-20261104-03): um controle só no lugar do liga/desliga + select de piso.
+  // Internamente continuam `enabled` + `floor` (balanced = Autônomo, open = Autônomo total).
+  var ORDEM_MODO = { manual: 0, auto: 1, total: 2 };
+
+  function modeOf(auto) {
+    if (!auto || !auto.enabled) return 'manual';
+    return auto.floor === 'open' ? 'total' : 'auto';
+  }
+
+  // Corpo do POST `sessions-auto/<sid>`. Com o piso fixado pelo projeto não manda piso: a rota
+  // recusaria (409) qualquer piso diferente do fixado.
+  function modeBody(modo, auto) {
+    if (modo === 'manual') return { enabled: false };
+    var corpo = { enabled: true };
+    if (!(auto && auto.floorPinned)) corpo.floor = modo === 'total' ? 'open' : 'balanced';
+    return corpo;
+  }
+
+  // Subir libera mais coisa sem perguntar: confirmação explícita. Voltar nunca pergunta.
+  function modeQuestion(de, para) {
+    if (ORDEM_MODO[para] <= ORDEM_MODO[de]) return '';
+    return para === 'total' ? L.modeTotalQ : L.modeAutoQ;
+  }
+
+  function modeSelect(h, auto, aoMudar) {
+    auto = auto || {};
     var linha = h.el('label', 'control-row');
     var textos = h.el('span', 'control-text');
-    textos.appendChild(h.el('span', 'control-label', L.floor));
-    if (travado) textos.appendChild(h.el('span', 'control-detail', L.pinned));
+    textos.appendChild(h.el('span', 'control-label', L.mode));
+    var travado = !!auto.enabledPinned;
+    if (travado || auto.floorPinned) textos.appendChild(h.el('span', 'control-detail', L.pinned));
     linha.appendChild(textos);
     var sel = document.createElement('select');
     sel.className = 'row-control compact-select';
-    [['strict', L.floorStrict], ['balanced', L.floorBalanced], ['open', L.floorOpen]].forEach(function (par) {
+    var opcoes = [['manual', L.modeManual]];
+    // Piso fixado: só existe a posição ligada daquele piso.
+    if (!auto.floorPinned || auto.floor !== 'open') opcoes.push(['auto', L.modeAuto]);
+    if (!auto.floorPinned || auto.floor === 'open') opcoes.push(['total', L.modeTotal]);
+    opcoes.forEach(function (par) {
       var op = document.createElement('option');
       op.value = par[0];
       op.textContent = par[1];
       sel.appendChild(op);
     });
-    sel.value = atual || 'strict';
-    sel.disabled = !!travado;
+    sel.value = modeOf(auto);
+    sel.disabled = travado;
     sel.onchange = function () { aoMudar(sel.value, sel); };
     linha.appendChild(sel);
     return linha;
   }
 
-  var ORDEM_PISO = { strict: 0, balanced: 1, open: 2 };
-
-  // Rodada 11: a tela de decisão (app.js) usa o mesmo select de piso e a mesma confirmação.
+  // Rodada 11: a tela de decisão (app.js) usa o mesmo controle e a mesma confirmação.
   window.GK_UI = {
-    floorSelect: floorSelect,
-    confirm: confirmar,
-    lowersFloor: function (de, para) { return ORDEM_PISO[para] > ORDEM_PISO[de]; },
-    lowerFloorQuestion: function (piso) { return L.lowerFloorQ + piso + L.confirmQ; }
+    modeSelect: modeSelect,
+    modeOf: modeOf,
+    modeBody: modeBody,
+    modeQuestion: modeQuestion,
+    confirm: confirmar
   };
 
   function postAuto(ctx, h, s, corpo, rollback) {
@@ -225,30 +254,15 @@
       .catch(function (erro) { rollback(); h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger'); });
   }
 
-  function autoSwitch(ctx, h, s, auto) {
-    return switchRow(h, L.auto, auto.enabled ? null : L.manual, auto.enabled,
-      auto.enabledPinned, function (ligado, sw) {
-        var aplicar = function () {
-          postAuto(ctx, h, s, { enabled: ligado }, function () { sw.checked = !ligado; });
-        };
-        if (!ligado) { aplicar(); return; }
-        confirmar(L.autoOnQ).then(function (ok) { if (ok) aplicar(); else sw.checked = false; });
-      });
-  }
-
-  function floorControl(ctx, h, s, auto) {
-    return floorSelect(h, auto.floor, auto.floorPinned, function (piso, sel) {
-      var anterior = auto.floor;
+  function modeControl(ctx, h, s, auto) {
+    return modeSelect(h, auto, function (modo, sel) {
+      var anterior = modeOf(s.auto || auto);
       var aplicar = function () {
-        postAuto(ctx, h, s, { floor: piso }, function () { sel.value = anterior; })
-          .then(function () { auto.floor = piso; });
+        postAuto(ctx, h, s, modeBody(modo, s.auto || auto), function () { sel.value = anterior; });
       };
-      // Baixar o piso libera mais coisa sem perguntar: confirmação explícita.
-      if (ORDEM_PISO[piso] > ORDEM_PISO[anterior]) {
-        confirmar(L.lowerFloorQ + piso + L.confirmQ).then(function (ok) {
-          if (ok) aplicar(); else sel.value = anterior;
-        });
-      } else { aplicar(); }
+      var pergunta = modeQuestion(anterior, modo);
+      if (!pergunta) { aplicar(); return; }
+      confirmar(pergunta).then(function (ok) { if (ok) aplicar(); else sel.value = anterior; });
     });
   }
 
@@ -268,9 +282,8 @@
 
   function autoControls(ctx, h, s, redraw) {
     var caixa = h.el('div', 'session-controls');
-    var auto = s.auto || { enabled: false, floor: 'strict' };
-    caixa.appendChild(autoSwitch(ctx, h, s, auto));
-    caixa.appendChild(floorControl(ctx, h, s, auto));
+    var auto = s.auto || { enabled: false, floor: 'balanced' };
+    caixa.appendChild(modeControl(ctx, h, s, auto));
     caixa.appendChild(liveSwitch(ctx, h, s, redraw));
     return caixa;
   }
