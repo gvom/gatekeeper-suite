@@ -382,6 +382,12 @@ HELP_EN: Dict[str, str] = {
     "GATEKEEPER_PARANOID":
         "Raises classification strictness: what would be medium becomes high. More "
         "questions, less auto-approval. Useful on a machine with sensitive data.",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA":
+        "Ollama's own ceiling; it runs last, with a deadline outside the chain budget. Too high "
+        "holds the hook waiting for a local model that will not answer.",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE":
+        "OmniRoute's own ceiling. It already switches providers internally; a short ceiling "
+        "avoids waiting on the whole router when all of its providers are slow.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT":
         "Ceiling of each backend in the chain. Lowering makes a slow backend get "
         "skipped and the decision move to the next; raising can consume the total "

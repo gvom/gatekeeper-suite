@@ -79,6 +79,22 @@ class EsperaLongaTests(unittest.TestCase):
         self.assertNotIn("onFailure", frag["hooks"]["PermissionRequest"][1]["hooks"][0])
 
 
+class MutationGateTests(unittest.TestCase):
+    """Rodada 11 (decisao do dono): com a revisao de plano DESLIGADA, o plan_mutation_gate nao
+    tem o que proteger; um timeout dele (pico de carga) nao pode bloquear a edicao."""
+
+    SPEC = [("PreToolUse", "pmg", {"matcher": "Write|Edit", "hooks": [
+        {"type": "command", "command": "python plan_mutation_gate.py"}]}, False)]
+
+    def test_revisao_desligada_tira_o_block(self):
+        frag = ms.build_fragment(self.SPEC, block_on_failure=True, plan_review_enabled=False)
+        self.assertNotIn("onFailure", frag["hooks"]["PreToolUse"][0]["hooks"][0])
+
+    def test_revisao_ligada_mantem_fail_closed(self):
+        frag = ms.build_fragment(self.SPEC, block_on_failure=True, plan_review_enabled=True)
+        self.assertEqual(frag["hooks"]["PreToolUse"][0]["hooks"][0].get("onFailure"), "block")
+
+
 class BarreiraTests(unittest.TestCase):
     def test_barreira_do_governor_fica_sem_block(self):
         # GATE-20261013-01 (D): a barreira e hook de ESPERA; timeout dela deve liberar, nao

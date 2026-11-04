@@ -191,6 +191,7 @@ GATEKEEPER = {
     "gk_auto_status": {"pt": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
                        "en": "Autonomous mode: {estado} (session {sid}) | floor '{floor}'."},
     "gk_state_on": {"pt": "ATIVO", "en": "ACTIVE"},
+    "auto_since": {"pt": " · ligado ha {dur}", "en": " · on for {dur}"},
     "gk_state_off": {"pt": "inativo", "en": "off"},
     "gk_floor_show": {"pt": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
                       "en": "Current floor: '{floor}' -- {legend}.\nLevels: {niveis}"},

@@ -383,6 +383,14 @@ _INVENTORY: Tuple[Setting, ...] = (
        minimum=30, maximum=400, remote_editable=True),
     _s("GATEKEEPER_PER_BACKEND_TIMEOUT", "backends", "duration_s", "20",
        "Teto por backend na cadeia.", minimum=5, maximum=400, steps=(5, 10, 30), remote_editable=True),
+    # Rodada 11: tetos proprios ja lidos pelo gatekeeper (`_backend_timeout`), mas fora do
+    # registro — nem o `configure` conseguia muda-los.
+    _s("GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA", "backends", "duration_s", "20",
+       "Teto proprio do Ollama (ultimo da cadeia).", minimum=5, maximum=400, steps=(10, 30, 60),
+       remote_editable=True),
+    _s("GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE", "backends", "duration_s", "20",
+       "Teto proprio do OmniRoute.", minimum=5, maximum=400, steps=(10, 20, 40),
+       remote_editable=True),
     _s("GATEKEEPER_CHAIN_MIN_ATTEMPT", "backends", "duration_s", "8",
        "Tempo minimo para valer a pena tentar um backend.", minimum=1, maximum=120, remote_editable=True),
     _s("GATEKEEPER_CB_THRESHOLD", "backends", "int", "3",

@@ -118,6 +118,8 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_OPENROUTER_MODEL": "OpenRouter model.",
     "GATEKEEPER_PARANOID": "Paranoid mode: raises classification strictness.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT": "Per-backend ceiling in the chain.",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA": "Ollama's own ceiling (last in the chain).",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE": "OmniRoute's own ceiling.",
     "GATEKEEPER_PROJECT_CWD": "Project directory, injected by the hardener on every event.",
     "GATEKEEPER_QUESTION_CONTEXT_CHARS": "Terminal context attached to a multiple-choice question on Telegram (0 disables).",
     "GATEKEEPER_QUICK_SCORE_HIGH": "Pre-filter score from which the risk is high.",

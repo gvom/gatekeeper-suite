@@ -229,6 +229,12 @@ _BACKENDS = {
     "GATEKEEPER_PER_BACKEND_TIMEOUT":
         "Teto de cada backend da cadeia. Baixar faz backend lento ser pulado e a decisao passar ao "
         "proximo; subir pode consumir o orcamento total antes de a cadeia acabar.",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA":
+        "Teto proprio do Ollama, que roda por ultimo com prazo fora do orcamento da cadeia. "
+        "Alto demais segura o hook esperando um modelo local que nao vai responder.",
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE":
+        "Teto proprio do OmniRoute. Ele ja troca de provedor internamente; um teto curto evita "
+        "esperar o roteador inteiro quando todos os provedores dele estao lentos.",
     "GATEKEEPER_CHAIN_MIN_ATTEMPT":
         "Tempo minimo restante para valer tentar mais um backend. Evita iniciar uma chamada que vai "
         "morrer no prazo — tentativa cortada custa e nao decide.",

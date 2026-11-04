@@ -336,7 +336,8 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
         return resultado
     try:
         fragmento = managed_settings.install_fragment(
-            _hook_specs(hooks_dir_for_policy(), components), override=policy_override)
+            _hook_specs(hooks_dir_for_policy(), components), override=policy_override,
+            plan_review_enabled=bool(alvo.enabled))
         resultado["policy"] = str(fragmento)
         ui.success(f"managed settings installed: {fragmento}")
         # MOVER, nao copiar. A coleta de hooks do Claude Code concatena as duas fontes

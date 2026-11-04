@@ -175,6 +175,17 @@ class GatekeeperTests(_Base):
         self.assertIn("balanced", cabecalho)
         self.assertNotIn("expira", cabecalho)
 
+    def test_mostra_ha_quanto_tempo_esta_ligado(self):
+        # Rodada 11 (decisao do dono): sem prazo, o cabecalho e o `gk status` dizem desde quando.
+        gk = self._gk()
+        gk._apply_autonomous("s-a", "on", "open")
+        ts = session_auto.state_for("s-a")["ts"]
+        self.assertIn("3h12", gk._auto_since("s-a", now=ts + 3 * 3600 + 12 * 60 + 5))
+        self.assertIn("7min", gk._auto_since("s-a", now=ts + 7 * 60))
+        linha = gk._ask_session_line({"session_id": "s-a", "cwd": str(self.proj)})
+        self.assertTrue("ligado ha" in linha or "on for" in linha, linha)
+        self.assertEqual(gk._auto_since("nunca"), "")
+
     def test_endurecido_mantem_politica_de_projeto_acima_da_sessao(self):
         (self.proj / ".gatekeeper-suite.json").write_text(
             json.dumps({"gatekeeper": {"floor": "strict", "autonomous": False}}), encoding="utf-8")

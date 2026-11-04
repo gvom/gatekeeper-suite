@@ -112,7 +112,8 @@ def installed_claude_version(run=None) -> Optional[tuple]:
     return tuple(int(x) for x in achado.groups()) if achado else None
 
 
-def build_fragment(hook_specs, *, block_on_failure: bool = False) -> dict:
+def build_fragment(hook_specs, *, block_on_failure: bool = False,
+                   plan_review_enabled: bool = True) -> dict:
     """Converte as especificações de hook da suite no formato de managed settings.
 
     `allowManagedHooksOnly` **não** é escrito aqui, de propósito. Ele derrubaria todo hook de
@@ -133,6 +134,12 @@ def build_fragment(hook_specs, *, block_on_failure: bool = False) -> dict:
         espera_longa = str(copia.get("matcher") or "") in ON_FAILURE_SKIP_MATCHERS or any(
             any(nome in str(g.get("command") or "") for nome in ON_FAILURE_SKIP_SCRIPTS)
             for g in copia.get("hooks") or [] if isinstance(g, dict))
+        # Rodada 11 (decisao do dono): revisao de plano desligada = o plan_mutation_gate nao tem
+        # o que proteger; um timeout dele num pico de carga bloqueava a edicao.
+        if not plan_review_enabled and any(
+                "plan_mutation_gate" in str(g.get("command") or "")
+                for g in copia.get("hooks") or [] if isinstance(g, dict)):
+            espera_longa = True
         if block_on_failure and evento in ON_FAILURE_EVENTS and not espera_longa:
             for gancho in copia.get("hooks") or []:
                 if isinstance(gancho, dict) and gancho.get("type") in ("command", "http"):
@@ -259,13 +266,15 @@ def inspect(*, override: Optional[str] = None) -> PolicyState:
 
 
 def install_fragment(hook_specs, *, override: Optional[str] = None,
-                     block_on_failure: Optional[bool] = None) -> Path:
+                     block_on_failure: Optional[bool] = None,
+                     plan_review_enabled: bool = True) -> Path:
     """Grava o fragmento. Levanta quando não há permissão — nunca finge que instalou."""
     alvo = fragment_path(override=override)
     if block_on_failure is None:
         versao = installed_claude_version()
         block_on_failure = bool(versao and versao >= ON_FAILURE_MIN_VERSION)
-    conteudo = json.dumps(build_fragment(hook_specs, block_on_failure=block_on_failure),
+    conteudo = json.dumps(build_fragment(hook_specs, block_on_failure=block_on_failure,
+                                         plan_review_enabled=plan_review_enabled),
                           ensure_ascii=False, indent=2) + "\n"
     validate_fragment(conteudo)
     try:

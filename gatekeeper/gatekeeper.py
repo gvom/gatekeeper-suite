@@ -7155,6 +7155,7 @@ _FALLBACK_PT = {
                                   "Verifique permissao de escrita em {path}."),
     "gk_auto_off_ok": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
     "gk_auto_status": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
+    "auto_since": " · ligado ha {dur}",
     "gk_state_on": "ATIVO",
     "gk_state_off": "inativo",
     "gk_floor_show": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
@@ -9176,6 +9177,26 @@ def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") ->
 # dependeu do fluxo de permissao em nenhum momento.
 
 
+def _auto_since(session_id: str, now: Optional[float] = None) -> str:
+    """" · ligado ha 3h12" (Rodada 11): sem prazo, o dono ve quando o autonomo ficou esquecido.
+    Vazio quando o instante de ativacao e desconhecido."""
+    ts = 0.0
+    try:
+        modulo = _session_auto_module()
+        registro = modulo.state_for(session_id) if modulo else None
+        if isinstance(registro, dict) and registro.get("enabled"):
+            ts = float(registro.get("ts") or 0)
+        if not ts:
+            ts = float(((_load_session(session_id) or {}).get("autonomous") or {}).get("ts") or 0)
+    except Exception:
+        return ""
+    if ts <= 0:
+        return ""
+    minutos = max(0, int(((now or time.time()) - ts) // 60))
+    dur = f"{minutos // 60}h{minutos % 60:02d}" if minutos >= 60 else f"{minutos}min"
+    return _t("auto_since", dur=dur)
+
+
 def _ask_session_line(event: dict) -> str:
     """Linha `Sessao:` do cabeçalho remoto (P02): origem do pedido + estado do autonômo.
 
@@ -9199,7 +9220,7 @@ def _ask_session_line(event: dict) -> str:
     try:
         if sid and _is_autonomous(sid):
             # Sem prazo (Rodada 11): o piso vem do estado desta sessao, nao do arquivo legado.
-            estado = _t("ask_auto_on_noexp", floor=_auto_floor(sid))
+            estado = _t("ask_auto_on_noexp", floor=_auto_floor(sid)) + _auto_since(sid)
     except Exception:
         pass
     return f"{_t('ask_session')}: {redact(origem)} · {estado}"
@@ -9967,8 +9988,8 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         return _t("gk_auto_off_ok", sid=sid[:8])
     active = _is_autonomous(sid, data)
     fl = _auto_floor(sid)
-    return _t("gk_auto_status", estado=_t("gk_state_on") if active else _t("gk_state_off"),
-              sid=sid[:8], floor=fl)
+    estado = _t("gk_state_on") + _auto_since(sid) if active else _t("gk_state_off")
+    return _t("gk_auto_status", estado=estado, sid=sid[:8], floor=fl)
 
 
 def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:

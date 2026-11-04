@@ -71,6 +71,51 @@ git branch -D gh-pages-tmp
 | i | Pergunta | formulário cru | passo a passo, chip, prévia, "Outro", nota, revisão; MainButton não fica na home |
 | j | Lentidão | ~1s por hook; LLM com mediana de 18s | prompt comum ~0,4–0,8s; Bash na whitelist ~0,6–1,3s; decisões de LLM em segundos com a cadeia nova |
 
+## Execução (2026-11-03)
+
+**Feito pelo dono:** reinstalação hardened e `/reload-plugins`.
+
+**Conferido pelo agente na instalação:**
+- O fragmento managed aponta todos os hooks do gatekeeper para `run_gatekeeper.py`.
+- O `.pyc` foi gerado.
+- O `governor_inflight_end` está com `async`.
+- O monitor reiniciou com o código novo (pid 64224).
+- `plan_review.json` está com `remoteButtons: true`.
+
+**Mini App:** publicada no gh-pages; o site serve `screens_question.js?v=33`.
+
+**Cadeia aplicada** (decisão do dono: "aplique você"):
+- A chave do OmniRoute foi copiada de `~/.omniroute/.env` para o cofre da suíte, dentro do mesmo
+  processo e sem passar por argv nem por stdout.
+- Valores aplicados:
+  - `GATEKEEPER_BACKEND_CHAIN=omniroute,gemini,ollama`;
+  - `GATEKEEPER_BACKEND_DISABLED=cerebras,openrouter`;
+  - `GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA`: 240 → 30.
+- `GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA` e `…_OMNIROUTE` não estavam no registro, e por isso o
+  `configure` não conseguia mudá-los. Agora estão registradas, com ajuda pt/en e grupo.
+
+**Achado: `model=auto` no OmniRoute é lento demais para o hook.**
+- O log do próprio OmniRoute mostra:
+  - o combo virtual montado sobre **235 modelos** (~17s só para montar);
+  - provedores com timeout de 30s.
+- Resultado: `ReadTimeout` em ~25s nas primeiras decisões.
+- O OmniRoute registra o último provedor que funcionou: `groq/openai/gpt-oss-20b`. Fixado em
+  `GATEKEEPER_OMNIROUTE_MODEL`.
+- A primeira decisão real depois disso: `allow | [omniroute] …` em **14,5s**, antes timeout.
+- O `/api/health` do OmniRoute oscila de 0,02s a 8,6s; a variação é do próprio serviço.
+
+## Decisões do dono sobre as pendências (2026-11-03)
+
+| Pendência | Decisão | Feito |
+|---|---|---|
+| Card do Telegram antes do veredito do LLM | **não fazer** | — |
+| `plan_mutation_gate` + `onFailure: block` | **isentar com a revisão de plano desligada** | `build_fragment(..., plan_review_enabled=)`; o instalador passa o estado da revisão. Com a revisão ligada continua fail-closed. Testes `MutationGateTests` (2). **Exige reinstalar** para o fragmento mudar. |
+| Autônomo sem prazo | **mostrar há quanto tempo** | `_auto_since`: o cabeçalho do pedido no Telegram e o `gk status` mostram "ligado ha 3h12" (en: "on for …"). Teste em `test_session_auto.py`. |
+
+**Suítes:**
+- pytest: **2182 passed**.
+- `gatekeeper/test_gatekeeper.py`: **869 OK**.
+
 ## Pendências e achados
 
 - **Card antecipado no Telegram** (Fase 9): não feito. Mandaria card para cada decisão que o LLM
