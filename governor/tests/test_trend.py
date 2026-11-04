@@ -70,17 +70,25 @@ class RegressionTrendTests(GovernorTestCase):
 
 
 class InflightCostTests(GovernorTestCase):
-    def test_a_long_running_call_costs_more_than_the_flat_floor(self):
-        # The case the constant could not express: one call three minutes deep at 2 %/min has
-        # plausibly committed ~6%, not 1%.
+    def test_call_age_is_not_counted_twice(self):
+        # GATE-20261104-01: ritmo x IDADE somava o que o uso real ja registrou. Um subagente com
+        # 30 min a 1,5 %/min virava +45 pontos: PAUSE com efetivo 100 e uso real 82 (01:02 de
+        # 04/11), RESUME quando ele terminava, PAUSE de novo minutos depois.
         from governor.decision import PauseDecisionEngine
         engine = PauseDecisionEngine(self.cfg)
+        nova = engine.inflight_cost(count=2, burn_rate_per_min=1.5)
+        self.assertEqual(nova, engine.inflight_cost(count=2, burn_rate_per_min=1.5))
+        decisao = engine.decide_for("five_hour", 82.0, None, 2, inflight_cost=nova)
+        self.assertFalse(decisao.should_pause, decisao)
+
+    def test_cost_covers_consumption_until_the_next_reading(self):
+        # O que ainda nao aparece no uso: o consumo ate a proxima amostra (ritmo x intervalo).
+        from governor.decision import PauseDecisionEngine
+        engine = PauseDecisionEngine(self.cfg)
+        intervalo_min = self.cfg.monitoring_interval_ms / 60_000.0
         floor = self.cfg.maximum_estimated_usage_per_in_flight_request
-        cheap = engine.inflight_cost(count=1, total_age_s=2.0, burn_rate_per_min=2.0)
-        expensive = engine.inflight_cost(count=1, total_age_s=180.0, burn_rate_per_min=2.0)
-        self.assertAlmostEqual(cheap, floor, places=6, msg="a fresh call falls back to the floor")
-        self.assertGreater(expensive, floor)
-        self.assertAlmostEqual(expensive, 6.0, places=1)
+        self.assertAlmostEqual(engine.inflight_cost(count=1, burn_rate_per_min=20.0),
+                               max(floor, 20.0 * intervalo_min), places=6)
 
     def test_the_configured_value_remains_a_floor(self):
         from governor.decision import PauseDecisionEngine
@@ -88,20 +96,20 @@ class InflightCostTests(GovernorTestCase):
         floor = self.cfg.maximum_estimated_usage_per_in_flight_request
         # No trend yet: nothing observed, so nothing may lower the estimate below the floor.
         self.assertAlmostEqual(
-            engine.inflight_cost(count=3, total_age_s=600.0, burn_rate_per_min=None),
+            engine.inflight_cost(count=3, burn_rate_per_min=None),
             3 * floor, places=6)
 
     def test_no_in_flight_work_costs_nothing(self):
         from governor.decision import PauseDecisionEngine
         engine = PauseDecisionEngine(self.cfg)
-        self.assertEqual(engine.inflight_cost(count=0, total_age_s=0.0, burn_rate_per_min=5.0), 0.0)
+        self.assertEqual(engine.inflight_cost(count=0, burn_rate_per_min=5.0), 0.0)
 
     def test_a_negative_trend_never_credits_capacity(self):
         from governor.decision import PauseDecisionEngine
         engine = PauseDecisionEngine(self.cfg)
         floor = self.cfg.maximum_estimated_usage_per_in_flight_request
         self.assertAlmostEqual(
-            engine.inflight_cost(count=2, total_age_s=300.0, burn_rate_per_min=-4.0),
+            engine.inflight_cost(count=2, burn_rate_per_min=-4.0),
             2 * floor, places=6)
 
     def test_the_tracker_reports_how_long_work_has_been_running(self):

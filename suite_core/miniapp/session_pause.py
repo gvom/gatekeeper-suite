@@ -72,3 +72,23 @@ def pause(session_id: str, *, reason: str = "", base_dir=None,
 def resume(session_id: str, *, base_dir=None,
            clock: Callable[[], float] = time.time) -> Optional[dict]:
     return _escrever(session_id, False, "", base_dir, clock)
+
+
+def stopped_turn(session_id: Optional[str], *, base_dir=None) -> bool:
+    """A barreira encerrou o turno desta sessao por ela seguir pausada (GATE-20261104-01)."""
+    caminho = _caminho(session_id or "", base_dir)
+    dados = load_json(caminho, None) if caminho is not None else None
+    return bool(isinstance(dados, dict) and dados.get("stoppedTurn"))
+
+
+def mark_stopped(session_id: str, *, base_dir=None) -> bool:
+    """Grava `stoppedTurn` sem mexer no resto: so tem efeito se a sessao continua pausada."""
+    caminho = _caminho(session_id, base_dir)
+    if caminho is None:
+        return False
+    with FileLease(LEASE, directory=_dir(base_dir), stale_after=10.0):
+        dados = load_json(caminho, None)
+        if not (isinstance(dados, dict) and dados.get("paused")):
+            return False
+        atomic_write_json(caminho, {**dados, "stoppedTurn": True}, mode=0o600)
+    return True

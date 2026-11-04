@@ -8,7 +8,7 @@
   var tg = window.Telegram && window.Telegram.WebApp;
 
   var T = {
-    pt: { usage5h: 'Janela de 5 horas', usageWeek: 'Janela semanal', resetsAt: 'reinicia ',
+    pt: { resumedContinuing: 'Sessão retomada e continuando de onde parou.', usage5h: 'Janela de 5 horas', usageWeek: 'Janela semanal', resetsAt: 'reinicia ',
           noUsage: 'Sem dados de uso agora.', noSessions: 'Nenhuma sessão aberta agora.',
           noSessionsHint: 'Abra o Claude Code num terminal ou toque em + para começar uma.',
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
@@ -44,7 +44,7 @@
           linkNone: 'Nenhuma outra sessão aberta neste computador.',
           linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.' },
-    en: { usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
+    en: { resumedContinuing: 'Session resumed and continuing where it stopped.', usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
           noUsage: 'No usage data right now.', noSessions: 'No session open right now.',
           noSessionsHint: 'Open Claude Code in a terminal or tap + to start one.',
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
@@ -310,7 +310,11 @@
     var b = actionButton(h, pausada ? 'play' : 'pause', pausada ? L.resume : L.pause, '', function () {
       b.disabled = true;
       var rota = (pausada ? 'sessions-resume/' : 'sessions-pause/') + encodeURIComponent(s.sessionId);
-      h.api(ctx, 'POST', rota, {}).then(refresh).catch(function (erro) {
+      h.api(ctx, 'POST', rota, {}).then(function (r) {
+        // GATE-20261104-01: o turno tinha sido encerrado no teto da pausa; o "continue" foi enviado.
+        if (r && r.continued) h.showToast(L.resumedContinuing, 'success');
+        return refresh();
+      }).catch(function (erro) {
         b.disabled = false;
         h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger');
       });

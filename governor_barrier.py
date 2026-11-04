@@ -175,6 +175,8 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
                     recovery.mark_abandoned()
             except Exception:
                 pass
+            if _session_paused_now():
+                return _stop_turn_paused_by_owner(session_id)
             return 0
         sleep_fn(interval)
         try:
@@ -187,6 +189,34 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
     except Exception:
         pass
     _record_start(config)
+    return 0
+
+
+PAUSED_BY_OWNER_REASON = ("Sessao pausada pelo dono pela Mini App. O turno foi encerrado para "
+                          "nada rodar enquanto a pausa durar; retome pela Mini App.")
+
+
+def _stop_turn_paused_by_owner(session_id) -> int:
+    """No teto da espera, a sessao segue pausada pelo dono: nega a ferramenta e ENCERRA o turno.
+
+    GATE-20261104-01: soltar aqui (o `return 0` da pausa global) fazia a ferramenta rodar com a
+    sessao pausada a cada ~5h50, e a seguinte travar de novo. `continue: false` deixa a sessao
+    ociosa; ao retomar, a Mini App manda "continue" pelo mod (`stoppedTurn`).
+    """
+    try:
+        from suite_core.miniapp.session_pause import mark_stopped
+        mark_stopped(session_id)
+    except Exception:
+        pass
+    print(json.dumps({
+        "continue": False,
+        "stopReason": PAUSED_BY_OWNER_REASON,
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": PAUSED_BY_OWNER_REASON,
+        },
+    }, ensure_ascii=False))
     return 0
 
 

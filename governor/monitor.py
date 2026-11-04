@@ -760,12 +760,11 @@ class Monitor:
         utilizations, minutes_by_window = self._sample_windows(snapshot)
         self._last_seen_utilizations = dict(utilizations)
         # Cost of work already dispatched, and how stale the reading is. Both feed the margin:
-        # a call three minutes deep has committed more than the flat 1% the constant assumed,
-        # and a sample is already up to one poll interval old before it is even read.
+        # running calls will consume until the next reading (what they already consumed is in
+        # the usage figure — GATE-20261104-01), and a sample is up to one poll interval old.
         rates = [r for r in self.burn_rates().values() if r is not None]
         inflight_cost = self._engine.inflight_cost(
             count=self._inflight.count(),
-            total_age_s=self._inflight.total_age_s(),
             burn_rate_per_min=max(rates) if rates else None,
         )
         metrics_age_s = max(

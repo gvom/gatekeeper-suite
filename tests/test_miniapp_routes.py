@@ -575,8 +575,45 @@ class SessionsPauseRouteTests(unittest.TestCase):
         self.assertEqual((status, corpo), (200, {"ok": True}))
         self.assertTrue(session_pause.is_paused("sess-1"))
         status, corpo = routes.sessions_resume(VERIFIED, {}, "sess-1")
-        self.assertEqual((status, corpo), (200, {"ok": True}))
+        self.assertEqual((status, corpo), (200, {"ok": True, "continued": False}))
         self.assertFalse(session_pause.is_paused("sess-1"))
+
+    def _inbox(self, sid):
+        pasta = self.tmp / "gatekeeper-suite" / "inbox" / sid
+        return sorted(pasta.glob("*.json")) if pasta.is_dir() else []
+
+    def test_retomar_depois_do_turno_encerrado_manda_continue(self):
+        # GATE-20261104-01: a barreira encerrou o turno no teto; retomar devolve o fio.
+        from suite_core.miniapp import session_pause
+        (self.tmp / "gatekeeper_secret.key").write_text("k" * 64, encoding="utf-8")
+        self._abre_sessao("sess-1")
+        session_pause.pause("sess-1")
+        self.assertTrue(session_pause.mark_stopped("sess-1"))
+        status, corpo = routes.sessions_resume(VERIFIED, {}, "sess-1")
+        self.assertEqual((status, corpo), (200, {"ok": True, "continued": True}))
+        self.assertEqual(len(self._inbox("sess-1")), 1)
+        self.assertFalse(session_pause.stopped_turn("sess-1"))
+
+    def test_retomar_sem_turno_encerrado_nao_manda_nada(self):
+        (self.tmp / "gatekeeper_secret.key").write_text("k" * 64, encoding="utf-8")
+        self._abre_sessao("sess-1")
+        routes.sessions_pause(VERIFIED, {}, "sess-1")
+        routes.sessions_resume(VERIFIED, {}, "sess-1")
+        self.assertEqual(self._inbox("sess-1"), [])
+
+    def test_sessao_ocupada_nao_recebe_continue(self):
+        import json as _json
+        from suite_core.miniapp import session_pause
+        (self.tmp / "gatekeeper_secret.key").write_text("k" * 64, encoding="utf-8")
+        self._abre_sessao("sess-1")
+        arq = self.tmp / "sessions" / "sess-1.json"
+        dados = _json.loads(arq.read_text(encoding="utf-8"))
+        arq.write_text(_json.dumps({**dados, "status": "busy"}), encoding="utf-8")
+        session_pause.pause("sess-1")
+        session_pause.mark_stopped("sess-1")
+        _status, corpo = routes.sessions_resume(VERIFIED, {}, "sess-1")
+        self.assertFalse(corpo["continued"])
+        self.assertEqual(self._inbox("sess-1"), [])
 
     def test_pausar_uma_sessao_nao_aparece_na_outra(self):
         from suite_core.miniapp import session_pause

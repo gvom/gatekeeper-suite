@@ -86,6 +86,43 @@ class TestRecovery(GovernorTestCase):
         da_sessao = [r for r in RecoveryJournal().list() if r.session_id == "sess-REP"]
         self.assertEqual(len(da_sessao), 1)
 
+    def _roda_ate_o_teto(self, sid, *, pausa_global=False, pausa_sessao=True):
+        import io
+        from contextlib import redirect_stdout
+        from suite_core.miniapp import session_pause
+        os.environ["GOVERNOR_HOOK_WAIT_TIMEOUT_MS"] = "1000"
+        cfg = self.reload_cfg()
+        store = GlobalPauseStateStore(cfg)
+        if pausa_global:
+            store.request_pause("usage_limit", 99.0, None)
+        if pausa_sessao:
+            session_pause.pause(sid, reason="dono")
+        tc = {"t": 0.0}
+        saida = io.StringIO()
+        with redirect_stdout(saida):
+            rc = barrier.run({"session_id": sid, "cwd": os.getcwd(), "tool_name": "Bash"},
+                             env={}, store=store, config=cfg,
+                             sleep_fn=lambda _: tc.__setitem__("t", tc["t"] + 0.6),
+                             clock=lambda: tc["t"])
+        return rc, saida.getvalue().strip()
+
+    def test_sessao_pausada_pelo_dono_no_teto_encerra_o_turno(self):
+        # Rodada 11 / GATE-20261104-01: no teto a barreira soltava a ferramenta com a sessao
+        # AINDA pausada (Bash 5h52, Write 5h50, Edit 11h40 nesta propria sessao em 14-15/10).
+        import json as _json
+        from suite_core.miniapp import session_pause
+        rc, saida = self._roda_ate_o_teto("sess-DONO")
+        self.assertEqual(rc, 0)
+        envelope = _json.loads(saida)
+        self.assertEqual(envelope["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIs(envelope["continue"], False)
+        self.assertIn("pausada", envelope["stopReason"])
+        self.assertTrue(session_pause.stopped_turn("sess-DONO"))
+
+    def test_pausa_global_no_teto_continua_soltando(self):
+        rc, saida = self._roda_ate_o_teto("sess-GLOBAL", pausa_global=True, pausa_sessao=False)
+        self.assertEqual((rc, saida), (0, ""))
+
     def test_default_notifier_writes_notice(self):
         rec = SessionRecoveryManager(self.cfg)  # notifier default
         self._make_checkpoint(sid="sess-NOTE")

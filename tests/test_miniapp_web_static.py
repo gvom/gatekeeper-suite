@@ -142,7 +142,7 @@ class WebStaticTests(unittest.TestCase):
         self.assertNotIn("permFloorUp", js)
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=33", html)
+        self.assertIn("app.js?v=34", html)
 
     def test_rodada11_pergunta_no_padrao_do_claude_code(self):
         q = (WEB / "screens_question.js").read_text(encoding="utf-8")

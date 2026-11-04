@@ -33,15 +33,16 @@ class PauseDecisionEngine:
                 return value
         return self._config.maximum_usage_percentage
 
-    def inflight_cost(self, *, count: int, total_age_s: float,
-                      burn_rate_per_min: Optional[float]) -> float:
-        """Estimated consumption already committed by calls still running.
+    def inflight_cost(self, *, count: int, burn_rate_per_min: Optional[float]) -> float:
+        """Consumption of calls still running that the usage reading does NOT show yet.
 
-        The old figure was a flat 1% per call, so a `Bash` three minutes deep counted the same
-        as a `Read`. Work that has been running for T minutes at the observed rate has
-        plausibly committed rate x T, and that is an observable rather than a guess. The
-        configured constant stays as a floor: with no trend yet, or a falling one, nothing may
-        lower the estimate — a negative rate must never read as credit.
+        GATE-20261104-01: this used to be rate x the calls' AGE. What a running call already
+        consumed is in the usage figure (it is counted as the model requests complete), so a
+        subagent 30 minutes deep added ~45 points on top of usage that already held them: the
+        governor paused at a real 82%, resumed when the call finished, and paused again.
+        What is genuinely not yet visible is the consumption until the next reading:
+        rate x poll interval. The configured per-call constant stays as a floor, and a falling
+        or missing trend never lowers it — a negative rate must never read as credit.
         """
         count = max(0, int(count))
         if not count:
@@ -49,8 +50,8 @@ class PauseDecisionEngine:
         floor = count * self._config.maximum_estimated_usage_per_in_flight_request
         if not burn_rate_per_min or burn_rate_per_min <= 0:
             return floor
-        observed = burn_rate_per_min * (max(0.0, total_age_s) / 60.0)
-        return max(floor, observed)
+        ate_a_proxima_leitura = burn_rate_per_min * (self._config.monitoring_interval_ms / 60_000.0)
+        return max(floor, ate_a_proxima_leitura)
 
     def safety_margin_minutes(self, *, metrics_age_s: float = 0.0) -> float:
         """Fixed floor plus room for how stale the reading is.

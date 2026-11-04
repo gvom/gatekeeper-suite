@@ -391,10 +391,26 @@ def sessions_resume(verified, body: dict, session_id: str) -> Tuple[int, dict]:
     from . import session_pause
     if not _sessao_existe(session_id):
         return 404, {"ok": False, "code": "no_session"}
+    encerrado = session_pause.stopped_turn(session_id)  # lido ANTES: resume() regrava o arquivo
     registro = session_pause.resume(session_id)
     if registro is None:
         return 400, {"ok": False, "code": "bad_session_id"}
-    return 200, {"ok": True}
+    return 200, {"ok": True, "continued": encerrado and _continuar_sessao(session_id)}
+
+
+def _continuar_sessao(session_id: str) -> bool:
+    """GATE-20261104-01: a barreira encerrou o turno no teto da pausa. Retomar manda "continue"
+    pelo inbox assinado (o mod entrega por `$.prompt.submit`) — so com a sessao ociosa, para
+    nunca atropelar um turno em andamento."""
+    from .. import session_inbox, session_registry
+    viva = session_registry.find(session_id)
+    if viva is None or viva.status != "idle":
+        return False
+    try:
+        session_inbox.post(session_id, "play", "continue")
+    except Exception:
+        return False
+    return True
 
 
 def register_all(server, *, authorized_chat_id: str) -> None:
