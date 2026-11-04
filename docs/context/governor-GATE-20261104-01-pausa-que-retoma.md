@@ -72,3 +72,38 @@ O teste antigo `test_a_long_running_call_costs_more_than_the_flat_floor` codific
 dupla e foi substituído.
 
 **Para valer:** reinstalar (governor, barreira, rotas e Mini App) e publicar `?v=34`.
+
+## Gate ao vivo (2026-11-04, depois da reinstalação do dono)
+
+**Instalação:**
+- O código novo está na cópia instalada: `_stop_turn_paused_by_owner`, `ate_a_proxima_leitura`,
+  `_continuar_sessao`, `stopped_turn`.
+- O monitor reiniciou às 15:41 (build `d6a990c33878`).
+- O GitHub Pages serve `app.js?v=34`.
+
+**Barreira instalada, executada de verdade** num `CLAUDE_CONFIG_DIR` isolado, com teto de 3s (o
+padrão é ~5h50), sem tocar no estado real:
+
+| Cenário | Resultado |
+|---|---|
+| (a) sessão pausada até o teto | rc 0 em 6,1s; `permissionDecision: deny`; `continue: false`; `stoppedTurn: true` |
+| (b) sessão não pausada | rc 0, sem saída, 0,7s (libera como antes) |
+| (c) Retomar pela rota real | 200 `{ok: true, continued: true}`; 1 entrada no inbox com o texto `"continue"`; a sessão deixa de estar pausada |
+
+A entrega do inbox pelo mod (`$.prompt.submit`) é a mesma do Play, já aprovada ao vivo na
+Rodada 10.
+
+**Governor:**
+- Desde a reinstalação não houve PAUSE/RESUME. O uso é de 35% (5h) e 64% (semana), longe do limite.
+- Replay das leituras de 01:02–01:30 com o **motor instalado**, ritmo de 1,5%/min e 2–3 chamadas
+  em andamento:
+
+  | Uso real | Antes (subagente de 30 min) | Agora | Pausa? |
+  |---|---|---|---|
+  | 82% | efetivo 100 | efetivo 84 | não |
+  | 89% | efetivo 100 | efetivo 91 | não |
+  | 92% | efetivo 100 | efetivo 95 | não |
+  | 97% | — | efetivo 99 (teto de 5h = 99) | sim, como deve |
+
+- A observação natural perto do limite de 5h fica para a próxima vez que o uso chegar lá. O que se
+  espera é a ausência do par PAUSE/RESUME com uso real abaixo de ~95%.
