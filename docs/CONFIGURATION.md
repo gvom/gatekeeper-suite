@@ -35,7 +35,7 @@ checked for reachability when used.
 |----------|---------|-------------|
 | `GATEKEEPER_SMART_REVIEW` | `false` in code | Enables deeper static+LLM review. Wizard presets enable it. |
 | `GATEKEEPER_FAILOPEN_MAX_RISK` | `medium` | Highest risk tier automatically allowed when all guard backends fail: `off`, `zero`, `low`, `medium`. |
-| `GATEKEEPER_AUTO_FLOOR` | `strict` | Autonomous floor: `strict`, `balanced`, or `open`. |
+| `GATEKEEPER_AUTO_FLOOR` | `balanced` | Autonomous floor: `balanced` (Autonomous) or `open` (Full autonomous). The removed `strict` is still accepted and reads as `balanced`, with a once-a-day `[CONFIG]` warning. |
 | `GATEKEEPER_ASYNC_MAX_QUIET_S` | `1800` | How long a background task with no sign of life may keep suppressing the completion notice and the automatic resume. A task still writing output is never discarded, however long it runs. |
 | `GATEKEEPER_THIRD_PARTY_MINIMAL` | `true` | Sends a minimal/redacted payload to non-local providers. |
 | `GATEKEEPER_CLAUDE_HEADLESS` | `true` | Allows isolated `claude -p` fallback; consumes the Claude account limit. |
@@ -48,9 +48,8 @@ checked for reachability when used.
 
 | Preset | Floor | Smart review | Fail-open ceiling |
 |--------|-------|--------------|-------------------|
-| Balanced | `strict` | on | `medium` |
-| Conservative | `strict` | on | `low` |
-| Balanced automation policy | `balanced` | on | `medium` |
+| Balanced | `balanced` | on | `medium` |
+| Conservative | `balanced` | on | `low` |
 
 Presets configure policy defaults; they do not automatically enable autonomous mode for a session. Use `gk auto on` in Claude Code or a protected per-project `.gatekeeper-suite.json` policy.
 
@@ -252,40 +251,37 @@ Code can terminate the hook.
 
 - `gk help` — commands and floor legend.
 - `gk status` — backend chain, 5h/7d usage, reset times, autonomous state, active floor.
-- `gk auto on [strict|balanced|open]` — enable autonomous resolution.
-- `gk auto off|status` — disable or inspect autonomous mode.
-- `gk floor [strict|balanced|open]` — display or change the floor.
+- `gk auto on [balanced|open]` — enable Autonomous (or the given floor).
+- `gk auto total` — enable Full autonomous (same as `gk auto on open`).
+- `gk auto off|status` — back to Manual, or show the current mode.
+- `gk floor [balanced|open|up]` — display or change the floor.
 
 ## Telegram approval buttons
 
-The first row is always the decision itself. The rest tracks autonomous state, so every active
-state offers at least one action:
+The first row is always the decision itself (`Allow` · `Deny` · `Local`). The second row offers the
+two other modes, so one tap reaches any of them:
 
-| State | Buttons below the first row |
+| Current mode | Buttons on the second row |
 | --- | --- |
-| Autonomous off | `Allow + Autonomous` |
-| Active, `strict` | `Allow + balanced floor` · `Allow + leave autonomous` |
-| Active, `balanced` | `Allow + strict floor` · `Allow + open floor` · `Allow + leave autonomous` |
-| Active, `open` | `Allow + balanced floor` · `Allow + leave autonomous` |
-| Floor pinned by `.gatekeeper-suite.json` | `Allow + leave autonomous` only |
+| Manual | `🤖 Autonomous` · `⚠ Full autonomous` |
+| Autonomous | `⚠ Full autonomous` · `🚫 Manual` |
+| Full autonomous | `🤖 Autonomous` · `🚫 Manual` |
+| Floor pinned by `.gatekeeper-suite.json` | `🤖 Autonomous` (from Manual) or `🚫 Manual` (when on) |
 
-Every one of these approves the pending call and applies its change immediately — each hook run is
-a new process that re-reads the session file, so the next tool call already sees the new floor.
-Floor changes read the current floor at click time, not the one the keyboard assumed when the
-message was built, and confirm the write by reading it back; a floor that did not move is never
-announced as moved.
+Mode buttons change state only — they never decide the pending call, which still waits for
+`Allow`/`Deny`/`Local`. Each hook run is a new process that re-reads the session state, so the next
+tool call already sees the new mode. The change is confirmed by reading it back; a mode that did not
+persist is never announced as applied. Buttons from messages sent before this change keep working:
+the old "raise floor" goes to Full autonomous and "lower floor" to Autonomous.
 
-Leaving autonomous mode does not reset the floor, so re-enabling returns to the floor you had
-chosen. It is offered even when the project pins the floor, because leaving the mode is not a
-floor change — otherwise a pinned project could trap a session in autonomous mode with no way out
-from the phone.
+Going back to Manual does not reset the floor. It is offered even when the project pins the floor,
+because leaving the mode is not a floor change — otherwise a pinned project could trap a session in
+autonomous mode with no way out from the phone.
 
 Button colour uses the Bot API `style` field (available since Bot API 9.4), which offers only
 green, red and blue. It is reserved for terminal decisions — green `Allow`, red `Deny`, blue
-`Local` — and for the autonomous on/off switch, which is blue. Floor buttons carry no colour on
-purpose: they are reversible moves, and a red button that approves sitting next to the red `Deny`
-that refuses is a misclick waiting to happen. The floor buttons distinguish themselves by label,
-with `⚠` marking the move to `open`.
+`Local`. Mode buttons carry no colour on purpose: they are reversible moves, and a coloured button
+next to `Deny` is a misclick waiting to happen. `⚠` marks Full autonomous.
 
 ## Manual `settings.json` example
 
@@ -294,7 +290,7 @@ with `⚠` marking the move to `open`.
   "env": {
     "GATEKEEPER_BACKEND_CHAIN": "ollama,gemini",
     "GATEKEEPER_MODEL": "qwen2.5",
-    "GATEKEEPER_AUTO_FLOOR": "strict",
+    "GATEKEEPER_AUTO_FLOOR": "balanced",
     "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "95"
   }
 }

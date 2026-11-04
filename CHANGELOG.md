@@ -6,7 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Three modes instead of an on/off switch plus three floors: Manual, Autonomous (`balanced`) and
+  Full autonomous (`open`).** The `strict` floor was designed to stop and ask on sensitive actions,
+  but autonomous mode no longer asks the owner, so its hard stops had become plain denials with a
+  generic alternative — including every Bash command the parser could not read. It also kept the
+  plan panel advisory, waiting for the owner, inside a mode meant not to. In the log, all 177
+  autonomous decisions ran on `open`. `strict` is gone: a `strict` value in the environment, a
+  project policy, a saved session or `--floor` still works and reads as `balanced`, with a
+  once-a-day `[CONFIG]` warning. One control picks the mode — a single select on the Mini App
+  session card and permission screen (always visible, `?v=35`), and a Telegram second row that
+  reaches either other mode in one tap (`A`/`O`/`C`; old raise/lower buttons map to Full
+  autonomous/Autonomous). The installer presets use `balanced`.
+
 ### Fixed
+- **The plan panel read the global floor, not the session's.** A floor changed from the card or the
+  Mini App never reached it, so the panel and the Gatekeeper could disagree on the same session. It
+  now reads the floor the way the Gatekeeper does (project policy, session, environment); an
+  unreadable floor keeps the panel advisory.
 - **`OPENROUTER_API_KEY` was missing from the configuration registry**, so `configure --set`
   refused it as an unknown key even though the Gatekeeper, the secret vault and the provider probe
   all read it. The key is now registered as a sensitive, non-remote-editable setting under

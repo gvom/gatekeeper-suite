@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -29,20 +30,25 @@ from plan_review import reviewers as rv  # noqa: E402
 
 
 class FloorTests(unittest.TestCase):
-    def test_the_three_floors_are_recognised(self):
-        for valor in ("strict", "balanced", "open"):
+    def test_the_two_floors_are_recognised(self):
+        for valor in ("balanced", "open"):
             self.assertEqual(au.normalize_floor(valor), valor)
 
     def test_aliases_are_honoured(self):
-        for alias, esperado in (("1", "strict"), ("2", "balanced"), ("3", "open"),
-                                ("safe", "strict"), ("yolo", "open"), ("unsafe", "open")):
+        # `strict` saiu em 2026-11-04 (GATE-20261104-03) e vale como balanced.
+        for alias, esperado in (("1", "balanced"), ("2", "balanced"), ("3", "open"),
+                                ("strict", "balanced"), ("safe", "balanced"),
+                                ("auto", "balanced"), ("total", "open"),
+                                ("yolo", "open"), ("unsafe", "open")):
             with self.subTest(alias=alias):
                 self.assertEqual(au.normalize_floor(alias), esperado)
 
-    def test_an_unknown_value_falls_back_to_the_most_restrictive(self):
+    def test_an_unknown_value_is_not_a_real_floor(self):
+        # Ilegivel nao pode virar balanced: balanced ja aprova plano.
         for valor in ("qualquer", "", None, 7):
             with self.subTest(valor=valor):
-                self.assertEqual(au.normalize_floor(valor), "strict")
+                self.assertEqual(au.normalize_floor(valor), au.UNKNOWN_FLOOR)
+                self.assertNotIn(au.normalize_floor(valor), au.FLOORS_ALLOWING_APPROVAL)
 
     def test_only_balanced_and_open_allow_approval(self):
         self.assertEqual(au.FLOORS_ALLOWING_APPROVAL, frozenset({"balanced", "open"}))
@@ -57,10 +63,10 @@ class AuthorityTests(unittest.TestCase):
                 self.assertFalse(poder.may_auto_approve)
                 self.assertIn("autonomo desligado", poder.reason)
 
-    def test_strict_never_allows_automatic_plan_approval(self):
+    def test_legacy_strict_behaves_as_balanced(self):
         poder = au.panel_authority("s", floor="strict", autonomous=True)
-        self.assertFalse(poder.may_auto_approve)
-        self.assertIn("strict", poder.reason)
+        self.assertTrue(poder.may_auto_approve)
+        self.assertEqual(poder.floor, "balanced")
 
     def test_balanced_and_open_allow_it_with_autonomous_on(self):
         for piso in ("balanced", "open"):
@@ -68,10 +74,30 @@ class AuthorityTests(unittest.TestCase):
                 self.assertTrue(au.panel_authority("s", floor=piso,
                                                    autonomous=True).may_auto_approve)
 
-    def test_an_unreadable_floor_is_treated_as_strict(self):
+    def test_an_unreadable_floor_keeps_the_panel_advisory(self):
         poder = au.panel_authority("s", floor="lixo", autonomous=True)
         self.assertFalse(poder.may_auto_approve)
-        self.assertEqual(poder.floor, "strict")
+        self.assertEqual(poder.floor, au.UNKNOWN_FLOOR)
+
+    def test_the_session_floor_wins_over_the_global_one(self):
+        # O card e a Mini App gravam o piso por sessao; o painel tem de ler o mesmo que o guardiao.
+        falso = mock.Mock(_auto_floor=mock.Mock(return_value="open"))
+        with mock.patch.object(au, "_guard_module", return_value=falso), \
+                mock.patch.object(au, "read_floor", return_value=("balanced", "env")):
+            piso, origem = au.session_floor("s")
+        self.assertEqual((piso, origem), ("open", "sessao do guardiao"))
+        falso._auto_floor.assert_called_once_with("s")
+
+    def test_without_the_guard_the_session_floor_falls_back_to_the_global_one(self):
+        with mock.patch.object(au, "_guard_module", side_effect=ImportError("x")), \
+                mock.patch.object(au, "read_floor", return_value=("open", "env")):
+            self.assertEqual(au.session_floor("s"), ("open", "env"))
+
+    def test_panel_authority_reads_the_session_floor(self):
+        with mock.patch.object(au, "session_floor", return_value=("open", "sessao")) as lido:
+            poder = au.panel_authority("s1", autonomous=True)
+        lido.assert_called_once()
+        self.assertEqual(poder.floor, "open")
 
     def test_no_session_id_means_not_autonomous(self):
         ligado, motivo = au.autonomous_active("")
@@ -81,7 +107,7 @@ class AuthorityTests(unittest.TestCase):
     def test_the_real_floor_is_readable_without_importing_the_hook(self):
         # Se isso exigisse importar gatekeeper.py, o custo entraria no caminho comum.
         piso, origem = au.read_floor()
-        self.assertIn(piso, ("strict", "balanced", "open"))
+        self.assertIn(piso, ("balanced", "open"))
         self.assertTrue(origem)
 
 
@@ -294,9 +320,9 @@ class StalematePolicyTests(unittest.TestCase):
                 poder = au.panel_authority("s", floor=piso, autonomous=False)
                 self.assertEqual(au.stalemate_policy(poder), au.ASK)
 
-    def test_autonomous_strict_asks(self):
+    def test_autonomous_legacy_strict_follows_balanced(self):
         poder = au.panel_authority("s", floor="strict", autonomous=True)
-        self.assertEqual(au.stalemate_policy(poder), au.ASK)
+        self.assertEqual(au.stalemate_policy(poder), au.FIX_THEN_ASK)
 
     def test_autonomous_balanced_fixes_then_asks(self):
         poder = au.panel_authority("s", floor="balanced", autonomous=True)
@@ -307,16 +333,16 @@ class StalematePolicyTests(unittest.TestCase):
         self.assertEqual(au.stalemate_policy(poder), au.FIX_THEN_DECIDE)
 
     def test_floor_aliases_flow_through_authority(self):
-        for alias, esperado in (("rigido", au.ASK), ("1", au.ASK),
+        for alias, esperado in (("rigido", au.FIX_THEN_ASK), ("1", au.FIX_THEN_ASK),
                                 ("2", au.FIX_THEN_ASK), ("3", au.FIX_THEN_DECIDE),
                                 ("yolo", au.FIX_THEN_DECIDE)):
             with self.subTest(alias=alias):
                 poder = au.panel_authority("s", floor=alias, autonomous=True)
                 self.assertEqual(au.stalemate_policy(poder), esperado)
 
-    def test_unreadable_floor_already_lands_on_strict_and_asks(self):
-        # `read_floor` ilegivel devolve strict; a politica herda o lado restritivo.
-        poder = au.Authority(may_auto_approve=False, floor="strict", autonomous=True,
+    def test_unreadable_floor_asks(self):
+        # `read_floor` ilegivel devolve UNKNOWN_FLOOR; a politica herda o lado restritivo.
+        poder = au.Authority(may_auto_approve=False, floor=au.UNKNOWN_FLOOR, autonomous=True,
                              reason="indisponivel (OSError)")
         self.assertEqual(au.stalemate_policy(poder), au.ASK)
 

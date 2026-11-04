@@ -534,10 +534,18 @@ def command_support_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _floor_arg(floor: Optional[str]) -> Optional[str]:
+    """`strict` was removed on 2026-11-04 and reads as `balanced`; warn instead of failing."""
+    if floor == "strict":
+        print("Warning: the 'strict' floor was removed; using 'balanced' (Autonomous).", file=sys.stderr)
+        return "balanced"
+    return floor
+
+
 def command_explain(args: argparse.Namespace) -> int:
     env = _settings_env()
     chain = [value.strip() for value in env.get("GATEKEEPER_BACKEND_CHAIN", "").split(",") if value.strip()]
-    explanation = explain_command(args.command, floor=args.floor or env.get("GATEKEEPER_AUTO_FLOOR", "strict"), backend_chain=chain)
+    explanation = explain_command(args.command, floor=_floor_arg(args.floor or env.get("GATEKEEPER_AUTO_FLOOR", "balanced")), backend_chain=chain)
     if args.json:
         _print_json(explanation.to_dict())
     else:
@@ -562,7 +570,7 @@ def command_policy(args: argparse.Namespace) -> int:
         return 0
     if args.policy_command == "set":
         path = write_project_policy(
-            directory, floor=args.floor, autonomous=args.autonomous, profile=args.profile,
+            directory, floor=_floor_arg(args.floor), autonomous=args.autonomous, profile=args.profile,
         )
         print(path)
         return 0

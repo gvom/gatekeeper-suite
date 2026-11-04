@@ -52,13 +52,19 @@
 - **Esperado:** o botão **Ver live** aparece ou some na hora, sem recarregar.
 - **Resultado:** ☐
 
-### 5. Piso como select na tela de decisão
-- **Como:** com o autônomo ligado, abra um pedido de permissão pela Mini App. Depois repita com o
-  autônomo desligado.
+### 5. Select de modo (Manual / Autônomo / Autônomo total)
+Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App em `?v=35`.
+- **Como:**
+  - abra um pedido de permissão pela Mini App;
+  - depois abra o card de uma sessão na home;
+  - num card de permissão do Telegram, toque os botões da segunda linha.
 - **Esperado:**
-  - **ligado:** aparece um select de piso (strict/balanced/open), sem botões subir/descer; trocar
-    grava na hora; baixar o piso pede confirmação;
-  - **desligado:** o select não aparece.
+  - **tela de decisão:** um select "Modo" com Manual, Autônomo e Autônomo total, visível também com
+    o modo em Manual; trocar grava na hora e não decide o pedido; subir de modo pede confirmação;
+  - **card da home:** o mesmo select, no lugar do switch de autônomo e do select de piso;
+  - **Telegram:** a segunda linha mostra os outros dois modos. Um toque muda para o modo escolhido,
+    e o aviso diz "Modo agora: …";
+  - nenhum lugar mostra mais `strict`.
 - **Resultado:** ☐
 
 ### 6. Tela de pergunta no padrão do Claude Code

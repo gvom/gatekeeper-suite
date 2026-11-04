@@ -208,7 +208,13 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(reg.validate("GATEKEEPER_AUTO_FLOOR", "balanced")[0])
         ok, motivo = reg.validate("GATEKEEPER_AUTO_FLOOR", "yolo")
         self.assertFalse(ok)
-        self.assertIn("strict", motivo)
+        self.assertIn("balanced", motivo)
+
+    def test_the_floor_default_is_balanced_and_strict_is_legacy(self):
+        # GATE-20261104-03: strict saiu das escolhas, mas uma config antiga continua valida.
+        self.assertEqual(reg.SETTINGS["GATEKEEPER_AUTO_FLOOR"].default, "balanced")
+        self.assertEqual(reg.SETTINGS["GATEKEEPER_AUTO_FLOOR"].choices, ("balanced", "open"))
+        self.assertTrue(reg.validate("GATEKEEPER_AUTO_FLOOR", "strict")[0])
 
     def test_backend_chain_aceita_csv_de_backends_conhecidos_e_rejeita_lixo(self):
         # Fase 17 do redesign de UX (Rodada 3): destrava GATEKEEPER_BACKEND_CHAIN -- so aceita CSV

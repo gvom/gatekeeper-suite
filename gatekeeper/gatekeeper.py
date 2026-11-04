@@ -5939,15 +5939,19 @@ def _sanitize_decision(decision: str, reason: str) -> Tuple[str, str]:
 # ANTES do LLM; baixo/médio segue o fast-path clássico (allow sem LLM); só risco
 # alto/vetado LIBERADO pelo piso chama o resolver. Toda reescrita é re-validada pelo
 # classificador estático. Fail-safe: resolver indisponível/erro → mantém ask/deny.
-_FLOORS = ("strict", "balanced", "open")
+# Dois pisos desde 2026-11-04 (GATE-20261104-03): `balanced` e o modo "Autonomo" e `open` o
+# "Autonomo total". O antigo `strict` so negava mais (o hard-stop ja nao pergunta ao dono desde a
+# Rodada 7) e virou alias de `balanced`, para nao quebrar config, sessao ou politica gravadas.
+_FLOORS = ("balanced", "open")
+_LEGACY_FLOORS = frozenset({"strict", "1", "safe", "rigido", "rígido"})
 _FLOOR_ALIASES = {
-    "1": "strict", "2": "balanced", "3": "open",
-    "safe": "strict", "rigido": "strict", "rígido": "strict",
-    "yolo": "open", "unsafe": "open", "full": "open",
+    "strict": "balanced", "1": "balanced", "2": "balanced", "3": "open",
+    "safe": "balanced", "rigido": "balanced", "rígido": "balanced",
+    "auto": "balanced", "autonomo": "balanced", "autônomo": "balanced",
+    "total": "open", "yolo": "open", "unsafe": "open", "full": "open",
 }
 _FLOOR_LEGEND = {
-    "strict":   "resolve o rotineiro; para em exfiltracao, segredos, sudo/sistema e destruicao fora do projeto",
-    "balanced": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
+    "balanced": "resolve quase tudo; para so em exfiltracao e destruicao fora do projeto",
     "open":     "resolve tudo, exceto mudanca no estado do proprio guard -- use com consciencia",
 }
 
@@ -5964,24 +5968,33 @@ def _floor_legend(floor: str) -> str:
 # modo autonomo poderia desativar o proprio freio. Isto mantem ask/deny — o dono ainda pode
 # aprovar pelo Telegram; e escalonamento, nao bloqueio determinístico.
 _FLOOR_BLOCKS = {
-    "strict":   {"exfil", "destroy_outside", "privilege_system", "secrets", "unparseable", "guard_state"},
     "balanced": {"exfil", "destroy_outside", "guard_state"},
     "open":     {"guard_state"},
 }
+# Categorias que o open deixa passar para analise e que por isso ganham linha `[OPEN-OVERRIDE]`
+# no log. Era `_FLOOR_BLOCKS["strict"] - {"unparseable"}`; ficou explicito quando o strict saiu.
+_OPEN_AUDIT = frozenset({"exfil", "destroy_outside", "privilege_system", "secrets"})
 
 def _normalize_floor(value) -> str:
-    """Normaliza nome/alias/numero de piso. Ausente/invalido → 'strict' (default seguro)."""
+    """Normaliza nome/alias/numero de piso. Ausente/invalido → 'balanced'."""
     if not value:
-        return "strict"
+        return "balanced"
     v = str(value).strip().lower()
     v = _FLOOR_ALIASES.get(v, v)
     if v not in _FLOORS:
-        log(f"[AUTO] piso desconhecido {value!r}; usando 'strict'")
-        return "strict"
+        log(f"[AUTO] piso desconhecido {value!r}; usando 'balanced'")
+        return "balanced"
     return v
 
+def _mode_label(session_id: str = "", floor: Optional[str] = None) -> str:
+    """Nome do modo que o dono le: Manual, Autonomo ou Autonomo total."""
+    if session_id and floor is None and not _is_autonomous(session_id):
+        return _t("mode_manual")
+    piso = _normalize_floor(floor if floor is not None else _auto_floor(session_id))
+    return _t("mode_total") if piso == "open" else _t("mode_auto")
+
 def _auto_floor(session_id: str = "", data: Optional[dict] = None) -> str:
-    """Piso ativo. Precedência: session-file → env GATEKEEPER_AUTO_FLOOR → 'strict'."""
+    """Piso ativo. Precedência: session-file → env GATEKEEPER_AUTO_FLOOR → 'balanced'."""
     if data is None and session_id:
         try:
             data = _load_session(session_id)
@@ -6051,7 +6064,7 @@ def _floor_categories(event: dict) -> set:
 
 def _floor_hard_stop(event: dict, floor: str) -> Optional[str]:
     """Motivo se o evento bate no núcleo inegociável do piso; None se o resolver pode agir."""
-    hit = _floor_categories(event) & _FLOOR_BLOCKS.get(floor, _FLOOR_BLOCKS["strict"])
+    hit = _floor_categories(event) & _FLOOR_BLOCKS.get(_normalize_floor(floor), _FLOOR_BLOCKS["balanced"])
     return ("categoria inegociavel no piso '%s': %s" % (floor, ", ".join(sorted(hit)))) if hit else None
 
 # Orientacao usada quando o resolvedor nega sem propor caminho (ou nao responde). Rodada 7,
@@ -6238,7 +6251,7 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
                        local_tail: bool = True) -> Optional[dict]:
     """Consulta a cadeia de backends. None em falha.
 
-    Headless `claude -p` NÃO entra nos pisos strict/balanced (economia deliberada do limite da
+    Headless `claude -p` NÃO entra no piso balanced (economia deliberada do limite da
     conta) — mas entra como último degrau NO PISO OPEN (P01, tópico 2): o dono pediu exaustão
     de todos os métodos antes de o open decidir sozinho, e o custo é a política do piso.
 
@@ -6350,11 +6363,9 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
     # bloqueiam. Quando uma delas passa no open — pelo fast-path OU pelo resolver — a linha
     # abaixo é o que sobra para a auditoria.
     if floor == "open":
-        # O conjunto auditado é o do STRICT (menos `unparseable`, que é ruído de parsing):
-        # auditar só o do balanced deixava `privilege_system` e `secrets` sem rastro no open —
-        # contradizendo o que docs/SECURITY.md promete (ressalva média do re-veredito).
-        # `guard_state` no conjunto é inofensivo: o hard-stop acima o intercepta antes.
-        _ultrapassadas = _floor_categories(event) & (_FLOOR_BLOCKS["strict"] - {"unparseable"})
+        # Auditar só o conjunto do balanced deixava `privilege_system` e `secrets` sem rastro no
+        # open — contradizendo o que docs/SECURITY.md promete (ressalva média do re-veredito).
+        _ultrapassadas = _floor_categories(event) & _OPEN_AUDIT
         if _ultrapassadas:
             log("[OPEN-OVERRIDE] categoria(s) "
                 f"{', '.join(sorted(_ultrapassadas))} submetida(s) a analise "
@@ -6490,6 +6501,17 @@ def _validate_config() -> List[str]:
             f"GATEKEEPER_OPENROUTER_MODEL={OPENROUTER_MODEL!r} usa tier ':free' — "
             "modelos free do OpenRouter mudam/expiram (HTTP 404). Prefira um modelo pago "
             "ou remova openrouter da cadeia."
+        )
+    _piso_env = str(os.getenv("GATEKEEPER_AUTO_FLOOR") or "").strip().lower()
+    if _piso_env in _LEGACY_FLOORS:
+        warnings.append(
+            f"GATEKEEPER_AUTO_FLOOR={_piso_env!r} e legado: o piso 'strict' foi removido e vale "
+            "como 'balanced' (modo Autonomo). Troque para 'balanced' ou 'open'."
+        )
+    elif _piso_env and _piso_env not in _FLOORS and _piso_env not in _FLOOR_ALIASES:
+        warnings.append(
+            f"GATEKEEPER_AUTO_FLOOR={_piso_env!r} nao e um piso conhecido; vale 'balanced' "
+            "(modo Autonomo). Use 'balanced' ou 'open'."
         )
     return warnings
 
@@ -7103,8 +7125,11 @@ _FALLBACK_PT = {
     "ask_header": "🛡 Guardian pede confirmacao",
     "ask_tool": "Ferramenta",
     "ask_session": "Sessao",
-    "ask_auto_on_noexp": "autonomo: ativo, piso {floor}",
-    "ask_auto_off": "autonomo: inativo",
+    "ask_auto_on_noexp": "modo: {floor}",
+    "mode_manual": "Manual",
+    "mode_auto": "Autônomo",
+    "mode_total": "Autônomo total",
+    "ask_auto_off": "modo: Manual",
     "ask_risk": "Risco",
     "ask_reason": "Motivo",
     "btn_allow": "✅ Allow",
@@ -7119,8 +7144,8 @@ _FALLBACK_PT = {
     "btn_open_miniapp": "📱 Abrir na Mini App",
     # P06: rótulos de estado sem "Allow +" — mudar autônomo/piso não decide a permissão.
     "btn_auto_on": "🤖  Autônomo",
-    "btn_auto_off": "🚫  Sair do autônomo",
-    "btn_floor_to": "{icon}  piso {floor}",
+    "btn_auto_total": "⚠  Autônomo total",
+    "btn_auto_off": "🚫  Manual",
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
     "outcome_local": "🤔 Você pediu decisao local",
@@ -7131,13 +7156,12 @@ _FALLBACK_PT = {
     "ack_received": "Recebido pelo Guardian",
     "ack_state_duplicate": "Já aplicado ou pedido resolvido",
     "ack_state_unavailable": "Nao consegui registrar agora; toque de novo",
-    "ack_auto_on_noexp": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
+    "ack_mode_now": "{icon} Modo agora: {mode} (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
     "ack_auto_on_fail": "Falha ao ativar o autonomo: {msg}",
     "ack_auto_on_error": "Falha ao ativar: {err}",
     "ack_auto_still_on": "⚠ O modo autonomo NAO desligou",
-    "ack_auto_off": "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local.",
+    "ack_auto_off": "🚫 Modo agora: Manual. Decida: Allow/Deny/Local.",
     "ack_auto_off_error": "Falha ao desligar: {err}",
-    "ack_floor_moved": "{icon} Piso agora: {floor}. Decida: Allow/Deny/Local.",
     "ack_floor_stuck": "Piso segue {floor} — {motivo}",
     "question_title": "Claude precisa de uma decisão",
     "question_default_header": "Decisão",
@@ -7154,10 +7178,8 @@ _FALLBACK_PT = {
     "gk_auto_off_not_persisted": ("[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
                                   "Verifique permissao de escrita em {path}."),
     "gk_auto_off_ok": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
-    "gk_auto_status": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
+    "gk_auto_status": "Modo: {estado} (sessao {sid}) | piso '{floor}'.",
     "auto_since": " · ligado ha {dur}",
-    "gk_state_on": "ATIVO",
-    "gk_state_off": "inativo",
     "gk_floor_show": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
     "gk_floor_set": "[OK] Piso de execucao definido: '{floor}' -- {legend}.",
     "gk_floor_pinned": ("[!] Piso fixado em .gatekeeper-suite.json ('{floor}'); "
@@ -7171,26 +7193,25 @@ _FALLBACK_PT = {
     "gk_verb_up": "subiu",
     "gk_verb_down": "desceu",
     "gk_no_session_short": "[!] Nenhuma sessao ativa.",
-    "floor_legend_strict": ("resolve o rotineiro; para em exfiltracao, segredos, "
-                            "sudo/sistema e destruicao fora do projeto"),
-    "floor_legend_balanced": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
+    "floor_legend_balanced": ("resolve quase tudo; para so em exfiltracao e destruicao fora do "
+                              "projeto"),
     "floor_legend_open": ("resolve tudo, exceto mudanca no estado do proprio guard "
                           "-- use com consciencia"),
     "gk_help_title": "Gatekeeper -- comandos (digite no chat):",
     "gk_help_status": "  gk status              visao geral (backend, uso, piso)",
-    "gk_help_auto_on": "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
+    "gk_help_auto_on": "  gk auto on | total     liga o Autonomo ou o Autonomo total",
     "gk_help_auto_off": "  gk auto off | status   desliga / consulta",
     "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
     "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
     "gk_help_help": "  gk help                esta ajuda",
     "gk_help_floors_title": "Pisos de execucao (modo autonomo):",
-    "gk_help_aliases": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open",
+    "gk_help_aliases": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open",
     "gk_status_title": "📊 Gatekeeper — status",
     "gk_status_backend": "  Backend: {backend} | cadeia: {chain}",
     "gk_status_none": "(nenhuma)",
     "gk_status_usage_unavailable": "  Uso: indisponivel ({err})",
     "gk_status_usage": "  Uso {label}: {pct}% (reset {reset})",
-    "gk_status_auto": "  Modo autonomo: {estado} | piso '{floor}' ({legend})",
+    "gk_status_auto": "  Modo: {estado} | piso '{floor}' ({legend})",
     "gk_live_usage": "uso: gk live on|off|status",
     "gk_live_status_on": "[LIVE] ativo — cada sessao mantem sua mensagem no Telegram",
     "gk_live_status_off": "[LIVE] inativo",
@@ -7557,28 +7578,49 @@ def _remote_ask_mark_state_click(nonce: str, cq_id: str) -> bool:
     return resultado["r"] if resultado["r"] != "aplicar" else "indisponivel"
 
 
-def _apply_remote_state_code(code: str, sid_estado: str) -> str:
-    """Aplica uma acao de ESTADO (A/U/B/C) e devolve o texto de ack.
+def _apply_remote_mode(sid_estado: str, alvo: str) -> str:
+    """Leva a sessao direto ao modo `alvo` ('balanced' = Autonomo, 'open' = Autonomo total).
 
-    Extraido do bloco que so existia inline no callback do Telegram (fase 2 do redesign de UX da
-    Mini App) para virar o MESMO caminho usado pelo canal de estado da Mini App — uma autoridade
-    so sobre `_apply_autonomous`/`_raise_floor`/`_lower_floor`, chamada nunca duplicada em dois
-    lugares. Comportamento preservado byte a byte do bloco original."""
+    Confirma relendo: so anuncia o modo que de fato ficou gravado. Com o piso fixado pelo projeto
+    o modo liga no piso do projeto, e pedir o outro piso responde por que nao mudou."""
+    if _floor_pinned_by_project():
+        fixado = _auto_floor(sid_estado)
+        if alvo != fixado:
+            return _t("ack_floor_stuck", floor=fixado,
+                      motivo=_t("gk_floor_pinned", floor=fixado)[:120])
+        alvo_gravar = None
+    else:
+        alvo_gravar = alvo
+    try:
+        _amsg = _apply_autonomous(sid_estado, "on", alvo_gravar)
+        log(f"[REMOTE] {_amsg}")
+    except Exception as e:
+        log(f"[REMOTE] falha ao ativar autonomo: {e}")
+        return _t("ack_auto_on_error", err=type(e).__name__)
+    if _amsg.startswith("[ERRO"):
+        return _t("ack_auto_on_fail", msg=_amsg[:120])
+    agora = _auto_floor(sid_estado)
+    if not _is_autonomous(sid_estado) or agora != alvo:
+        return _t("ack_floor_stuck", floor=agora, motivo=_amsg[:120])
+    # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava numa sessao e estranhava outra
+    # pedir de novo.
+    return _t("ack_mode_now", icon="⚠" if alvo == "open" else "🤖",
+              mode=_mode_label(floor=alvo), sid=str(sid_estado)[:8] or "?")
+
+
+def _apply_remote_state_code(code: str, sid_estado: str) -> str:
+    """Aplica uma acao de ESTADO (A/O/C) e devolve o texto de ack.
+
+    A = Autonomo (`balanced`), O = Autonomo total (`open`), C = Manual. Cada botao leva direto a
+    um modo (GATE-20261104-03). `U`/`B` sao os botoes de subir/descer piso de mensagens enviadas
+    antes da mudanca: com dois pisos, subir e ir ao total e descer e ir ao Autonomo.
+
+    Mesmo caminho do canal de estado da Mini App — uma autoridade so sobre `_apply_autonomous`."""
     _ack = _t("ack_received")
-    if code == "A":
-        try:
-            _amsg = _apply_autonomous(sid_estado, "on")
-            log(f"[REMOTE] {_amsg}")
-            # Escopo no ack (P02): sem "so nesta sessao X" o dono ativava
-            # numa sessao e estranhava outra pedir de novo.
-            _sid8 = str(sid_estado)[:8] or "?"
-            if _amsg.startswith("[ERRO"):
-                _ack = _t("ack_auto_on_fail", msg=_amsg[:120])
-            else:
-                _ack = _t("ack_auto_on_noexp", sid=_sid8)
-        except Exception as e:
-            log(f"[REMOTE] falha ao ativar autonomo: {e}")
-            _ack = _t("ack_auto_on_error", err=type(e).__name__)
+    if code in ("A", "B"):
+        _ack = _apply_remote_mode(sid_estado, "balanced")
+    elif code in ("O", "U"):
+        _ack = _apply_remote_mode(sid_estado, "open")
     elif code == "C":
         # Diferente de "A", a falha aqui PRECISA aparecer: se o
         # desligamento nao gravou, a sessao segue resolvendo sozinha e o
@@ -7593,21 +7635,6 @@ def _apply_remote_state_code(code: str, sid_estado: str) -> str:
         except Exception as e:
             log(f"[REMOTE] falha ao desligar autonomo: {e}")
             _ack = _t("ack_auto_off_error", err=type(e).__name__)
-    else:  # "U"/"B": mover exatamente um piso, a partir do piso RELIDO
-        _subindo = code == "U"
-        _mover = _raise_floor if _subindo else _lower_floor
-        try:
-            _floor_result = _mover(sid_estado)
-        except Exception as e:
-            log(f"[REMOTE] falha ao mover piso: {type(e).__name__}: {e}")
-            _floor_result = (False, _auto_floor(sid_estado), f"[ERRO] {type(e).__name__}")
-        _moved, _floor_now, _floor_msg = _floor_result
-        log(f"[REMOTE] {_floor_msg}")
-        if _moved:
-            _ack = _t("ack_floor_moved", icon="⬆" if _subindo else "⬇", floor=_floor_now)
-        else:
-            # Nunca um sucesso silencioso: diz por que o piso nao mudou.
-            _ack = _t("ack_floor_stuck", floor=_floor_now, motivo=_floor_msg[:120])
     return _ack
 
 
@@ -9041,11 +9068,11 @@ def _miniapp_take_permission(card_id: str) -> Tuple[str, str]:
     return codigo, str(carga.get("feedback") or "")
 
 
-_MINIAPP_STATE_CODES = ("A", "U", "B", "C")
+_MINIAPP_STATE_CODES = ("A", "O", "U", "B", "C")
 
 
 def _miniapp_take_state_action(card_id: str) -> str:
-    """Acao de estado (A/U/B/C) enfileirada pela Mini App, ou ''. Canal separado do CAS de
+    """Acao de estado (A/O/C; U/B legados) enfileirada pela Mini App, ou ''. Canal separado do CAS de
     decisao (`_miniapp_take_permission`) — nao fecha o card, nao decide nada."""
     if not card_id:
         return ""
@@ -9087,24 +9114,19 @@ def _miniapp_finish_keyboard(rows: list, card_id: str) -> dict:
 def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") -> dict:
     """Teclado da pergunta de permissao, montado a partir do estado do modo autonomo.
 
-    A primeira linha nunca muda. O resto depende do que ainda faz sentido pedir:
+    A primeira linha nunca muda. A segunda oferece os outros dois modos:
 
-      autonomo inativo          -> "Allow + Autonomo"  (ativa para o resto da sessao)
-      ativo em 'strict'         -> subir p/ balanced          | sair do autonomo
-      ativo em 'balanced'       -> descer p/ strict, subir p/ open | sair do autonomo
-      ativo em 'open'           -> descer p/ balanced         | sair do autonomo
-      piso fixado pelo projeto  -> so "sair do autonomo"
+      Manual                    -> Autonomo | Autonomo total
+      Autonomo ('balanced')     -> Autonomo total | Manual
+      Autonomo total ('open')   -> Autonomo | Manual
+      piso fixado pelo projeto  -> so liga (Autonomo) ou desliga (Manual)
 
-    Antes so existia "subir". Quem configurasse `GATEKEEPER_AUTO_FLOOR=open` ativava o modo
-    ja no topo, nao havia piso acima, e a linha inteira sumia — o teclado parecia nao reagir
-    ao clique que acabara de ativar o modo. Com as duas direcoes e a saida, todo estado ativo
-    oferece pelo menos uma acao, e o dono sempre ve para onde pode ir.
+    Codigos: `A` Autonomo, `O` Autonomo total, `C` Manual (`U`/`B` de mensagens antigas ainda
+    sao aceitos). Nenhum reaproveita letra ja usada, e nenhum se distingue de outro apenas pela
+    caixa: `d`/`D` num callback que decide permissao seria uma troca de significado a um bit de
+    distancia.
 
-    Codigos: `A` ativar, `U` subir, `B` baixar, `C` cancelar. Nenhum reaproveita letra ja
-    usada, e nenhum se distingue de outro apenas pela caixa: `d`/`D` num callback que decide
-    permissao seria uma troca de significado a um bit de distancia.
-
-    P06: A/U/B/C sao acoes de ESTADO — mudam autonomo/piso SEM decidir a permissao; o laco
+    P06: A/O/C sao acoes de ESTADO — mudam o modo SEM decidir a permissao; o laco
     re-edita este teclado in-place e segue esperando Allow/Deny/Local. Por isso os rotulos
     nao dizem mais "Allow +", e um botao antigo com "Allow + Autonomo" clicado apos o
     upgrade passa a SO mudar estado (compat aceita: o ack explica que falta decidir).
@@ -9123,32 +9145,22 @@ def _permission_keyboard(nonce: str, session_id: str = "", card_id: str = "") ->
         active = _is_autonomous(session_id) if session_id else False
     except Exception:
         active = False
-    if not active:
-        rows.append([{"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}"}])
-        return _miniapp_finish_keyboard(rows, card_id)
-    # Com o modo ativo, sair dele e sempre oferecido — inclusive com o piso fixado pelo projeto,
-    # porque desligar o autonomo nao e mudanca de piso e a politica do projeto nao a impede.
-    sair = [{"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}"}]
+    # Tres modos (GATE-20261104-03): a linha de estado oferece as OUTRAS duas posicoes, e um toque
+    # leva direto a qualquer uma. Com o piso fixado pelo projeto nao ha troca de piso, so liga e
+    # desliga — desligar nao e mudanca de piso e a politica do projeto nao o impede.
+    auto = {"text": _t("btn_auto_on"), "callback_data": f"A:{nonce}"}
+    total = {"text": _t("btn_auto_total"), "callback_data": f"O:{nonce}"}
+    manual = {"text": _t("btn_auto_off"), "callback_data": f"C:{nonce}"}
     if _floor_pinned_by_project():
-        log("[AUTO] piso fixado pela politica do projeto; sem botoes de piso")
-        rows.append(sair)
+        log("[AUTO] piso fixado pela politica do projeto; sem troca de piso")
+        rows.append([manual] if active else [auto])
         return _miniapp_finish_keyboard(rows, card_id)
-    atual = _auto_floor(session_id)
-    piso: list = []
-    abaixo = _prev_floor(atual)
-    if abaixo:
-        piso.append({"text": _t("btn_floor_to", icon="⬇", floor=abaixo),
-                     "callback_data": f"B:{nonce}"})
-    acima = _next_floor(atual)
-    if acima:
-        # `⚠` no lugar de `⬆` quando o destino e o piso que resolve tudo: o rotulo e a unica
-        # coisa que distingue as duas subidas, ja que nenhum botao de piso leva cor.
-        piso.append({"text": _t("btn_floor_to", icon="⚠" if acima == "open" else "⬆",
-                                floor=acima),
-                     "callback_data": f"U:{nonce}"})
-    if piso:
-        rows.append(piso)
-    rows.append(sair)
+    if not active:
+        rows.append([auto, total])
+    elif _auto_floor(session_id) == "open":
+        rows.append([auto, manual])
+    else:
+        rows.append([total, manual])
     return _miniapp_finish_keyboard(rows, card_id)
 
 
@@ -9220,7 +9232,8 @@ def _ask_session_line(event: dict) -> str:
     try:
         if sid and _is_autonomous(sid):
             # Sem prazo (Rodada 11): o piso vem do estado desta sessao, nao do arquivo legado.
-            estado = _t("ask_auto_on_noexp", floor=_auto_floor(sid)) + _auto_since(sid)
+            estado = (_t("ask_auto_on_noexp", floor=_mode_label(floor=_auto_floor(sid)))
+                      + _auto_since(sid))
     except Exception:
         pass
     return f"{_t('ask_session')}: {redact(origem)} · {estado}"
@@ -9589,7 +9602,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                     log("[REMOTE] nonce nao confere; ignorando (possivel replay)")
                     continue
                 code = data.split(":", 1)[0]
-                if code in ("A", "U", "B", "C"):
+                if code in _MINIAPP_STATE_CODES:
                     # P06: acoes de ESTADO — mudam autonomo/piso SEM decidir a permissao.
                     # O nonce NAO e consumido (o CAS abaixo continua sendo o portao
                     # exclusivo da decisao) e o prazo NAO se estende: o deadline e da
@@ -9947,7 +9960,7 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
 
     Reusada pelo CLI (`autonomous on`), pelo comando de chat (`gk auto on [nivel]`) e pelo
     botao remoto (Telegram). Se `sid` vier vazio, cai para o session_id do arquivo.
-    `floor` (opcional): piso de execucao (strict|balanced|open, ou alias).
+    `floor` (opcional): piso de execucao (balanced|open, ou alias; strict vale balanced).
     """
     data: dict = {}
     try:
@@ -9988,7 +10001,7 @@ def _apply_autonomous(sid: Optional[str], sub: str, floor: Optional[str] = None)
         return _t("gk_auto_off_ok", sid=sid[:8])
     active = _is_autonomous(sid, data)
     fl = _auto_floor(sid)
-    estado = _t("gk_state_on") + _auto_since(sid) if active else _t("gk_state_off")
+    estado = _mode_label(floor=fl) + _auto_since(sid) if active else _t("mode_manual")
     return _t("gk_auto_status", estado=estado, sid=sid[:8], floor=fl)
 
 
@@ -10083,7 +10096,7 @@ def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
         return False, _auto_floor(sid or ""), _t("gk_session_read_error", err=error)
     sid = sid or data.get("session_id")
     if not sid:
-        return False, "strict", _t("gk_no_session_short")
+        return False, "balanced", _t("gk_no_session_short")
     current = _auto_floor(sid)
     if _floor_pinned_by_project():
         return False, current, _t("gk_floor_pinned", floor=current)
@@ -10115,17 +10128,6 @@ def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
 def _raise_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
     """Sobe exatamente um piso. Devolve (subiu, piso_final, mensagem)."""
     return _shift_floor(sid, +1)
-
-
-def _lower_floor(sid: Optional[str]) -> Tuple[bool, str, str]:
-    """Desce exatamente um piso. Devolve (desceu, piso_final, mensagem).
-
-    Descer APERTA o guardiao, entao nao tem porta de escape que subir tem: mesmo com o piso
-    fixado pela politica do projeto o resultado seria gravar algo que `_auto_floor` ignora, e
-    anunciar um aperto que nao aconteceu e tao ruim quanto anunciar uma liberacao que nao
-    aconteceu. Por isso a checagem de piso fixado vale para as duas direcoes.
-    """
-    return _shift_floor(sid, -1)
 
 
 def _help_report() -> str:
@@ -10282,7 +10284,7 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     sid = event.get("session_id", "")
     fl = _auto_floor(sid)
     lines.append(_t("gk_status_auto",
-                    estado=_t("gk_state_on") if _is_autonomous(sid) else _t("gk_state_off"),
+                    estado=_mode_label(sid),
                     floor=fl, legend=_floor_legend(fl)))
     return "\n".join(lines)
 

@@ -17,9 +17,11 @@ HELP_EN: Dict[str, str] = {
         "A task still writing output is never discarded, however long it takes. Raising "
         "tolerates long quiet tasks; lowering recovers the notice sooner.",
     "GATEKEEPER_AUTO_FLOOR":
-        "How much the guardian resolves on its own in autonomous mode. `strict` releases "
-        "little, `open` resolves almost everything except touching the guardian itself. "
-        "Loosening reduces interruptions and widens what happens without you watching.",
+        "How much the guardian resolves on its own in autonomous mode. `balanced` "
+        "(Autonomous) stops at exfiltration and destruction outside the project and denies when "
+        "the analysis fails; `open` (Full autonomous) resolves almost everything except touching "
+        "the guardian itself and allows when the analysis is exhausted. `strict` is legacy and "
+        "reads as `balanced`.",
     "GATEKEEPER_BACKEND":
         "Primary backend, used when no chain is configured. Changing it changes who "
         "decides — and with that cost, latency and analysis quality.",

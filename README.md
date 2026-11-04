@@ -217,7 +217,7 @@ privacy-safe metrics, logs, secrets, migration, and updates. See
 - Local Ollama, cloud providers, custom endpoints, and optional headless `claude -p` fallback.
 - Minimal/redacted third-party payload by default.
 - Autonomous resolver with `approve`, `rewrite`, and `stop` outcomes.
-- Deterministic `strict`, `balanced`, and `open` execution floors.
+- Three modes: Manual, Autonomous (`balanced` floor) and Full autonomous (`open` floor).
 - Authenticated Telegram approval using a chat allowlist and one-shot nonce.
 
 ### Integration
@@ -248,31 +248,46 @@ The barrier performs no network I/O; it reads a local state file. The daemon is 
 component that polls usage. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the state machine,
 recovery path, and backend integration.
 
-## Autonomous mode and execution floors
+## Modes: Manual, Autonomous and Full autonomous
 
-Enable autonomous resolution with `gk auto on` or `gk auto on <floor>`:
+Each session runs in one of three modes, chosen with one control (Mini App, Telegram buttons or
+`gk auto on|total|off`):
+
+- **Manual** — anything the guard does not allow on its own asks you (terminal or Telegram).
+- **Autonomous** (`balanced` floor) — never waits for you; hard-stops exfiltration and destruction
+  outside the project, sends the rest to the resolver, and **denies** when the resolver fails.
+- **Full autonomous** (`open` floor) — never waits for you; only the guard's own state is a hard
+  stop, the resolver gets one more step (headless `claude -p`), and an exhausted analysis
+  **allows**.
+
+The resolver answers with:
 
 - **approve** — the action is sufficiently safe and aligned;
 - **rewrite** — a safer equivalent is emitted through `updatedInput`, or returned as a deny alternative;
-- **stop** — an irreversible or dangerous action has no acceptable alternative.
+- **steer** — the action does not run; the agent gets an alternative to follow on its own.
 
-| Category | `strict` (default) | `balanced` | `open` |
-|---|:---:|:---:|:---:|
-| Changes to the guard's own state | stop | stop | stop |
-| Exfiltration | stop | stop | resolver |
-| Destruction outside the project | stop | stop | resolver |
-| `sudo`, system changes, dangerous PowerShell | stop | resolver | resolver |
-| Secrets and credentials | stop | resolver | resolver |
-| Non-parseable command | stop | resolver | resolver |
-| Obfuscation, `eval`/`exec`, pipe-to-shell | resolver | resolver | resolver |
-| Destructive operations inside the project | resolver | resolver | resolver |
+| Category | Autonomous (`balanced`) | Full autonomous (`open`) |
+|---|:---:|:---:|
+| Changes to the guard's own state | stop | stop |
+| Exfiltration | stop | resolver |
+| Destruction outside the project | stop | resolver |
+| `sudo`, system changes, dangerous PowerShell | resolver | resolver |
+| Secrets and credentials | resolver | resolver |
+| Non-parseable command | resolver | resolver |
+| Obfuscation, `eval`/`exec`, pipe-to-shell | resolver | resolver |
+| Destructive operations inside the project | resolver | resolver |
+| Resolver unavailable or inconclusive | deny | allow |
+
+The former `strict` floor was removed on 2026-11-04: since autonomous mode stopped asking the owner,
+it only denied more, without analysis. A `strict` value in the configuration, a project policy or a
+saved session still works and reads as `balanced`, with a once-a-day `[CONFIG]` warning.
 
 No floor resolves a change to the guard's own state — its state files, the installed hooks, the
 configuration directory's `settings*.json`, or a `.gatekeeper-suite.json` policy — otherwise
 autonomous mode could disable its own brake. The request is kept as `ask`/`deny`, so it
 escalates to you (including through Telegram); it is not a hard block.
 
-Use `gk help`, `gk status`, `gk floor <name>`, and `gk auto on|off|status` inside Claude Code.
+Use `gk help`, `gk status`, `gk floor <name>`, and `gk auto on|total|off|status` inside Claude Code.
 
 ## Security and limitations
 

@@ -178,7 +178,8 @@ class TestGuardiao(unittest.TestCase):
         m = self.carregar("en")
         self.assertEqual(m._t("ack_received"), "Received by the Guardian")
         self.assertEqual(m._t("question_title"), "Claude needs a decision")
-        self.assertIn("Autonomous mode", m._t("gk_auto_status", estado="x", sid="y", floor="z"))
+        self.assertIn("Mode: x", m._t("gk_auto_status", estado="x", sid="y", floor="z"))
+        self.assertEqual(m._t("mode_total"), "Full autonomous")
         self.assertIn("approved remotely", m._t("reason_remote_allow"))
         self.assertIn("chain exhausted", m._t("reason_chain_exhausted"))
 
@@ -281,8 +282,9 @@ class TestGuardiao(unittest.TestCase):
         i18n.language = explode
         try:
             m._UI_LANG = None
-            rotulo = m._t("btn_floor_to", icon="⬆", floor="balanced")
-            self.assertEqual(rotulo, "⬆  piso balanced")
+            rotulo = m._t("ack_mode_now", icon="⚠", mode="Autônomo total", sid="abc")
+            self.assertEqual(rotulo, "⚠ Modo agora: Autônomo total (so nesta sessao abc). "
+                                     "Decida: Allow/Deny/Local.")
             self.assertNotIn("{", rotulo, "o template vazou para o botão")
         finally:
             i18n.language = original
@@ -296,7 +298,7 @@ class TestGuardiao(unittest.TestCase):
         i18n.language = lambda **_kw: (_ for _ in ()).throw(ImportError("sem suite_core"))
         try:
             m._UI_LANG = None
-            self.assertIsInstance(m._t("btn_floor_to", icon="⬆"), str)
+            self.assertIsInstance(m._t("ack_mode_now", icon="⚠"), str)
         finally:
             i18n.language = original
             m._UI_LANG = None

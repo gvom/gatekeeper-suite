@@ -148,12 +148,23 @@ class GatekeeperTests(_Base):
 
     def test_shift_floor_por_sessao(self):
         gk = self._gk()
-        gk._apply_floor("s-a", "strict")
-        gk._apply_floor("s-b", "open")
+        gk._apply_floor("s-a", "balanced")
+        gk._apply_floor("s-b", "balanced")
         subiu, piso, _msg = gk._shift_floor("s-a", +1)
         self.assertTrue(subiu)
-        self.assertEqual(piso, "balanced")
-        self.assertEqual(gk._auto_floor("s-b"), "open")
+        self.assertEqual(piso, "open")
+        self.assertEqual(gk._auto_floor("s-b"), "balanced")
+
+    def test_strict_legado_vale_balanced(self):
+        # GATE-20261104-03: o piso strict saiu; o que foi gravado ou pedido como strict vale
+        # como balanced, sem quebrar.
+        gk = self._gk()
+        gk._apply_floor("s-a", "strict")
+        self.assertEqual(gk._auto_floor("s-a"), "balanced")
+        self.assertEqual(session_auto.floor_for("s-a"), "balanced")
+        session_auto.update("s-b", lambda r: {**r, "floor": "strict"})
+        self.assertEqual(session_auto.floor_for("s-b"), "balanced")
+        self.assertEqual(session_auto.set_floor("s-c", "strict")["floor"], "balanced")
 
     def test_arquivo_legado_de_outra_sessao_nao_leva_o_autonomo(self):
         # Rodada 11: _save_session_full trocava o session_id e mantinha o bloco autonomous da
@@ -172,8 +183,12 @@ class GatekeeperTests(_Base):
         gk = self._gk()
         gk._apply_autonomous("s-a", "on", "balanced")
         cabecalho = gk._ask_session_line({"session_id": "s-a", "cwd": str(self.proj)})
-        self.assertIn("balanced", cabecalho)
+        self.assertIn(gk._t("mode_auto"), cabecalho)
+        self.assertNotIn(gk._t("mode_total"), cabecalho)
         self.assertNotIn("expira", cabecalho)
+        gk._apply_autonomous("s-a", "on", "open")
+        self.assertIn(gk._t("mode_total"),
+                      gk._ask_session_line({"session_id": "s-a", "cwd": str(self.proj)}))
 
     def test_mostra_ha_quanto_tempo_esta_ligado(self):
         # Rodada 11 (decisao do dono): sem prazo, o cabecalho e o `gk status` dizem desde quando.
@@ -188,12 +203,12 @@ class GatekeeperTests(_Base):
 
     def test_endurecido_mantem_politica_de_projeto_acima_da_sessao(self):
         (self.proj / ".gatekeeper-suite.json").write_text(
-            json.dumps({"gatekeeper": {"floor": "strict", "autonomous": False}}), encoding="utf-8")
+            json.dumps({"gatekeeper": {"floor": "balanced", "autonomous": False}}), encoding="utf-8")
         os.environ["GATEKEEPER_PROJECT_CWD"] = str(self.proj)
         gk = self._gk(endurecido=True)
         session_auto.set_enabled("s-a", True, floor="open")
         self.assertFalse(gk._is_autonomous("s-a"))
-        self.assertEqual(gk._auto_floor("s-a"), "strict")
+        self.assertEqual(gk._auto_floor("s-a"), "balanced")
 
 
 class RouteTests(_Base):
@@ -219,6 +234,8 @@ class RouteTests(_Base):
         registra_viva(self.tmp, "s-a", str(self.proj))
         st, corpo = routes_sessions.sessions_auto_set(VERIFIED, {"floor": "open"}, "s-a")
         self.assertEqual((st, corpo["code"]), (409, "floor_pinned"))
+        # A politica antiga com strict aparece como balanced fixado.
+        self.assertEqual(corpo["auto"]["floor"], "balanced")
         self.assertIsNone(session_auto.floor_for("s-a"))
 
     def test_corpo_invalido(self):

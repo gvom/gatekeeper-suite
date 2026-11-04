@@ -29,7 +29,10 @@ from .paths import atomic_write_json, config_base_dir, load_json
 
 FILE_NAME = "gatekeeper_session_auto.json"
 SECRET_NAME = "gatekeeper_secret.key"
-FLOORS = ("strict", "balanced", "open")
+FLOORS = ("balanced", "open")
+# `strict` saiu em 2026-11-04 (GATE-20261104-03) e vale como `balanced`: registros, chamadas e
+# politicas antigas continuam funcionando.
+LEGACY_FLOORS = {"strict": "balanced"}
 _MAX_SESSIONS = 200
 
 
@@ -118,10 +121,15 @@ def effective_enabled(session_id: str) -> bool:
     return por_sessao if por_sessao is not None else legacy_enabled(session_id)
 
 
+def normalize_floor(floor: object) -> Optional[str]:
+    """Piso valido, com `strict` legado mapeado para `balanced`; None se desconhecido."""
+    piso = LEGACY_FLOORS.get(str(floor or ""), str(floor or ""))
+    return piso if piso in FLOORS else None
+
+
 def floor_for(session_id: str) -> Optional[str]:
     registro = state_for(session_id)
-    piso = (registro or {}).get("floor")
-    return piso if piso in FLOORS else None
+    return normalize_floor((registro or {}).get("floor"))
 
 
 def _lease():
@@ -158,15 +166,16 @@ def set_enabled(session_id: str, enabled: bool, *, floor: Optional[str] = None) 
             registro.update(enabled=True, sig=sign(session_id, create=True), ts=time.time())
         else:
             registro.update(enabled=False, sig="", ts=time.time())
-        if floor in FLOORS:
-            registro["floor"] = floor
+        if normalize_floor(floor):
+            registro["floor"] = normalize_floor(floor)
         return registro
     return update(session_id, aplicar)
 
 
 def set_floor(session_id: str, floor: str) -> dict:
-    if floor not in FLOORS:
+    if not normalize_floor(floor):
         raise ValueError(f"piso invalido: {floor}")
+    floor = normalize_floor(floor)
 
     def aplicar(registro: dict) -> dict:
         registro["floor"] = floor

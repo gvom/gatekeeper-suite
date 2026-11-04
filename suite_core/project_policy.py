@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Optional
 
 POLICY_FILENAME = ".gatekeeper-suite.json"
-VALID_FLOORS = frozenset({"strict", "balanced", "open"})
+VALID_FLOORS = frozenset({"balanced", "open"})
+# `strict` saiu em 2026-11-04 (GATE-20261104-03); politicas antigas o leem como balanced.
+LEGACY_FLOORS = {"strict": "balanced"}
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ def load_project_policy(start: Optional[str] = None) -> Optional[ProjectPolicy]:
     if not isinstance(gatekeeper, dict):
         return None
     floor = str(gatekeeper.get("floor") or "").lower() or None
+    floor = LEGACY_FLOORS.get(floor, floor) if floor else None
     if floor not in VALID_FLOORS:
         floor = None
     autonomous = gatekeeper.get("autonomous")
@@ -74,6 +77,7 @@ def project_floor(start: Optional[str] = None) -> Optional[str]:
 def write_project_policy(directory: str, *, floor: Optional[str], autonomous: Optional[bool], profile: Optional[str]) -> Path:
     root = Path(directory).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
+    floor = LEGACY_FLOORS.get(floor, floor) if floor else floor
     if floor and floor not in VALID_FLOORS:
         raise ValueError(f"invalid floor: {floor}")
     policy = ProjectPolicy(root / POLICY_FILENAME, floor=floor, autonomous=autonomous, profile=profile)

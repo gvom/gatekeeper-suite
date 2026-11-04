@@ -78,7 +78,9 @@ def _s(key, category, kind, default, description, **extra) -> Setting:
                    description=description, **extra)
 
 
-_FLOORS = ("strict", "balanced", "open")
+_FLOORS = ("balanced", "open")
+# `strict` saiu em 2026-11-04 (GATE-20261104-03): ainda e aceito, e o guardiao o le como balanced.
+_LEGACY_FLOORS = ("strict",)
 # Escadas de duração: a UI oferece estes valores como botão, então nenhum número chega por
 # texto livre e não há parsing de entrada do usuário.
 _TIMEOUT_LADDER = ("60", "120", "180", "240", "300")
@@ -208,8 +210,8 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_TIMEOUT", "guardiao", "duration_s", "180",
        "Orcamento total da decisao do guardiao.",
        ladder=_TIMEOUT_LADDER, minimum=30, maximum=400, remote_editable=True, steps=(10, 30, 60)),
-    _s("GATEKEEPER_AUTO_FLOOR", "guardiao", "enum", "strict",
-       "Piso do modo autonomo: quanto o guardiao resolve sozinho.",
+    _s("GATEKEEPER_AUTO_FLOOR", "guardiao", "enum", "balanced",
+       "Piso do modo autonomo: balanced = Autonomo, open = Autonomo total.",
        choices=_FLOORS, sensitivity="critical", remote_editable=True, essential=True),
     _s("GATEKEEPER_FALLBACK", "guardiao", "enum", "ask",
        "Decisao de ultimo recurso quando nada mais decide.", choices=("ask", "deny"),
@@ -659,6 +661,8 @@ def validate(key: str, valor: object, *, require_editable: bool = False) -> Tupl
         return False, f"esperado true/false, recebido {texto!r}"
     if setting.kind == "enum":
         if texto in setting.choices:
+            return True, ""
+        if key == "GATEKEEPER_AUTO_FLOOR" and texto in _LEGACY_FLOORS:
             return True, ""
         return False, f"valores aceitos: {' | '.join(c or '(vazio)' for c in setting.choices)}"
     # Fase 17 do redesign de UX (Rodada 3): unica chave `text` com validacao de formato -- CSV de

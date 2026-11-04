@@ -135,20 +135,54 @@ class CardHelpersTests(unittest.TestCase):
 
 
 class ApplyRemoteStateCodeTests(unittest.TestCase):
-    """Fase 2: helper extraido do bloco A/U/B/C do laco de _remote_ask_legacy — compartilhado
-    entre o callback do chat e o canal de estado da Mini App. Mesmo comportamento, uma autoridade
-    so sobre _apply_autonomous/_raise_floor/_lower_floor."""
+    """Helper compartilhado entre o callback do chat e o canal de estado da Mini App. Desde
+    GATE-20261104-03: A = Autonomo (balanced), O = Autonomo total (open), C = Manual; U/B de
+    mensagens antigas viram O/A."""
 
     @classmethod
     def setUpClass(cls):
         cls.qg = _carrega()
 
-    def test_codigo_a_liga_autonomo_sem_prazo(self):
-        with mock.patch.object(self.qg, "_apply_autonomous", return_value="ligado") as m:
-            ack = self.qg._apply_remote_state_code("A", "sid12345")
-        m.assert_called_once_with("sid12345", "on")
+    def _modo(self, code, *, gravado, pinned=False, apply_ret="ligado"):
+        """Aplica `code` com o estado relido apos a gravacao = (`ligado`, `gravado`)."""
+        with mock.patch.object(self.qg, "_apply_autonomous", return_value=apply_ret) as m, \
+                mock.patch.object(self.qg, "_floor_pinned_by_project", return_value=pinned), \
+                mock.patch.object(self.qg, "_is_autonomous", return_value=True), \
+                mock.patch.object(self.qg, "_auto_floor", return_value=gravado):
+            ack = self.qg._apply_remote_state_code(code, "sid12345")
+        return ack, m
+
+    def test_codigo_a_liga_o_autonomo_sem_prazo(self):
+        ack, m = self._modo("A", gravado="balanced")
+        m.assert_called_once_with("sid12345", "on", "balanced")
         self.assertIn("sid12345", ack)
+        self.assertIn(self.qg._t("mode_auto"), ack)
+        self.assertNotIn(self.qg._t("mode_total"), ack)
         self.assertNotIn("expira", ack)
+
+    def test_codigo_o_liga_o_autonomo_total(self):
+        ack, m = self._modo("O", gravado="open")
+        m.assert_called_once_with("sid12345", "on", "open")
+        self.assertIn(self.qg._t("mode_total"), ack)
+
+    def test_botoes_antigos_u_e_b_levam_ao_total_e_ao_autonomo(self):
+        _ack, m = self._modo("U", gravado="open")
+        m.assert_called_once_with("sid12345", "on", "open")
+        _ack, m = self._modo("B", gravado="balanced")
+        m.assert_called_once_with("sid12345", "on", "balanced")
+
+    def test_modo_que_nao_gravou_nunca_vira_sucesso(self):
+        ack, _m = self._modo("O", gravado="balanced")
+        self.assertNotIn(self.qg._t("mode_total"), ack)
+        self.assertIn("balanced", ack)
+
+    def test_piso_fixado_pelo_projeto_nao_troca_de_piso(self):
+        ack, m = self._modo("O", gravado="balanced", pinned=True)
+        m.assert_not_called()
+        self.assertIn("balanced", ack)
+        # Ligar no piso do proprio projeto continua possivel.
+        _ack, m = self._modo("A", gravado="balanced", pinned=True)
+        m.assert_called_once_with("sid12345", "on", None)
 
     def test_codigo_a_com_erro_da_apply_autonomous_reporta_falha(self):
         with mock.patch.object(self.qg, "_apply_autonomous", return_value="[ERRO] falhou"):
@@ -167,23 +201,11 @@ class ApplyRemoteStateCodeTests(unittest.TestCase):
             ack = self.qg._apply_remote_state_code("C", "sid1")
         self.assertTrue(ack)
 
-    def test_codigo_u_sobe_piso(self):
-        with mock.patch.object(self.qg, "_raise_floor", return_value=(True, "balanced", "subiu")) as m:
-            ack = self.qg._apply_remote_state_code("U", "sid1")
-        m.assert_called_once_with("sid1")
-        self.assertIn("balanced", ack)
-
-    def test_codigo_b_desce_piso_preso_avisa(self):
-        with mock.patch.object(self.qg, "_lower_floor", return_value=(False, "strict", "preso pela politica")) as m:
-            ack = self.qg._apply_remote_state_code("B", "sid1")
-        m.assert_called_once_with("sid1")
-        self.assertIn("strict", ack)
-
-    def test_codigo_u_com_excecao_nao_propaga(self):
-        with mock.patch.object(self.qg, "_raise_floor", side_effect=RuntimeError("boom")), \
-             mock.patch.object(self.qg, "_auto_floor", return_value="strict"):
-            ack = self.qg._apply_remote_state_code("U", "sid1")
-        self.assertTrue(ack)
+    def test_codigo_o_com_excecao_nao_propaga(self):
+        with mock.patch.object(self.qg, "_apply_autonomous", side_effect=RuntimeError("boom")), \
+             mock.patch.object(self.qg, "_floor_pinned_by_project", return_value=False):
+            ack = self.qg._apply_remote_state_code("O", "sid1")
+        self.assertIn("RuntimeError", ack)
 
 
 class MiniappStateChannelTests(unittest.TestCase):

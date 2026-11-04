@@ -11,7 +11,7 @@ from typing import Dict
 
 DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_ASYNC_MAX_QUIET_S": "How long a background task silences the stop verifier.",
-    "GATEKEEPER_AUTO_FLOOR": "Autonomous-mode floor: how much the guardian resolves on its own.",
+    "GATEKEEPER_AUTO_FLOOR": "Autonomous-mode floor: balanced = Autonomous, open = Full autonomous.",
     "GATEKEEPER_BACKEND": "Primary backend.",
     "GATEKEEPER_BACKEND_CHAIN": "Ordered chain, csv. One invalid value drops every decision to 'ask'.",
     "GATEKEEPER_BACKEND_DISABLED": "Disabled backends, csv. Skipped even if listed in the chain.",

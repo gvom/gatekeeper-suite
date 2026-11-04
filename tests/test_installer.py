@@ -225,7 +225,7 @@ class InstallerTestCase(unittest.TestCase):
             components=(COMPONENT_GATEKEEPER, COMPONENT_GOVERNOR),
         )
         self.assertEqual(plan.env["GATEKEEPER_BACKEND_CHAIN"], "ollama")
-        self.assertEqual(plan.env["GATEKEEPER_AUTO_FLOOR"], "strict")
+        self.assertEqual(plan.env["GATEKEEPER_AUTO_FLOOR"], "balanced")
         self.assertEqual(plan.env["GOVERNOR_MAXIMUM_USAGE_PERCENTAGE"], "95")
         self.assertEqual(plan.env["GATEKEEPER_REMOTE"], "")
         self.assertTrue(plan.replace_managed_env)

@@ -21,7 +21,7 @@
           permAllow: 'Permitir',
           permAlreadyChat: 'Já decidido pelo chat.',
           permAutoOn: 'Ativar automático', permAutoOff: 'Desligar automático',
-          permFloorNow: 'Piso atual: ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
+          permFloorNow: 'Modo atual: piso ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
           permApplying: 'Aplicando…',
           permStateFail: 'Não foi possível aplicar agora — tente de novo.', retry: 'Tentar de novo',
           actions: 'Ações', emptyActions: 'Nada pendente por aqui agora.',
@@ -47,7 +47,7 @@
           permAllow: 'Allow',
           permAlreadyChat: 'Already decided in chat.',
           permAutoOn: 'Turn autonomous on', permAutoOff: 'Turn autonomous off',
-          permFloorNow: 'Current floor: ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
+          permFloorNow: 'Current mode: floor ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
           permApplying: 'Applying…',
           permStateFail: 'Could not apply now — try again.', retry: 'Try again',
           actions: 'Actions', emptyActions: 'Nothing pending here right now.',
@@ -395,27 +395,42 @@
     root.appendChild(backLink(ctx));
     var cardId = ctx.card || '';
     var limpar = h.skeleton(root);
-    // Select de piso compartilhado com a home (`window.GK_UI`, screens_sessions.js). Sem sessao
-    // conhecida ou sem o modulo, nao ha select: o piso segue visivel so como texto.
-    function floorPicker(ctx2, sid, estado, aoAplicar) {
+    // Select de modo compartilhado com a home (`window.GK_UI`, screens_sessions.js): Manual,
+    // Autonomo e Autonomo total, sempre visivel (GATE-20261104-03). Grava direto por
+    // `sessions-auto/<sid>` e nao decide a permissao. Sem sessao conhecida ou sem o modulo, nao ha
+    // select: fica o botao liga/desliga pelo laco do hook.
+    function modePicker(ctx2, sid, estado, aoAplicar) {
       var ui = window.GK_UI;
-      if (!sid || !ui || typeof ui.floorSelect !== 'function') return null;
-      var caixa = ui.floorSelect(helpers(ctx2), estado.floor, false, function (piso, sel) {
-        var anterior = estado.floor;
+      if (!sid || !ui || typeof ui.modeSelect !== 'function') return null;
+      var caixa = document.createElement('div');
+      caixa.className = 'perm-floor';
+      // O payload do card nao traz se o projeto fixa piso/autonomo; o estado completo vem de
+      // `sessions-auto/<sid>` (o mesmo da home). Sem ele, o select mandaria um piso que a rota
+      // recusa (409) num projeto com piso fixado.
+      function absorver(auto) {
+        if (!auto) return;
+        for (var k in auto) { if (Object.prototype.hasOwnProperty.call(auto, k)) estado[k] = auto[k]; }
+      }
+      function montar() {
+        clear(caixa);
+        caixa.appendChild(ui.modeSelect(helpers(ctx2), estado, aoMudar));
+      }
+      function aoMudar(modo, sel) {
+        var anterior = ui.modeOf(estado);
         var aplicar = function () {
           sel.disabled = true;
-          api(ctx2, 'POST', 'sessions-auto/' + encodeURIComponent(sid), { floor: piso })
-            .then(function () { aoAplicar(piso); })
-            .catch(function () { sel.value = anterior; showToast(L.permStateFail, 'danger'); })
-            .then(function () { sel.disabled = false; });
+          api(ctx2, 'POST', 'sessions-auto/' + encodeURIComponent(sid), ui.modeBody(modo, estado))
+            .then(function (r) { absorver(r && r.auto); aoAplicar((r && r.auto) || null); montar(); })
+            .catch(function () { sel.value = anterior; sel.disabled = false; showToast(L.permStateFail, 'danger'); });
         };
-        if (ui.lowersFloor(anterior, piso)) {
-          ui.confirm(ui.lowerFloorQuestion(piso)).then(function (ok) {
-            if (ok) aplicar(); else sel.value = anterior;
-          });
-        } else { aplicar(); }
-      });
-      caixa.classList.add('perm-floor');
+        var pergunta = ui.modeQuestion(anterior, modo);
+        if (!pergunta) { aplicar(); return; }
+        ui.confirm(pergunta).then(function (ok) { if (ok) aplicar(); else sel.value = anterior; });
+      }
+      montar();
+      api(ctx2, 'GET', 'sessions-auto/' + encodeURIComponent(sid))
+        .then(function (r) { if (r && r.auto) { absorver(r.auto); montar(); } })
+        .catch(function () { /* fica o estado do card; a rota ainda recusa piso fixado */ });
       return caixa;
     }
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
@@ -429,29 +444,27 @@
       // Fase 2 do redesign de UX: paridade do modo autonomo (A/U/B/C do chat). Nao decide nada
       // (POST cards-action/<id>, canal separado do CAS acima) — so ativa/desliga o modo ou move
       // o piso, e a tela reconsulta o card pra mostrar o estado resultante.
-      var estado = { auto: !!payload.auto, floor: String(payload.floor || 'strict') };
+      // `enabled` e o nome que o select de modo le; o card chama de `auto`. Sem piso no payload,
+      // so `open` conta como Autonomo total (`GK_UI.modeOf`).
+      var estado = { enabled: !!payload.auto, floor: String(payload.floor || '') };
       var stateBar = document.createElement('div');
       stateBar.className = 'actions state-actions';
       var floorLabel = h.el('p', 'meta', '');
       var autoBtn = document.createElement('button');
-      // Rodada 11: o piso virou um select (o mesmo da home), visivel so com o autonomo ativo, e
-      // grava direto por `sessions-auto/<sid>` em vez de subir/descer um passo pelo laco do hook.
-      var floorBox = floorPicker(ctx, json.sessionId, estado, function (piso) {
-        estado.floor = piso;
+      // GATE-20261104-03: select de modo (o mesmo da home), sempre visivel. Ele ja inclui Manual,
+      // entao o botao liga/desliga so aparece quando nao ha select.
+      var modeBox = modePicker(ctx, json.sessionId, estado, function (auto) {
+        if (auto) { estado.enabled = !!auto.enabled; estado.floor = String(auto.floor || estado.floor); }
       });
 
       function refreshEstado(auto, floor) {
-        estado.auto = !!auto;
+        estado.enabled = !!auto;
         if (floor) estado.floor = String(floor);
         clear(autoBtn);
-        autoBtn.appendChild(icon(estado.auto ? 'x' : 'play'));
-        autoBtn.appendChild(document.createTextNode(' ' + (estado.auto ? L.permAutoOff : L.permAutoOn)));
-        // Com o select visivel, o texto "Piso atual" so repetiria o valor dele.
-        floorLabel.textContent = estado.auto && !floorBox ? L.permFloorNow + estado.floor : '';
-        if (floorBox) {
-          floorBox.hidden = !estado.auto;
-          floorBox.querySelector('select').value = estado.floor;
-        }
+        autoBtn.appendChild(icon(estado.enabled ? 'x' : 'play'));
+        autoBtn.appendChild(document.createTextNode(' ' + (estado.enabled ? L.permAutoOff : L.permAutoOn)));
+        floorLabel.textContent = estado.enabled && !modeBox ? L.permFloorNow + estado.floor : '';
+        if (modeBox) modeBox.querySelector('select').value = window.GK_UI.modeOf(estado);
       }
       function setBusy(v) {
         autoBtn.disabled = v;
@@ -479,15 +492,18 @@
             var p2 = json2.payload || {};
             refreshEstado(p2.auto, p2.floor);
           })
-          .catch(function () { showToast(L.permStateFail, 'danger'); refreshEstado(estado.auto, estado.floor); })
+          .catch(function () { showToast(L.permStateFail, 'danger'); refreshEstado(estado.enabled, estado.floor); })
           .then(function () { setBusy(false); });
       }
-      autoBtn.onclick = function () { sendState(estado.auto ? 'C' : 'A'); };
+      autoBtn.onclick = function () { sendState(estado.enabled ? 'C' : 'A'); };
       refreshEstado(payload.auto, payload.floor);
-      root.appendChild(floorLabel);
-      stateBar.appendChild(autoBtn);
-      root.appendChild(stateBar);
-      if (floorBox) root.appendChild(floorBox);
+      if (modeBox) {
+        root.appendChild(modeBox);
+      } else {
+        root.appendChild(floorLabel);
+        stateBar.appendChild(autoBtn);
+        root.appendChild(stateBar);
+      }
     }).catch(function () { limpar(); h.fallback(undefined, function () { renderScreen(ctx); }); });
   };
 

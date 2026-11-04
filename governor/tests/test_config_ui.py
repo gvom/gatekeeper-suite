@@ -220,7 +220,7 @@ class EditTests(ConfigUITestCase):
         self.sessao.open()
         self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_AUTO_FLOOR')}")
         rotulos = [b["text"] for b in self._botoes()]
-        for escolha in ("strict", "balanced", "open"):
+        for escolha in ("balanced", "open"):
             self.assertTrue(any(escolha in r for r in rotulos), escolha)
         self.assertTrue(any("●" in r for r in rotulos), "o valor atual precisa estar marcado")
 
@@ -247,7 +247,7 @@ class EditTests(ConfigUITestCase):
         # Nada gravado ainda: a primeira toque so pede confirmacao.
         self.assertIn("confirm", self._texto().lower())
         self.assertTrue(any(":yes:" in d for d in self._dados()))
-        self.assertEqual(self.reg.effective("GATEKEEPER_AUTO_FLOOR")[0], "strict")
+        self.assertEqual(self.reg.effective("GATEKEEPER_AUTO_FLOOR")[0], "balanced")
         self._clicar(f"c:{self.sessao.nonce}:yes:{idx}:open")
         self.assertEqual(self.reg.effective("GATEKEEPER_AUTO_FLOOR")[0], "open")
 

@@ -136,13 +136,33 @@ class WebStaticTests(unittest.TestCase):
         # Ligar o live redesenha a barra do card na hora; checkbox em foco nao trava a home.
         self.assertIn("card.replaceChild(nova, acoes)", sessoes)
         self.assertIn("foco.type === 'checkbox'", sessoes)
-        # Decisao: select de piso compartilhado, so com autonomo; sem botoes subir/descer.
+        # Decisao: controle compartilhado com a home; sem botoes subir/descer.
         self.assertIn("window.GK_UI", sessoes)
-        self.assertIn("floorBox.hidden = !estado.auto", js)
         self.assertNotIn("permFloorUp", js)
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=34", html)
+        self.assertIn("app.js?v=35", html)
+
+    def test_tres_modos_num_controle_so(self):
+        # GATE-20261104-03: Manual / Autonomo / Autonomo total no lugar de liga/desliga + piso.
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        sessoes = (WEB / "screens_sessions.js").read_text(encoding="utf-8")
+        self.assertIn("function modeSelect(", sessoes)
+        self.assertIn("modeSelect: modeSelect", sessoes)
+        for chave in ("modeManual", "modeAuto", "modeTotal", "modeTotalQ"):
+            self.assertIn(chave, sessoes)
+        # Nada de strict na interface, nem do select antigo de piso.
+        for antigo in ("floorStrict", "floorSelect", "'strict'", "autoSwitch(", "floorControl("):
+            self.assertNotIn(antigo, sessoes)
+            self.assertNotIn(antigo, js)
+        # Manual desliga sem mandar piso; o total manda open; piso fixado nao manda piso.
+        self.assertIn("if (modo === 'manual') return { enabled: false };", sessoes)
+        self.assertIn("modo === 'total' ? 'open' : 'balanced'", sessoes)
+        self.assertIn("if (!(auto && auto.floorPinned))", sessoes)
+        # Tela de decisao: select sempre visivel (nao some com o autonomo desligado).
+        self.assertIn("ui.modeSelect(", js)
+        self.assertNotIn("floorBox.hidden", js)
+        self.assertNotIn(".hidden = !estado.", js)
 
     def test_rodada11_pergunta_no_padrao_do_claude_code(self):
         q = (WEB / "screens_question.js").read_text(encoding="utf-8")

@@ -39,20 +39,21 @@ def _static_fallback(command: str, floor: str, chain: list[str]) -> PolicyExplan
     if re.search(r"\beval\b|\bexec\b|\|\s*(?:sh|bash|powershell)", lowered):
         categories.append("dynamic_execution")
     risk = "veto" if categories else "low"
-    # `guard_state` in all three mirrors the installed classifier: no floor resolves a change
+    # `guard_state` in both mirrors the installed classifier: no floor resolves a change
     # to the guard's own state. This fallback runs only when that classifier is unavailable,
     # so keeping the sets aligned prevents `policy explain` from reporting stopped=False for
     # something the hook will actually stop.
     blocks = {
-        "strict": {"network_or_exfiltration", "privilege_or_destruction", "secrets", "guard_state"},
         "balanced": {"network_or_exfiltration", "privilege_or_destruction", "guard_state"},
         "open": {"guard_state"},
     }
-    stopped = bool(set(categories) & blocks.get(floor, blocks["strict"]))
+    # `strict` was removed on 2026-11-04 and reads as `balanced`, like in the hook.
+    floor = "open" if floor == "open" else "balanced"
+    stopped = bool(set(categories) & blocks[floor])
     return PolicyExplanation(command, risk, categories, floor, stopped, chain, ["fallback explainer used"])
 
 
-def explain_command(command: str, *, floor: str = "strict", backend_chain: Optional[list[str]] = None) -> PolicyExplanation:
+def explain_command(command: str, *, floor: str = "balanced", backend_chain: Optional[list[str]] = None) -> PolicyExplanation:
     chain = backend_chain or []
     gatekeeper_path = hooks_dir() / "gatekeeper.py"
     temporary_path: Optional[Path] = None

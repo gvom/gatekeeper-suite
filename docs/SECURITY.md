@@ -21,10 +21,11 @@ These choices should be evaluated against the sensitivity of the environment.
 
 ## Autonomous mode and the `open` floor
 
-The autonomous resolver operates under a per-session floor (`strict`/`balanced`/`open`). On
-`strict` and `balanced`, resolver exhaustion keeps the conservative decision (ask/deny). The
-`open` floor is different **by explicit owner decision (2026-08-18)**: categories that lower
-floors block deterministically (exfiltration, destruction outside the project, privilege
+The autonomous resolver operates under a per-session floor: `balanced` (Autonomous) or `open` (Full
+autonomous). The former `strict` floor was removed on 2026-11-04 and reads as `balanced`. On
+`balanced`, resolver exhaustion keeps the conservative decision (deny with an alternative). The
+`open` floor is different **by explicit owner decision (2026-08-18)**: categories that the former
+`strict` floor blocked deterministically (exfiltration, destruction outside the project, privilege
 escalation, secrets) are submitted to exhaustive multi-backend analysis — the configured chain
 plus a final `claude -p` headless step — and, only if every method is inconclusive, the action
 is **allowed** with the reason `[OPEN] analise exaustiva inconclusiva`. Two safeguards remain
@@ -235,9 +236,12 @@ Measured properties behind the design:
 ### Panel autonomy follows the floor you already set
 
 The automatic panel may only approve a plan on its own when `gk auto` is active **and** the
-execution floor allows it. `strict` never permits automatic plan approval; `balanced` and `open` do.
-Any reading that fails falls to the restrictive side, and the panel becomes advisory: it reviews,
-reports its findings, and returns the decision to you.
+execution floor allows it. Both remaining floors, `balanced` and `open`, do; Manual never does. The
+floor is the **session's**, read the same way the Gatekeeper reads it (project policy, then the
+session, then the environment) — it used to be the global setting, so a floor changed from the card
+or the Mini App did not reach the panel. Any reading that fails falls to the restrictive side: an
+unreadable floor is not a real floor, and the panel becomes advisory: it reviews, reports its
+findings, and returns the decision to you.
 
 This closes an inconsistency: the panel used to approve plans without consulting anything, so
 someone on `strict` with autonomous mode off would see plan review deciding on its own while the

@@ -825,22 +825,22 @@ def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] 
     preset = prompt.choose(
         "Choose the Gatekeeper policy preset",
         (
-            "Balanced (recommended): strict floor, smart review, fail-open through medium risk",
-            "Conservative: strict floor, smart review, fail-open through low risk",
-            "Balanced automation policy: balanced floor, smart review, fail-open through medium risk",
+            "Balanced (recommended): Autonomous floor, smart review, fail-open through medium risk",
+            "Conservative: Autonomous floor, smart review, fail-open through low risk",
             "Custom",
         ),
         default=1,
     )
+    # The `strict` floor was removed on 2026-11-04 (GATE-20261104-03); the preset that only
+    # differed from "Balanced" by using it went with it.
     if preset == 1:
-        floor, failopen, smart = "strict", "medium", True
-    elif preset == 2:
-        floor, failopen, smart = "strict", "low", True
-    elif preset == 3:
         floor, failopen, smart = "balanced", "medium", True
+    elif preset == 2:
+        floor, failopen, smart = "balanced", "low", True
     else:
-        floor = ("strict", "balanced", "open")[prompt.choose(
-            "Autonomous execution floor", ("strict", "balanced", "open"), default=1
+        floor = ("balanced", "open")[prompt.choose(
+            "Autonomous execution floor",
+            ("Autonomous (balanced)", "Full autonomous (open)"), default=1
         ) - 1]
         failopen = ("off", "zero", "low", "medium")[prompt.choose(
             "Maximum risk allowed when every LLM backend fails",
@@ -1107,7 +1107,7 @@ def recommended_plan(
             # emitir as chaves deprecadas (BACKEND continua lido como alias em
             # instalacoes antigas, mas nao nasce mais em instalacao nova).
             "GATEKEEPER_BACKEND_CHAIN": ",".join(chain),
-            "GATEKEEPER_AUTO_FLOOR": "strict",
+            "GATEKEEPER_AUTO_FLOOR": "balanced",
             "GATEKEEPER_FAILOPEN_MAX_RISK": "low" if mode == "private" else "medium",
             "GATEKEEPER_SMART_REVIEW": "true",
             "GATEKEEPER_THIRD_PARTY_MINIMAL": "true",

@@ -46,10 +46,10 @@ def auto_state(session_id: str, cwd: str) -> dict:
     ligado = session_auto.is_enabled(session_id)
     efetivo = session_auto.effective_enabled(session_id)
     piso_fixado = _piso_fixado(cwd)
-    piso = (piso_fixado or session_auto.floor_for(session_id)
-            or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "strict").lower())
-    if piso not in session_auto.FLOORS:
-        piso = "strict"
+    # `strict` legado (env ou politica antiga) vale como balanced, como no hook.
+    piso = session_auto.normalize_floor(
+        piso_fixado or session_auto.floor_for(session_id)
+        or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "").lower()) or "balanced"
     return {
         "enabled": bool(fixado_auto) if fixado_auto is not None else efetivo,
         "enabledPinned": fixado_auto is not None,
@@ -67,8 +67,8 @@ def sessions_auto_get(verified, body: dict, session_id: str) -> Tuple[int, dict]
 
 
 def sessions_auto_set(verified, body: dict, session_id: str) -> Tuple[int, dict]:
-    """`{enabled?: bool, floor?: strict|balanced|open}`. Piso ou autônomo fixado pelo projeto
-    não mudam por aqui, como no botão do chat."""
+    """`{enabled?: bool, floor?: balanced|open}` (`strict` legado vale balanced). Piso ou
+    autônomo fixado pelo projeto não mudam por aqui, como no botão do chat."""
     from .. import session_auto
     viva = _viva(session_id)
     if viva is None:
@@ -79,8 +79,10 @@ def sessions_auto_set(verified, body: dict, session_id: str) -> Tuple[int, dict]
     floor = body.get("floor")
     if enabled is not None and not isinstance(enabled, bool):
         return 400, {"ok": False, "code": "bad_enabled"}
-    if floor is not None and floor not in session_auto.FLOORS:
-        return 400, {"ok": False, "code": "bad_floor"}
+    if floor is not None:
+        if not isinstance(floor, str) or not session_auto.normalize_floor(floor):
+            return 400, {"ok": False, "code": "bad_floor"}
+        floor = session_auto.normalize_floor(floor)
     if enabled is None and floor is None:
         return 400, {"ok": False, "code": "nothing_to_change"}
     atual = auto_state(session_id, viva.cwd)

@@ -22,9 +22,10 @@ _GUARDIAO = {
         "Aumentar da mais chance de a cadeia de backends responder; diminuir devolve o controle "
         "mais rapido, com mais decisoes vindas do fallback.",
     "GATEKEEPER_AUTO_FLOOR":
-        "Quanto o guardiao resolve sozinho no modo autonomo. `strict` libera pouco, `open` resolve "
-        "quase tudo menos mexer no proprio guardiao. Afrouxar reduz interrupcoes e amplia o que "
-        "acontece sem voce ver.",
+        "Quanto o guardiao resolve sozinho no modo autonomo. `balanced` (Autonomo) para em "
+        "exfiltracao e destruicao fora do projeto e nega quando a analise falha; `open` (Autonomo "
+        "total) resolve quase tudo menos mexer no proprio guardiao e libera quando a analise se "
+        "esgota. `strict` e legado e vale como `balanced`.",
     "GATEKEEPER_FALLBACK":
         "Decisao de ultimo recurso quando nada mais decide. `ask` pergunta, `deny` bloqueia. "
         "`deny` e mais seguro e trava mais trabalho legitimo quando os backends estao fora.",

@@ -103,9 +103,13 @@ GATEKEEPER = {
     # com várias sessões pedindo ao mesmo chat, sem esta linha o dono não sabe de onde veio o
     # pedido nem que o autonômo que ativou vale só para uma delas.
     "ask_session": {"pt": "Sessao", "en": "Session"},
-    "ask_auto_on_noexp": {"pt": "autonomo: ativo, piso {floor}",
-                          "en": "autonomous: on, {floor} floor"},
-    "ask_auto_off": {"pt": "autonomo: inativo", "en": "autonomous: off"},
+    "ask_auto_on_noexp": {"pt": "modo: {floor}",
+                          "en": "mode: {floor}"},
+    # Nomes dos tres modos (GATE-20261104-03). Internamente `balanced`/`open`; o dono le estes.
+    "mode_manual": {"pt": "Manual", "en": "Manual"},
+    "mode_auto": {"pt": "Autônomo", "en": "Autonomous"},
+    "mode_total": {"pt": "Autônomo total", "en": "Full autonomous"},
+    "ask_auto_off": {"pt": "modo: Manual", "en": "mode: Manual"},
     "ask_risk": {"pt": "Risco", "en": "Risk"},
     "ask_reason": {"pt": "Motivo", "en": "Reason"},
 
@@ -126,12 +130,11 @@ GATEKEEPER = {
     # O espaço duplo depois do ícone é intencional: no cliente do Telegram um único espaço
     # deixa emoji e texto colados dentro da cápsula do botão.
     "btn_auto_on": {"pt": "🤖  Autônomo", "en": "🤖  Autonomous"},
-    "btn_auto_off": {"pt": "🚫  Sair do autônomo",
-                     "en": "🚫  Leave autonomous"},
-    # `icon` varia com o destino (⬆ subir, ⬇ descer, ⚠ subir para 'open') e por isso entra como
-    # parâmetro: um rótulo por direção multiplicaria as chaves sem mudar a frase.
-    "btn_floor_to": {"pt": "{icon}  piso {floor}",
-                     "en": "{icon}  {floor} floor"},
+    # `⚠` marca o modo que resolve tudo: nenhum botão de estado leva cor, e o ícone é o que o
+    # distingue do Autônomo.
+    "btn_auto_total": {"pt": "⚠  Autônomo total", "en": "⚠  Full autonomous"},
+    "btn_auto_off": {"pt": "🚫  Manual",
+                     "en": "🚫  Manual"},
 
     "outcome_allow": {"pt": "✅ Aprovado por você", "en": "✅ Approved by you"},
     "outcome_deny": {"pt": "❌ Negado por você", "en": "❌ Denied by you"},
@@ -146,19 +149,17 @@ GATEKEEPER = {
                             "en": "Already applied or request resolved"},
     "ack_state_unavailable": {"pt": "Nao consegui registrar agora; toque de novo",
                               "en": "Could not record it now; tap again"},
-    "ack_auto_on_noexp": {
-        "pt": "🤖 Autonomo ATIVADO (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
-        "en": "🤖 Autonomous ENABLED (this session {sid} only). Decide: Allow/Deny/Local."},
+    "ack_mode_now": {
+        "pt": "{icon} Modo agora: {mode} (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
+        "en": "{icon} Mode now: {mode} (this session {sid} only). Decide: Allow/Deny/Local."},
     "ack_auto_on_fail": {"pt": "Falha ao ativar o autonomo: {msg}",
                          "en": "Failed to enable autonomous: {msg}"},
     "ack_auto_on_error": {"pt": "Falha ao ativar: {err}", "en": "Failed to enable: {err}"},
     "ack_auto_still_on": {"pt": "⚠ O modo autonomo NAO desligou",
                           "en": "⚠ Autonomous mode did NOT turn off"},
-    "ack_auto_off": {"pt": "🚫 Autonomo DESLIGADO. Decida: Allow/Deny/Local.",
-                     "en": "🚫 Autonomous DISABLED. Decide: Allow/Deny/Local."},
+    "ack_auto_off": {"pt": "🚫 Modo agora: Manual. Decida: Allow/Deny/Local.",
+                     "en": "🚫 Mode now: Manual. Decide: Allow/Deny/Local."},
     "ack_auto_off_error": {"pt": "Falha ao desligar: {err}", "en": "Failed to disable: {err}"},
-    "ack_floor_moved": {"pt": "{icon} Piso agora: {floor}. Decida: Allow/Deny/Local.",
-                        "en": "{icon} Floor now: {floor}. Decide: Allow/Deny/Local."},
     "ack_floor_stuck": {"pt": "Piso segue {floor} — {motivo}",
                         "en": "Floor stays {floor} — {motivo}"},
 
@@ -188,11 +189,9 @@ GATEKEEPER = {
         "en": "[ERROR] autonomous mode did NOT turn off; still ACTIVE. Check write permission on {path}."},
     "gk_auto_off_ok": {"pt": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
                        "en": "[OK] Autonomous mode DISABLED for session {sid}."},
-    "gk_auto_status": {"pt": "Modo autonomo: {estado} (sessao {sid}) | piso '{floor}'.",
-                       "en": "Autonomous mode: {estado} (session {sid}) | floor '{floor}'."},
-    "gk_state_on": {"pt": "ATIVO", "en": "ACTIVE"},
+    "gk_auto_status": {"pt": "Modo: {estado} (sessao {sid}) | piso '{floor}'.",
+                       "en": "Mode: {estado} (session {sid}) | floor '{floor}'."},
     "auto_since": {"pt": " · ligado ha {dur}", "en": " · on for {dur}"},
-    "gk_state_off": {"pt": "inativo", "en": "off"},
     "gk_floor_show": {"pt": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
                       "en": "Current floor: '{floor}' -- {legend}.\nLevels: {niveis}"},
     "gk_floor_set": {"pt": "[OK] Piso de execucao definido: '{floor}' -- {legend}.",
@@ -212,12 +211,9 @@ GATEKEEPER = {
     "gk_verb_up": {"pt": "subiu", "en": "went up"},
     "gk_verb_down": {"pt": "desceu", "en": "went down"},
     "gk_no_session_short": {"pt": "[!] Nenhuma sessao ativa.", "en": "[!] No active session."},
-    "floor_legend_strict": {
-        "pt": "resolve o rotineiro; para em exfiltracao, segredos, sudo/sistema e destruicao fora do projeto",
-        "en": "handles the routine; stops at exfiltration, secrets, sudo/system and destruction outside the project"},
     "floor_legend_balanced": {
-        "pt": "resolve mais; para so em exfiltracao e destruicao fora do projeto",
-        "en": "handles more; stops only at exfiltration and destruction outside the project"},
+        "pt": "resolve quase tudo; para so em exfiltracao e destruicao fora do projeto",
+        "en": "handles almost everything; stops only at exfiltration and destruction outside the project"},
     "floor_legend_open": {
         "pt": "resolve tudo, exceto mudanca no estado do proprio guard -- use com consciencia",
         "en": "handles everything except changes to the guard's own state -- use consciously"},
@@ -225,8 +221,8 @@ GATEKEEPER = {
                       "en": "Gatekeeper -- commands (type in the chat):"},
     "gk_help_status": {"pt": "  gk status              visao geral (backend, uso, piso)",
                        "en": "  gk status              overview (backend, usage, floor)"},
-    "gk_help_auto_on": {"pt": "  gk auto on [nivel]     liga o modo autonomo (default: strict)",
-                        "en": "  gk auto on [level]     enables autonomous mode (default: strict)"},
+    "gk_help_auto_on": {"pt": "  gk auto on | total     liga o Autonomo ou o Autonomo total",
+                        "en": "  gk auto on | total     enables Autonomous or Full autonomous"},
     "gk_help_auto_off": {"pt": "  gk auto off | status   desliga / consulta",
                          "en": "  gk auto off | status   disables / shows"},
     "gk_help_floor": {"pt": "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
@@ -236,8 +232,8 @@ GATEKEEPER = {
     "gk_help_help": {"pt": "  gk help                esta ajuda", "en": "  gk help                this help"},
     "gk_help_floors_title": {"pt": "Pisos de execucao (modo autonomo):",
                              "en": "Execution floors (autonomous mode):"},
-    "gk_help_aliases": {"pt": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open",
-                        "en": "Aliases: 1/2/3, safe->strict, yolo|unsafe->open"},
+    "gk_help_aliases": {"pt": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open",
+                        "en": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open"},
     "gk_status_title": {"pt": "📊 Gatekeeper — status", "en": "📊 Gatekeeper — status"},
     "gk_status_backend": {"pt": "  Backend: {backend} | cadeia: {chain}",
                           "en": "  Backend: {backend} | chain: {chain}"},
@@ -246,8 +242,8 @@ GATEKEEPER = {
                                     "en": "  Usage: unavailable ({err})"},
     "gk_status_usage": {"pt": "  Uso {label}: {pct}% (reset {reset})",
                         "en": "  Usage {label}: {pct}% (reset {reset})"},
-    "gk_status_auto": {"pt": "  Modo autonomo: {estado} | piso '{floor}' ({legend})",
-                       "en": "  Autonomous mode: {estado} | floor '{floor}' ({legend})"},
+    "gk_status_auto": {"pt": "  Modo: {estado} | piso '{floor}' ({legend})",
+                       "en": "  Mode: {estado} | floor '{floor}' ({legend})"},
     "gk_live_usage": {"pt": "uso: gk live on|off|status", "en": "usage: gk live on|off|status"},
     "gk_live_status_on": {"pt": "[LIVE] ativo — cada sessao mantem sua mensagem no Telegram",
                           "en": "[LIVE] active — each session keeps its own Telegram message"},
