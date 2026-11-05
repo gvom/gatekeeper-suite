@@ -5617,6 +5617,9 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
         r = subprocess.run(
             cmd, env=env, cwd=tempfile.gettempdir(), input=stdin_arg,
             capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
+            # CREATE_NO_WINDOW: chamado de processo sem console (servico de fundo), o claude.exe
+            # abria uma janela visivel por instantes.
+            creationflags=0x08000000 if os.name == "nt" else 0,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
         log(f"[claude-headless] status=exec_error; {type(e).__name__}: {e}")

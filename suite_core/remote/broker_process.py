@@ -132,12 +132,10 @@ def start_broker(base_dir=None) -> Optional[int]:
     except OSError:
         kwargs["stdout"] = subprocess.DEVNULL
         kwargs["stderr"] = subprocess.DEVNULL
-    if os.name == "nt":
-        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: sobrevive ao terminal e nao recebe o
-        # Ctrl+C do pai.
-        kwargs["creationflags"] = 0x00000008 | 0x00000200
-    else:
-        kwargs["start_new_session"] = True
+    # Console oculto e grupo proprio: sobrevive ao terminal e nao recebe o Ctrl+C do pai. Sem
+    # DETACHED_PROCESS: sem console, cada filho de console abria uma janela visivel.
+    from suite_core.no_window import service_kwargs
+    kwargs.update(service_kwargs())
     try:
         processo = subprocess.Popen(comando, **kwargs)
     except OSError:

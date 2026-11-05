@@ -213,7 +213,9 @@ class UsageMetricsProvider:
         if not binary:
             raise MetricsUnavailable("claude binary not found for token refresh")
         try:
-            result = subprocess.run([binary, "update"], capture_output=True, timeout=120, check=False)
+            from suite_core.no_window import run_kwargs
+            result = subprocess.run([binary, "update"], capture_output=True, timeout=120,
+                                    check=False, **run_kwargs())
         except (OSError, subprocess.SubprocessError) as exc:
             raise MetricsUnavailable(f"token refresh failed: {type(exc).__name__}") from exc
         if result.returncode != 0:

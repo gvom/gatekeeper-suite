@@ -165,8 +165,10 @@ def _from_agents_cli(run=subprocess.run) -> List[LiveSession]:
     if not binario:
         return []
     try:
+        from suite_core.no_window import run_kwargs
         saida = run([binario, "agents", "--json"], capture_output=True, text=True,
-                    timeout=_AGENTS_TIMEOUT_S, encoding="utf-8", errors="replace")
+                    timeout=_AGENTS_TIMEOUT_S, encoding="utf-8", errors="replace",
+                    **run_kwargs())
         itens = json.loads(saida.stdout or "[]")
     except (OSError, ValueError, subprocess.SubprocessError):
         return []

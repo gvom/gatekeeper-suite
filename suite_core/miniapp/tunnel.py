@@ -16,6 +16,7 @@ import time
 from typing import Callable, Optional, Tuple
 
 from ..locks import FileLease, pid_alive
+from ..no_window import run_kwargs
 from ..paths import atomic_write_json, load_json, suite_dir
 
 TUNNEL_FILE = "miniapp-tunnel.json"
@@ -97,10 +98,9 @@ def start_cloudflared(port: int, base_dir=None) -> Optional[int]:
                "--logfile", str(arquivo)]
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
                     "stderr": subprocess.DEVNULL}
-    if os.name == "nt":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200
-    else:
-        kwargs["start_new_session"] = True
+    # Console oculto, nao DETACHED_PROCESS: sem console, cada filho (claude, taskkill) abria janela.
+    from suite_core.no_window import service_kwargs
+    kwargs.update(service_kwargs())
     try:
         return subprocess.Popen(comando, **kwargs).pid
     except OSError:
@@ -138,7 +138,8 @@ def _kill_pid(pid: int) -> None:
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                           **run_kwargs())
         else:
             import signal
             os.kill(pid, signal.SIGTERM)

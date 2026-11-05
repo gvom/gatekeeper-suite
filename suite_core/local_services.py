@@ -249,8 +249,9 @@ def stop_service(service: str, marker: dict) -> bool:
         if pid <= 0 or not marker_alive(marker):
             return False
         if os.name == "nt":
+            from suite_core.no_window import run_kwargs
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=30, check=False)
+                           stderr=subprocess.DEVNULL, timeout=30, check=False, **run_kwargs())
         else:
             os.kill(pid, 15)
         return True

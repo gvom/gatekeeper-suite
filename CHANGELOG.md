@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **Terminal windows flashed open and closed during normal use, some of them `claude.exe`.**
+  The Mini App API, the broker, the tunnel and the governor monitor started with
+  `DETACHED_PROCESS`, so they had no console and every console child they ran (`claude agents
+  --json` on each home refresh, `claude update`, `claude -p`, `taskkill`) got a new visible one.
+  They now start with a hidden console (`CREATE_NO_WINDOW`), and those short calls also pass
+  `CREATE_NO_WINDOW` (`suite_core/no_window.py`).
 - **The plan panel read the global floor, not the session's.** A floor changed from the card or the
   Mini App never reached it, so the panel and the Gatekeeper could disagree on the same session. It
   now reads the floor the way the Gatekeeper does (project policy, session, environment); an

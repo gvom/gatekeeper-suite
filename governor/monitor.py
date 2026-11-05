@@ -983,8 +983,9 @@ def stop_running_monitor(timeout: float = 10.0) -> Optional[int]:
         return None
     try:
         if os.name == "nt":
+            from suite_core.no_window import run_kwargs
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                           capture_output=True, timeout=timeout, check=False)
+                           capture_output=True, timeout=timeout, check=False, **run_kwargs())
         else:
             os.kill(pid, signal.SIGTERM)
     except (OSError, subprocess.SubprocessError):
@@ -1056,10 +1057,10 @@ def spawn_detached() -> bool:
     hooks_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     kwargs = {"cwd": hooks_root, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
               "stderr": subprocess.DEVNULL, "env": _ambiente_do_filho()}
-    if os.name == "nt":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
-    else:
-        kwargs["start_new_session"] = True
+    # DETACHED_PROCESS anulava o CREATE_NO_WINDOW: o monitor ficava sem console e cada filho
+    # (`claude update`, taskkill) abria uma janela visivel.
+    from suite_core.no_window import service_kwargs
+    kwargs.update(service_kwargs())
     subprocess.Popen([sys.executable, "-m", "governor.monitor", "--run"], **kwargs)
     return True
 

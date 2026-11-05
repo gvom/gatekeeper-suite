@@ -17,7 +17,8 @@ if HOOKS_DIR not in sys.path:
 
 def _git(cwd: str, *args: str) -> Optional[str]:
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=5, text=True)
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=5, text=True,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
         return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None

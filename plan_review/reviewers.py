@@ -216,7 +216,9 @@ def call_headless(prompt: str, schema: dict, *, deadline_s: float, max_cost_usd:
 
 
 def _run_subprocess(comando: List[str], entrada: bytes, timeout: float) -> str:
-    concluido = subprocess.run(comando, input=entrada, capture_output=True, timeout=timeout)
+    from suite_core.no_window import run_kwargs
+    concluido = subprocess.run(comando, input=entrada, capture_output=True, timeout=timeout,
+                               **run_kwargs())
     return concluido.stdout.decode("utf-8", "replace")
 
 

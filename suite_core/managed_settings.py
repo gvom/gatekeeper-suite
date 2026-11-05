@@ -104,8 +104,10 @@ def installed_claude_version(run=None) -> Optional[tuple]:
     if not binario:
         return None
     try:
+        from suite_core.no_window import run_kwargs
         saida = (run or subprocess.run)([binario, "--version"], capture_output=True, text=True,
-                                        timeout=20, encoding="utf-8", errors="replace")
+                                        timeout=20, encoding="utf-8", errors="replace",
+                                        **run_kwargs())
     except (OSError, subprocess.SubprocessError):
         return None
     achado = re.search(r"(\d+)\.(\d+)\.(\d+)", str(getattr(saida, "stdout", "") or ""))
