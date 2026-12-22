@@ -1,7 +1,10 @@
 """Rodada 11, Fase 7: pergunta na Mini App com "Outro", nota e previa, como no Claude Code."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import shutil
 import sys
@@ -80,6 +83,39 @@ class PerguntaMiniAppTests(unittest.TestCase):
     def test_payload_do_card_leva_a_previa(self):
         fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
         self.assertIn('"preview": redact(str(o.get("preview") or ""))[:2000]', fonte)
+
+
+class PreviewNaDevolucaoTests(unittest.TestCase):
+    """GATE-20261222-03: o Claude Code recusa `preview` na pergunta devolvida e descarta a resposta."""
+
+    setUp = PerguntaMiniAppTests.setUp
+    tearDown = PerguntaMiniAppTests.tearDown
+
+    def _emitir(self, output):
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida), self.assertRaises(SystemExit):
+            self.qg._emit_question_output(output)
+        return json.loads(saida.getvalue())
+
+    def test_devolucao_sai_sem_preview_e_com_o_resto_intacto(self):
+        for evento in ("PreToolUse", "PermissionRequest"):
+            with self.subTest(evento=evento):
+                entrada = {"questions": [
+                    {"question": "Banco?", "header": "DB", "multiSelect": False,
+                     "options": [{"label": "Postgres", "description": "relacional", "preview": "CREATE"},
+                                 {"label": "Mongo", "description": "documento"}]}],
+                    "answers": {"Banco?": "Postgres"},
+                    "annotations": {"Banco?": {"notes": "ok"}}}
+                texto = json.dumps(self._emitir(self.qg.build_output(evento, "allow", "r", entrada)))
+                self.assertNotIn("preview", texto)
+                for parte in ("Postgres", "relacional", "Mongo", "answers", "notes"):
+                    self.assertIn(parte, texto)
+                self.assertEqual(entrada["questions"][0]["options"][0]["preview"], "CREATE",
+                                 "a entrada original nao pode mudar")
+
+    def test_saida_sem_updated_input_nao_muda(self):
+        saida = self.qg.build_output("PreToolUse", "allow", "r", None)
+        self.assertEqual(self._emitir(saida), saida)
 
 
 if __name__ == "__main__":

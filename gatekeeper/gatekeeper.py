@@ -8986,9 +8986,27 @@ def _handle_question_event_inner(event: dict) -> None:
     _emit_question_output(build_output("PreToolUse", "allow", reason, updated_input))
 
 
+def _question_without_previews(output: dict) -> dict:
+    """Copia da saida do hook sem `preview` nas opcoes do `updatedInput`.
+
+    O Claude Code 2.1.355 recusa a pergunta devolvida com `preview` ("Only an option's label and
+    description are shown here, not previews") e a resposta do dono se perde (medido 2026-12-22).
+    A previa ja cumpriu o papel dela: foi mostrada na Mini App."""
+    copia = json.loads(json.dumps(output))
+    especifico = copia.get("hookSpecificOutput") or {}
+    entrada = especifico.get("updatedInput") or (especifico.get("decision") or {}).get("updatedInput")
+    if isinstance(entrada, dict):
+        for question in entrada.get("questions") or []:
+            if isinstance(question, dict):
+                for option in _question_options(question):
+                    option.pop("preview", None)
+    return copia
+
+
 def _emit_question_output(output: Optional[dict]) -> None:
     """Imprime a saida do hook de pergunta e encerra o processo."""
     if output:
+        output = _question_without_previews(output)
         try:
             print(json.dumps(output, ensure_ascii=False))
         except (UnicodeEncodeError, OSError):

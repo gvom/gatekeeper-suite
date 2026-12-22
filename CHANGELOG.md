@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **Answers to a question whose options carry a `preview` were lost.** Claude Code 2.1.355 refuses the
+  field in the question the hook hands back, so the owner had to answer twice. The hook now returns the
+  question without previews; the Mini App still shows them.
 - **The remote broker stayed down after a reboot when Windows gave its old pid to another program.**
   The suite only checked that the pid was alive. It now also checks that the process is not newer
   than the file that recorded it — for the broker, the Mini App API, the tunnel and the governor

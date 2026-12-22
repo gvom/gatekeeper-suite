@@ -13,9 +13,8 @@
 
 **Antes de começar:**
 - A instalação atual já tem tudo. Mini App publicada em `?v=34`.
-- **22/12:** Mini App fora do ar: a Cloudflare não publica o DNS do quick tunnel
-  ([GATE-20261222-01](governor-GATE-20261222-01-pausa-falsa-e-tunel-em-loop.md)). Os itens que a usam
-  dependem disso.
+- **22/12:** Mini App de volta, agora com URL fixa pelo Tailscale Funnel. O quick tunnel da Cloudflare foi
+  desligado ([GATE-20261222-01](governor-GATE-20261222-01-pausa-falsa-e-tunel-em-loop.md)).
 - Se a Mini App mostrar versão antiga, feche e reabra pelo botão do bot.
 
 ## Rodada 11
@@ -39,7 +38,8 @@
   - o modo **continua ligado** depois de 5h (antes vencia em silêncio);
   - o cabeçalho do pedido mostra "autonomo: ativo, piso X · ligado ha Yh";
   - `gk status` mostra o mesmo.
-- **Resultado:** ☐
+- **Resultado:** ☐ em andamento. Modo trocado pela Mini App em 22/12 às 15:44:55 (sessão `563bf1c0`, em
+  `C:\tmp\novoteste`). Rodar `gk status` nela depois das 20:45.
 
 ### 3. Live da sessão atualiza sozinho
 - **Como:** ligue o Live no card de uma sessão que está trabalhando e toque **Ver live**. Deixe a
@@ -49,12 +49,14 @@
     (`↳ subagente`);
   - depois de 1h com o app aberto, aparece "A sessão do app venceu (1h). Feche e reabra…";
   - o chat do Telegram (`gk live on`) continua igual ao de antes.
-- **Resultado:** ☐
+- **Resultado:** ✅ parcial (22/12): leituras, parágrafos e subagente apareceram em tempo real. ☐ Falta ver o
+  aviso de 1h e o `gk live on` no Telegram.
 
 ### 4. "Ver live" aparece e some na hora
 - **Como:** na home, ligue e desligue o Live de uma sessão.
 - **Esperado:** o botão **Ver live** aparece ou some na hora, sem recarregar.
-- **Resultado:** ☐
+- **Resultado:** ✅ (22/12): o dono confirmou que o botão apareceu e sumiu na hora; o `miniapp.log` tem 5 trocas
+  do Live com 200.
 
 ### 5. Select de modo (Manual / Autônomo / Autônomo total)
 Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App em `?v=35`.
@@ -69,7 +71,12 @@ Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App e
   - **Telegram:** a segunda linha mostra os outros dois modos. Um toque muda para o modo escolhido,
     e o aviso diz "Modo agora: …";
   - nenhum lugar mostra mais `strict`.
-- **Resultado:** ☐
+- **Resultado:** ✅ (22/12, sessão `3ccaedee`), confirmado pelo dono.
+  - **Telegram:** o log mostra Autônomo às 15:55:11, Manual às 15:55:21 e o pedido ainda pendente até a
+    aprovação, às 15:55:35.
+  - **Mini App:** aprovação às 15:54:48. O `miniapp.log` não tem gravação de modo (POST `sessions-auto`)
+    durante esse pedido, só a leitura; a troca gravada é a das 15:44:55, em outra sessão. Aqui vale o relato
+    do dono.
 
 ### 6. Tela de pergunta no padrão do Claude Code
 - **Como:** peça algo que faça o Claude perguntar com várias opções e abra a pergunta pela Mini App.
@@ -81,7 +88,12 @@ Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App e
   - a revisão mostra as respostas e notas, e Enviar fecha a Mini App;
   - o Claude recebe o texto do "Outro" e a nota;
   - ao voltar para a home sem enviar, o botão "Enviar resposta" do Telegram **não** fica na tela.
-- **Resultado:** ☐
+- **Resultado:** ✅ parcial (22/12): três perguntas respondidas pela Mini App; o texto do **Outro** e a nota
+  chegaram ao Claude. ☐ Falta ver o botão "Enviar resposta" sumir ao voltar sem enviar.
+  ❌ Pergunta com `preview`: o dono respondeu às 15:37:58 e, em seguida, o Claude Code recusou a chamada
+  ("Only an option's label and description are shown here, not previews"). A resposta se perdeu, e ele teve de
+  responder de novo. Corrigido em [GATE-20261222-03](pergunta-GATE-20261222-03-resposta-perdida-com-previa.md);
+  ☐ reconferir depois de reinstalar.
 
 ### 7. Governor perto do limite de 5h
 - **Como:** só acontece naturalmente, com o uso da janela de 5h acima de ~90%.
