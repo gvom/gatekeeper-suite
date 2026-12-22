@@ -15,7 +15,7 @@ import sys
 import time
 from typing import Callable, Optional, Tuple
 
-from ..locks import FileLease, pid_alive
+from ..locks import FileLease, pid_alive, pid_reused
 from ..no_window import run_kwargs
 from ..paths import atomic_write_json, load_json, suite_dir
 
@@ -213,7 +213,7 @@ def _pid_vivo_no_arquivo(base) -> int:
         pid = int(atual.get("pid") or 0)
     except (TypeError, ValueError):
         pid = 0
-    return pid if (pid and pid_alive(pid)) else 0
+    return pid if (pid and pid_alive(pid) and not pid_reused(pid, base / TUNNEL_FILE)) else 0
 
 
 def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[int]] = None,

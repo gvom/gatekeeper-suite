@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **The remote broker stayed down after a reboot when Windows gave its old pid to another program.**
+  The suite only checked that the pid was alive. It now also checks that the process is not newer
+  than the file that recorded it — for the broker, the Mini App API, the tunnel and the governor
+  monitor, where stopping by pid could have ended the wrong program.
 - **The governor paused at a real 42–93% usage.** Each in-flight call added a flat 1% with no
   limit, so ~48 counted calls read as a full window. The flat part now adds at most 4 points (the
   observed burn rate stays uncapped), and calls that fail no longer stay counted for 5 minutes

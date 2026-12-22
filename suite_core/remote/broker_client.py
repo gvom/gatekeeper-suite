@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from typing import Optional, Tuple
 
-from ..locks import pid_alive
+from ..locks import pid_alive, pid_reused
 from ..paths import load_json, suite_dir
 from .broker_protocol import (
     ENDPOINT_BOT_API,
@@ -51,7 +51,7 @@ def _metadata(base_dir=None) -> Tuple[int, str]:
         raise BrokerUnavailable("arquivo de porta ilegivel")
     if versao != PROTOCOL_VERSION:
         raise BrokerUnavailable(f"protocolo v{versao} != v{PROTOCOL_VERSION} deste client")
-    if porta <= 0 or not pid_alive(pid):
+    if porta <= 0 or not pid_alive(pid) or pid_reused(pid, base / PORT_FILE):
         raise BrokerUnavailable("o processo anunciado no arquivo de porta nao esta vivo")
     try:
         segredo = (base / SECRET_FILE).read_text(encoding="utf-8").strip()

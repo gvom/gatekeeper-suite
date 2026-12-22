@@ -20,7 +20,7 @@ import time
 import urllib.request
 from typing import Callable, Optional
 
-from ..locks import FileLease, pid_alive
+from ..locks import FileLease, pid_alive, pid_reused
 from ..no_window import run_kwargs
 from ..paths import load_json, suite_dir
 from . import flags
@@ -100,7 +100,7 @@ def ensure_miniapp(base_dir=None, *, starter: Callable[[], Optional[int]] = None
                 pid = int(anuncio.get("pid") or 0)
             except (TypeError, ValueError):
                 pid = 0
-            if pid and pid_alive(pid):
+            if pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE):
                 prazo = clock() + START_TIMEOUT_S
                 while clock() < prazo:
                     if sonda():
@@ -138,7 +138,7 @@ def stop_miniapp(base_dir=None) -> bool:
         except (TypeError, ValueError):
             pid = 0
     ok = True
-    if pid and pid_alive(pid):
+    if pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE):
         try:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -168,4 +168,4 @@ def miniapp_status(base_dir=None, *, prober: Callable[[], bool] = None) -> dict:
             pid, porta = 0, None
     sonda = prober or (lambda: health(base))
     return {"announced": anuncio is not None, "pid": pid or None,
-            "pid_alive": bool(pid and pid_alive(pid)), "healthy": bool(sonda()), "port": porta}
+            "pid_alive": bool(pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE)), "healthy": bool(sonda()), "port": porta}

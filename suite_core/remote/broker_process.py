@@ -22,7 +22,7 @@ import sys
 import time
 from typing import Callable, Optional
 
-from ..locks import FileLease, pid_alive
+from ..locks import FileLease, pid_alive, pid_reused
 from ..paths import atomic_write_json, load_json, suite_dir
 from .broker_client import BrokerClient
 from .broker_server import PORT_FILE, POLL_LEASE
@@ -207,7 +207,7 @@ def ensure_broker(base_dir=None, *,
         anunciado = _porta_anunciada(base)
         if anunciado is not None:
             pid = int(anunciado.get("pid") or 0)
-            if pid and pid_alive(pid):
+            if pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE):
                 # Anunciado, vivo e sem health: pode estar primando (health 503 ate a primeira
                 # pesca). Espera o orcamento antes de declarar defeito.
                 prazo = clock() + prazo_partida
@@ -272,7 +272,7 @@ def stop_broker(base_dir=None, *, client: Optional[BrokerClient] = None,
             # sucesso aqui mascara a falha, False.
             anunciado = _porta_anunciada(base)
             pid = int(anunciado.get("pid") or 0) if anunciado else 0
-            if pid and pid_alive(pid):
+            if pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE):
                 return False
             return True
         except Exception:
@@ -292,7 +292,7 @@ def broker_status(base_dir=None, *, client: Optional[BrokerClient] = None) -> di
     return {
         "announced": anunciado is not None,
         "pid": pid or None,
-        "pid_alive": bool(pid and pid_alive(pid)),
+        "pid_alive": bool(pid and pid_alive(pid) and not pid_reused(pid, base / PORT_FILE)),
         "healthy": cli.health(),
         "poll_lease_other_pid": _poll_lease_de_outro(base),
         # Visibilidade da pausa no doctor: um daemon recusando ressuscitar SEM isto aqui seria

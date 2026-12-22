@@ -98,6 +98,26 @@ def pid_alive(pid: int) -> bool:
 _pid_alive = pid_alive
 
 
+def pid_reused(pid: int, written_file) -> bool:
+    """True quando o processo `pid` nasceu DEPOIS de `written_file` ser gravado: o pid anotado ali
+    ja e de outro programa (GATE-20261222-02, comum apos um reboot).
+
+    Na duvida, False: quem chama continua valendo-se so de `pid_alive`. Fora do Windows tambem e
+    False, porque o instante de criacao nao e lido la.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        from .session_registry import _windows_creation_filetime
+        criado = _windows_creation_filetime(pid)
+        if not criado:
+            return False
+        nasceu = criado / 10_000_000 - 11_644_473_600  # FILETIME (1601, 100 ns) -> epoch
+        return nasceu > os.stat(written_file).st_mtime + 5.0
+    except Exception:
+        return False
+
+
 class FileLease(AbstractContextManager):
     """Exclusive, stale-recoverable lock implemented with O_EXCL.
 

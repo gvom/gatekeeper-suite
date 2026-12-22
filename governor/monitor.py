@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
-from suite_core.locks import pid_alive as _pid_alive
+from suite_core.locks import pid_alive as _pid_alive, pid_reused as _pid_reused
 from suite_core.support import rotate_log
 from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
 from .config import GovernorConfig, ensure_governor_dir, load_config
@@ -121,7 +121,8 @@ class SingleInstanceLock:
 
     def is_another_instance_running(self) -> bool:
         pid = self.existing_pid()
-        return pid is not None and pid != os.getpid() and _pid_alive(pid)
+        return (pid is not None and pid != os.getpid() and _pid_alive(pid)
+                and not _pid_reused(pid, self._path))
 
     def acquire(self) -> bool:
         # O_CREAT|O_EXCL torna a criacao atomica: o antigo "checa depois escreve" deixava uma
@@ -979,7 +980,7 @@ def stop_running_monitor(timeout: float = 10.0) -> Optional[int]:
     config = load_config()
     lock = SingleInstanceLock(config.lock_file_path)
     pid = lock.existing_pid()
-    if not pid or pid == os.getpid() or not _pid_alive(pid):
+    if not pid or pid == os.getpid() or not _pid_alive(pid) or _pid_reused(pid, config.lock_file_path):
         return None
     try:
         if os.name == "nt":
