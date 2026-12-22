@@ -1,6 +1,7 @@
 # GATE-20261104-04 — Terminais piscando durante o uso (alguns de `claude.exe`)
 
-**Estado:** corrigido no código; vale depois de reinstalar e reiniciar os serviços.
+**Estado:** instalado em 05/11, serviços reiniciados (boot de 22/12). Vigia de 50s em 22/12: nenhuma
+janela de console nova. Falta o dono confirmar com a home da Mini App aberta.
 
 **Relato do dono (2026-11-04):** terminais abriam por instantes e fechavam várias vezes, alguns
 deles de `claude.exe`.

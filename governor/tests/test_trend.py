@@ -99,6 +99,32 @@ class InflightCostTests(GovernorTestCase):
             engine.inflight_cost(count=3, burn_rate_per_min=None),
             3 * floor, places=6)
 
+    def test_many_calls_never_turn_half_usage_into_a_full_window(self):
+        # GATE-20261222-01: 1% por chamada sem teto. Marcadores orfaos de chamadas que falharam
+        # (ou varios subagentes) somavam ~48 pontos: PAUSE efetivo 100 com uso real 52 (19/12).
+        from governor.decision import MAX_INFLIGHT_FLOOR, PauseDecisionEngine
+        engine = PauseDecisionEngine(self.cfg)
+        for rate in (None, 0.0, 0.2):
+            with self.subTest(rate=rate):
+                custo = engine.inflight_cost(count=60, burn_rate_per_min=rate)
+                self.assertLessEqual(custo, MAX_INFLIGHT_FLOOR)
+                self.assertFalse(engine.decide_for("seven_day", 52.0, None, 60, inflight_cost=custo).should_pause)
+
+    def test_a_configured_cost_above_the_cap_still_counts_for_one_call(self):
+        from dataclasses import replace
+        from governor.decision import PauseDecisionEngine
+        engine = PauseDecisionEngine(replace(self.cfg, maximum_estimated_usage_per_in_flight_request=10.0))
+        self.assertEqual(engine.inflight_cost(count=1, burn_rate_per_min=None), 10.0)
+        self.assertEqual(engine.inflight_cost(count=9, burn_rate_per_min=None), 10.0)
+
+    def test_the_cap_does_not_hide_a_fast_burn(self):
+        from governor.decision import MAX_INFLIGHT_FLOOR, PauseDecisionEngine
+        engine = PauseDecisionEngine(self.cfg)
+        intervalo_min = self.cfg.monitoring_interval_ms / 60_000.0
+        rate = 3 * MAX_INFLIGHT_FLOOR / intervalo_min
+        self.assertAlmostEqual(engine.inflight_cost(count=60, burn_rate_per_min=rate),
+                               3 * MAX_INFLIGHT_FLOOR, places=6)
+
     def test_no_in_flight_work_costs_nothing(self):
         from governor.decision import PauseDecisionEngine
         engine = PauseDecisionEngine(self.cfg)

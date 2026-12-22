@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **The governor paused at a real 42–93% usage.** Each in-flight call added a flat 1% with no
+  limit, so ~48 counted calls read as a full window. The flat part now adds at most 4 points (the
+  observed burn rate stays uncapped), and calls that fail no longer stay counted for 5 minutes
+  (`PostToolUseFailure`).
+- **The Mini App tunnel was recycled every ~2.5 minutes while Cloudflare was not publishing the
+  quick tunnel's DNS.** Recycles without a good probe in between now back off, up to 30 minutes.
 - **Terminal windows flashed open and closed during normal use, some of them `claude.exe`.**
   The Mini App API, the broker, the tunnel and the governor monitor started with
   `DETACHED_PROCESS`, so they had no console and every console child they ran (`claude agents

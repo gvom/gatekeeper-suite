@@ -42,6 +42,10 @@ PROBE_TIMEOUT_S = 6.0
 SUSPEND_GAP_S = 300.0
 # Processo vivo que nunca anunciou URL (thread de leitura morreu, saida mudou de formato).
 URL_ANNOUNCE_GRACE_S = 120.0
+# GATE-20261222-01: com a Cloudflare sem publicar o DNS do quick tunnel, tunel novo nasce morto e
+# reciclar nao cura. Cada reciclagem sem uma sonda boa no meio dobra a espera ate a proxima.
+RECYCLE_BACKOFF_BASE_S = 120.0
+RECYCLE_BACKOFF_CAP_S = 1800.0
 PROBE_ROUTE = "/v1/miniapp/health"
 CLOUDFLARED_LOG = "cloudflared.log"
 
@@ -155,6 +159,15 @@ def _log_tunel(base, texto: str) -> None:
         pass
 
 
+def _em_recuo(estado: dict, agora: float) -> bool:
+    """True enquanto a espera depois da ultima reciclagem sem sucesso nao venceu."""
+    reciclagens = int(estado.get("recycles") or 0)
+    if not reciclagens:
+        return False
+    espera = min(RECYCLE_BACKOFF_CAP_S, RECYCLE_BACKOFF_BASE_S * 2 ** min(reciclagens, 10))
+    return 0 <= agora - float(estado.get("recycled_ts") or 0.0) < espera
+
+
 def _tunel_zumbi(base, *, clock: Callable[[], float],
                  prober: Callable[[str], bool]) -> str:
     """Motivo se o cloudflared vivo nao serve mais a URL publica; '' se esta saudavel ou se ainda
@@ -171,7 +184,7 @@ def _tunel_zumbi(base, *, clock: Callable[[], float],
     agora = clock()
     if not url:
         ts = float(atual.get("ts") or 0.0)
-        if ts and agora - ts > URL_ANNOUNCE_GRACE_S:
+        if ts and agora - ts > URL_ANNOUNCE_GRACE_S and not _em_recuo(atual, agora):
             return f"cloudflared vivo ha {int(agora - ts)}s sem anunciar URL"
         return ""
     ultima = float(atual.get("probe_ts") or 0.0)
@@ -182,10 +195,12 @@ def _tunel_zumbi(base, *, clock: Callable[[], float],
     falhas = 0 if ok else int(atual.get("probe_fails") or 0) + 1
     atual["probe_ts"] = agora
     atual["probe_fails"] = falhas
+    if ok:
+        atual["recycles"] = 0
     atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
     if ok:
         return ""
-    if salto or falhas >= PROBE_FAILS_TO_RESTART:
+    if salto or (falhas >= PROBE_FAILS_TO_RESTART and not _em_recuo(atual, agora)):
         causa = "apos retomada da suspensao" if salto else f"{falhas} sondas seguidas"
         return f"url publica nao responde ({causa})"
     return ""
@@ -224,7 +239,8 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
         _log_tunel(base, f"reciclando cloudflared pid {pid}: {motivo}")
         (killer or _kill_pid)(pid)
         atual = _ler(base)
-        atual.update({"pid": 0, "url": "", "probe_ts": 0.0, "probe_fails": 0})
+        atual.update({"pid": 0, "url": "", "probe_ts": 0.0, "probe_fails": 0,
+                      "recycles": int(atual.get("recycles") or 0) + 1, "recycled_ts": clock()})
         atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
         reciclado = motivo
     # Trava de partida (achado ao vivo, Rodada 5) -- sem isto, duas chamadas quase simultaneas
@@ -245,8 +261,8 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
         if pid_novo is None:
             return {"ok": False, "code": "spawn_failed", "reason": "cloudflared nao iniciou (instalado? no PATH?)"}
         atual = _ler(base)
-        atual["pid"] = pid_novo
-        atual.setdefault("url", "")
+        # URL e sonda eram do tunel anterior; `recycles` fica, porque o recuo atravessa partidas.
+        atual.update({"pid": pid_novo, "url": "", "probe_ts": 0.0, "probe_fails": 0})
         atual["ts"] = clock()
         atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
         if reciclado:

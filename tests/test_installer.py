@@ -108,11 +108,17 @@ class InstallerTestCase(unittest.TestCase):
         # fechamento na decisao local (ETAPA-B Fase 5), e o aviso de terminal esperando
         # (Notification, Rodada 7).
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 11)
-        # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse
-        # inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
+        # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, PostToolUse e
+        # PostToolUseFailure inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
         # nao no gatekeeper, porque quem consome o manifesto e o verificador de encerramento.
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 5)
-        self.assertEqual(len(install._hook_specs(hooks)), 16)
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 6)
+        self.assertEqual(len(install._hook_specs(hooks)), 17)
+
+    def test_inflight_marker_is_removed_when_the_tool_fails(self):
+        # PostToolUse nao dispara em falha; sem PostToolUseFailure o marcador ficava ate o TTL.
+        specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GOVERNOR,))
+        eventos = {s[0] for s in specs if "governor_inflight_end.py" in s[2]["hooks"][0]["command"]}
+        self.assertEqual(eventos, {"PostToolUse", "PostToolUseFailure"})
 
     def test_plan_review_owns_exit_plan_mode(self):
         # A revisao de plano tem hook proprio: o classificador geral de ferramentas nao decide
@@ -181,7 +187,7 @@ class InstallerTestCase(unittest.TestCase):
             replace_managed_env=True,
         )
 
-        self.assertEqual(added, 5)
+        self.assertEqual(added, 6)
         self.assertEqual(removed, 1)
         self.assertGreaterEqual(changed, 2)
         with open(settings_path, encoding="utf-8") as handle:

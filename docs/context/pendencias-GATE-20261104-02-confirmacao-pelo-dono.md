@@ -13,6 +13,9 @@
 
 **Antes de começar:**
 - A instalação atual já tem tudo. Mini App publicada em `?v=34`.
+- **22/12:** Mini App fora do ar: a Cloudflare não publica o DNS do quick tunnel
+  ([GATE-20261222-01](governor-GATE-20261222-01-pausa-falsa-e-tunel-em-loop.md)). Os itens que a usam
+  dependem disso.
 - Se a Mini App mostrar versão antiga, feche e reabra pelo botão do bot.
 
 ## Rodada 11
@@ -26,7 +29,8 @@
   - sem resposta em 300s, a decisão volta para o terminal.
 - **Prova no log:** `plan_review.db` com ciclo novo; nenhum `[PLAN-READY] aviso enviado` repetido
   para o mesmo plano.
-- **Resultado:** ☐
+- **Resultado:** ✅ parcial, pelo `plan_review.db` (04/11 a 19/12): 8 **Executar** e 1 **Pedir mudanças** com texto,
+  seguido de plano revisado 3 min depois. ☐ Falta ver a volta ao terminal sem resposta em 300s.
 
 ### 2. Autônomo liga/desliga com "ligado há"
 - **Como:** ligue o autônomo numa sessão (botão no Telegram ou Mini App), espere mais de 5h, e
@@ -84,7 +88,9 @@ Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App e
 - **Esperado:** nenhum par PAUSE → RESUME (`condition_cleared`) com o uso real abaixo de ~95%. A
   pausa acontece perto de 99%, que é o teto.
 - **Prova no log:** `~/.claude/governor/governor.log`, linhas `PAUSE`/`RESUME`/`still paused`.
-- **Resultado:** ☐
+- **Resultado:** ❌ 70 retomadas falsas desde 05/11 (uso real a partir de 42%). Corrigido em
+  [GATE-20261222-01](governor-GATE-20261222-01-pausa-falsa-e-tunel-em-loop.md); ☐ reconferir depois de
+  reinstalar.
 
 ### 8. Sessão pausada pelo card por mais de 6h
 - **Como:** pause uma sessão em trabalho pelo card, deixe mais de 6h e depois toque **Retomar**.
@@ -144,5 +150,5 @@ Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App e
 
 ## Limpeza manual
 
-- [ ] Apagar `C:\Users\gvome\gk5.txt` e `C:\Users\gvome\gk6.txt`. São temporários do agente, e o
+- [x] (22/12) Apagar `C:\Users\gvome\gk5.txt` e `C:\Users\gvome\gk6.txt`. São temporários do agente, e o
   gatekeeper veta apagar fora do projeto.

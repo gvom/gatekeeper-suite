@@ -172,6 +172,38 @@ class TunelZumbiTests(unittest.TestCase):
         dados = self._dados()
         self.assertEqual((dados["pid"], dados["url"]), (7777, ""))
 
+    def test_reciclagens_seguidas_sem_sucesso_espacam(self):
+        """GATE-20261222-01: com a Cloudflare sem publicar o DNS do quick tunnel, o daemon matava
+        o tunel a cada ~2,5 min sem parar (79 vezes em 15/12), e trocava o Menu Button junto."""
+        self._estado()
+        reciclagens = 0
+        for _ in range(60):  # 1h de sondas falhando
+            self.relogio["t"] += tn.PROBE_INTERVAL_S + 1
+            r = self._rodar(lambda url: False)
+            if r["code"] == "respawned":
+                reciclagens += 1
+                self._estado(**{k: v for k, v in self._dados().items() if k not in ("pid", "url")})
+        self.assertGreaterEqual(reciclagens, 3)
+        self.assertLessEqual(reciclagens, 6)
+
+    def test_sucesso_zera_o_recuo_das_reciclagens(self):
+        self._estado(recycles=5, recycled_ts=self.relogio["t"] - 200)
+        self._rodar(lambda url: True)
+        self.assertEqual(self._dados()["recycles"], 0)
+
+    def test_tunel_morto_sozinho_nao_deixa_a_url_velha(self):
+        # A URL do tunel anterior impedia ler a nova do log; com o recuo, ficava presa ate 30 min.
+        self._estado(pid=0, probe_ts=9_990.0, probe_fails=1, recycles=2, recycled_ts=9_990.0)
+        self.assertEqual(self._rodar(lambda url: False)["code"], "spawned")
+        dados = self._dados()
+        self.assertEqual((dados["url"], dados["probe_ts"], dados["probe_fails"], dados["recycles"]),
+                         ("", 0.0, 0, 2))
+
+    def test_vivo_sem_url_respeita_o_recuo(self):
+        t = self.relogio["t"]
+        self._estado(url="", ts=t - tn.URL_ANNOUNCE_GRACE_S - 5, recycles=3, recycled_ts=t - 130)
+        self.assertEqual(self._rodar(lambda url: False)["code"], "running")
+
     def test_sonda_respeita_o_intervalo(self):
         self._estado()
         chamadas = []

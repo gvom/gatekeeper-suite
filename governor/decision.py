@@ -7,6 +7,12 @@ from typing import Optional
 from .config import GovernorConfig, load_config
 
 
+# GATE-20261222-01: most points the flat per-call floor may add, however many calls are counted.
+# Uncapped, ~48 counted calls paused at a real 52% (19/12). Consumption that is really happening
+# is covered by the burn rate, which has no cap.
+MAX_INFLIGHT_FLOOR = 4.0
+
+
 @dataclass(frozen=True)
 class PauseDecision:
     should_pause: bool
@@ -47,7 +53,8 @@ class PauseDecisionEngine:
         count = max(0, int(count))
         if not count:
             return 0.0
-        floor = count * self._config.maximum_estimated_usage_per_in_flight_request
+        per_call = self._config.maximum_estimated_usage_per_in_flight_request
+        floor = min(max(MAX_INFLIGHT_FLOOR, per_call), count * per_call)
         if not burn_rate_per_min or burn_rate_per_min <= 0:
             return floor
         ate_a_proxima_leitura = burn_rate_per_min * (self._config.monitoring_interval_ms / 60_000.0)

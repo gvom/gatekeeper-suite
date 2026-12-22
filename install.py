@@ -519,6 +519,22 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 },
                 False,
             ),
+            (
+                # PostToolUse nao dispara quando a ferramenta falha: sem este par o marcador
+                # ficava contado ate o TTL (5 min) e inflava o uso efetivo (GATE-20261222-01).
+                "PostToolUseFailure",
+                "governor_inflight_end.py",
+                {
+                    "matcher": "*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "governor_inflight_end.py"),
+                        "timeout": 10,
+                        "async": True,
+                    }],
+                },
+                False,
+            ),
         ])
     if COMPONENT_GATEKEEPER in selected:
         specs.extend([

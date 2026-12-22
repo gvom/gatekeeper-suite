@@ -220,7 +220,7 @@ returns on its own. `gatekeeper-suite doctor` shows the probe as `miniapp_probe`
 | `GOVERNOR_SAFETY_MARGIN_MS` | `120000` | Predictive time-to-100% margin. |
 | `GOVERNOR_BURN_RATE_WINDOW_MS` | `600000` | Moving burn-rate window. |
 | `GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION` | `3` | Minimum samples before predictive pausing. |
-| `GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST` | `1.0` | Conservative percentage estimate per active tool call. |
+| `GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST` | `1.0` | Conservative percentage estimate per active tool call. All active calls together add at most 4 points, or this value if it is higher. |
 | `GOVERNOR_RESET_MIN_UTILIZATION_DROP` | `20.0` | Minimum utilization drop considered as reset evidence. |
 | `GOVERNOR_HEARTBEAT_INTERVAL_MS` | `900000` | Minimum interval between remote "still paused" messages. |
 | `GOVERNOR_INFLIGHT_DIR_PATH` | `<config>/governor/inflight` | In-flight marker directory. |
