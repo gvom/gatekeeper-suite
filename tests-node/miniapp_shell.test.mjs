@@ -20,8 +20,8 @@ function backend(extra = {}) {
 }
 const hash = (screen, card = '', api = HOST) => '#screen=' + screen + '&card=' + card + '&api=' + encodeURIComponent(api)
 
-test('index.html carrega os cinco scripts da página', () => {
-  assert.deepEqual(scriptsDoIndex(), ['app.js', 'screens_read.js', 'screens_sessions.js', 'screens_plan.js', 'screens_question.js'])
+test('index.html carrega os scripts da página na ordem', () => {
+  assert.deepEqual(scriptsDoIndex(), ['app.js', 'live_sync.js', 'screens_read.js', 'screens_status.js', 'screens_sessions.js', 'screens_plan.js', 'screens_question.js'])
 })
 
 test('plano com card aberto mostra os botões de decisão', async () => {
@@ -155,7 +155,7 @@ test('api.json inválido é ignorado, nunca usado', async () => {
 test('erro atrasado de uma tela não apaga a tela seguinte', async () => {
   let recusar
   const app = abrirMiniApp({ hash: hash('status'), rota: backend({
-    status: () => new Promise((_r, rej) => { recusar = rej }) }) })
+    overview: () => new Promise((_r, rej) => { recusar = rej }) }) })
   await app.iniciar()
   await app.evento('nada')
   const aba = app.doc.getElementById('tabs').querySelectorAll('button').find((b) => /Ações/.test(b.textContent))

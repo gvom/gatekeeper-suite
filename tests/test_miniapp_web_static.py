@@ -13,7 +13,8 @@ WEB = Path(__file__).resolve().parent.parent / "miniapp" / "web"
 class WebStaticTests(unittest.TestCase):
     def test_arquivos_existem(self):
         for nome in ("index.html", "app.js", "app.css", "screens_read.js", "empty.svg",
-                     "screens_sessions.js", "screens_plan.js", "screens_question.js"):
+                     "screens_sessions.js", "screens_plan.js", "screens_question.js", "live_sync.js",
+                     "screens_status.js"):
             self.assertTrue((WEB / nome).is_file(), nome)
 
     def test_empty_svg_e_ilustracao_pura_sem_script(self):
@@ -29,7 +30,7 @@ class WebStaticTests(unittest.TestCase):
 
     def test_sem_innerhtml_nem_eval(self):
         for nome in ("app.js", "screens_read.js", "screens_sessions.js", "screens_plan.js",
-                     "screens_question.js"):
+                     "screens_question.js", "live_sync.js", "screens_status.js"):
             js = (WEB / nome).read_text(encoding="utf-8")
             for proibido in ("innerHTML", "outerHTML", "eval(", "document.write", "insertAdjacentHTML"):
                 self.assertNotIn(proibido, js, f"{nome}: {proibido}")
@@ -141,7 +142,7 @@ class WebStaticTests(unittest.TestCase):
         self.assertNotIn("permFloorUp", js)
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=37", html)
+        self.assertIn("app.js?v=38", html)
 
     def test_tres_modos_num_controle_so(self):
         # GATE-20261104-03: Manual / Autonomo / Autonomo total no lugar de liga/desliga + piso.

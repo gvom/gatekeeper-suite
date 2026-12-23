@@ -18,7 +18,7 @@
           execute: 'Executar', modify: 'Pedir mudanças', modifyNote: 'Pedir mudanças com nota…',
           autoReview: 'Auto revisar', discardQ: 'Executar descarta {n} anotação(ões). Continuar?',
           needFeedback: 'Anote um trecho ou escreva o que deve mudar.',
-          confirm: 'Confirmar: ', alreadyChat: 'Já decidido pelo chat.', fail: 'Não foi possível enviar (HTTP ',
+          confirm: 'Confirmar: ', alreadyChat: 'Já decidido pelo chat.', decided: 'Este pedido já foi decidido.', fail: 'Não foi possível enviar (HTTP ',
           changed: 'O plano mudou desde que o pedido foi feito. Decida pelo chat.',
           removeNote: 'Não quero isto no plano.', fbTitle: 'Feedback sobre o plano',
           fbRemove: 'Remover isto', fbOn: 'Feedback sobre', fbGeneral: 'Comentário geral' },
@@ -30,7 +30,7 @@
           execute: 'Execute', modify: 'Request changes', modifyNote: 'Request changes with a note…',
           autoReview: 'Auto review', discardQ: 'Executing discards {n} annotation(s). Continue?',
           needFeedback: 'Annotate a passage or write what should change.',
-          confirm: 'Confirm: ', alreadyChat: 'Already decided in chat.', fail: 'Could not send (HTTP ',
+          confirm: 'Confirm: ', alreadyChat: 'Already decided in chat.', decided: 'This request was already decided.', fail: 'Could not send (HTTP ',
           changed: 'The plan changed since the request. Decide in chat.',
           removeNote: "I don't want this in the plan.", fbTitle: 'Plan feedback',
           fbRemove: 'Remove this', fbOn: 'Feedback on', fbGeneral: 'General feedback' }
@@ -324,7 +324,11 @@
     if (!ctx.card) return h.api(ctx, 'GET', 'plan/current').then(function (p) { return { plan: p, card: null }; });
     return h.api(ctx, 'GET', 'cards/' + encodeURIComponent(ctx.card)).then(function (card) {
       var rota = card.sessionId ? 'plan/session/' + encodeURIComponent(card.sessionId) : 'plan/current';
-      return h.api(ctx, 'GET', rota).then(function (p) { return { plan: p, card: card }; });
+      return h.api(ctx, 'GET', rota).then(function (p) { return { plan: p, card: card }; }, function (erro) {
+        // Pedido decidido: o plano pode não estar mais à espera, e isso não é erro de acesso.
+        if (card.state !== 'open' && erro && erro.message === 'http_404' && erro.kind !== 'expired') return { plan: null, card: card };
+        throw erro;
+      });
     });
   }
 
@@ -375,6 +379,9 @@
     root.appendChild(painel);
     root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado));
     redesenhar();
+    window.GK_SYNC.watchCard(ctx, h, card, function () {
+      return estado.anns.length > 0 || window.GK_SYNC.hasDraft(root);
+    });
   }
 
   S.plan = function (ctx, root, h) {
@@ -382,6 +389,8 @@
     var limpar = h.skeleton(root);
     loadPlan(ctx, h).then(function (r) {
       limpar();
+      if (r.card && r.card.state !== 'open') root.appendChild(h.el('p', 'muted', L.decided));
+      if (!r.plan) return;
       root.appendChild(planMeta(h, r.plan));
       var aberto = r.card && r.card.state === 'open' && r.card.kind === 'plan';
       if (aberto && r.card.payload && r.card.payload.hash && r.card.payload.hash !== r.plan.hash) {

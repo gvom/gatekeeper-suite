@@ -31,6 +31,7 @@ class Node {
     if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n)
     n.parentNode = this; return n
   }
+  replaceChild(novo, velho) { this.insertBefore(novo, velho); return this.removeChild(velho) }
   removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); n.parentNode = null; return n }
   remove() { if (this.parentNode) this.parentNode.removeChild(this) }
   get textContent() { return this._text + this.childNodes.map((n) => n.textContent).join('') }
@@ -39,10 +40,12 @@ class Node {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null }
   removeAttribute(k) { delete this.attrs[k] }
   addEventListener() {}
-  focus() {} blur() {} scrollIntoView() {}
+  focus() { this.doc.activeElement = this } blur() { if (this.doc.activeElement === this) this.doc.activeElement = null }
+  scrollIntoView() {}
   contains(n) { return n === this || this.childNodes.some((c) => c.contains && c.contains(n)) }
   all() { return this.childNodes.flatMap((n) => [n, ...n.all()]) }
   matches(sel) {
+    if (sel.includes(',')) return sel.split(',').some((s) => this.matches(s.trim()))
     if (sel[0] === '.') return this.classList.contains(sel.slice(1))
     if (sel[0] === '#') return this.id === sel.slice(1)
     return this.tagName === sel.toUpperCase()
@@ -59,7 +62,7 @@ export function scriptsDoIndex() {
 // `rota(url, opts)` devolve {status, json} ou lança (falha de rede). `api.json` some por padrão.
 export function abrirMiniApp({ rota, hash = '#screen=home&api=https%3A%2F%2Fx-y.trycloudflare.com',
   apiJson = null, apiJsonRede = false, idioma = 'pt', authDate = null, online = true } = {}) {
-  const doc = { hidden: false, listeners: {} }
+  const doc = { hidden: false, listeners: {}, activeElement: null }
   const criar = (tag) => new Node(tag, doc)
   doc.body = criar('body')
   doc.createElement = criar
@@ -92,7 +95,7 @@ export function abrirMiniApp({ rota, hash = '#screen=home&api=https%3A%2F%2Fx-y.
     clearTimeout: (id) => timers.delete(id),
     setInterval: (fn, ms) => { seq += 1; timers.set(seq, { fn, ms, repete: true }); return seq },
     clearInterval: (id) => timers.delete(id),
-    requestAnimationFrame: (fn) => fn(),
+    requestAnimationFrame: (fn) => fn(), scrollY: 0, scrollTo() {},
     addEventListener: (n, fn) => { (winListeners[n] = winListeners[n] || []).push(fn) },
     removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     fetch: async (url, opts = {}) => {

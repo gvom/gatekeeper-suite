@@ -1,6 +1,6 @@
 # GATE-20261223-12 — Telas em tempo real
 
-**Estado:** aberto. **Fase:** 7. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, sem gate ao vivo. **Fase:** 7. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -28,10 +28,16 @@ Tirar o freio do HMAC: mitigado pelo teto global.
 
 ## Aceite
 
-- [ ] Mudança aparece em até 5 s, sem redesenhar nem perder rascunho.
+- [x] Mudança aparece em até 5 s, sem redesenhar nem perder rascunho.
 
 ## Execução
 
-- Baseline vermelha: pendente.
+- Baseline vermelha (23/12/2026): em `tests/test_miniapp_api_server.py`, 60 leituras do dono em um minuto davam 429 (4 testes novos vermelhos, rodados nas duas classes: 8 falhas); `tests/test_miniapp_changes.py` não coletava; na página, 22 de 70 testes vermelhos somando esta tela e a Status.
+- Limite: o dono nunca gasta o balde anônimo; quem falha no `initData` ou não é o dono divide um teto global de 30/min, com no máximo 4 esperas de castigo ao mesmo tempo.
+- Rota `changes?since=<seção>:<versão>` em `suite_core/miniapp/changes.py`: versão por data e tamanho de arquivo, processo vivo, prazo do pedido e minuto do relógio. Medido com 500 cards: 7 ms por consulta.
+- A resposta de cada seção leva a versão lida antes dos dados, então uma mudança no meio aparece na consulta seguinte.
+- Página: `miniapp/web/live_sync.js`. Só o nó que mudou é trocado, com foco devolvido. Em edição aparece um aviso. PC sem a rota volta ao intervalo antigo.
+- Tokens da Início são amostrados a cada 15 s, para o card não ser trocado a cada linha do transcript.
+- Medido no navegador com a API real em localhost: mudança na tela em 1,8 s (Status) e 3,1 s (Início). Pelo túnel não foi medido.
 - Commit: pendente.
-- Gate ao vivo: pendente.
+- Gate ao vivo: pendente (publicar a página `?v=38`, reiniciar a API da Mini App e abrir no celular).

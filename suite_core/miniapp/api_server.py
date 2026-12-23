@@ -4,8 +4,9 @@ Diferente do broker, a credencial de cada request e o proprio `initData` (header
 `X-Telegram-Init-Data`), verificado por HMAC a cada chamada — sem sessao, sem cookie. Este
 processo NUNCA fala com a Bot API; o token do bot so existe aqui como chave do HMAC.
 
-Pipeline por request, nesta ordem (frente 2 §5): Origin exata -> rate limit anonimo ->
-initData -> user_id == chat_id -> rate limit autenticado -> handler. Toda falha de auth e 404
+Pipeline por request, nesta ordem (frente 2 §5): Origin exata -> initData -> user_id == chat_id ->
+rate limit autenticado -> handler. Quem falha no initData ou nao e o dono gasta o balde anonimo,
+que e um so para todos (429 acima do teto); o dono nunca gasta esse balde. Toda falha de auth e 404
 SEM corpo (espelho do bot: remetente nao autorizado nao recebe resposta). Toda excecao de handler
 e 500 `{"ok": false}`. Log: metodo, path sem query, status, classe do erro — nunca o initData,
 nunca ids.
@@ -21,7 +22,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Deque, Dict, Optional, Tuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..paths import atomic_write_json, suite_dir
 from ..redaction import redact_value
@@ -45,6 +46,7 @@ ANON_LIMIT_PER_MIN = 30
 AUTH_READ_LIMIT_PER_MIN = 120
 AUTH_WRITE_LIMIT_PER_MIN = 20
 _TARPIT_S = 0.5
+TARPIT_SLOTS = 4  # esperas de castigo ao mesmo tempo; acima disso o 429 sai na hora
 
 Handler = Callable[[VerifiedInitData, dict], Tuple[int, dict]]
 _SUFFIX_RE = re.compile(r"^[A-Za-z0-9_\-.]{1,128}$")
@@ -114,6 +116,7 @@ class MiniAppServer:
         self._prefixos: Dict[Tuple[str, str], PrefixHandler] = {}
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._anon = _Bucket(ANON_LIMIT_PER_MIN, clock)
+        self._castigo = threading.BoundedSemaphore(TARPIT_SLOTS)
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
         self._escrita = _Bucket(AUTH_WRITE_LIMIT_PER_MIN, clock)
         self._relay: Optional[Callable[[str, dict], Tuple[int, dict]]] = None
@@ -128,6 +131,12 @@ class MiniAppServer:
     # ── rotas ────────────────────────────────────────────────────────────────
     def add_route(self, method: str, path: str, handler: Handler) -> None:
         self._rotas[(method.upper(), path)] = handler
+
+    def wrap_route(self, method: str, path: str, wrap: Callable) -> None:
+        """Troca o handler ja registrado (exato ou por prefixo) por `wrap(handler)`."""
+        chave = (method.upper(), path)
+        tabela = self._prefixos if chave in self._prefixos else self._rotas
+        tabela[chave] = wrap(tabela[chave])
 
     def set_relay_handler(self, handler: Callable[[str, dict], Tuple[int, dict]]) -> None:
         self._relay = handler
@@ -326,39 +335,51 @@ class MiniAppServer:
                 except (OSError, ValueError):
                     return {}
 
+            def _consulta(self) -> dict:
+                try:
+                    return dict(parse_qsl(urlsplit(self.path).query, max_num_fields=8))
+                except ValueError:
+                    return {}
+
+            def _recusar_anonimo(self, causa: str) -> None:
+                """404 sem corpo ate o teto global por minuto; acima dele, 429 com castigo."""
+                if servidor._anon.permitir():
+                    self._vazio(404, cors=True)
+                    self._registrar(404, causa)
+                    return
+                if servidor._castigo.acquire(blocking=False):
+                    try:
+                        time.sleep(_TARPIT_S)
+                    finally:
+                        servidor._castigo.release()
+                self._vazio(429, cors=True)
+                self._registrar(429, "anon_limit")
+
             def _despachar(self, metodo: str) -> None:
                 # 1. Origin exata, antes de ler qualquer coisa.
                 if str(self.headers.get("Origin") or "").rstrip("/") != servidor._origin:
                     self._vazio(403)
                     self._registrar(403, "origin")
                     return
-                # 2. Rate limit anonimo + tarpit.
-                if not servidor._anon.permitir():
-                    time.sleep(_TARPIT_S)
-                    self._vazio(429, cors=True)
-                    self._registrar(429, "anon_limit")
-                    return
-                # 3. initData.
+                # 2. initData.
                 bruto = str(self.headers.get(HEADER_INIT_DATA) or "")
                 try:
                     verified = verify_init_data(bruto, bot_token=servidor._token,
                                                 now=servidor._clock(), max_age_s=servidor._max_age)
                 except InitDataInvalid as erro:
-                    self._vazio(404, cors=True)
-                    self._registrar(404, erro.code)
+                    self._recusar_anonimo(erro.code)
                     return
-                # 4. Binding ao dono.
+                # 3. Binding ao dono.
                 if str(verified.user_id) != servidor._chat_id:
-                    self._vazio(404, cors=True)
-                    self._registrar(404, "uid_mismatch")
+                    self._recusar_anonimo("uid_mismatch")
                     return
-                # 5. Rate limit autenticado.
+                # 4. Rate limit autenticado.
                 balde = servidor._escrita if metodo == "POST" else servidor._leitura
                 if not balde.permitir():
                     self._vazio(429, cors=True)
                     self._registrar(429, "auth_limit")
                     return
-                # 6. Rota: exata primeiro, prefixo depois.
+                # 5. Rota: exata primeiro, prefixo depois.
                 caminho = self._caminho()
                 handler = servidor._rotas.get((metodo, caminho))
                 sufixo = None
@@ -377,6 +398,8 @@ class MiniAppServer:
                     self._registrar(404, "no_route")
                     return
                 corpo = self._corpo()
+                if corpo is not None and metodo == "GET":
+                    corpo = {**corpo, **self._consulta()}
                 if corpo is None:
                     self._vazio(413, cors=True)
                     self._registrar(413, "body_too_large")
@@ -450,6 +473,10 @@ def main() -> int:
     _register_all(servidor, authorized_chat_id=chat)
     from .routes_sessions import register_all as _register_sessions
     _register_sessions(servidor)
+    from .overview import register as _register_overview
+    _register_overview(servidor)
+    from .changes import register as _register_changes
+    _register_changes(servidor)  # por ultimo: acrescenta a versao as rotas ja registradas
     from ..session_links import relay_dispatch as _relay_dispatch
     servidor.set_relay_handler(_relay_dispatch)
     try:

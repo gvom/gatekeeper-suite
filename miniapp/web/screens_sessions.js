@@ -418,22 +418,33 @@
     return vazio;
   }
 
-  // Home (Rodada 10): só as sessões abertas AGORA, atualizando a cada 5s. Não redesenha com um
-  // sheet aberto ou um campo em foco, para não roubar o que o dono está fazendo.
+  // O que o card mostra: o relógio e os tokens vêm com fração e mudariam o card a cada busca.
+  function sessionData(s) {
+    return Object.assign({}, s, { elapsedS: formatElapsed(s.elapsedS), tokens: formatTokens(s.tokens) });
+  }
+
+  // Home (Rodada 10): só as sessões abertas AGORA, atualizando quando algo muda (a cada 5s num PC
+  // sem a rota `changes`). Não redesenha com um sheet aberto ou um campo em foco, para não roubar o
+  // que o dono está fazendo.
   S.home = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     var lista = h.el('div', 'home-list');
     function desenhar(resp) {
-      h.clear(lista);
       var usage = resp.usage || {};
-      var janelas = h.el('div', 'usage-grid');
-      janelas.appendChild(usageCard(h, L.usage5h, usage.fiveHour));
-      janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
-      if (resp.governorEnabled === false) lista.appendChild(h.el('p', 'card warn', L.governorOff));
-      else lista.appendChild(janelas);
+      var itens = [resp.governorEnabled === false
+        ? { key: 'governor-off', build: function () { return h.el('p', 'card warn', L.governorOff); } }
+        : { key: 'uso', data: usage, build: function () {
+            var janelas = h.el('div', 'usage-grid');
+            janelas.appendChild(usageCard(h, L.usage5h, usage.fiveHour));
+            janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
+            return janelas;
+          } }];
       var sessoes = resp.sessions || [];
-      if (!sessoes.length) { lista.appendChild(emptySessions(h)); return; }
-      sessoes.forEach(function (s) { lista.appendChild(sessionCard(ctx, h, s, carregar)); });
+      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(h); } });
+      sessoes.forEach(function (s) {
+        itens.push({ key: 's-' + s.sessionId, data: sessionData(s), build: function () { return sessionCard(ctx, h, s, carregar); } });
+      });
+      window.GK_SYNC.reconcile(lista, itens);
     }
     function ocupado() {
       var foco = document.activeElement;
@@ -444,7 +455,9 @@
     }
     function carregar() {
       return h.api(ctx, 'GET', 'dashboard').then(function (resp) {
-        if (resp && resp.ok === true && !ocupado()) desenhar(resp);
+        if (!resp || resp.ok !== true || ocupado()) return null;
+        desenhar(resp);
+        return resp.version || '';
       });
     }
     h.api(ctx, 'GET', 'dashboard').then(function (resp) {
@@ -452,7 +465,8 @@
       if (!resp || resp.ok !== true) { h.fallback({ kind: 'server', path: 'sessions' }, function () { h.go('home'); }); return; }
       root.appendChild(lista);
       desenhar(resp);
-      h.poll(5000, carregar);
+      window.GK_SYNC.watch(ctx, h, { secao: 'home', versao: resp.version, recarregar: carregar, ocupado: ocupado,
+                                     antigo: function () { h.poll(5000, carregar); } });
     }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('home'); }); });
   };
 
@@ -464,9 +478,12 @@
       var colado = tela.scrollHeight - tela.scrollTop - tela.clientHeight < 40;
       tela.textContent = r.text || L.liveEmpty;
       if (colado) tela.scrollTop = tela.scrollHeight;
-      partes.rodape.textContent = L.liveUpdated + new Date().toLocaleTimeString(LOCALE);
+      liveClock(partes);
+      return r.version || '';
     });
   }
+
+  function liveClock(partes) { partes.rodape.textContent = L.liveUpdated + new Date().toLocaleTimeString(LOCALE); }
 
   // Live de UMA sessão (Rodada 10): aberto só pelo card de uma sessão com live ligado.
   S.live = function (ctx, root, h) {
@@ -481,14 +498,21 @@
     // Rodada 11: o polling nasce sempre (antes só se a 1ª chamada desse certo), não sobrepõe
     // chamadas, pausa com o app em segundo plano e recua depois de erro.
     partes.tela.textContent = L.liveEmpty;
-    h.poll(3000, function () {
+    function atualizar() {
       return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
         var st = httpStatus(erro);
         if (st === '409') partes.tela.textContent = L.liveOff;
         else partes.rodape.textContent = L.fail + st + L.failEnd;
         throw erro;
       });
-    }, { immediate: true });
+    }
+    var vigia = {};
+    var primeira = atualizar().then(function (versao) { vigia.versao = versao; }, function () { /* o aviso já está na tela */ });
+    primeira.then(function () {
+      window.GK_SYNC.watch(ctx, h, { secao: 'live', alvo: 'session=' + encodeURIComponent(sid), versao: vigia.versao,
+                                     recarregar: atualizar, igual: function () { liveClock(partes); },
+                                     antigo: function () { h.poll(3000, atualizar); } });
+    });
   };
 
   function sheetButtons(h, rotuloOk, aoOk, fechar) {

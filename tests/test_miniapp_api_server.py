@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -188,6 +189,49 @@ class ServerTests(unittest.TestCase):
         for _ in range(35):
             status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI, headers={"Origin": ORIGIN})
         self.assertEqual(status, 429)
+
+    def test_dono_le_60_vezes_por_minuto_sem_429(self):
+        # GATE-20261223-12: o balde anonimo contava as chamadas do dono e o prendia a 30/min.
+        vistos = [self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())[0] for _ in range(60)]
+        self.assertEqual(set(vistos), {200})
+
+    def test_dono_continua_lendo_com_o_teto_anonimo_estourado(self):
+        for _ in range(srv.ANON_LIMIT_PER_MIN + 5):
+            status, _h, _c = self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth(_init(user_id=42)))
+        self.assertEqual(status, 429)
+        self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())[0], 200)
+
+    def test_teto_autenticado_ainda_vale(self):
+        with mock.patch.object(self.server._leitura, "_limite", 3):
+            vistos = [self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())[0] for _ in range(4)]
+        self.assertEqual(vistos, [200, 200, 200, 429])
+
+    def test_poucas_esperas_de_castigo_ao_mesmo_tempo(self):
+        # Trafego anonimo acima do teto nao pode prender uma thread por pedido.
+        for _ in range(srv.ANON_LIMIT_PER_MIN):
+            self.server._anon.permitir()
+        dormindo, pico, trava = [0], [0], threading.Lock()
+
+        def dorme(_s):
+            with trava:
+                dormindo[0] += 1
+                pico[0] = max(pico[0], dormindo[0])
+            threading.Event().wait(0.3)
+            with trava:
+                dormindo[0] -= 1
+        with mock.patch.object(srv.time, "sleep", dorme):
+            fios = [threading.Thread(target=self._req, args=("GET", srv.ROUTE_WHOAMI),
+                                     kwargs={"headers": {"Origin": ORIGIN}}) for _ in range(20)]
+            for f in fios:
+                f.start()
+            for f in fios:
+                f.join()
+        self.assertLessEqual(pico[0], srv.TARPIT_SLOTS)
+
+    def test_get_entrega_a_consulta_ao_handler(self):
+        self.server.add_route("GET", "/v1/miniapp/eco3", lambda v, c: (200, {"ok": True, "eco": c}))
+        _s, _h, corpo = self._req("GET", "/v1/miniapp/eco3?since=home:ab&card=c1", headers=self._auth())
+        self.assertEqual(corpo["eco"], {"since": "home:ab", "card": "c1"})
 
     def test_corpo_grande_e_413(self):
         self.server.add_route("POST", "/v1/miniapp/eco2", lambda v, c: (200, {"ok": True}))

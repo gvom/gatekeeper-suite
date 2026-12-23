@@ -556,6 +556,7 @@
       var payload = json.payload || {};
       root.appendChild(permissionHeader(h, payload));
       root.appendChild(permissionDecision(ctx, h, cardId, json.options || []));
+      window.GK_SYNC.watchCard(ctx, h, json, function () { return window.GK_SYNC.hasDraft(root); });
 
       // Fase 2 do redesign de UX: paridade do modo autonomo (A/U/B/C do chat). Nao decide nada
       // (POST cards-action/<id>, canal separado do CAS acima) — so ativa/desliga o modo ou move
@@ -589,7 +590,7 @@
       // O laco que aplica a acao (gatekeeper.py) leva uns 5-10s de verdade (varias voltas do
       // proprio polling do Telegram). Poucas tentativas bem espacadas: espera o suficiente pra
       // maioria dos casos, sem multiplicar requisicoes contra o limite de taxa
-      // (`ANON_LIMIT_PER_MIN`, `api_server.py`) como uma reconsulta em intervalo curto faria.
+      // (`AUTH_READ_LIMIT_PER_MIN`, `api_server.py`) como uma reconsulta em intervalo curto faria.
       function pollAteAplicar(tentativas, atraso) {
         return new Promise(function (res) { setTimeout(res, atraso); })
           .then(function () { return h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)); })
@@ -679,6 +680,7 @@
       parar.onclick = function () { enviar('stop'); };
       [continuar, parar].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
       root.appendChild(barra);
+      window.GK_SYNC.watchCard(ctx, h, card, function () { return window.GK_SYNC.hasDraft(root); });
     }).catch(function (erro) {
       limpar();
       if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(backLink(ctx)); root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
@@ -733,21 +735,29 @@
     return box;
   }
 
+  function emptyActions(h) {
+    var vazio = h.el('div', 'empty-state');
+    var img = document.createElement('img');
+    img.src = 'empty.svg';
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    vazio.appendChild(img);
+    vazio.appendChild(h.el('p', 'muted', L.emptyActions));
+    return vazio;
+  }
+
   SCREENS.actions = function (ctx, root, h) {
     var limpar = h.skeleton(root);
-    h.api(ctx, 'GET', 'pending').then(function (resp) {
-      limpar();
-      var cards = (resp && resp.cards) || [];
+    var area = h.el('div');
+    function carregar() {
+      return h.api(ctx, 'GET', 'pending').then(function (resp) {
+        return desenhar((resp && resp.cards) || []).then(function () { return (resp && resp.version) || ''; });
+      });
+    }
+    function desenhar(cards) {
       if (!cards.length) {
-        var vazio = h.el('div', 'empty-state');
-        var img = document.createElement('img');
-        img.src = 'empty.svg';
-        img.alt = '';
-        img.setAttribute('aria-hidden', 'true');
-        vazio.appendChild(img);
-        vazio.appendChild(h.el('p', 'muted', L.emptyActions));
-        root.appendChild(vazio);
-        return;
+        window.GK_SYNC.reconcile(area, [{ key: 'vazio', build: function () { return emptyActions(h); } }]);
+        return Promise.resolve();
       }
       var porSessao = {}, ordem = [];
       cards.forEach(function (card) {
@@ -756,17 +766,25 @@
         porSessao[chave].push(card);
       });
       // Rodada 10: nome da sessão (pasta) no lugar do id cru; cada card diz o que espera.
-      h.api(ctx, 'GET', 'sessions').catch(function () { return {}; }).then(function (r) {
-        var nomes = {};
+      return h.api(ctx, 'GET', 'sessions').catch(function () { return {}; }).then(function (r) {
+        var nomes = {}, itens = [];
         ((r && r.sessions) || []).forEach(function (s) {
           nomes[s.sessionId] = String(s.cwd || '').split(/[\\/]/).filter(Boolean).pop() || s.name;
         });
         ordem.forEach(function (sessionId) {
           var titulo = (nomes[sessionId] || L.sessionUnknown) + (sessionId ? ' · ' + sessionId.slice(0, 8) : '');
-          root.appendChild(h.el('h3', 'group-title', titulo));
-          porSessao[sessionId].forEach(function (card) { root.appendChild(actionCard(ctx, h, card)); });
+          itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h3', 'group-title', titulo); } });
+          porSessao[sessionId].forEach(function (card) {
+            itens.push({ key: 'c-' + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
+          });
         });
+        window.GK_SYNC.reconcile(area, itens);
       });
+    }
+    carregar().then(function (versao) {
+      limpar();
+      root.appendChild(area);
+      window.GK_SYNC.watch(ctx, h, { secao: 'actions', versao: versao, recarregar: carregar });
     }).catch(function (erro) { limpar(); h.fallback(erro, function () { renderScreen(ctx); }); });
   };
 
@@ -821,12 +839,15 @@
   function helpers(ctx) {
     var meu = screenToken;
     // Erro que chega depois de o dono trocar de tela não toma a tela nova.
-    var fallback = function (erro, tentar) { if (meu === screenToken) showFallback(erro, tentar); };
+    var ativa = function () { return meu === screenToken; };
+    var fallback = function (erro, tentar) { if (ativa()) showFallback(erro, tentar); };
     return { el: el, clear: clear, api: api, L: L, fallback: fallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
              every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
-             poll: poll,
-             onLeave: function (fn) { screenCleanups.push(fn); },
+             // Resposta lenta que chega depois da troca de tela não liga timer na tela nova.
+             active: ativa, svgEl: svgEl,
+             poll: function (ms, fn, opcoes) { if (ativa()) poll(ms, fn, opcoes); },
+             onLeave: function (fn) { if (ativa()) screenCleanups.push(fn); },
              backLink: function () { return backLink(ctx); } };
   }
 
@@ -864,19 +885,20 @@
     showToast(L.sessionExpired, 'danger');
   }
   // `fn` devolve uma Promise. Uma chamada por vez; pausa com o app em segundo plano; recua
-  // (dobra ate 30s) depois de erro e volta ao ritmo normal no primeiro acerto.
+  // (dobra ate 30s) depois de erro e volta ao ritmo normal no primeiro acerto. `false` encerra.
   function poll(ms, fn, opcoes) {
     var meu = screenToken;
     var falhas = 0;
+    var parou = false;
     function agendar(atraso) {
-      if (meu === screenToken) screenTimers.push(setTimeout(rodar, atraso));
+      if (meu === screenToken && !parou) screenTimers.push(setTimeout(rodar, atraso));
     }
     function rodar() {
       if (meu !== screenToken) return;
       if (document.hidden) { agendar(ms); return; }
       var p;
       try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
-      p.then(function () { falhas = 0; }, function () { falhas += 1; avisarSeVencido(); })
+      p.then(function (r) { falhas = 0; parou = r === false; }, function () { falhas += 1; avisarSeVencido(); })
         .then(function () { agendar(falhas ? Math.min(ms * Math.pow(2, falhas), 30000) : ms); });
     }
     if (opcoes && opcoes.immediate) rodar(); else agendar(ms);
