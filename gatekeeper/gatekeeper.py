@@ -6515,6 +6515,7 @@ def build_output(hook_event: str, decision: str, reason: str, updated_input: Opt
     annotated = f"[Gatekeeper v{HOOK_VERSION}] {redact(str(reason))}"
 
     if hook_event == "PermissionRequest":
+        _PERMISSION_CALL["answered"] = decision in ("allow", "deny")
         # D11: a partir do Claude Code 2.1.229 o schema da variante PermissionRequest exige
         # `decision` (uniao allow/deny, sem optional) e nao tem mais `additionalContext`. A
         # abstencao antiga — `hookSpecificOutput` so com o `hookEventName` — reprova a validacao
@@ -7364,9 +7365,10 @@ _FALLBACK_PT = {
     "elicit_tool": "Ferramenta",
     "reason_question_autonomous": "[QUESTION] respondido pelo modo autonomo ({fonte})",
     "question_autonomous_notice": "🤖 Sessao {sid} ({projeto}): o modo autonomo respondeu por voce\n{linhas}",
-    "terminal_waiting_notice": "⌨️ Sessao {sid} ({projeto}): o terminal esta esperando voce — {mensagem}",
-    "terminal_waiting_elicitation": ("⌨️ Sessao {sid} ({projeto}): o pedido MCP expirou no Telegram "
-                                     "e agora espera no terminal — {mensagem}"),
+    "terminal_waiting_permission": "⌨️ Sessão {sid} ({projeto}): o terminal espera você liberar ou negar {ferramenta}.",
+    "terminal_waiting_notice": "⌨️ Sessão {sid} ({projeto}): o terminal espera sua resposta a um pedido de permissão.",
+    "terminal_waiting_elicitation": ("⌨️ Sessão {sid} ({projeto}): o pedido de um servidor MCP expirou no Telegram "
+                                     "e agora espera sua resposta no terminal."),
 }
 
 
@@ -8808,6 +8810,47 @@ def _session_has_pending_remote(session_id: str) -> bool:
     return False
 
 
+# Chamada de PermissionRequest deste processo: registro aberto, evento e se ja houve resposta.
+_PERMISSION_CALL: dict = {"call": None, "event": None, "answered": False}
+
+
+def _permission_in_hand(session_id: str) -> bool:
+    try:
+        from suite_core import permission_watch
+        return permission_watch.should_silence(session_id)
+    except Exception as e:
+        log(f"[TERMINAL-WAIT] registro ilegivel: {type(e).__name__}: {e}")
+        return False
+
+
+def _open_permission_call(event: dict) -> None:
+    # O plano fica de fora: o hook sai sem decidir e o dialogo e mesmo do dono.
+    if event.get("hook_event_name") != "PermissionRequest" or event.get("tool_name") == "ExitPlanMode":
+        return
+    try:
+        from suite_core import permission_watch
+        _PERMISSION_CALL.update(event=event, answered=False, call=permission_watch.begin(
+            str(event.get("session_id") or ""), str(event.get("tool_name") or "")))
+    except Exception as e:
+        log(f"[TERMINAL-WAIT] registro nao aberto: {type(e).__name__}: {e}")
+
+
+def _close_permission_call() -> None:
+    """Fecha o registro; se um aviso foi calado e sobrou pergunta para o dono, avisa agora."""
+    call, event = _PERMISSION_CALL["call"], _PERMISSION_CALL["event"]
+    _PERMISSION_CALL.update(call=None, event=None)
+    if call is None:
+        return
+    try:
+        from suite_core import permission_watch
+        if permission_watch.finish(call, bool(_PERMISSION_CALL["answered"])):
+            sys.stdout.flush()
+            _notify_terminal_waiting({**event, "notification_type": "permission_prompt",
+                                      "message": f"permission to use {event.get('tool_name')}"})
+    except Exception as e:
+        log(f"[TERMINAL-WAIT] fechamento falhou: {type(e).__name__}: {e}")
+
+
 def _notify_terminal_waiting(event: dict) -> None:
     """Aviso de texto, sem botoes. Nunca decide nada e nunca escreve no stdout."""
     tipo = str(event.get("notification_type") or "")
@@ -8819,7 +8862,10 @@ def _notify_terminal_waiting(event: dict) -> None:
     if tipo == "permission_prompt" and _session_has_pending_remote(sid):
         log("[TERMINAL-WAIT] pedido desta sessao ja esta no Telegram; sem aviso duplicado")
         return
-    mensagem = redact(str(event.get("message") or event.get("title") or "")).strip()[:300] or "?"
+    if tipo == "permission_prompt" and _permission_in_hand(sid):
+        log("[TERMINAL-WAIT] o hook ainda decide ou acabou de decidir; sem aviso")
+        return
+    mensagem = redact(str(event.get("message") or event.get("title") or "")).strip()[:300]
     chave = hashlib.sha256(f"{sid}:{tipo}:{mensagem}".encode("utf-8")).hexdigest()[:16]
     agora = time.time()
     try:
@@ -8832,8 +8878,12 @@ def _notify_terminal_waiting(event: dict) -> None:
         log("[TERMINAL-WAIT] aviso recente para o mesmo prompt; nao repetindo")
         return
     projeto = os.path.basename(str(event.get("cwd") or "").rstrip("\\/")) or "?"
-    chave_texto = "terminal_waiting_elicitation" if tipo == "elicitation_dialog" else "terminal_waiting_notice"
-    texto = _t(chave_texto, sid=sid[:8] or "?", projeto=projeto, mensagem=mensagem)
+    # O texto do Claude Code vem sempre em ingles: dele so se aproveita o nome da ferramenta.
+    ferramenta = re.search(r"permission to use ([\w.:-]{1,80})", mensagem)
+    chave_texto = ("terminal_waiting_elicitation" if tipo == "elicitation_dialog"
+                   else "terminal_waiting_permission" if ferramenta else "terminal_waiting_notice")
+    texto = _t(chave_texto, sid=sid[:8] or "?", projeto=projeto,
+               ferramenta=ferramenta.group(1) if ferramenta else "")
     try:
         resp = _tg_api("sendMessage", {"chat_id": REMOTE_CHAT_ID, "text": texto}, 8)
         if not resp.get("ok"):
@@ -10568,6 +10618,13 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
 
 # ─── Entrada principal ───────────────────────────────────────────────────────
 def main() -> None:
+    try:
+        _run_hook()
+    finally:
+        _close_permission_call()
+
+
+def _run_hook() -> None:
     inside = os.getenv("GATEKEEPER_INSIDE") == "1"
 
     # CLI: `python gatekeeper.py autonomous on|off|status` (toggle mid-sessao).
@@ -10640,6 +10697,7 @@ def main() -> None:
             log(f"AVISO terminal-wait: {type(e).__name__}: {e}")
         sys.exit(0)
 
+    _open_permission_call(event)
     _validate_config_once()
     try:
         from suite_core import git_push

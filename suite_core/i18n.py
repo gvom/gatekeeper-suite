@@ -389,14 +389,17 @@ GATEKEEPER = {
     "question_autonomous_notice": {
         "pt": "🤖 Sessao {sid} ({projeto}): o modo autonomo respondeu por voce\n{linhas}",
         "en": "🤖 Session {sid} ({projeto}): autonomous mode answered for you\n{linhas}"},
+    "terminal_waiting_permission": {
+        "pt": "⌨️ Sessão {sid} ({projeto}): o terminal espera você liberar ou negar {ferramenta}.",
+        "en": "⌨️ Session {sid} ({projeto}): the terminal is waiting for you to allow or deny {ferramenta}."},
     "terminal_waiting_notice": {
-        "pt": "⌨️ Sessao {sid} ({projeto}): o terminal esta esperando voce — {mensagem}",
-        "en": "⌨️ Session {sid} ({projeto}): the terminal is waiting for you — {mensagem}"},
+        "pt": "⌨️ Sessão {sid} ({projeto}): o terminal espera sua resposta a um pedido de permissão.",
+        "en": "⌨️ Session {sid} ({projeto}): the terminal is waiting for your answer to a permission request."},
     "terminal_waiting_elicitation": {
-        "pt": ("⌨️ Sessao {sid} ({projeto}): o pedido MCP expirou no Telegram "
-               "e agora espera no terminal — {mensagem}"),
-        "en": ("⌨️ Session {sid} ({projeto}): the MCP request expired on Telegram "
-               "and is now waiting in the terminal — {mensagem}")},
+        "pt": ("⌨️ Sessão {sid} ({projeto}): o pedido de um servidor MCP expirou no Telegram "
+               "e agora espera sua resposta no terminal."),
+        "en": ("⌨️ Session {sid} ({projeto}): an MCP server request expired on Telegram "
+               "and is now waiting for your answer in the terminal.")},
 }
 
 # Catálogo do `settings_writer` (revisão i18n 2026-08-20): os `detail` aparecem no
@@ -466,3 +469,12 @@ PLAN_REVIEW = {
         "en": "✏ Write what should change in the plan. Execution stays blocked until you "
               "reply."},
 }
+
+
+def tr(pt: str, en: str, **formato) -> str:
+    """Texto curto com as duas linguas no ponto de uso, para quem nao precisa de catalogo proprio."""
+    texto = en if language() == "en" else pt
+    try:
+        return texto.format(**formato) if formato else texto
+    except (KeyError, IndexError, ValueError):
+        return texto
