@@ -1,5 +1,8 @@
 # Configuration
 
+> Every key, with default, values and where to change it: [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md) (generated).
+> To choose by goal: [MANUAL.md](MANUAL.md).
+
 All runtime configuration is exposed to the hooks as environment variables. The guided installer writes non-secret values into Claude Code's `settings.json` `env` block and keeps credentials in `<config>/gatekeeper-suite/secrets.json`, loaded before runtime configuration is evaluated. Manual alternatives are shell exports or another mechanism that places variables in the hook process environment.
 
 > A `.env` file in the repository is an example only. The copied hooks do not automatically load it.

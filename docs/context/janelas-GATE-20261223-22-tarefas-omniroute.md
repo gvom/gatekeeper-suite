@@ -34,6 +34,10 @@ Tarefa deixar de rodar: o XML exportado desfaz.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Cópia das duas definições: `C:\Users\gvome\.omniroute\task-backup-20261223\` (`OmniRouteComboSync.xml`, `OmniRouteServer.xml`).
+- **Não aplicado:** o Gatekeeper instalado negou a alteração das tarefas. Nada mudou no Agendador; o dono precisa aplicar.
+- Ação proposta nas duas tarefas: `C:\Windows\System32\conhost.exe`, com os argumentos `--headless powershell.exe` seguidos dos argumentos atuais.
+- **Causa do módulo ausente (provado):** o OmniRoute instalado (3.8.51, de 02/10) não tem mais `src/lib/localDb.ts`, que `combo-sync/workers/reconcile.mjs` importa na linha 22. A última sincronização boa foi em 01/10; desde então a tarefa falha a cada 6 h.
+- Correção provável, não aplicada: importar `getDbInstance` de `src/lib/db/core.ts` e `getCombos` de `src/lib/db/combos.ts`, que exportam essas funções na versão atual.
+- Processo-pai das janelas: não registrado.
 - Gate ao vivo: pendente.

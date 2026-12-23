@@ -61,7 +61,7 @@ gatekeeper-suite profile import work-profile.json
 A repository may define a protected `.gatekeeper-suite.json`:
 
 ```bash
-gatekeeper-suite policy set --directory . --floor strict --autonomous
+gatekeeper-suite policy set --directory . --floor balanced --autonomous
 gatekeeper-suite policy show --directory .
 gatekeeper-suite policy clear --directory .
 ```
@@ -85,7 +85,7 @@ Secret values are never printed.
 ## Explainability and metrics
 
 ```bash
-gatekeeper-suite explain "rm -rf build" --floor strict
+gatekeeper-suite explain "rm -rf build" --floor balanced
 gatekeeper-suite metrics
 gatekeeper-suite metrics --json
 ```

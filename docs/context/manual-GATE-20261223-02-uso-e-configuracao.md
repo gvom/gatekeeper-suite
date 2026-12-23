@@ -32,6 +32,8 @@ Baixo. Escrever só depois das mudanças de comportamento.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- `docs/MANUAL.md`: finalidades, guia por objetivo, modos, presets, chaves essenciais e efeitos, "por que bloqueou?" e problemas comuns.
+- `docs/CONFIG_REFERENCE.md`: todas as chaves, gerado por `scripts/gen_config_reference.py`; `tests/test_config_reference_r12.py` falha se ficar desatualizado.
+- Corrigidos os trechos que citavam padrões antigos em INSTALL, OPERATIONS e CONFIGURATION.
+- Baseline vermelha: não registrada.
+- Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.

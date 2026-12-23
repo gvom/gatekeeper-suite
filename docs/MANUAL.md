@@ -1,0 +1,202 @@
+# Manual do Gatekeeper Suite
+
+O que ele faz, como configurar para o seu objetivo e o que muda quando você mexe em cada coisa. Todas as chaves, com padrão e valores, estão na [Referência de configuração](CONFIG_REFERENCE.md). Para instalar, veja [INSTALL.md](INSTALL.md).
+
+## Para que serve
+
+| Você quer | O Gatekeeper faz |
+|---|---|
+| Não aprovar comando por comando | Analisa cada ação e libera sozinho o que é seguro e faz parte da tarefa |
+| Não perder arquivo nem vazar segredo | Barra destruição fora do projeto, envio de dados e mudança no próprio guardião |
+| Sair de perto do computador | Manda permissões, perguntas e planos ao Telegram e à Mini App |
+| Não bater no limite de uso no meio da tarefa | O governor pausa antes do limite e retoma quando ele renova |
+| Saber se o trabalho terminou mesmo | O verificador confere cada item antes de aceitar a conclusão |
+| Fazer sessões trabalharem juntas | Vínculo entre sessões, com papéis, pedidos e respostas |
+
+## Os três modos
+
+Cada sessão tem um modo. Sessão nova começa em **Manual**.
+
+| Situação | Manual | Autônomo | Autônomo total |
+|---|---|---|---|
+| Ação segura, ou que faz parte do que você pediu | passa | passa | passa |
+| Ação em dúvida, risco baixo ou médio | pergunta a você | passa | passa |
+| Ação em dúvida, risco alto | pergunta a você | análise decide; se negar, o agente recebe uma alternativa | igual, com uma análise a mais |
+| A análise falhou | pergunta a você | nega | libera e registra |
+| Envio de dados para fora, destruição fora do projeto | nega ou pergunta | nega | análise decide e registra |
+| Mudança no próprio guardião | nega ou pergunta | nega | nega |
+| Merge, force-push, deploy que você não pediu | pergunta a você | nega | nega |
+| Pergunta do agente (`AskUserQuestion`) | vai a você | respondida sozinha | respondida sozinha |
+| Produção, a pedido de uma sessão vinculada | pergunta a você | **pergunta a você** | **pergunta a você** |
+
+Como trocar:
+
+| Onde | Como |
+|---|---|
+| Chat do Claude Code | `gk auto on`, `gk auto total`, `gk auto off` |
+| Terminal | `gatekeeper-suite sessions mode manual\|auto\|total [id]` |
+| Bot do Telegram | `/mode`, ou os botões do próprio pedido |
+| Mini App | no cartão da sessão |
+
+Um projeto pode fixar o modo no arquivo `.gatekeeper-suite.json` (`gatekeeper-suite policy set`). Nesse caso ele não muda pelas telas.
+
+## Escolha pelo objetivo
+
+Cada bloco parte de uma instalação padrão. Rode os comandos no seu terminal: o agente não pode mudar a configuração por você.
+
+### Quero segurança e estou no computador
+
+Fique no modo Manual. Nada a configurar. Para ser mais rígido quando a análise falha:
+
+```bash
+gatekeeper-suite configure --set GATEKEEPER_FAILOPEN_MAX_RISK=low
+```
+
+### Quero que ele trabalhe sozinho
+
+Use `gk auto on` na sessão. Escolha `gk auto total` só em projeto com cópia no git, porque o que ficar em dúvida passa. Para receber só o aviso final, deixe `GATEKEEPER_NOTIFY_COMPLETION=true` (padrão).
+
+### Quero decidir pelo celular
+
+```bash
+gatekeeper-suite configure --set GATEKEEPER_REMOTE=telegram --set GATEKEEPER_REMOTE_MODE=hybrid
+gatekeeper-suite configure --set GATEKEEPER_MINIAPP_ENABLED=true --set GATEKEEPER_MINIAPP_SURFACE=auto
+gatekeeper-suite remote check
+```
+
+O token e o chat do bot são pedidos pelo instalador e ficam no cofre local. Se o computador perde a internet, o pedido vai direto ao terminal.
+
+### Quero responder em qualquer lugar
+
+```bash
+gatekeeper-suite configure --set GATEKEEPER_DUAL_SURFACE=true
+```
+
+A pergunta abre no terminal e no Telegram ao mesmo tempo, e vale a primeira resposta. Precisa do modo `hybrid`. Vem desligado.
+
+### Quero abrir e retomar sessões pelo celular
+
+```bash
+gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true
+```
+
+Liga o botão **+** e o **Retomar** do Histórico. É execução de comando a partir do celular, por isso só muda no computador.
+
+### Quero que nada saia da minha máquina
+
+```bash
+gatekeeper-suite configure --preset private
+```
+
+Usa só o Ollama local. O Claude Code continua falando com a Anthropic; isto vale para as análises do Gatekeeper.
+
+### Quero não ser pausado pelo limite de uso
+
+```bash
+gatekeeper-suite governor off
+```
+
+A pausa por uso acaba na hora. O risco: o Claude Code pode parar no meio da tarefa quando o limite chegar. A pausa que você faz em uma sessão continua valendo. `governor on` religa.
+
+### Quero duas sessões trabalhando juntas
+
+Vincule na Mini App (cartão da sessão, **Vincular**) ou no terminal:
+
+```bash
+gatekeeper-suite sessions
+gatekeeper-suite link add <id-a> <id-b>
+gatekeeper-suite link roles <vinculo> frontend backend --goal "tela de pagamento"
+```
+
+Pares de papéis: `planner`/`executor`, `frontend`/`backend`, `project`/`gatekeeper`, `local`/`production`, ou `free`/`free` (padrão). O papel orienta, não dá permissão. Com `production`, toda escrita pedida pela outra sessão depende de você. Entre dois computadores: `link invite` em um, `link accept <código>` no outro.
+
+## Presets
+
+`gatekeeper-suite configure --preset <nome>`; acrescente `--dry-run` para ver antes de gravar.
+
+| | `recommended` | `private` |
+|---|---|---|
+| Quem analisa | serviços encontrados na máquina | só Ollama local |
+| Modo ao ligar o autônomo | Autônomo | Autônomo |
+| Libera sozinho se a análise falhar | até risco médio | até risco baixo |
+| `claude -p` como último recurso | sim (gasta o seu limite) | não |
+| Governor pausa em | 95% de uso | 90% de uso |
+| Retoma com | 50% livre | 60% livre |
+| Espera depois da renovação | 120 s | 300 s |
+
+O instalador completo ainda oferece, para o governor, **relaxed**: pausa em 98%, retoma com 30% livre, espera 60 s.
+
+## Chaves que valem conhecer
+
+| Chave | Padrão | Se você mudar |
+|---|---|---|
+| `GATEKEEPER_UI_LANGUAGE` | `en` | `pt` põe telas, pedidos e avisos em português |
+| `GATEKEEPER_AUTO_FLOOR` | `balanced` | `open` faz `gk auto on` já ligar o Autônomo total |
+| `GATEKEEPER_FAILOPEN_MAX_RISK` | `medium` | Menor = mais perguntas quando os modelos caem; `off` nunca libera nesse caso |
+| `GATEKEEPER_SMART_REVIEW` | `false` (presets ligam) | Ligada, erra menos em edição suspeita e custa uma chamada a mais |
+| `GATEKEEPER_CONTENT_ANALYSIS` | `local` | `all` manda código, com segredos mascarados, a provedores externos; `off` não lê o que o script faz |
+| `GATEKEEPER_BACKEND_CHAIN` | vazio (só Ollama) | Ordem dos modelos: ponha o mais rápido primeiro; nome errado faz tudo virar pergunta |
+| `GATEKEEPER_MODEL` | `qwen2.5` | Modelo maior decide melhor e demora mais |
+| `GATEKEEPER_REMOTE_TIMEOUT` | `200` | Segundos de espera pela resposta do celular antes de voltar ao terminal |
+| `GATEKEEPER_REMOTE_MODE` | `legacy` | `hybrid` atende várias sessões ao mesmo tempo e é exigido por `GATEKEEPER_DUAL_SURFACE` |
+| `GATEKEEPER_DUAL_SURFACE` | `false` | Pergunta no terminal e no Telegram ao mesmo tempo, sem prazo na prática |
+| `GATEKEEPER_MINIAPP_ENABLED` | `false` | Liga a Mini App |
+| `GATEKEEPER_MINIAPP_SURFACE` | `chat` | `auto` usa a Mini App quando ela está no ar |
+| `GATEKEEPER_MINIAPP_SPAWN` | `false` | Permite abrir e retomar sessões pelo celular |
+| `GATEKEEPER_LIVE` | `false` | Espelha o terminal no Telegram; por sessão: `gk live on --aqui` |
+| `GATEKEEPER_NOTIFY_COMPLETION` | `true` | Desligada, você não é avisado do fim |
+| `GATEKEEPER_NOTIFY_PLAN_READY` | `true` | Desligada, plano parado não avisa |
+| `GOVERNOR_ENABLED` | `true` | Desligada, nada pausa por uso |
+
+Onde mudar: `gatekeeper-suite configure --set CHAVE=VALOR`, `/config` no bot ou **Configurações** na Mini App. Algumas chaves só mudam no computador; a referência diz quais. `configure --list` mostra os valores atuais, e `configure --find termo` procura.
+
+## Onde fazer cada coisa
+
+| Função | Terminal | Chat do Claude Code | Bot | Mini App |
+|---|---|---|---|---|
+| Responder pedidos e planos | na própria janela | na própria janela | sim | sim, com edição do plano |
+| Ver sessões | `sessions` | `gk status` | `/sessions` | tela inicial |
+| Pausar e retomar | `sessions pause`, `sessions resume` | — | `/sessions` | tela inicial |
+| Trocar o modo | `sessions mode` | `gk auto` | `/mode` | tela inicial |
+| Mandar um pedido à sessão | na própria janela | na própria janela | — | tela inicial |
+| Histórico e retomada | `claude --resume` | — | — | Histórico |
+| Vincular sessões | `link` | a sessão sugere papéis | — | tela inicial |
+| Configurar | `configure` | — | `/config` | Configurações |
+| Diagnóstico e reparo | `doctor`, `repair`, `rollback` | — | — | Status (só leitura) |
+| Desligar tudo | `disable`, `enable` | — | — | — |
+
+Desligar tudo, segredos e reparo ficam fora do celular de propósito.
+
+## Por que bloqueou?
+
+```bash
+gatekeeper-suite decisions --tail 20
+gatekeeper-suite explain "o comando"
+```
+
+| Mensagem ou sintoma | Motivo | O que fazer |
+|---|---|---|
+| "mudança no próprio guardião" | O agente tentou mudar modo, configuração ou estado da suíte | Faça você, no terminal ou na Mini App |
+| Publicação negada no autônomo | Merge, force-push ou deploy que você não pediu com todas as letras | Peça citando o alvo: "faça o merge do PR 12" |
+| Commit, push de branch, PR ou ticket citado pediram confirmação | O pedido não ficou claro para a análise | Cite o ticket ou o PR no pedido |
+| Tudo virou pergunta | Nenhum modelo respondeu | `gatekeeper-suite providers check` |
+| Cartão de produção, mesmo no Autônomo total | Uma sessão vinculada influenciou este turno | Aprove, ou faça um pedido novo digitado por você |
+
+## Problemas comuns
+
+| Sintoma | Causa provável | Como resolver |
+|---|---|---|
+| A Mini App diz que o PC está desligado ou offline | Computador hibernando, sem internet ou túnel fora | Ela reconecta sozinha; enquanto isso, use `/sessions` se o bot responder |
+| Botão antigo não faz nada | O pedido já venceu ou foi respondido | Abra a aba Ações da Mini App |
+| Nada chega ao Telegram | Bot sem token, sem internet ou parado | `gatekeeper-suite remote check` |
+| Sessão parada com "não verificada" | Nada provou que o trabalho terminou | Toque em Continuar, ou diga que terminou |
+| Sessão pausada sem você pedir | O governor viu o limite perto | `gatekeeper-suite governor status` mostra quando volta |
+| Mudou a configuração e nada aconteceu | Chave que exige reinício, ou variável de ambiente por cima | `configure --set` avisa nos dois casos |
+| Suíte com comportamento estranho depois de atualizar | Hooks antigos nas sessões abertas | `/reload-plugins` ou abra a sessão de novo; depois `gatekeeper-suite doctor` |
+
+## Limites
+
+- O Gatekeeper reduz risco, não o elimina. Use git e cópias de segurança.
+- `claude -p` e agentes de SDK não aparecem como sessão, não têm vínculo e não respondem pelo celular.
+- O histórico começa a contar da instalação e guarda 30 dias: pasta, datas e um título curto com segredos mascarados.
+- O texto dos planos fica 30 dias neste computador, com segredos mascarados, para comparar versões.

@@ -112,9 +112,8 @@ ollama pull qwen2.5
 
 ### 4. Gatekeeper policy preset
 
-- **Balanced**: strict execution floor, smart review, fail-open through medium risk.
-- **Conservative**: strict floor, smart review, fail-open through low risk.
-- **Balanced automation policy**: balanced floor, smart review, fail-open through medium risk.
+- **Balanced**: `balanced` floor (Autonomous), smart review, fail-open through medium risk.
+- **Conservative**: `balanced` floor, smart review, fail-open through low risk.
 - **Custom**: choose floor, fail-open ceiling, and smart review individually.
 
 The wizard also asks whether to redact source-code bodies sent to third-party backends and whether to

@@ -308,6 +308,8 @@ Read [docs/SECURITY.md](docs/SECURITY.md) before using the suite with privileged
 - [docs/INSTALL.md](docs/INSTALL.md) — wizard, automation, verification, upgrade, uninstall
 - [docs/NPM.md](docs/NPM.md) — npm launcher, local package verification, and publishing
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — all environment variables and presets
+- [docs/MANUAL.md](docs/MANUAL.md) — user manual in Portuguese: goals, modes, presets and troubleshooting
+- [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md) — every key with default, accepted values and effect
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — decision chain and barrier internals
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model, fail-open behavior, endpoint disclaimer
 - [docs/BACKLOG_STATUS.md](docs/BACKLOG_STATUS.md) — implementation status for every audited backlog item
