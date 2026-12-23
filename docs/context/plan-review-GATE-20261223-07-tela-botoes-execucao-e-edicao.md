@@ -45,5 +45,8 @@ Médio a alto na autorização: vínculo com hash e sessão é obrigatório.
 - Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
 - Implementado (Fase 2): `GK_UI` deixa de ser sobrescrito, e os botões da tela de plano voltam; card vencido perde os botões e o clique atrasado recebe resposta (`suite_core/ask_registry.py`); falha de rede não encerra a espera; `_approved_plan_output` responde o `PermissionRequest` de `ExitPlanMode` quando hash e sessão conferem.
 - Não provado: se esse allow basta para iniciar a execução ao vivo. Depende da sonda da Fase 0.
-- Edição do plano, notas e diff: Fase 8, em aberto.
+- Fase 8: `plan_review/edits.py` aplica os trechos editados sobre o texto original e grava em `planFilePath`; `plan_review/texts.py` guarda cada versão por 30 dias, com segredos mascarados; a tela ganhou edição, notas, anotação de trecho, comparação com a versão anterior, tabelas e barra de decisão fixa.
+- Edição que não puder ser gravada vira devolução ao agente com os trechos, nunca aprovação do texto antigo. Card sem a marca `payload.edits` recusa edição e nota.
+- Baseline vermelha da Fase 8: não registrada. Os 6 achados da revisão (2 altos) foram corrigidos com teste.
+- Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.
 - Gate ao vivo: pendente, após a Reinstalação 1.

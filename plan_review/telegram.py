@@ -49,6 +49,7 @@ def _t(key: str, **fmt) -> str:
 class Answer:
     kind: str = ""          # execute | modify | auto_review | "" (sem resposta)
     feedback: str = ""
+    edits: tuple = ()       # trechos do plano trocados na Mini App, junto do Executar
 
     def answered(self) -> bool:
         return bool(self.kind)
@@ -148,10 +149,13 @@ class PlanDecisionChannel:
                 return Answer()
             if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
                 return Answer()
-            if escolha != MODIFY:
-                return Answer(kind=escolha)
             # Vindo da Mini App, o feedback ja chegou no card; do chat, segue a captura de texto.
             do_card = getattr(self._get_bridge(), "_last_inbox_answer", None) or {}
+            if escolha == EXECUTE and card_id and str(do_card.get("value") or "") == EXECUTE:
+                return Answer(kind=EXECUTE, feedback=str(do_card.get("feedback") or ""),
+                              edits=tuple(do_card.get("edits") or ()))
+            if escolha != MODIFY:
+                return Answer(kind=escolha)
             if card_id and str(do_card.get("value") or "") == MODIFY:
                 return Answer(kind=MODIFY, feedback=str(do_card.get("feedback") or ""))
             texto = self.ask_text(_t("pr_modify_prompt"), timeout_s=min(self._timeout, TEXT_WAIT_S))
@@ -184,6 +188,8 @@ class PlanDecisionChannel:
                 "round": int(context.get("round") or 0),
                 "goal_hint": str(context.get("goal_hint") or ""),
                 "plan_file_path": str(context.get("plan_file_path") or ""),
+                # Quem espera a resposta sabe aplicar edicao e nota. Um hook antigo ainda vivo nao grava isto.
+                "edits": True,
             }, list(options), float(self._timeout),
                 session_id=str(context.get("session_id") or ""))
             if self._wait is not None:

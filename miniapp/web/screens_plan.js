@@ -20,6 +20,11 @@
           needFeedback: 'Anote um trecho ou escreva o que deve mudar.',
           confirm: 'Confirmar: ', alreadyChat: 'Já decidido pelo chat.', decided: 'Este pedido já foi decidido.', fail: 'Não foi possível enviar (HTTP ',
           changed: 'O plano mudou desde que o pedido foi feito. Decida pelo chat.',
+          edit: 'Editar', editHint: 'Texto em Markdown. Apague tudo para tirar o trecho.', edited: 'Editado',
+          noteSel: 'Anotar seleção', fbReplace: 'Trocar isto', fbBy: 'por', tooBig: 'Edições grandes demais. Peça as mudanças por texto.',
+          execEdits: 'Executar com {n} edição(ões) e o seu comentário geral?', discardExtra: ' As outras {n} anotação(ões) não vão junto.',
+          diff: 'O que mudou desde a versão anterior', diffNone: 'Não há versão anterior para comparar.', diffSame: 'Nada mudou.',
+          loading: 'Carregando…',
           removeNote: 'Não quero isto no plano.', fbTitle: 'Feedback sobre o plano',
           fbRemove: 'Remover isto', fbOn: 'Feedback sobre', fbGeneral: 'Comentário geral' },
     en: { meta: 'Round {r} · {n} characters', tapHint: 'Tap a passage to annotate it.',
@@ -32,6 +37,11 @@
           needFeedback: 'Annotate a passage or write what should change.',
           confirm: 'Confirm: ', alreadyChat: 'Already decided in chat.', decided: 'This request was already decided.', fail: 'Could not send (HTTP ',
           changed: 'The plan changed since the request. Decide in chat.',
+          edit: 'Edit', editHint: 'Markdown text. Clear it to drop the passage.', edited: 'Edited',
+          noteSel: 'Annotate selection', fbReplace: 'Replace this', fbBy: 'with', tooBig: 'Edits are too large. Ask for the changes in words.',
+          execEdits: 'Execute with {n} edit(s) and your general comment?', discardExtra: ' The other {n} annotation(s) will not be sent.',
+          diff: 'What changed since the previous version', diffNone: 'There is no previous version to compare.', diffSame: 'Nothing changed.',
+          loading: 'Loading…',
           removeNote: "I don't want this in the plan.", fbTitle: 'Plan feedback',
           fbRemove: 'Remove this', fbOn: 'Feedback on', fbGeneral: 'General feedback' }
   };
@@ -76,30 +86,32 @@
     if (m) return { type: 'item', depth: Math.floor(m[1].length / 2), text: m[2] };
     m = /^>\s?(.*)$/.exec(linha);
     if (m) return { type: 'quote', text: m[1] };
-    if (/^\s*\|[\s:|-]+\|\s*$/.test(linha)) return null;
-    if (/^\s*\|/.test(linha)) {
-      var celulas = linha.replace(/^\s*\||\|\s*$/g, '').split('|');
-      return { type: 'row', text: celulas.map(function (c) { return c.trim(); }).join('  ·  ') };
-    }
+    if (/^\s*\|/.test(linha)) return { type: 'table', text: linha.trim() };
     return { type: 'para', text: linha.trim() };
   }
 
   // Markdown em blocos com id; cada bloco é uma âncora de anotação. O texto vai cru, sem HTML.
+  // `from`/`to` são as linhas do bloco no plano: é por elas que uma edição volta para o arquivo.
   function parseBlocks(texto) {
     var blocos = [];
     var codigo = null;
-    String(texto || '').split(/\r?\n/).forEach(function (linha) {
+    var linhas = String(texto || '').split(/\r\n|\r|\n/);
+    linhas.forEach(function (linha, n) {
       if (/^\s*```/.test(linha)) {
-        if (codigo) { blocos.push(codigo); codigo = null; } else codigo = { type: 'code', text: '' };
+        if (codigo) { codigo.to = n + 1; blocos.push(codigo); codigo = null; } else codigo = { type: 'code', text: '', from: n };
         return;
       }
       if (codigo) { codigo.text += (codigo.text ? '\n' : '') + linha; return; }
       if (!linha.trim()) return;
-      var bloco = lineBlock(linha);
-      if (bloco) blocos.push(bloco);
+      var bloco = lineBlock(linha), antes = blocos[blocos.length - 1];
+      if (bloco.type === 'table' && antes && antes.type === 'table' && antes.to === n) {
+        antes.text += '\n' + bloco.text; antes.to = n + 1; return;
+      }
+      bloco.from = n; bloco.to = n + 1;
+      blocos.push(bloco);
     });
-    if (codigo) blocos.push(codigo);
-    return blocos.map(function (b, i) { b.id = 'b' + i; return b; });
+    if (codigo) { codigo.to = linhas.length; blocos.push(codigo); }
+    return blocos.map(function (b, i) { b.id = 'b' + i; b.source = linhas.slice(b.from, b.to).join('\n'); return b; });
   }
 
   // Rascunho por hash do plano: sobrevive a fechar a Mini App, some ao enviar a decisão.
@@ -145,6 +157,9 @@
     if (a.kind === 'delete') {
       return [n + L.fbRemove].concat(fence(a.text), [blockquote(L.removeNote)]);
     }
+    if (a.kind === 'edit') {
+      return [n + L.fbReplace].concat(fence(a.text), a.note ? [L.fbBy].concat(fence(a.note)) : [blockquote(L.removeNote)]);
+    }
     if (a.kind === 'label' || a.kind === 'good') {
       var saida = [n + '[' + a.label + '] ' + L.fbOn + ': ' + quoted(a.text)];
       return a.tip ? saida.concat([blockquote(a.tip)]) : saida;
@@ -159,10 +174,36 @@
     return linhas.join('\n').trim();
   }
 
-  var BLOCK_TAG = { heading: 'h3', item: 'div', quote: 'blockquote', code: 'pre', row: 'div', para: 'p' };
+  var BLOCK_TAG = { heading: 'h3', item: 'div', quote: 'blockquote', code: 'pre', table: 'div', para: 'p' };
+
+  // Negrito e código de linha viram nós; o resto continua texto puro.
+  function inline(h, pai, texto) {
+    String(texto).split(/(\*\*[^*]+\*\*|`[^`]+`)/).forEach(function (parte) {
+      if (/^\*\*[^*]+\*\*$/.test(parte)) pai.appendChild(h.el('strong', null, parte.slice(2, -2)));
+      else if (/^`[^`]+`$/.test(parte)) pai.appendChild(h.el('code', null, parte.slice(1, -1)));
+      else if (parte) pai.appendChild(document.createTextNode(parte));
+    });
+    return pai;
+  }
+
+  function tableNode(h, texto) {
+    var tabela = h.el('table');
+    texto.split('\n').forEach(function (linha, i) {
+      if (/^\|[\s:|-]+\|?$/.test(linha)) return;
+      var tr = h.el('tr');
+      linha.replace(/^\||\|$/g, '').split('|').forEach(function (celula) {
+        tr.appendChild(inline(h, h.el(i ? 'td' : 'th'), celula.trim()));
+      });
+      tabela.appendChild(tr);
+    });
+    return tabela;
+  }
 
   function blockNode(h, bloco) {
-    var no = h.el(BLOCK_TAG[bloco.type] || 'p', 'plan-block plan-' + bloco.type, bloco.text);
+    var no = h.el(BLOCK_TAG[bloco.type] || 'p', 'plan-block plan-' + bloco.type);
+    if (bloco.type === 'table') no.appendChild(tableNode(h, bloco.text));
+    else if (bloco.type === 'code') no.textContent = bloco.text;
+    else inline(h, no, bloco.text);
     if (bloco.type === 'heading') no.classList.add('plan-h' + Math.min(4, bloco.level));
     if (bloco.type === 'item') no.style.paddingLeft = (12 + 16 * (bloco.depth || 0)) + 'px';
     no.setAttribute('data-block', bloco.id);
@@ -215,6 +256,25 @@
     nota.focus();
   }
 
+  // Edita o Markdown das linhas do bloco. Texto igual ao original desfaz a edição.
+  function editComposer(h, corpo, bloco, atual, adicionar, fechar) {
+    h.clear(corpo);
+    var campo = document.createElement('textarea');
+    campo.rows = Math.min(12, bloco.source.split('\n').length + 2);
+    campo.maxLength = 8000;
+    campo.className = 'plan-edit';
+    campo.value = atual ? atual.note : bloco.source;
+    corpo.appendChild(campo);
+    corpo.appendChild(h.el('p', 'muted small', L.editHint));
+    var barra = h.el('div', 'sheet-actions');
+    barra.appendChild(sheetButton(h, L.cancel, 'btn-secondary', fechar));
+    barra.appendChild(sheetButton(h, L.save, 'btn-primary', function () {
+      adicionar({ kind: 'edit', note: campo.value.trim() ? campo.value : '', from: bloco.from, to: bloco.to });
+    }));
+    corpo.appendChild(barra);
+    campo.focus();
+  }
+
   function labelChips(h, adicionar) {
     var grupo = h.el('div', 'chip-group label-chips');
     QUICK_LABELS.forEach(function (q) {
@@ -225,8 +285,12 @@
     return grupo;
   }
 
-  function blockActions(h, corpo, bloco, add, fechar) {
+  function blockActions(h, corpo, bloco, add, fechar, edicao) {
     var acoes = h.el('div', 'block-actions');
+    if (edicao) {
+      acoes.appendChild(sheetButton(h, '✏ ' + L.edit, 'btn-secondary',
+        function () { editComposer(h, corpo, bloco, edicao.atual, add, fechar); }));
+    }
     acoes.appendChild(sheetButton(h, '💬 ' + L.comment, 'btn-secondary',
       function () { commentComposer(h, corpo, bloco, add, fechar); }));
     acoes.appendChild(sheetButton(h, '✂ ' + L.remove, 'btn-secondary tone-text-danger',
@@ -236,23 +300,28 @@
     return acoes;
   }
 
-  function openBlockSheet(h, bloco, adicionar) {
+  // `edicao` = {atual}: presente só quando este PC sabe gravar a edição e o toque foi no bloco todo.
+  function openBlockSheet(h, bloco, adicionar, edicao) {
     window.GK_SHEET(h, snippet(bloco.text, 60), function (corpo, fechar) {
-      var add = function (a) { a.block = bloco.id; a.text = bloco.text; adicionar(a); fechar(); };
+      var add = function (a) {
+        a.block = bloco.id;
+        a.text = a.kind === 'edit' ? bloco.source : bloco.text;
+        adicionar(a); fechar();
+      };
       corpo.appendChild(h.el('blockquote', 'sheet-quote', snippet(bloco.text, 240)));
-      corpo.appendChild(blockActions(h, corpo, bloco, add, fechar));
+      corpo.appendChild(blockActions(h, corpo, bloco, add, fechar, edicao));
       corpo.appendChild(h.el('p', 'field-label', L.labels));
       corpo.appendChild(labelChips(h, add));
     });
   }
 
-  var KIND_ICON = { comment: '💬', delete: '✂', label: '🏷', good: '👍' };
+  var KIND_ICON = { comment: '💬', delete: '✂', label: '🏷', good: '👍', edit: '✏' };
 
   function annotationItem(h, a, i, nos, remover) {
     var item = h.el('li', 'ann-item ann-' + a.kind);
     var topo = h.el('div', 'ann-head');
     topo.appendChild(h.el('span', 'ann-num', String(i + 1)));
-    var rotulo = a.kind === 'delete' ? L.remove : (a.label || L.note);
+    var rotulo = a.kind === 'delete' ? L.remove : a.kind === 'edit' ? L.edited : (a.label || L.note);
     topo.appendChild(h.el('span', 'ann-kind', (KIND_ICON[a.kind] || '') + ' ' + rotulo));
     topo.appendChild(sheetButton(h, L.del, 'btn-text', function (ev) { ev.stopPropagation(); remover(i); }));
     item.appendChild(topo);
@@ -274,9 +343,11 @@
     painel.appendChild(lista);
   }
 
-  function postDecision(ctx, cardId, hash, valor, feedback) {
+  function postDecision(ctx, cardId, hash, valor, feedback, edicoes) {
     var ui = window.GK_UI;
-    return ui.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { value: valor, feedback: feedback })
+    var corpo = { value: valor, feedback: feedback };
+    if (edicoes && edicoes.length) corpo.edits = edicoes;
+    return ui.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), corpo)
       .then(function () {
         clearDraft(hash);
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
@@ -292,13 +363,29 @@
     tg.showConfirm(texto, function (ok) { if (ok) acao(); });
   }
 
+  var EDITS_MAX = 12000;  // o mesmo teto do PC (plan_review/edits.py)
+
+  // Executar leva as edições e o comentário geral quando o PC sabe aplicá-los; as anotações, não.
+  function executePlan(ctx, cardId, hash, estado, editavel) {
+    var edicoes = editavel ? estado.anns.filter(function (a) { return a.kind === 'edit'; })
+      .map(function (a) { return { from: a.from, to: a.to, text: a.note }; }) : [];
+    var nota = editavel ? estado.general.trim() : '';
+    var fora = estado.anns.length - edicoes.length;
+    if (edicoes.reduce(function (n, e) { return n + e.text.length; }, 0) > EDITS_MAX) {
+      window.GK_UI.showToast(L.tooBig, 'warning'); return;
+    }
+    var aviso = edicoes.length || nota
+      ? fmt(L.execEdits, { n: edicoes.length }) + (fora ? fmt(L.discardExtra, { n: fora }) : '')
+      : fora ? fmt(L.discardQ, { n: fora }) : L.confirm + L.execute + '?';
+    confirmThen(aviso, function () { postDecision(ctx, cardId, hash, 'execute', nota, edicoes); });
+  }
+
   // Executar com anotações pendentes avisa que elas não vão junto (ConfirmDialog do plannotator).
   // Pedir mudanças leva o feedback exportado; sem anotação nem comentário geral, pede a nota.
-  function planDecision(ctx, h, cardId, hash, opcoes, estado) {
+  function planDecision(ctx, h, cardId, hash, opcoes, estado, editavel) {
     var enviar = function (valor, nota) {
       if (valor === 'execute') {
-        var aviso = estado.anns.length ? fmt(L.discardQ, { n: estado.anns.length }) : L.confirm + L.execute + '?';
-        confirmThen(aviso, function () { postDecision(ctx, cardId, hash, 'execute', ''); });
+        executePlan(ctx, cardId, hash, estado, editavel);
         return;
       }
       if (valor === 'modify') {
@@ -316,7 +403,9 @@
       itens.push({ code: 'modify', label: L.modifyNote, note: true, tone: 'neutral' });
     }
     if (opcoes.indexOf('auto_review') >= 0) itens.push({ code: 'auto_review', label: L.autoReview, tone: 'neutral' });
-    return window.GK_UI.decisionControl(h, { code: 'execute', label: L.execute, tone: 'success' }, itens, enviar);
+    var barra = window.GK_UI.decisionControl(h, { code: 'execute', label: L.execute, tone: 'success' }, itens, enviar);
+    barra.classList.add('decision-fixed');
+    return barra;
   }
 
   // Card primeiro: ele diz de qual sessão é o plano (Rodada 10: não mais o mais recente global).
@@ -359,6 +448,57 @@
     return nos;
   }
 
+  // O que mudou desde a versão anterior; só busca quando o dono abre.
+  function diffBox(ctx, h, sessionId) {
+    var caixa = h.el('details', 'plan-diff');
+    caixa.appendChild(h.el('summary', null, L.diff));
+    var corpo = h.el('div', 'plan-diff-body');
+    var pedido = false;
+    caixa.appendChild(corpo);
+    caixa.ontoggle = function () {
+      if (pedido) return;
+      pedido = true;
+      corpo.textContent = L.loading;
+      h.api(ctx, 'GET', 'plan/changes/' + encodeURIComponent(sessionId)).then(function (r) {
+        h.clear(corpo);
+        (r.lines || []).forEach(function (l) {
+          corpo.appendChild(h.el('div', { '+': 'diff-add', '-': 'diff-del', '@': 'diff-gap' }[l.op] || 'diff-same',
+            l.op === '@' ? '⋯' : l.op + ' ' + l.text));
+        });
+        if (!(r.lines || []).length) corpo.textContent = L.diffSame;
+      }, function (erro) {
+        var st = String((erro && erro.message) || '').replace('http_', '');
+        if (st !== '404') pedido = false;
+        corpo.textContent = st === '404' ? L.diffNone : L.fail + st + ').';
+      });
+    };
+    return caixa;
+  }
+
+  // Trecho selecionado com o dedo ou o mouse: um botão flutuante anota só ele, e não o bloco todo.
+  function selectionNote(h, nos, blocos, anotar) {
+    if (typeof window.getSelection !== 'function') return;
+    var botao = sheetButton(h, '💬 ' + L.noteSel, 'btn-primary selection-note', null);
+    botao.hidden = true;
+    var alvo = null;
+    function aoSelecionar() {
+      var sel = window.getSelection();
+      var texto = sel && !sel.isCollapsed ? String(sel).trim() : '';
+      var bloco = texto && blocos.filter(function (b) { return nos[b.id].contains(sel.anchorNode); })[0];
+      alvo = bloco ? { id: bloco.id, text: texto } : null;
+      botao.hidden = !alvo;
+    }
+    botao.onclick = function () {
+      var escolhido = alvo;
+      window.getSelection().removeAllRanges();
+      botao.hidden = true;
+      if (escolhido) anotar(escolhido);
+    };
+    document.body.appendChild(botao);
+    document.addEventListener('selectionchange', aoSelecionar);
+    h.onLeave(function () { document.removeEventListener('selectionchange', aoSelecionar); botao.remove(); });
+  }
+
   function planMeta(h, plano) {
     return h.el('p', 'meta', fmt(L.meta, { r: plano.round, n: String(plano.plan || '').length }));
   }
@@ -372,12 +512,28 @@
     var redesenhar = function () { salvar(); paintMarks(h, nos, estado); renderPanel(h, painel, estado, nos, remover); };
     function remover(i) { estado.anns.splice(i, 1); redesenhar(); }
     root.appendChild(h.el('p', 'muted small tap-hint', L.tapHint));
-    nos = renderDocument(h, root, parseBlocks(plano.plan), function (bloco) {
-      openBlockSheet(h, bloco, function (a) { estado.anns.push(a); redesenhar(); });
+    var editavel = !!card.payload && card.payload.edits === true;  // quem espera a resposta sabe aplicar
+    var blocos = parseBlocks(plano.plan);
+    var editou = function (id) { return estado.anns.filter(function (a) { return a.kind === 'edit' && a.block === id; })[0]; };
+    var anotar = function (bloco) {
+      return function (a) {
+        if (a.kind === 'edit') {
+          estado.anns = estado.anns.filter(function (b) { return b !== editou(bloco.id); });
+          if (a.note === bloco.source) { redesenhar(); return; }
+        }
+        estado.anns.push(a);
+        redesenhar();
+      };
+    };
+    nos = renderDocument(h, root, blocos, function (bloco) {
+      var sel = typeof window.getSelection === 'function' && window.getSelection();
+      if (sel && !sel.isCollapsed) return;  // o toque terminou uma seleção
+      openBlockSheet(h, bloco, anotar(bloco), editavel ? { atual: editou(bloco.id) } : null);
     });
+    selectionNote(h, nos, blocos, function (trecho) { openBlockSheet(h, trecho, anotar(trecho), null); });
     root.appendChild(generalBox(h, estado, salvar));
     root.appendChild(painel);
-    root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado));
+    root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado, editavel));
     redesenhar();
     window.GK_SYNC.watchCard(ctx, h, card, function () {
       return estado.anns.length > 0 || window.GK_SYNC.hasDraft(root);
@@ -392,6 +548,7 @@
       if (r.card && r.card.state !== 'open') root.appendChild(h.el('p', 'muted', L.decided));
       if (!r.plan) return;
       root.appendChild(planMeta(h, r.plan));
+      if (r.plan.editable && r.card && r.card.sessionId && r.plan.round > 1) root.appendChild(diffBox(ctx, h, r.card.sessionId));
       var aberto = r.card && r.card.state === 'open' && r.card.kind === 'plan';
       if (aberto && r.card.payload && r.card.payload.hash && r.card.payload.hash !== r.plan.hash) {
         root.appendChild(h.el('p', 'warn', L.changed));

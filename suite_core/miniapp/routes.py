@@ -21,7 +21,21 @@ def plan_current(verified, body: dict, session_id: str = "") -> Tuple[int, dict]
     except PlanUnavailable as erro:
         return 404, {"ok": False, "code": erro.code}
     return 200, {"ok": True, "hash": atual.revision_hash, "round": atual.round,
-                 "plan": atual.plan, "state": atual.state, "plan_file_path": atual.plan_file_path}
+                 "plan": atual.plan, "state": atual.state, "plan_file_path": atual.plan_file_path,
+                 # Este PC sabe comparar versoes. Quem aplica a edicao e o hook que espera, e ele diz
+                 # isso no proprio card (`payload.edits`).
+                 "editable": True}
+
+
+def plan_changes(verified, body: dict, session_id: str = "") -> Tuple[int, dict]:
+    """O que mudou no plano aberto desta sessao desde a versao anterior."""
+    from plan_review import texts
+    from .plan_reader import PlanUnavailable, current_plan
+    try:
+        mudancas = texts.changes(session_id, current_plan(session_id=session_id).revision_hash)
+    except PlanUnavailable as erro:
+        return 404, {"ok": False, "code": erro.code}
+    return (200, {"ok": True, **mudancas}) if mudancas else (404, {"ok": False, "code": "no_previous"})
 
 
 ROUTE_CONFIG_PREFIX = ROUTE_PREFIX + "config/"
@@ -147,7 +161,7 @@ def _validate_question(options: list, respostas: dict):
     return resultado
 
 
-def _validate_answer(kind: str, options: list, body: dict):
+def _validate_answer(kind: str, options: list, body: dict, payload=None):
     """Devolve o payload normalizado ou None quando a forma nao bate com as opcoes do card."""
     if kind == "question":
         return _validate_question(options, body.get("answers"))
@@ -156,7 +170,14 @@ def _validate_answer(kind: str, options: list, body: dict):
         feedback = str(body.get("feedback") or "")
         if valor not in options or len(feedback) > FEEDBACK_MAX:
             return None
-        return {"value": valor, "feedback": feedback}
+        from plan_review.edits import parse_edits
+        trechos = parse_edits(body.get("edits"))
+        if trechos is None or (trechos and valor != "execute"):
+            return None
+        if valor == "execute" and (trechos or feedback) and (payload or {}).get("edits") is not True:
+            return None  # quem espera este card executaria o original e perderia a alteracao
+        return {"value": valor, "feedback": feedback,
+                "edits": [{"from": i, "to": f, "text": t} for i, f, t in trechos]}
     if kind == "permission":
         decisao = str(body.get("decision") or "")
         feedback = str(body.get("feedback") or "")
@@ -178,7 +199,8 @@ def card_answer(verified, body: dict, card_id: str):
         ok, codigo = stopped_card.resolve(card_id, str(body.get("value") or ""), text=body.get("text") or "",
                                           actor=str(verified.user_id))
         return (200 if ok else {"bad_answer": 400, "no_key": 503}.get(codigo, 409)), {"ok": ok, "code": codigo}
-    carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body)
+    carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body,
+                             dados.get("payload"))
     if carga is None:
         return 400, {"ok": False, "code": "bad_answer"}
     if not inbox.answer(card_id, carga, str(verified.user_id)):
@@ -443,6 +465,7 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     # Rodada 10: plano da sessao do card, nao o mais recente de todas.
     server.add_prefix_route("GET", ROUTE_PREFIX + "plan/session/", plan_current)
     server.add_route("POST", ROUTE_CONFIG_UNDO, make_config_undo(authorized_chat_id))
+    server.add_prefix_route("GET", ROUTE_PREFIX + "plan/changes/", plan_changes)
     server.add_prefix_route("POST", ROUTE_CONFIG_PREFIX, make_config_set(authorized_chat_id))
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
     server.add_prefix_route("GET", ROUTE_CARDS_PREFIX, card_get)

@@ -116,6 +116,8 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
         return protocol.Decision(kind=protocol.DENY, reason=str(erro))
 
     atual = revisao.revision_hash
+    from plan_review import texts
+    texts.keep(request.session_id, atual, revisao.round, request.plan, request.plan_file_path)
     comum = dict(plan=request.plan, plan_file_path=request.plan_file_path,
                  cycle_id=ciclo.cycle_id, revision_id=atual)
 

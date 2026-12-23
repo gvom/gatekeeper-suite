@@ -19,7 +19,7 @@ from typing import Optional
 
 from suite_core.i18n import tr
 
-from . import protocol, state_machine
+from . import edits, protocol, state_machine, texts
 from .telegram import AUTO_REVIEW, EXECUTE, MODIFY, build_prompt
 
 
@@ -74,6 +74,9 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
             reason=tr("O plano mudou depois desta mensagem; decida pelo mais recente.",
                       "The plan changed after this message; decide on the latest one."), **comum)
 
+    if resposta.kind == EXECUTE and (resposta.edits or resposta.feedback.strip()):
+        return _execute_edited(request, ciclo, revisao, resposta, store=store, actor=_actor(channel))
+
     if resposta.kind == EXECUTE:
         store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_EXECUTE",
                             actor=_actor(channel))
@@ -116,6 +119,45 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         kind=protocol.DENY,
         reason=tr("Resposta desconhecida: {tipo}", "Unknown answer: {tipo}",
                   tipo=repr(resposta.kind)), **comum)
+
+
+def _execute_edited(request, ciclo, revisao, resposta, *, store, actor: str) -> protocol.Decision:
+    """Executar com as suas edições e notas: a aprovação vale para o texto que você deixou.
+
+    Se o arquivo do plano não puder receber a edição, nada é aprovado: o agente recebe o que mudar e
+    apresenta de novo. Aprovar o texto antigo jogaria fora justamente o que você corrigiu.
+    """
+    trechos = edits.parse_edits(list(resposta.edits))
+    novo = None if trechos is None else edits.apply(request.plan, trechos, resposta.feedback)
+    if novo is not None and edits.save(request.plan_file_path, request.cwd, revisao.revision_hash, novo):
+        ciclo, revisao, _nova = store.capture(
+            session_id=request.session_id, prompt_id=request.prompt_id, cwd=request.cwd, plan=novo,
+            plan_file_path=request.plan_file_path)
+        store.set_state(ciclo.cycle_id, state_machine.WAITING_USER)
+        store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_EXECUTE", actor=actor)
+        store.record_approval(ciclo.cycle_id, revisao.revision_hash, kind="USER_EXECUTE", actor=actor)
+        store.authorize(ciclo.cycle_id, revisao.revision_hash)
+        # A proxima versao e comparada com o que voce aprovou, nao com o original.
+        texts.keep(request.session_id, revisao.revision_hash, revisao.round, novo, request.plan_file_path)
+        return protocol.Decision(
+            kind=protocol.ALLOW,
+            reason=tr("Plano aprovado por você, com as suas alterações.",
+                      "Plan approved by you, with your changes."),
+            plan=novo, plan_file_path=request.plan_file_path, cycle_id=ciclo.cycle_id,
+            revision_id=revisao.revision_hash)
+
+    store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_MODIFY",
+                        feedback=resposta.feedback, actor=actor)
+    store.set_state(ciclo.cycle_id, state_machine.CHANGES_REQUIRED)
+    mudancas = edits.as_diff(request.plan, novo) if novo is not None else edits.as_text(resposta.edits, resposta.feedback)
+    return protocol.Decision(
+        kind=protocol.DENY,
+        reason=tr("O plano foi aprovado com alterações que não puderam ser gravadas no arquivo.",
+                  "The plan was approved with changes that could not be written to the file."),
+        additional_context=tr("Aplique exatamente estas alterações e apresente o plano de novo:",
+                              "Apply exactly these changes and present the plan again:") + "\n\n" + mudancas,
+        plan=request.plan, plan_file_path=request.plan_file_path, cycle_id=ciclo.cycle_id,
+        revision_id=revisao.revision_hash)
 
 
 def _actor(channel) -> str:
