@@ -23,4 +23,7 @@ resposta não usa esse campo.
 - Se a recusa vale sempre ou depende de configuração: só havia uma pergunta com prévia no histórico recente.
 
 ## Conferir ao vivo
-Reinstalar, pedir uma pergunta com `preview`, responder pela Mini App e ver se o Claude recebe na primeira vez.
+22/12, segunda tentativa: não deu para testar. O Claude informou que o `AskUserQuestion` daquela sessão só aceita
+`label` e `description`, e perguntou sem prévia. A resposta chegou. O caso original surgiu porque o roteiro de
+teste mandava preencher `preview`; no uso normal, com esse formato, ele não deve aparecer. A correção fica como
+proteção, coberta por testes e sem prova ao vivo.

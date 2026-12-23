@@ -10305,7 +10305,7 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     sid = event.get("session_id", "")
     fl = _auto_floor(sid)
     lines.append(_t("gk_status_auto",
-                    estado=_mode_label(sid),
+                    estado=_mode_label(sid) + (_auto_since(sid) if _is_autonomous(sid) else ""),
                     floor=fl, legend=_floor_legend(fl)))
     return "\n".join(lines)
 

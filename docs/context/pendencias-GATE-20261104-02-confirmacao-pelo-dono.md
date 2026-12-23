@@ -38,8 +38,10 @@
   - o modo **continua ligado** depois de 5h (antes vencia em silêncio);
   - o cabeçalho do pedido mostra "autonomo: ativo, piso X · ligado ha Yh";
   - `gk status` mostra o mesmo.
-- **Resultado:** ☐ em andamento. Modo trocado pela Mini App em 22/12 às 15:44:55 (sessão `563bf1c0`, em
-  `C:\tmp\novoteste`). Rodar `gk status` nela depois das 20:45.
+- **Resultado:** ✅ parcial (22/12): modo trocado pela Mini App às 15:44:55 (sessão `563bf1c0`); mais de 7h
+  depois, `gk status` ainda mostrava "Modo: Autônomo | piso 'balanced'".
+  ❌ O `gk status` não trazia "ligado há" (só o `gk auto status` trazia). Corrigido com teste; ☐ reconferir
+  depois de reinstalar. ☐ Falta ver o cabeçalho do pedido depois de 5h.
 
 ### 3. Live da sessão atualiza sozinho
 - **Como:** ligue o Live no card de uma sessão que está trabalhando e toque **Ver live**. Deixe a
@@ -93,7 +95,7 @@ Mudou em [GATE-20261104-03](autonomo-GATE-20261104-03-tres-modos.md). Mini App e
   ❌ Pergunta com `preview`: o dono respondeu às 15:37:58 e, em seguida, o Claude Code recusou a chamada
   ("Only an option's label and description are shown here, not previews"). A resposta se perdeu, e ele teve de
   responder de novo. Corrigido em [GATE-20261222-03](pergunta-GATE-20261222-03-resposta-perdida-com-previa.md);
-  ☐ reconferir depois de reinstalar.
+  sem prova ao vivo, porque o Claude Code não ofereceu o campo na segunda tentativa.
 
 ### 7. Governor perto do limite de 5h
 - **Como:** só acontece naturalmente, com o uso da janela de 5h acima de ~90%.

@@ -201,6 +201,19 @@ class GatekeeperTests(_Base):
         self.assertTrue("ligado ha" in linha or "on for" in linha, linha)
         self.assertEqual(gk._auto_since("nunca"), "")
 
+    def test_gk_status_mostra_ha_quanto_tempo_esta_ligado(self):
+        # 22/12: `gk auto status` mostrava, `gk status` nao.
+        gk = self._gk()
+        def painel():
+            return gk._status_report({"session_id": "s-a"}, usage={"error": "x"})
+        self.assertNotIn(" · ", painel(), "em Manual nao ha tempo a mostrar")
+        gk._apply_autonomous("s-a", "on", "balanced")
+        ts = session_auto.state_for("s-a")["ts"]
+        session_auto.update("s-a", lambda r: {**r, "ts": ts - 7 * 3600 - 19 * 60})
+        self.assertIn("7h19", painel())
+        gk._apply_autonomous("s-a", "off")
+        self.assertNotIn("7h19", painel())
+
     def test_endurecido_mantem_politica_de_projeto_acima_da_sessao(self):
         (self.proj / ".gatekeeper-suite.json").write_text(
             json.dumps({"gatekeeper": {"floor": "balanced", "autonomous": False}}), encoding="utf-8")

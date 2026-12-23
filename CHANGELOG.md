@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **`gk status` did not say how long autonomous mode has been on.** Only `gk auto status` and the request
+  header did.
 - **Answers to a question whose options carry a `preview` were lost.** Claude Code 2.1.355 refuses the
   field in the question the hook hands back, so the owner had to answer twice. The hook now returns the
   question without previews; the Mini App still shows them.
