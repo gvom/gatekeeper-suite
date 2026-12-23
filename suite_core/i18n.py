@@ -273,6 +273,8 @@ GATEKEEPER = {
     "reason_edit_safe": {
         "pt": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
         "en": "[Safe edit] cosmetic or new file without dangerous content"},
+    "reason_plan_approved": {
+        "pt": "Plano aprovado por você para execução", "en": "Plan approved by you for execution"},
     "reason_delivery": {
         "pt": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
         "en": "[Delivery] {kind}: normal step of the task, no force, merge or protected branch",
@@ -438,6 +440,15 @@ CONFIG_WRITER = {
 # Catálogo do `plan_review` (Rodada 4, dívida registrada no Arco C: este módulo é de outro
 # arco (B) e nunca ganhou i18n quando o resto da UX remota ganhou). `pt` reproduz exatamente o
 # texto anterior de `plan_review/telegram.py`.
+REMOTE = {
+    "ask_expired": {
+        "pt": "⌛ O prazo para responder aqui acabou. Responda no terminal.",
+        "en": "⌛ The time to answer here is over. Answer in the terminal."},
+    "ask_orphan": {
+        "pt": "Este pedido já venceu ou foi encerrado. Responda no terminal.",
+        "en": "This request has expired or was closed. Answer in the terminal."},
+}
+
 PLAN_REVIEW = {
     "pr_header": {"pt": "📋 Plano aguardando sua decisão",
                   "en": "📋 Plan awaiting your decision"},

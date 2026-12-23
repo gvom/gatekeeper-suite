@@ -240,13 +240,14 @@
   }
 
   // Rodada 11: a tela de decisão (app.js) usa o mesmo controle e a mesma confirmação.
-  window.GK_UI = {
+  // Soma ao registro de app.js: trocar o objeto apagava `decisionControl` e quebrava a tela de plano.
+  window.GK_UI = Object.assign(window.GK_UI || {}, {
     modeSelect: modeSelect,
     modeOf: modeOf,
     modeBody: modeBody,
     modeQuestion: modeQuestion,
     confirm: confirmar
-  };
+  });
 
   function postAuto(ctx, h, s, corpo, rollback) {
     return h.api(ctx, 'POST', 'sessions-auto/' + encodeURIComponent(s.sessionId), corpo)
@@ -428,11 +429,11 @@
     }
     h.api(ctx, 'GET', 'dashboard').then(function (resp) {
       limpar();
-      if (!resp || resp.ok !== true) { h.fallback(undefined, function () { h.go('home'); }); return; }
+      if (!resp || resp.ok !== true) { h.fallback({ kind: 'server', path: 'sessions' }, function () { h.go('home'); }); return; }
       root.appendChild(lista);
       desenhar(resp);
       h.poll(5000, carregar);
-    }).catch(function () { limpar(); h.fallback(undefined, function () { h.go('home'); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('home'); }); });
   };
 
   function liveRefresh(ctx, h, sid, partes) {

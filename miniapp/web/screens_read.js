@@ -102,7 +102,7 @@
           root.appendChild(c);
         });
       }).catch(function () { /* lista de sessoes e so um extra; o status principal ja apareceu */ });
-    }).catch(function () { limpar(); h.fallback(undefined, function () { S.status(ctx, root, h); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('status'); }); });
   };
 
   // Fase 6a: `S.config` ganha escrita. `h.api` rejeita sem corpo em erro (util pro GET), mas
@@ -652,7 +652,7 @@
       };
       root.appendChild(undo);
       if (scrollY != null) window.scrollTo(0, scrollY);
-    }).catch(function () { limpar(); h.fallback(undefined, function () { S.config(ctx, root, h); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('config'); }); });
   };
 
   function lista(ctx, itens, t, h, onDone, cardId) {

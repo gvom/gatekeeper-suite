@@ -10,10 +10,12 @@ from typing import Callable, Mapping, Optional, Sequence, Tuple
 
 from suite_core.notifications import NotificationPreferenceStore, NotificationPreferences
 from suite_core.locks import FileLease
+from suite_core import ask_registry, i18n
 from suite_core.remote import polls_directly, telegram_api, telegram_consumer
 from .config import GovernorConfig, load_config
 
 Transport = Callable[[str, dict, int], dict]
+TELEGRAM_LIMIT = 4096
 
 
 def _builtin_transport(method: str, params: dict, timeout: int) -> dict:
@@ -111,6 +113,9 @@ class RemoteInteractionBridge:
         except (TypeError, ValueError):
             self._timeout = 200
         self._preferences = NotificationPreferenceStore().load()
+        self._retry_wait_s = 3.0
+        # A ultima pergunta chegou ao Telegram? Sem resposta e nao enviada sao casos diferentes.
+        self.last_ask_delivered = False
 
     @property
     def enabled(self) -> bool:
@@ -149,6 +154,7 @@ class RemoteInteractionBridge:
 
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]], *,
             extra_rows: Sequence[list] = (), inbox_token: str = "") -> Optional[str]:
+        self.last_ask_delivered = False
         if not self.enabled or not options:
             return None
         transport = self._get_transport()
@@ -190,59 +196,90 @@ class RemoteInteractionBridge:
                 if not sent.get("ok"):
                     return None
                 _sent_result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
-                message_id_enviado = _sent_result.get("message_id")
+                message_id = _sent_result.get("message_id")
             except Exception:
                 return None
+            self.last_ask_delivered = True
             deadline = time.time() + self._timeout
-            cap = 25
+            ask_registry.opened(nonce, deadline)
+            resposta = None
+            try:
+                resposta = self._wait_answer(transport, nonce, offset, deadline, message_id, inbox_token, valores)
+            finally:
+                ask_registry.closed(nonce, ask_registry.ANSWERED if resposta else ask_registry.EXPIRED)
+            if resposta is None:
+                self._expire_message(transport, message_id, prompt)
+            return resposta
+
+    def _wait_answer(self, transport: Transport, nonce: str, offset: int, deadline: float,
+                     message_id: Optional[int], inbox_token: str, valores: set) -> Optional[str]:
+        """Espera o clique ou a resposta da Mini App ate o prazo. Falha de rede nao encerra."""
+        cap = 25
+        if inbox_token:
+            try:
+                from suite_core.miniapp.poll_cap import poll_cap_s
+                cap = poll_cap_s(25)
+            except Exception:
+                cap = 25
+        while time.time() < deadline:
+            # Arco C (6c): resposta depositada pela Mini App vence a espera. Valor fora das
+            # opcoes e descartado — a API valida, mas quem decide revalida.
             if inbox_token:
                 try:
-                    from suite_core.miniapp.poll_cap import poll_cap_s
-                    cap = poll_cap_s(25)
+                    from suite_core.miniapp import decision_inbox as inbox
+                    carga = inbox.take(inbox_token)
                 except Exception:
-                    cap = 25
-            while time.time() < deadline:
-                # Arco C (6c): resposta depositada pela Mini App vence a espera. Valor fora das
-                # opcoes e descartado — a API valida, mas quem decide revalida.
-                if inbox_token:
-                    try:
-                        from suite_core.miniapp import decision_inbox as inbox
-                        carga = inbox.take(inbox_token)
-                    except Exception:
-                        carga = None
-                    if isinstance(carga, dict) and str(carga.get("value") or "") in valores:
-                        self._last_inbox_answer = dict(carga)
-                        try:
-                            if message_id_enviado:
-                                transport("editMessageReplyMarkup", {"chat_id": self._chat_id, "message_id": message_id_enviado, "reply_markup": {"inline_keyboard": []}}, 10)
-                        except Exception:
-                            pass
-                        return str(carga["value"])
-                wait = int(min(cap, max(1, deadline - time.time())))
+                    carga = None
+                if isinstance(carga, dict) and str(carga.get("value") or "") in valores:
+                    self._last_inbox_answer = dict(carga)
+                    self._drop_buttons(transport, message_id)
+                    return str(carga["value"])
+            wait = int(min(cap, max(1, deadline - time.time())))
+            try:
+                updates = transport("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["callback_query"]}, wait + 10)
+            except Exception:
+                updates = {}
+            if not isinstance(updates, dict) or not updates.get("ok"):
+                # Rede caiu, broker reiniciando, 5xx: a pergunta segue de pe no celular.
+                time.sleep(max(0.0, min(self._retry_wait_s, deadline - time.time())))
+                continue
+            for update in updates.get("result") or []:
+                offset = max(offset, update.get("update_id", 0) + 1)
+                query = update.get("callback_query")
+                if not isinstance(query, dict):
+                    continue
+                if str(query.get("from", {}).get("id", "")) != str(self._chat_id):
+                    continue
+                data = str(query.get("data", ""))
+                if not data.endswith(f":{nonce}"):
+                    continue
                 try:
-                    updates = transport("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["callback_query"]}, wait + 10)
+                    transport("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": "OK"}, 10)
                 except Exception:
-                    return None
-                for update in updates.get("result", []) if updates.get("ok") else []:
-                    offset = max(offset, update.get("update_id", 0) + 1)
-                    query = update.get("callback_query")
-                    if not isinstance(query, dict):
-                        continue
-                    if str(query.get("from", {}).get("id", "")) != str(self._chat_id):
-                        continue
-                    data = str(query.get("data", ""))
-                    if not data.endswith(f":{nonce}"):
-                        continue
-                    try:
-                        transport("answerCallbackQuery", {"callback_query_id": query.get("id"), "text": "OK"}, 10)
-                        message = query.get("message") or {}
-                        if message.get("message_id"):
-                            transport("editMessageReplyMarkup", {"chat_id": self._chat_id, "message_id": message["message_id"], "reply_markup": {"inline_keyboard": []}}, 10)
-                    except Exception:
-                        pass
-                    return data.split(":", 1)[0]
-            return None
+                    pass
+                self._drop_buttons(transport, (query.get("message") or {}).get("message_id"))
+                return data.split(":", 1)[0]
+        return None
 
+    def _drop_buttons(self, transport: Transport, message_id: Optional[int]) -> None:
+        if not message_id:
+            return
+        try:
+            transport("editMessageReplyMarkup", {"chat_id": self._chat_id, "message_id": message_id, "reply_markup": {"inline_keyboard": []}}, 10)
+        except Exception:
+            pass
+
+    def _expire_message(self, transport: Transport, message_id: Optional[int], prompt: str) -> None:
+        """Prazo vencido: a mensagem diz onde responder e perde os botoes, que nao tem mais dono."""
+        texto = prompt + "\n\n" + i18n.translate(i18n.REMOTE, "ask_expired", lang=i18n.language())
+        if not message_id or len(texto) > TELEGRAM_LIMIT:
+            self._drop_buttons(transport, message_id)
+            return
+        try:
+            transport("editMessageText", {"chat_id": self._chat_id, "message_id": message_id,
+                                          "text": texto, "reply_markup": {"inline_keyboard": []}}, 10)
+        except Exception:
+            self._drop_buttons(transport, message_id)
 
 
 def combined_notifier(bridge: RemoteInteractionBridge):

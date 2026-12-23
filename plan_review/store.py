@@ -106,6 +106,13 @@ class PlanReviewStore:
             (cycle_id, revision_hash_value)).fetchone()
         return linha is not None
 
+    def owner_approved(self, cycle_id: str, revision_hash_value: str) -> bool:
+        """Foi o dono quem mandou executar este texto? Aprovação do painel automático não conta."""
+        linha = self._conexao.execute(
+            "SELECT 1 FROM approval WHERE cycle_id = ? AND revision_hash = ? AND kind = 'USER_EXECUTE'",
+            (cycle_id, revision_hash_value)).fetchone()
+        return linha is not None
+
     def authorizes(self, cycle_id: str, revision_hash_value: str) -> bool:
         """Este hash está autorizado a executar AGORA?
 

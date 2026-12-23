@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import time
 from typing import Callable, Optional
 
+from suite_core import ask_registry, i18n
 from suite_core.locks import FileLease
 from suite_core.paths import atomic_write_json, load_json, suite_dir
 
@@ -359,6 +361,32 @@ def poll_once(*, config: Optional[GovernorConfig] = None,
     return processou
 
 
+# Botoes de `RemoteInteractionBridge.ask`: `<valor>:<nonce>`. Os demais fluxos tem outra forma.
+_ASK_CALLBACK = re.compile(r"(?:execute|modify|auto_review):([0-9a-f]{8})")
+# Mensagem sem registro (enviada antes de ele existir) so conta como vencida depois disto.
+_ORPHAN_AGE_S = 600
+
+
+def _answer_orphan(consulta: dict, autorizado: str, transport: Callable) -> bool:
+    """Clique num pedido que ninguem mais espera: avisa e tira os botoes. O resto nao e nosso."""
+    achado = _ASK_CALLBACK.fullmatch(str(consulta.get("data") or ""))
+    remetente = consulta.get("from") if isinstance(consulta.get("from"), dict) else {}
+    if not achado or str(remetente.get("id") or "") != autorizado:
+        return False
+    mensagem = consulta.get("message") if isinstance(consulta.get("message"), dict) else {}
+    situacao = ask_registry.state(achado.group(1))
+    idade = time.time() - float(mensagem.get("date") or time.time())
+    if situacao in (ask_registry.OPEN, ask_registry.ANSWERED) or (not situacao and idade < _ORPHAN_AGE_S):
+        return False
+    transport("answerCallbackQuery", {
+        "callback_query_id": consulta.get("id"), "show_alert": True,
+        "text": i18n.translate(i18n.REMOTE, "ask_orphan", lang=i18n.language())}, 10)
+    if mensagem.get("message_id"):
+        transport("editMessageReplyMarkup", {"chat_id": autorizado, "message_id": mensagem["message_id"],
+                                             "reply_markup": {"inline_keyboard": []}}, 10)
+    return True
+
+
 def _handle(update: dict, transport: Callable) -> bool:
     autorizado = _authorized_chat()
     mensagem = update.get("message")
@@ -388,6 +416,5 @@ def _handle(update: dict, transport: Callable) -> bool:
             from .suggestion_ui import SuggestionSession
             SuggestionSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
             return True
-        # Callback de outra coisa — pedido de permissao, formulario. Nao e nosso.
-        return False
+        return _answer_orphan(consulta, autorizado, transport)
     return False

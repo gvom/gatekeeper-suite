@@ -55,6 +55,16 @@ def _ler(caminho: Path) -> Optional[dict]:
     return dados if isinstance(dados, dict) and dados.get("id") else None
 
 
+def _vencido(dados: dict, agora: float) -> bool:
+    return agora - float(dados.get("ts") or 0.0) > float(dados.get("ttl") or 0.0)
+
+
+def _rotulo(dados: dict) -> str:
+    """Nome do arquivo do plano: distingue dois planos da mesma sessao sem expor o texto."""
+    caminho = str((dados.get("payload") or {}).get("plan_file_path") or "")
+    return re.split(r"[\\/]", caminho)[-1][:80]
+
+
 def post_card(kind: str, payload: dict, options: list, ttl_s: float, *, base_dir=None,
               clock: Callable[[], float] = time.time, session_id: str = "") -> Card:
     pasta = cards_dir(base_dir)
@@ -94,12 +104,10 @@ def list_open(base_dir=None, *, clock: Callable[[], float] = time.time) -> list:
         dados = _ler(caminho)
         if dados is None or dados.get("state") != OPEN:
             continue
-        ts = float(dados.get("ts") or 0.0)
-        ttl = float(dados.get("ttl") or 0.0)
-        if agora - ts > ttl:
+        if _vencido(dados, agora):
             continue
-        achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": ts,
-                        "sessionId": str(dados.get("session_id") or "")})
+        achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": float(dados.get("ts") or 0.0),
+                        "sessionId": str(dados.get("session_id") or ""), "label": _rotulo(dados)})
     achados.sort(key=lambda c: c["ts"], reverse=True)
     return achados
 
@@ -172,7 +180,8 @@ def update_open_payload(card_id: str, patch: dict, *, base_dir=None,
 def answer(card_id: str, payload: dict, actor: str, *, base_dir=None,
            clock: Callable[[], float] = time.time) -> bool:
     def _mut(dados: dict) -> bool:
-        if dados.get("state") != OPEN:
+        # Vencido: quem esperava ja desistiu, e aceitar mostraria "aprovado" sem nada executar.
+        if dados.get("state") != OPEN or _vencido(dados, float(clock())):
             return False
         dados["state"] = ANSWERED
         dados["answer"] = {"payload": dict(payload or {}), "actor": str(actor), "ts": float(clock())}

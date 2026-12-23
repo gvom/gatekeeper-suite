@@ -210,7 +210,7 @@ def pending(verified, body: dict) -> Tuple[int, dict]:
     # recente -- list_open() ja devolve a lista completa, mais recente primeiro.
     from . import decision_inbox as inbox
     abertos = inbox.list_open()
-    cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", "")}
+    cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", ""), "label": c.get("label", "")}
              for c in abertos]
     return 200, {"ok": True, "cards": cards}
 

@@ -1,6 +1,6 @@
 # GATE-20261223-07 — Plano: erro ao abrir, botões, execução e edição
 
-**Estado:** aberto. **Fase:** 2 e 8. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** Fase 2 implementada, Fase 8 aberta. **Fase:** 2 e 8. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -38,10 +38,12 @@ Médio a alto na autorização: vínculo com hash e sessão é obrigatório.
 
 ## Aceite
 
-- [ ] Executar fora do terminal inicia a implementação; botões do chat respondem, inclusive vencidos; plano editável.
+- [ ] (gate) Executar fora do terminal inicia a implementação; botões do chat respondem, inclusive vencidos; plano editável.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
+- Implementado (Fase 2): `GK_UI` deixa de ser sobrescrito, e os botões da tela de plano voltam; card vencido perde os botões e o clique atrasado recebe resposta (`suite_core/ask_registry.py`); falha de rede não encerra a espera; `_approved_plan_output` responde o `PermissionRequest` de `ExitPlanMode` quando hash e sessão conferem.
+- Não provado: se esse allow basta para iniciar a execução ao vivo. Depende da sonda da Fase 0.
+- Edição do plano, notas e diff: Fase 8, em aberto.
+- Gate ao vivo: pendente, após a Reinstalação 1.

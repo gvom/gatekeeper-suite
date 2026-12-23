@@ -1,6 +1,6 @@
 # GATE-20261223-01 — Decisão de plano não aparece na aba Ações
 
-**Estado:** aberto. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -29,10 +29,10 @@ Baixo. O dedup mais estrito pode repetir um aviso quando a entrega é incerta.
 
 ## Aceite
 
-- [ ] Plano pendente aparece em Ações com Executar, Modificar e Abrir.
+- [ ] (gate) Plano pendente aparece em Ações com Executar, Modificar e Abrir.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
+- Implementado: `session_id` vai do pedido ao card (`plan_review/manual.py`, `telegram.py`); `delivered` diz se saiu; `plan_gate` só marca "enviado" quando saiu. A aba Ações mostra o plano com Executar, Modificar e Abrir (`app.js`).
+- Gate ao vivo: pendente, após a Reinstalação 1.

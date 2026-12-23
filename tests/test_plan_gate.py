@@ -209,6 +209,8 @@ class InertTests(GateTestCase):
 
 
 class _CanalFalso:
+    delivered = True
+
     def __init__(self, resposta, disponivel=True):
         self.resposta = resposta
         self.disponivel = disponivel

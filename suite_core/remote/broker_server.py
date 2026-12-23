@@ -53,6 +53,9 @@ GC_EVERY_S = 60.0
 # token revogado que renovasse o lease para sempre mataria também o fallback legado — o dono
 # ficaria sem remoto nos dois modos até matar o processo à mão.
 NO_SUCCESS_MAX_S = 300.0
+# Um tique a cada TICK_S; salto maior que SUSPEND_GAP_S entre dois deles e o computador suspenso.
+TICK_S = 5.0
+SUSPEND_GAP_S = 30.0
 # Cadência do long-poll interno do /v1/updates/read enquanto espera update novo.
 READ_WAIT_STEP_S = 0.2
 # "Atividade recente" para o dreno do shutdown: leitura aberta agora, ou heartbeat neste prazo.
@@ -148,6 +151,10 @@ class BrokerServer:
         # problema segue — sem afogar o log e sem silenciar de vez.
         self._falha_pesca_classe = ""
         self._falhas_pesca_seguidas = 0
+        # Tempo sem resposta descontando o computador suspenso (ver `_sem_resposta_s`).
+        self._relogio_lock = threading.Lock()
+        self._ultimo_ok = self._ultimo_tique = clock()
+        self._suspenso_s = 0.0
         self.port: Optional[int] = None
 
     # ── ciclo de vida ────────────────────────────────────────────────────────
@@ -194,7 +201,7 @@ class BrokerServer:
         # So quem ANUNCIOU limpa: uma instancia cujo start falhou por lease ocupado nao pode,
         # no stop() de limpeza do chamador, apagar a porta e o segredo do broker VIVO.
         self._anunciado = True
-        for alvo in (self._httpd.serve_forever, self._poll_loop, self._gc_loop):
+        for alvo in (self._httpd.serve_forever, self._poll_loop, self._gc_loop, self._tick_loop):
             t = threading.Thread(target=alvo, daemon=True)
             t.start()
             self._threads.append(t)
@@ -238,10 +245,39 @@ class BrokerServer:
         if self._lease is not None:
             self._lease.release()
 
+    # ── tempo acordado ───────────────────────────────────────────────────────
+
+    def _tick_loop(self) -> None:
+        while not self._parar.wait(TICK_S):
+            self._tique()
+
+    def _lacuna_s(self, agora: float) -> float:
+        """Salto entre dois tiques: com o processo rodando ele nunca passa de poucos segundos."""
+        lacuna = agora - self._ultimo_tique
+        return lacuna if lacuna > SUSPEND_GAP_S else 0.0
+
+    def _tique(self) -> None:
+        with self._relogio_lock:
+            agora = self._clock()
+            self._suspenso_s += self._lacuna_s(agora)
+            self._ultimo_tique = agora
+
+    def _marca_pesca_ok(self) -> None:
+        with self._relogio_lock:
+            self._ultimo_ok = self._ultimo_tique = self._clock()
+            self._suspenso_s = 0.0
+
+    def _sem_resposta_s(self) -> float:
+        """Segundos acordado sem resposta do Telegram. Hibernar nao e poller travado: encerrar ali
+        deixava o celular sem backend justamente quando o computador voltava."""
+        with self._relogio_lock:
+            agora = self._clock()
+            return agora - self._ultimo_ok - self._suspenso_s - self._lacuna_s(agora)
+
     # ── poller ───────────────────────────────────────────────────────────────
 
     def _poll_loop(self) -> None:
-        ultimo_ok = self._clock()
+        self._marca_pesca_ok()
         while not self._parar.is_set():
             try:
                 offset = self._state.poll_offset()
@@ -269,7 +305,7 @@ class BrokerServer:
                     self._log(f"[BROKER] pesca recusada: {classe} (error_code={codigo})")
                     self._parar.wait(max(1.0, float(espera or 0)))
                 else:
-                    ultimo_ok = self._clock()
+                    self._marca_pesca_ok()
                     self._registra_pesca_ok()
                     lote = resposta.get("result")
                     lote = lote if isinstance(lote, list) else []
@@ -299,9 +335,10 @@ class BrokerServer:
                 # NENHUM caminho do corpo pode pular a renovacao (o `continue` de uma versao
                 # anterior pulava — e o lease envelhecia ate ser roubado por um poller legado).
                 # Cadencia de ciclo (<= ~25s) muito abaixo do stale_after (600s).
-                if (self._clock() - ultimo_ok) > NO_SUCCESS_MAX_S:
+                sem_resposta = self._sem_resposta_s()
+                if sem_resposta > NO_SUCCESS_MAX_S:
                     self._log("[BROKER] sem resposta ok ha "
-                              f"{int(self._clock() - ultimo_ok)}s; encerrando e soltando o lease")
+                              f"{int(sem_resposta)}s; encerrando e soltando o lease")
                     self._parar.set()
                 if not self._parar.is_set() and self._lease is not None \
                         and not self._lease.renew():

@@ -1,6 +1,6 @@
 # GATE-20261223-09 — "Backend indisponível" após queda ou hibernação
 
-**Estado:** aberto. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -28,10 +28,10 @@ O navegador não distingue PC desligado de PC sem internet: o texto cita os dois
 
 ## Aceite
 
-- [ ] Reconecta sozinha após acordar; texto diz a causa.
+- [ ] (gate) Reconecta sozinha após acordar; texto diz a causa.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
+- Implementado: timeout de 8 s e erro com causa em `app.js`, textos por causa em pt/en; `broker_server.py` trata salto de relógio como suspensão.
+- Gate ao vivo: pendente, após a Reinstalação 1.

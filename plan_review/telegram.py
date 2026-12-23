@@ -18,7 +18,6 @@ pergunta, sem confirmar o acumulado que pertence a outro consumidor.
 """
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -105,6 +104,11 @@ class PlanDecisionChannel:
         except Exception:
             return False
 
+    @property
+    def delivered(self) -> bool:
+        """A ultima pergunta chegou ao Telegram."""
+        return bool(getattr(self._bridge, "last_ask_delivered", False))
+
     def ask_decision(self, prompt: str, *, offer_panel: bool = False,
                      context: Optional[dict] = None) -> Answer:
         """Mostra os botões e espera. Sem resposta no prazo devolve `Answer()` vazio.
@@ -166,7 +170,7 @@ class PlanDecisionChannel:
                 "goal_hint": str(context.get("goal_hint") or ""),
                 "plan_file_path": str(context.get("plan_file_path") or ""),
             }, list(options), float(self._timeout),
-                session_id=os.environ.get("CLAUDE_SESSION_ID", ""))
+                session_id=str(context.get("session_id") or ""))
             linha = web_app_row("plan", card_id=card.id)
             return card.id, ([linha] if linha else [])
         except Exception:

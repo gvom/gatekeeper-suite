@@ -296,7 +296,8 @@ def _so_botoes(configuracao, stdin_text: Optional[str]) -> int:
                           panel_available=painel is not None, run_panel=painel)
         if decisao.kind == protocol.PENDING:
             return 0
-        _marca_card_enviado(pedido)
+        if canal.delivered:
+            _marca_card_enviado(pedido)
         return _emit(protocol.to_hook_output(decisao,
                                              hook_event_name=pedido.hook_event_name
                                              or "PreToolUse"))

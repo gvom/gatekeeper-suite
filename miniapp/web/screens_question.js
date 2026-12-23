@@ -301,6 +301,10 @@
       if (!perguntas.length) { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
       if (json.payload.context) root.appendChild(contexto(h, json.payload.context));
       montar(ctx, h, root, cardId, perguntas);
-    }).catch(function () { limpar(); root.appendChild(h.el('p', 'err', L.unavailable)); });
+    }).catch(function (erro) {
+      limpar();
+      if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
+      h.fallback(erro, function () { h.go('question', { card: cardId }); });
+    });
   };
 })();

@@ -7320,6 +7320,7 @@ _FALLBACK_PT = {
     "reason_remote_unknown": "[REMOTE] resposta desconhecida",
     "reason_reused": "{reason} (reusada no re-ask da regra nativa)",
     "reason_edit_safe": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
+    "reason_plan_approved": "Plano aprovado por você para execução",
     "reason_delivery": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
     "reason_ticket_cited": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
     "reason_suite_cli": "[Suite] consulta ou registro de fase da própria sessão",
@@ -8677,6 +8678,39 @@ NOTIFY_PLAN_READY = os.getenv("GATEKEEPER_NOTIFY_PLAN_READY", "true").lower() ==
 PLAN_NOTIFY_FILE = _gatekeeper_path("gatekeeper_plan_notify.json")
 PLAN_NOTIFY_TTL = 6 * 3600.0    # mesma sessao+plano nao repete o rotulo dentro disto
 PLAN_NOTIFY_MAX = 50
+
+
+def _approved_plan_output(event: dict) -> Optional[dict]:
+    """Allow do `PermissionRequest` de um plano que o dono ja mandou executar; None se nao for ele.
+
+    O `allow` do PreToolUse nao fecha o dialogo do plano: sem isto, Executar no Telegram ainda
+    esperava um segundo sim no terminal. Vale so para o mesmo texto, sessao e pedido autorizados, e
+    nunca para plano de subagente. Na duvida, None: o terminal pergunta.
+    """
+    entrada = event.get("tool_input")
+    if (event.get("hook_event_name") != "PermissionRequest" or event.get("agent_id")
+            or not isinstance(entrada, dict) or not entrada):
+        return None
+    try:
+        from plan_review import protocol
+        from plan_review import store as plan_store
+        pedido = protocol.build_request(event)
+        if not pedido.plan or not plan_store.default_path().is_file():
+            return None
+        loja = plan_store.PlanReviewStore()
+        try:
+            ciclo = plan_store.compute_cycle_id(pedido.session_id, pedido.prompt_id)
+            texto = plan_store.revision_hash(pedido.plan)
+            if not (loja.authorizes(ciclo, texto) and loja.owner_approved(ciclo, texto)):
+                return None
+        finally:
+            loja.close()
+    except Exception as e:
+        log(f"[PLAN-READY] autorizacao ilegivel: {type(e).__name__}: {e}")
+        return None
+    # O dono aprovou o texto, nao as permissoes que o plano pede junto: essas ficam de fora.
+    entrada = {k: v for k, v in entrada.items() if k != "allowedPrompts"}
+    return build_output("PermissionRequest", "allow", _t("reason_plan_approved"), updated_input=entrada)
 
 
 def _miniapp_row(screen: str, **kw):
@@ -10623,6 +10657,11 @@ def main() -> None:
     if tool_name == QUESTION_TOOL:
         _handle_question_event(event)
     if tool_name == "ExitPlanMode":
+        liberado = _approved_plan_output(event)
+        if liberado is not None:
+            log("[PLAN-READY] plano ja autorizado pelo dono; execucao liberada")
+            print(json.dumps(liberado, ensure_ascii=False))
+            sys.exit(0)
         # P09 (tópico 12): antes de sair, o rotulo "plano pronto" — o dono descobria o
         # plano parado so voltando ao terminal. Best-effort; dedup por sessao+plano.
         try:
