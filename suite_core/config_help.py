@@ -442,6 +442,11 @@ _OUTROS = {
         "Quanto esperar a sua resposta antes de devolver a decisão ao terminal. Maior dá mais tempo "
         "para você responder e prende a ferramenta esperando. Vale para permissão, pergunta e "
         "elicitação, nos dois modos.",
+    "GATEKEEPER_DUAL_SURFACE":
+        "Abre a pergunta, a permissão ou o plano no terminal na hora e manda a mesma pergunta ao "
+        "Telegram e à Mini App. Vale a primeira resposta, e os outros lugares fecham sozinhos. Não há "
+        "prazo na prática (até 96 horas). Precisa do modo híbrido e vale para sessões abertas depois "
+        "da mudança. Desligado, a suíte espera primeiro o celular e só depois abre o terminal.",
     "GATEKEEPER_CLOSE_ON_LOCAL":
         "Só no modo legado (o híbrido já faz isso por padrão): quando você decide no terminal e a "
         "ferramenta roda, a mensagem que ficou no Telegram é encerrada na hora, em vez de esperar "
@@ -449,8 +454,9 @@ _OUTROS = {
         "continuar exatamente como sempre foi.",
     "GATEKEEPER_REMOTE_MODE":
         "Fluxo da permissão remota. `legacy` é o comportamento de sempre: a suíte envia os botões e "
-        "fica esperando a sua resposta antes de liberar o terminal. `hybrid` abre o diálogo do "
-        "terminal na hora e deixa o Telegram responder em paralelo, valendo o primeiro que chegar; "
+        "fica esperando a sua resposta antes de liberar o terminal. `hybrid` tem um só "
+        "leitor do Telegram para todas as sessões, então pedidos simultâneos não se atrapalham. Para "
+        "responder no terminal e no celular ao mesmo tempo, ligue também `GATEKEEPER_DUAL_SURFACE`; "
         "exige broker, channel e uma versão recente do Claude Code, e ainda é experimental. A troca "
         "vale a partir da próxima chamada de ferramenta; um processo já em curso mantém o modo com "
         "que começou, para não trocar de canal no meio de uma operação. Trocar não apaga a "

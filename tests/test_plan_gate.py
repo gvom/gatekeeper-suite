@@ -115,9 +115,10 @@ class UndecidedTests(GateTestCase):
         finally:
             loja.close()
 
-    def test_the_hook_event_name_is_echoed_back(self):
-        _codigo, envelope = self._roda(payload(evento="PermissionRequest"))
-        self.assertEqual(envelope["hookSpecificOutput"]["hookEventName"], "PermissionRequest")
+    def test_the_dialog_event_is_left_alone_with_the_dual_surface_off(self):
+        # Quem libera o `PermissionRequest` de um plano ja executado e o gatekeeper
+        # (`_approved_plan_output`); este gate so entra com GATEKEEPER_DUAL_SURFACE.
+        self.assertEqual(self._roda(payload(evento="PermissionRequest")), (0, None))
 
 
 class ApprovedTests(GateTestCase):
@@ -142,13 +143,10 @@ class ApprovedTests(GateTestCase):
         self.assertEqual(interno["updatedInput"]["plan"], PLANO)
         self.assertEqual(interno["updatedInput"]["planFilePath"], "/p/plan.md")
 
-    def test_the_second_event_of_an_approved_plan_is_also_allowed(self):
-        # O `PermissionRequest` so aparece quando o hook se abstem, mas se aparecer nao pode
-        # bloquear o que ja foi liberado.
+    def test_the_second_event_of_an_approved_plan_is_never_blocked(self):
         self._aprova()
         self._roda(payload(evento="PreToolUse"))
-        _codigo, envelope = self._roda(payload(evento="PermissionRequest"))
-        self.assertEqual(self._decisao(envelope), "allow")
+        self.assertEqual(self._roda(payload(evento="PermissionRequest")), (0, None))
 
     def test_an_approval_of_another_plan_does_not_allow_this_one(self):
         # O caso central: aprovacao velha nao autoriza plano novo.

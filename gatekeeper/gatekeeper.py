@@ -6923,9 +6923,70 @@ class _NetworkDrop:
         return agora - self._since >= self._FOR_S
 
 
+# Pergunta aberta no terminal e no Telegram ao mesmo tempo (GATE-20261223-23). Preenchido so no
+# `PermissionRequest` com GATEKEEPER_DUAL_SURFACE: a espera deixa de ter o prazo curto.
+_DUAL: dict = {"id": "", "wait": None, "answer": None, "scope": None}
+
+
+def _dual_module():
+    try:
+        from suite_core import dual_surface
+        return dual_surface
+    except Exception:
+        return None
+
+
+def _open_dual_wait(event: dict) -> None:
+    modulo = _dual_module()
+    if modulo is None or event.get("tool_name") == "ExitPlanMode" or not modulo.waits_here(event):
+        return
+    modulo.reap()
+    escopo = modulo.waiting(str(event.get("session_id") or ""))
+    _DUAL.update(id=secrets.token_hex(4), scope=escopo, wait=escopo.__enter__(), answer=modulo.LocalAnswer(event))
+
+
+def _close_dual_wait() -> None:
+    escopo = _DUAL["scope"]
+    _DUAL.update(wait=None, answer=None, scope=None)
+    if escopo is not None:
+        escopo.__exit__(None, None, None)
+
+
+def _dual_note(**campos) -> None:
+    if _DUAL["wait"] is not None:
+        _DUAL["wait"].note(**campos)
+
+
+def _own_scope(session_id: str, cache_key: str) -> str:
+    """Escopo do pedido. Com o dialogo aberto cada espera e um pedido proprio: outra chamada igual,
+    anterior ou paralela, nunca empresta a resposta nem a mensagem."""
+    escopo = _ask_scope(session_id, cache_key)
+    return f"{escopo}:{_DUAL['id']}" if escopo and _DUAL["wait"] is not None else escopo
+
+
+def _human_wait() -> float:
+    """Quanto esperar o dono: com o dialogo aberto ao lado nao ha pressa."""
+    return float(_dual_module().WAIT_S if _DUAL["wait"] is not None else REMOTE_TIMEOUT)
+
+
+def _answered_at_terminal() -> bool:
+    return _DUAL["answer"] is not None and _DUAL["answer"].given()
+
+
+def _ask_owner_is_gone(entry: dict) -> bool:
+    """Espera longa cujo processo morreu: o terminal respondeu e o Claude Code matou o hook."""
+    if not entry.get("wait"):
+        return False
+    try:
+        from suite_core.locks import pid_alive
+        return not pid_alive(int(entry.get("pid") or 0))
+    except Exception:
+        return False
+
+
 def _remote_ask_deadline(entry: dict) -> float:
     try:
-        return float(entry.get("ts", 0)) + REMOTE_TIMEOUT
+        return float(entry.get("ts", 0)) + float(entry.get("wait") or REMOTE_TIMEOUT)
     except (TypeError, ValueError):
         return 0.0
 
@@ -7015,7 +7076,9 @@ def _remote_ask_prune(store: dict, now: float) -> None:
             _idade = now - float(entry.get("ts", 0))
         except (TypeError, ValueError):
             continue
-        if _idade > 2 * REMOTE_TIMEOUT:
+        if _ask_owner_is_gone(entry):
+            entry["state"] = ASK_RESOLVED_LOCAL
+        elif _idade > max(2 * REMOTE_TIMEOUT, float(entry.get("wait") or 0)):
             if entry.get("message_id"):
                 entry["state"] = ASK_EXPIRED          # entra na fila do sweep
             else:
@@ -7236,6 +7299,7 @@ def _remote_ask_open(cache_key: str, nonce: str, text: str) -> bool:
             "state_ts": now,
             "text": text,
             "attempts": 0,
+            **({"wait": _human_wait(), "pid": os.getpid()} if _DUAL["wait"] is not None else {}),
         }
         if cache_key:
             (store.setdefault("active", {}))[cache_key] = nonce
@@ -8268,8 +8332,9 @@ def _miniapp_question_card(questions: List[dict], context: str, session_id: str 
                                                "preview": redact(str(o.get("preview") or ""))[:2000]}
                                               for o in _question_options(q)]} for q in questions],
                    "context": redact(str(context or ""))[:QUESTION_CONTEXT_CHARS or 1500]}
-        card = inbox.post_card("question", payload, opcoes, float(REMOTE_TIMEOUT),
+        card = inbox.post_card("question", payload, opcoes, _human_wait(),
                                session_id=session_id)
+        _dual_note(card=card.id)
         linha = web_app_row(MINIAPP_FLOW_QUESTION, card_id=card.id)
         return card.id, linha
     except Exception as e:
@@ -8535,6 +8600,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                         return None
                     result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
                     message_id = result.get("message_id")
+                    _dual_note(message_id=message_id)
                 else:
                     _tg_api("editMessageText", {
                         "chat_id": REMOTE_CHAT_ID, "message_id": message_id, "text": text,
@@ -8561,6 +8627,10 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                         done.append(f"{_q.get('header') or ''}: {_labels}".strip(": "))
                     log("[QUESTION] respondido pela Mini App")
                     return chosen
+                if _answered_at_terminal():
+                    log("[QUESTION] respondido no terminal; encerrando o formulario remoto")
+                    _QUESTION_LAST_EXIT["motivo"] = "local"
+                    return None
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     log("[QUESTION] prazo esgotado; decisao fica no terminal")
@@ -8898,6 +8968,19 @@ def _approved_plan_output(event: dict) -> Optional[dict]:
     return build_output("PermissionRequest", "allow", _t("reason_plan_approved"), updated_input=entrada)
 
 
+def _plan_card_goes_with_dialog(event: dict) -> bool:
+    """O `plan_gate.py` manda o card deste plano junto do dialogo; o aviso solto seria repetido."""
+    try:
+        from suite_core import dual_surface
+        from plan_review.config import load_config
+        if event.get("agent_id") or not (dual_surface.enabled() and dual_surface.plan_hook_installed()):
+            return False
+        configuracao = load_config()
+        return bool(configuracao.is_active() or configuracao.buttons_only())
+    except Exception:
+        return False
+
+
 def _miniapp_row(screen: str, **kw):
     """Linha `web_app` da Mini App (Arco C), ou None. Mesma guarda de import do `_t`: o guardiao
     e arquivo unico e `suite_core` pode nao estar importavel — nesse caso o chat fica como esta."""
@@ -8988,7 +9071,7 @@ def _session_has_pending_remote(session_id: str) -> bool:
     for entrada in (_remote_ask_load().get("asks") or {}).values():
         if (isinstance(entrada, dict) and str(entrada.get("state")) == ASK_PENDING
                 and str(entrada.get("cache_key") or "").startswith(prefixo)
-                and agora - float(entrada.get("ts") or 0) < REMOTE_TIMEOUT + 30):
+                and agora < _remote_ask_deadline(entrada) + 30 and not _ask_owner_is_gone(entrada)):
             return True
     return False
 
@@ -9216,12 +9299,16 @@ def _question_autonomous_notice(event: dict, answers: dict, fonte: str) -> None:
 
 def _question_resend_on_dialog(event: dict, questions: List[dict], sessao: str) -> Optional[dict]:
     """Reenvia a pergunta vencida enquanto o dialogo espera no terminal. updated_input ou None."""
-    folga = max(0.0, float(_hook_remaining()) - 15.0)
-    prazo = min(float(REMOTE_TIMEOUT), folga)
-    if prazo < 10.0:
-        log("[QUESTION] PermissionRequest: sem tempo de hook para reenviar; terminal decide")
-        return None
-    log("[QUESTION] PermissionRequest: formulario anterior venceu; reenviando com botoes")
+    if _DUAL["wait"] is not None:
+        prazo = _human_wait()
+        log("[QUESTION] PermissionRequest: dialogo aberto no terminal; enviando com botoes")
+    else:
+        folga = max(0.0, float(_hook_remaining()) - 15.0)
+        prazo = min(float(REMOTE_TIMEOUT), folga)
+        if prazo < 10.0:
+            log("[QUESTION] PermissionRequest: sem tempo de hook para reenviar; terminal decide")
+            return None
+        log("[QUESTION] PermissionRequest: formulario anterior venceu; reenviando com botoes")
     try:
         contexto = _question_transcript_context(event)
     except Exception:
@@ -9233,15 +9320,19 @@ def _question_resend_on_dialog(event: dict, questions: List[dict], sessao: str) 
         return None
     if not chosen or len(chosen) != len(questions):
         return None
-    answers = _question_answers(questions, chosen)
+    answers = _question_answers(questions, chosen, _QUESTION_EXTRAS.get("other"))
     if len(answers) != len(questions):
         return None
     _tn, tool_input = _resolve_tool_info(event)
     updated = dict(tool_input) if isinstance(tool_input, dict) else {"questions": questions}
     updated["answers"] = answers
-    _question_record(sessao, questions, QUESTION_OUTCOME_ANSWERED, updated_input=updated,
-                     tool_use_id=str(event.get("tool_use_id") or ""), source="telegram-reenvio")
-    _question_mark_used(sessao, questions)
+    anotacoes = _question_annotations(questions, _QUESTION_EXTRAS.get("notes"))
+    if anotacoes:
+        updated["annotations"] = anotacoes
+    if _DUAL["wait"] is None:
+        _question_record(sessao, questions, QUESTION_OUTCOME_ANSWERED, updated_input=updated,
+                         tool_use_id=str(event.get("tool_use_id") or ""), source="telegram-reenvio")
+        _question_mark_used(sessao, questions)
     log(f"[QUESTION] respondido no reenvio: {answers}")
     return updated
 
@@ -9263,6 +9354,9 @@ def _handle_question_event_inner(event: dict) -> None:
     # recebe AskUserQuestion porque `main()` despacha por `tool_name == QUESTION_TOOL`.
     if hook_event != "PreToolUse":
         gravada = _question_lookup(sessao, questions)
+        if _DUAL["wait"] is not None and not (
+                _is_autonomous(sessao) and str((gravada or {}).get("source") or "").startswith("autonomo")):
+            gravada = None  # resposta humana guardada e de outra chamada: aqui o dono ainda nao respondeu
         resposta = (gravada or {}).get("updated_input") \
             if (gravada or {}).get("outcome") == QUESTION_OUTCOME_ANSWERED else None
         if isinstance(resposta, dict) and resposta.get("answers"):
@@ -9275,7 +9369,7 @@ def _handle_question_event_inner(event: dict) -> None:
         # hook; a resposta decide o dialogo. "Decidir no terminal" escolhido pelo dono vale.
         if (hook_event == "PermissionRequest" and REMOTE_ENABLED and questions
                 and (gravada or {}).get("source") != "dono-local"
-                and not _is_autonomous(sessao)):
+                and (_DUAL["wait"] is not None or not _is_autonomous(sessao))):
             reenvio = _question_resend_on_dialog(event, questions, sessao)
             if reenvio:
                 _emit_question_output(build_output(hook_event, "allow",
@@ -9316,6 +9410,12 @@ def _handle_question_event_inner(event: dict) -> None:
             _emit_question_output(build_output(
                 "PreToolUse", "allow", _t("reason_question_autonomous", fonte=fonte), auto_input))
         log("[QUESTION] modo autonomo sem resposta montavel (pergunta sem opcoes); segue o fluxo normal")
+
+    _dual = _dual_module()
+    if REMOTE_ENABLED and questions and _dual is not None and _dual.hands_over(event):
+        # O dialogo abre ja; o PermissionRequest desta chamada leva a pergunta ao Telegram.
+        log("[QUESTION] terminal e Gatekeeper juntos; a pergunta segue no PermissionRequest")
+        _emit_question_output(build_output("PreToolUse", "allow", reason, None))
 
     if REMOTE_ENABLED and questions:
         # P09: contexto do terminal junto da pergunta. Best-effort — sem transcript,
@@ -9433,7 +9533,8 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
             "reason": redact(str(reason))[:300], "text": str(text)[:4000],
             "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
-        }, list(_MINIAPP_PERMISSION_CODES), float(REMOTE_TIMEOUT), session_id=session_id)
+        }, list(_MINIAPP_PERMISSION_CODES), _human_wait(), session_id=session_id)
+        _dual_note(card=card.id)
         return card.id
     except Exception as e:
         log(f"[REMOTE] miniapp indisponivel ({type(e).__name__}); permissao so no chat")
@@ -9722,12 +9823,12 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
     # resposta gera uma segunda pergunta e invalida o nonce da primeira.
     # Escopo por sessao: ver `_ask_scope`. A partir daqui `cache_key` nunca e usada crua como
     # identidade de pedido remoto.
-    escopo = _ask_scope(event.get("session_id", ""), cache_key)
+    escopo = _own_scope(event.get("session_id", ""), cache_key)
     _active_nonce, _active = _remote_ask_active(escopo)
     # REMOTE_TIMEOUT e o prazo do dono responder, contado do envio da mensagem — nao um
     # prazo novo por evento de hook. O mesmo tool call chega como PreToolUse e depois
     # como PermissionRequest; reiniciar o relogio dobrava a espera antes do prompt local.
-    deadline = time.time() + REMOTE_TIMEOUT
+    deadline = time.time() + _human_wait()
     # `decided`/`message_id` alimentam o `finally` de finalizacao no fim da funcao. Sao locais
     # de proposito: o finally nao pode fazer I/O para descobrir se houve decisao.
     decided = False
@@ -9775,7 +9876,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 except Exception as _e_exp:
                     log(f"[REMOTE] expiracao do pedido anterior falhou: {type(_e_exp).__name__}")
                 nonce, message_id, _reused, _reenviar_vencido = "", None, False, True
-                deadline = time.time() + REMOTE_TIMEOUT
+                deadline = time.time() + _human_wait()
             else:
                 if time.time() < deadline:
                     log(f"[REMOTE] reuso com resto <{_piso_reuso:.0f}s; expirando agora")
@@ -9899,6 +10000,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         _sent_result = sent.get("result")
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
         _remote_ask_sent(nonce, message_id)
+        _dual_note(message_id=message_id)
         # O INSTANTE do envio no log (SUB-ETAPA-B-20260814-01-07): a investigacao do "2S em
         # serie" so fechou por evidencia indireta porque nenhuma linha marcava quando o
         # sendMessage aconteceu. So identificadores — nonce, message_id, sessao curta, elapsed.
@@ -10092,6 +10194,10 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                         and str(_entrada_agora.get("state")) != ASK_PENDING):
                     log("[REMOTE] pedido resolvido em outro caminho; encerrando a espera")
                     return "ask", reason
+                if _answered_at_terminal() and _remote_ask_cas(nonce, (ASK_PENDING,), ASK_RESOLVED_LOCAL):
+                    log("[REMOTE] respondido no terminal; encerrando a mensagem remota")
+                    _remote_ask_close_retry(nonce)
+                    return "ask", reason
 
         log("[REMOTE] timeout sem resposta; ask local")
         return "ask", reason
@@ -10150,6 +10256,7 @@ def _manifest_open_interaction(session_id: str, interaction_id: str, tipo: str, 
     _MANIFEST_OUTCOME.clear()
     if not session_id:
         return
+    _dual_note(interaction=interaction_id)
     try:
         from suite_core.run_manifest import ManifestStore
         loja = ManifestStore()
@@ -10218,7 +10325,7 @@ def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
         # para a cabeca" da Fase 2). O hash e obrigatorio: `_ask_scope` carrega a cache_key crua,
         # e rotulo vai para log e disco do broker. `_ask_scope` inclui o session_id, entao duas
         # sessoes com o mesmo comando (2S) seguem com rotulos e cursores proprios.
-        _escopo_ask = _ask_scope(event.get("session_id", ""), cache_key)
+        _escopo_ask = _own_scope(event.get("session_id", ""), cache_key)
         _rotulo = (f"permission:{hashlib.sha256(_escopo_ask.encode('utf-8')).hexdigest()[:8]}"
                    if _escopo_ask else f"permission:{secrets.token_hex(4)}")
         with telegram_consumer(_rotulo):
@@ -10807,6 +10914,7 @@ def main() -> None:
     try:
         _run_hook()
     finally:
+        _close_dual_wait()
         _close_permission_call()
 
 
@@ -10884,6 +10992,10 @@ def _run_hook() -> None:
         sys.exit(0)
 
     _open_permission_call(event)
+    try:
+        _open_dual_wait(event)
+    except Exception as e:
+        log(f"AVISO dual: {type(e).__name__}: {e}")
     _validate_config_once()
     try:
         from suite_core import git_push
@@ -10905,6 +11017,9 @@ def _run_hook() -> None:
         if liberado is not None:
             log("[PLAN-READY] plano ja autorizado pelo dono; execucao liberada")
             print(json.dumps(liberado, ensure_ascii=False))
+            sys.exit(0)
+        if _plan_card_goes_with_dialog(event):
+            log("[PLAN-READY] o card com botoes sai junto do dialogo; sem aviso solto")
             sys.exit(0)
         # P09 (tópico 12): antes de sair, o rotulo "plano pronto" — o dono descobria o
         # plano parado so voltando ao terminal. Best-effort; dedup por sessao+plano.
@@ -10974,7 +11089,7 @@ def _run_hook() -> None:
     # auditoria: chave 77079dc8, PreToolUse `allow/remoto` e PermissionRequest redecidido por
     # `autonomo`, que poderia ter negado por cima do sim do dono. Vale tambem para tier alto.
     _dono_decidiu = False
-    if hook_event == "PermissionRequest" and REMOTE_ENABLED:
+    if hook_event == "PermissionRequest" and REMOTE_ENABLED and _DUAL["wait"] is None:
         try:
             _n_dono, _reg_dono = _remote_ask_active(_ask_scope(event.get("session_id", ""), key))
             _reuso_dono = _remote_answered_decision(_reg_dono)
@@ -11050,7 +11165,12 @@ def _run_hook() -> None:
 
         # Se ainda 'ask' (resolver não agiu / hard-stop / fail-safe): comportamento clássico.
         if decision == "ask":
-            if REMOTE_ENABLED:
+            _dual = _dual_module()
+            if REMOTE_ENABLED and _dual is not None and _dual.hands_over(event):
+                # O dialogo abre ja; o PermissionRequest desta chamada leva o pedido ao Telegram.
+                log("[REMOTE] terminal e Gatekeeper juntos; o pedido segue no PermissionRequest")
+                reason = reason + (_autonomous_hint() if not _is_autonomous(sid) else "")
+            elif REMOTE_ENABLED:
                 try:
                     rdecision, rreason = remote_ask(ev_risk, _tn, _ti, tier, reason, key)
                     if rdecision in ("allow", "ask", "deny"):

@@ -34,14 +34,19 @@ _PREFIXOS = ("GATEKEEPER_", "QWEN_GUARDIAN_", "GOVERNOR_")
 HERDADAS_DO_DONO: dict = {}
 
 
+# Já na importação, e não só na fixture: o pytest importa os módulos de teste antes de qualquer
+# fixture, e `import gatekeeper` no topo de um deles fixava os caminhos de estado em `~/.claude`.
+HERDADAS_DO_DONO.update({k: v for k, v in os.environ.items()
+                         if k.startswith(_PREFIXOS) or k == "CLAUDE_CONFIG_DIR"})
+for _chave in HERDADAS_DO_DONO:
+    os.environ.pop(_chave, None)
+_COLETA = tempfile.TemporaryDirectory(prefix="gk-coleta-", ignore_cleanup_errors=True)
+os.environ["CLAUDE_CONFIG_DIR"] = _COLETA.name
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _ambiente_isolado():
-    salvos = {k: v for k, v in os.environ.items()
-              if k.startswith(_PREFIXOS) or k == "CLAUDE_CONFIG_DIR"}
-    HERDADAS_DO_DONO.clear()
-    HERDADAS_DO_DONO.update(salvos)
-    for chave in salvos:
-        os.environ.pop(chave, None)
+    salvos = dict(HERDADAS_DO_DONO)
     # `CLAUDE_CONFIG_DIR` decide onde ficam settings.json, cofre, retrato e todos os arquivos de
     # estado. Apontar para um temporário é o que impede a suíte de tocar a instalação viva.
     with tempfile.TemporaryDirectory(prefix="gk-suite-") as base:
@@ -53,3 +58,12 @@ def _ambiente_isolado():
                           if k.startswith(_PREFIXOS) or k == "CLAUDE_CONFIG_DIR"]:
                 os.environ.pop(chave, None)
             os.environ.update(salvos)
+
+
+@pytest.fixture(autouse=True)
+def _sem_memo_do_git():
+    """`gatekeeper.main()` liga um memo que vale para um processo, uma decisão. Aqui o processo é a
+    suíte inteira: sem desligar, um teste recebia a branch lida por outro."""
+    yield
+    from suite_core import git_push
+    git_push.MEMO = None

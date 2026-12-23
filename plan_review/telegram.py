@@ -18,6 +18,7 @@ pergunta, sem confirmar o acumulado que pertence a outro consumidor.
 """
 from __future__ import annotations
 
+import secrets
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -80,6 +81,10 @@ def build_prompt(*, goal_hint: str, plan: str, revision_hash: str, round_number:
     return "\n".join(cabecalho + [corpo])
 
 
+# Depois do toque em Modificar no chat, quanto esperar o texto.
+TEXT_WAIT_S = 600.0
+
+
 class PlanDecisionChannel:
     """Pergunta a decisão do plano. Sem canal disponível, quem decide é o terminal."""
 
@@ -90,12 +95,22 @@ class PlanDecisionChannel:
         self._timeout = max(5.0, float(timeout_s))
         self._clock = clock
         self._sleep = sleep
+        self._wait = self._answer = None
 
     def _get_bridge(self):
         if self._bridge is None:
             from governor.remote import RemoteInteractionBridge
             self._bridge = RemoteInteractionBridge(timeout=int(self._timeout))
         return self._bridge
+
+    def beside_dialog(self, wait, answer) -> None:
+        """O diálogo do terminal está aberto ao lado: registra a espera e larga se ele responder."""
+        self._wait, self._answer = wait, answer
+
+    def _beside(self) -> dict:
+        if self._wait is None:
+            return {}
+        return {"stop": self._answer.given, "on_sent": lambda mid: self._wait.note(message_id=mid)}
 
     def available(self) -> bool:
         try:
@@ -126,9 +141,9 @@ class PlanDecisionChannel:
             try:
                 if card_id:
                     escolha = self._get_bridge().ask(prompt, opcoes, extra_rows=extra_rows,
-                                                     inbox_token=card_id)
+                                                     inbox_token=card_id, **self._beside())
                 else:
-                    escolha = self._get_bridge().ask(prompt, opcoes)
+                    escolha = self._get_bridge().ask(prompt, opcoes, **self._beside())
             except Exception:
                 return Answer()
             if escolha not in (EXECUTE, MODIFY, AUTO_REVIEW):
@@ -139,7 +154,7 @@ class PlanDecisionChannel:
             do_card = getattr(self._get_bridge(), "_last_inbox_answer", None) or {}
             if card_id and str(do_card.get("value") or "") == MODIFY:
                 return Answer(kind=MODIFY, feedback=str(do_card.get("feedback") or ""))
-            texto = self.ask_text(_t("pr_modify_prompt"))
+            texto = self.ask_text(_t("pr_modify_prompt"), timeout_s=min(self._timeout, TEXT_WAIT_S))
             # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
             # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
             return Answer(kind=MODIFY, feedback=texto or "")
@@ -171,6 +186,8 @@ class PlanDecisionChannel:
                 "plan_file_path": str(context.get("plan_file_path") or ""),
             }, list(options), float(self._timeout),
                 session_id=str(context.get("session_id") or ""))
+            if self._wait is not None:
+                self._wait.note(card=card.id)
             linha = web_app_row("plan", card_id=card.id)
             return card.id, ([linha] if linha else [])
         except Exception:
@@ -202,11 +219,8 @@ class PlanDecisionChannel:
         # Um rotulo por FLUXO: `ask_text` captura texto e `ask` (em `RemoteInteractionBridge`) le
         # callback. Sao dois cursores no broker, e junta-los faria um consumir o update do outro.
         #
-        # Sem id por revisao: a classe nao guarda o hash — `build_prompt` o recebe por parametro e
-        # nao o retem —, e inventar um atributo so para o rotulo seria estado novo por causa de um
-        # log. Uma revisao por vez e o que o fluxo faz, entao a familia basta. Se um dia houver
-        # concorrencia entre revisoes, o id entra aqui, recortado em 16 caracteres, que e o teto.
-        escopo = telegram_consumer("plan-review-text")
+        # Com o id sorteado, dois planos pedindo mudancas ao mesmo tempo nao dividem o cursor.
+        escopo = telegram_consumer(f"plan-review-text:{secrets.token_hex(4)}")
         escopo.__enter__()
         try:
             offset = 0

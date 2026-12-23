@@ -66,6 +66,14 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
             reason=tr("Sem resposta no prazo; decisão pelo terminal.",
                       "No answer in time; decide in the terminal."), **comum)
 
+    vigente = store.current_revision(ciclo.cycle_id)
+    if vigente is None or vigente.revision_hash != revisao.revision_hash:
+        # Clique na mensagem de um plano que já foi trocado: não decide nem mexe no ciclo novo.
+        return protocol.Decision(
+            kind=protocol.DEFER,
+            reason=tr("O plano mudou depois desta mensagem; decida pelo mais recente.",
+                      "The plan changed after this message; decide on the latest one."), **comum)
+
     if resposta.kind == EXECUTE:
         store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_EXECUTE",
                             actor=_actor(channel))

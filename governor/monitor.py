@@ -682,6 +682,15 @@ class Monitor:
             except Exception as erro:
                 _log(self._config, f"[MINIAPP] menu button nao reregistrado ({type(erro).__name__})")
 
+    def _close_answered_at_terminal(self) -> None:
+        """Responder no terminal mata o hook que esperava o celular; card e botoes saem por aqui."""
+        try:
+            from suite_core import dual_surface
+            if dual_surface.reap():
+                self._remote.clear_stale_buttons()
+        except Exception as erro:
+            _log(self._config, f"[DUAL] limpeza adiada ({type(erro).__name__}: {erro})")
+
     def _serve_config_ui(self) -> None:
         """Atende `/config` e os cliques da tela de configuração.
 
@@ -1043,6 +1052,7 @@ class Monitor:
                 interval = self.next_interval_s()
                 deadline = self._clock() + interval
                 while not self._stop and self._clock() < deadline:
+                    self._close_answered_at_terminal()
                     time.sleep(min(1.0, max(0.0, deadline - self._clock())))
         finally:
             lock.release()

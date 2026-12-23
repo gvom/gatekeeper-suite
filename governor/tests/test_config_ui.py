@@ -120,9 +120,15 @@ class NavigationTests(ConfigUITestCase):
         self.sessao.open()
         self._clicar(self._botoes()[0]["callback_data"])
         dados = self._dados()
-        indices = [d.rsplit(":", 1)[-1] for d in dados
-                   if ":key:" in d or ":tog:" in d]
-        chaves = {self.ui.key_at(i) for i in indices}
+        chaves, visitadas = set(), set()
+        while True:
+            chaves |= {self.ui.key_at(d.rsplit(":", 1)[-1]) for d in self._dados()
+                       if ":key:" in d or ":tog:" in d}
+            proxima = next((d for d in self._dados() if ":page:" in d and d not in visitadas), None)
+            if proxima is None:
+                break
+            visitadas.add(proxima)
+            self._clicar(proxima)
         esperadas = {s.key for s in self.reg.essentials(remote_only=True)}
         self.assertEqual(chaves, esperadas)
         # Nenhum indice de grupo mudou: o botao veio por verbo proprio, nao por _GROUPS.
@@ -253,7 +259,7 @@ class EditTests(ConfigUITestCase):
 
     def test_a_read_only_key_offers_no_value_buttons(self):
         self.sessao.open()
-        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_BACKEND_CHAIN')}")
+        self._clicar(f"c:{self.sessao.nonce}:key:{self._idx('GATEKEEPER_REMOTE_CHAT_ID')}")
         self.assertFalse(any(":set:" in d for d in self._dados()),
                          "somente leitura nao pode oferecer botao de valor")
         self.assertIn("somente leitura", self._texto().lower())

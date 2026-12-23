@@ -156,12 +156,14 @@ def _resync_hook_budget(key: str, dados: dict) -> None:
     `install.py`, que também sincroniza).
     """
     try:
-        from .hook_budget import affects_hook_budget, compute_hook_timeout, sync_hook_timeouts
+        from .hook_budget import (affects_hook_budget, compute_hook_timeout, permission_timeout,
+                                  sync_hook_timeouts)
         if not affects_hook_budget(key):
             return
         env = dados.get("env")
         env = {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
-        sync_hook_timeouts(dados, compute_hook_timeout(env))
+        limite = compute_hook_timeout(env)
+        sync_hook_timeouts(dados, limite, permission_timeout(env, limite))
     except Exception:
         pass
 

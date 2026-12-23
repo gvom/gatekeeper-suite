@@ -170,6 +170,10 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_REMOTE_TIMEOUT", "remoto", "duration_s", "200",
        "Quanto tempo esperar sua resposta antes de cair no terminal.",
        ladder=_REMOTE_LADDER, minimum=15, maximum=420, remote_editable=True, steps=(10, 30, 60), essential=True),
+    _s("GATEKEEPER_DUAL_SURFACE", "remoto", "bool", "false",
+       "Pergunta no terminal e no Gatekeeper ao mesmo tempo; responder em um resolve no outro. "
+       "Só no modo híbrido.",
+       remote_editable=True, essential=True, session_frozen=True),
     # ETAPA-B Fase 5. Opt-in do LEGADO: no hibrido o fechamento e padrao do modo e esta chave nao
     # e consultada. Default off porque o contrato "legado intocado por default" vale — a excecao
     # foi registrada na aprovacao do plano.

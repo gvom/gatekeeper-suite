@@ -77,6 +77,12 @@ HELP_EN: Dict[str, str] = {
         "budget, otherwise the attempt starts with no chance of finishing.",
     "GATEKEEPER_CLAUDE_MODEL":
         "Anthropic API model used as a backend. Changes cost and analysis depth.",
+    "GATEKEEPER_DUAL_SURFACE":
+        "Opens the question, permission or plan in the terminal at once and sends the same request "
+        "to Telegram and the Mini App. The first answer wins and the other places close by "
+        "themselves. There is no practical deadline (up to 96 hours). Needs hybrid mode and applies "
+        "to sessions opened after the change. When off, the suite waits for the phone first and only "
+        "then opens the terminal.",
     "GATEKEEPER_CLOSE_ON_LOCAL":
         "Legacy mode only (hybrid already does this by default): when you decide in the "
         "terminal and the tool runs, the message left on Telegram is closed right away, "
@@ -413,8 +419,9 @@ HELP_EN: Dict[str, str] = {
     "GATEKEEPER_REMOTE_MODE":
         "Remote permission flow. `legacy` is the usual behavior: the suite sends the "
         "buttons and waits for your answer before releasing the terminal. `hybrid` "
-        "opens the terminal dialog right away and lets Telegram answer in parallel, "
-        "first one wins; it requires the broker, the channel and a recent Claude Code, "
+        "has a single Telegram reader for every session, so simultaneous requests do not "
+        "get in each other's way. To answer in the terminal and on the phone at the same "
+        "time, turn on `GATEKEEPER_DUAL_SURFACE` too; it requires the broker, the channel and a recent Claude Code, "
         "and is still experimental. The switch applies from the next tool call; a "
         "process already running keeps the mode it started with, so the channel does "
         "not change mid-operation. Switching does not erase the other mode's "

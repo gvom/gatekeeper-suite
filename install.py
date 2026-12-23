@@ -436,9 +436,20 @@ def _gatekeeper_hook_timeout() -> int:
         return 420
 
 
+def _permission_timeouts(default: int) -> tuple:
+    """(general PermissionRequest limit, plan limit): long only for waiting next to an open dialog."""
+    try:
+        from suite_core.dual_surface import HOOK_TIMEOUT_S
+        from suite_core.hook_budget import permission_timeout, settings_env
+        return permission_timeout(settings_env(), default), HOOK_TIMEOUT_S
+    except Exception:
+        return default, default
+
+
 def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 gatekeeper_timeout: Optional[int] = None):
     gk_timeout = gatekeeper_timeout if gatekeeper_timeout is not None else _gatekeeper_hook_timeout()
+    permission_timeout, beside_dialog_timeout = _permission_timeouts(gk_timeout)
     selected = set(components)
     specs = []
     if COMPONENT_GOVERNOR in selected:
@@ -655,11 +666,26 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 True,
             ),
             (
+                # The plan dialog is open: wait for the remote answer next to it. Leaves at once
+                # unless GATEKEEPER_DUAL_SURFACE is on.
+                "PermissionRequest",
+                "plan_gate.py::PlanBesideDialog",
+                {
+                    "matcher": "ExitPlanMode",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "plan_gate.py"),
+                        "timeout": beside_dialog_timeout,
+                    }],
+                },
+                False,
+            ),
+            (
                 "PermissionRequest",
                 "gatekeeper.py",
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": permission_timeout}],
                 },
                 False,
             ),

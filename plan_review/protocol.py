@@ -150,6 +150,23 @@ def parse_response(bruto: Any) -> Decision:
         system_message=str(bruto.get("systemMessage") or ""))
 
 
+def to_permission_output(decision: Decision, tool_input: Any) -> dict:
+    """A mesma decisão no formato do `PermissionRequest`; `{}` quando o diálogo do terminal decide.
+
+    As permissões que o plano pede junto (`allowedPrompts`) ficam de fora: você aprovou o texto.
+    """
+    if decision.kind == DEFER:
+        return {}
+    if decision.kind == ALLOW:
+        entrada = {k: v for k, v in dict(tool_input or {}).items() if k != "allowedPrompts"}
+        entrada["plan"] = decision.plan
+        escolha: Dict[str, Any] = {"behavior": "allow", "updatedInput": entrada}
+    else:
+        texto = "\n\n".join(t for t in (decision.reason, decision.additional_context) if t)
+        escolha = {"behavior": "deny", "message": texto}
+    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": escolha}}
+
+
 def to_hook_output(decision: Decision, *, hook_event_name: str = "PreToolUse") -> dict:
     """Converte a decisão no JSON que o Claude Code entende.
 

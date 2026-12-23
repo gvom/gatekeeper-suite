@@ -1,6 +1,6 @@
 # GATE-20261223-23 — Responder no terminal ou no Gatekeeper, ao mesmo tempo
 
-**Estado:** aberto. **Fase:** 6. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, desligado por padrão; pendente de gate ao vivo. **Fase:** 6. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -34,6 +34,14 @@ Alto: caminho de aprovação. Flag desligada até o gate.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: sem o módulo, o `PreToolUse` segura a chamada até o prazo e só depois abre o diálogo. `tests/test_terminal_e_gatekeeper_r12.py` cobre os dois sentidos para permissão, pergunta e plano.
+- `suite_core/dual_surface.py`: liga por `GATEKEEPER_DUAL_SURFACE` + híbrido. `PreToolUse` devolve a pergunta; `PermissionRequest` espera até 96 h.
+- **Terminal primeiro:** o Claude Code mata o hook que esperava (já medido, ver `_remote_ask_legacy`). O monitor vê o processo morto e encerra card, botões e interação em até ~1 s. Se o hook não for morto, ele acha o resultado da chamada no transcript e sai.
+- **Diferença do plano:** quem encerra o card é o monitor, não o mod. Funciona também sem o mod carregado.
+- O limite longo vale só para `PermissionRequest`, e só com a chave ligada. A espera do LLM não muda.
+- `claude -p` não tem diálogo: continua no fluxo anterior. Plano de subagente também.
+- A ajuda de `GATEKEEPER_REMOTE_MODE` dizia que o híbrido já abria os dois lugares; não abria. Corrigida.
+- Testes: a coleta do pytest importava `gatekeeper.py` com a pasta real. `tests/conftest.py` agora isola desde a importação.
+- Gate ao vivo: pendente. Ligar a chave, abrir sessão nova e conferir: permissão, pergunta e plano, respondendo primeiro no celular e depois primeiro no terminal; se o plano aprovado no celular começa a executar; se o limite de 96 h é aceito.
+- Revisão de segurança: bloqueou a primeira versão. Uma resposta dada no celular era reaproveitada pela próxima pergunta ou comando igual, sem perguntar. Agora cada espera é um pedido próprio, e nada é herdado. Corrigidos também: interação presa no manifesto, limpeza dependente só do monitor, clique em plano já trocado, plano sem o hook novo instalado.
+- Limite conhecido: ao tocar em Auto revisar, um plano que o painel corrigiu é executado na versão corrigida, enquanto o diálogo mostrava a anterior. Só acontece com autoridade dada pelo modo autônomo.

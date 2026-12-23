@@ -126,6 +126,7 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_REMOTE": "Remote approval channel.",
     "GATEKEEPER_REMOTE_CHAT_ID": "Chat authorized to decide. Changing it here would lock you out of the channel.",
     "GATEKEEPER_REMOTE_MODE": "Remote permission flow: stable legacy or experimental hybrid.",
+    "GATEKEEPER_DUAL_SURFACE": "Ask in the terminal and in the Gatekeeper at the same time; answering in one resolves the other. Hybrid mode only.",
     "GATEKEEPER_REMOTE_TIMEOUT": "How long to wait for your answer before falling back to the terminal.",
     "GATEKEEPER_REMOTE_TOKEN": "Bot token. Never transmitted nor remotely editable.",
     "GATEKEEPER_SESSION_HISTORY": "How many decisions stay in the session history.",

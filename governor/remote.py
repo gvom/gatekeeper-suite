@@ -158,7 +158,9 @@ class RemoteInteractionBridge:
             return False
 
     def ask(self, prompt: str, options: Sequence[Tuple[str, str]], *,
-            extra_rows: Sequence[list] = (), inbox_token: str = "") -> Optional[str]:
+            extra_rows: Sequence[list] = (), inbox_token: str = "",
+            stop: Optional[Callable[[], bool]] = None,
+            on_sent: Optional[Callable[[Optional[int]], None]] = None) -> Optional[str]:
         self.last_ask_delivered = False
         if not self.enabled or not options:
             return None
@@ -205,12 +207,14 @@ class RemoteInteractionBridge:
             except Exception:
                 return None
             self.last_ask_delivered = True
+            if on_sent is not None:
+                on_sent(message_id)
             stale_buttons.sweep(lambda antiga: self._clear(transport, antiga), limit=1)
             deadline = time.time() + self._timeout
             ask_registry.opened(nonce, deadline)
             resposta = None
             try:
-                resposta = self._wait_answer(transport, nonce, offset, deadline, message_id, inbox_token, valores)
+                resposta = self._wait_answer(transport, nonce, offset, deadline, message_id, inbox_token, valores, stop)
             finally:
                 ask_registry.closed(nonce, ask_registry.ANSWERED if resposta else ask_registry.EXPIRED)
             if resposta is None:
@@ -218,7 +222,8 @@ class RemoteInteractionBridge:
             return resposta
 
     def _wait_answer(self, transport: Transport, nonce: str, offset: int, deadline: float,
-                     message_id: Optional[int], inbox_token: str, valores: set) -> Optional[str]:
+                     message_id: Optional[int], inbox_token: str, valores: set,
+                     stop: Optional[Callable[[], bool]] = None) -> Optional[str]:
         """Espera o clique ou a resposta da Mini App ate o prazo. Falha de rede nao encerra."""
         cap = 25
         if inbox_token:
@@ -241,6 +246,8 @@ class RemoteInteractionBridge:
                     self._last_inbox_answer = dict(carga)
                     self._drop_buttons(transport, message_id)
                     return str(carga["value"])
+            if stop is not None and stop():
+                return None
             wait = int(min(cap, max(1, deadline - time.time())))
             try:
                 updates = transport("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["callback_query"]}, wait + 10)
@@ -276,6 +283,12 @@ class RemoteInteractionBridge:
                 self._drop_buttons(transport, (query.get("message") or {}).get("message_id"))
                 return data.split(":", 1)[0]
         return None
+
+    def clear_stale_buttons(self, limit: int = 4) -> None:
+        transport = self._get_transport() if self.enabled else None
+        if transport:
+            with telegram_consumer("governor:clean"):
+                stale_buttons.sweep(lambda antiga: self._clear(transport, antiga), limit=limit)
 
     def _drop_buttons(self, transport: Transport, message_id: Optional[int]) -> None:
         if message_id and not self._clear(transport, message_id):

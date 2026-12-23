@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook `PreToolUse|ExitPlanMode`: nenhum plano sai do plan mode sem decisão válida.
+"""Hook de `ExitPlanMode` (`PreToolUse` e `PermissionRequest`): nenhum plano sai do plan mode sem decisão válida.
 
 A medição que governa este arquivo inteiro: **um hook que quebra faz o Claude Code LIBERAR a
 ferramenta.** Sonda de 29/07 — `exit 1` sem output liberou o `ExitPlanMode` e o transcript ainda
@@ -153,6 +153,52 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
         reason=_tr("Plano aguardando decisão.", "Plan awaiting a decision."), **comum)
 
 
+def _dual_role(payload: dict) -> str:
+    """O papel deste evento com a pergunta aberta nos dois lugares (GATE-20261223-23).
+
+    `hand_over`: o `PreToolUse` deixa a pergunta para o diálogo. `wait`: o `PermissionRequest` espera
+    a resposta remota ao lado dele. `off`: `PermissionRequest` sem nada a fazer. `''`: como sempre.
+    """
+    evento = payload.get("hook_event_name")
+    try:
+        from suite_core import dual_surface
+        if payload.get("agent_id"):
+            return "off" if evento == "PermissionRequest" else ""
+        if dual_surface.hands_over(payload) and dual_surface.plan_hook_installed():
+            return "hand_over"
+        if evento == "PermissionRequest":
+            return "wait" if dual_surface.waits_here(payload) else "off"
+    except Exception:
+        return "off" if evento == "PermissionRequest" else ""
+    return ""
+
+
+def _decide_beside_dialog(pedido, payload: dict, configuracao, loja) -> int:
+    """Espera a decisão remota com o diálogo aberto. Qualquer falha deixa o terminal decidir."""
+    from plan_review import protocol
+    from plan_review.manual import build_panel_runner
+    from plan_review.telegram import PlanDecisionChannel
+    from suite_core import dual_surface, permission_watch
+
+    dual_surface.reap()
+    canal = PlanDecisionChannel(timeout_s=dual_surface.WAIT_S)
+    if not canal.available():
+        return 0
+    chamada = permission_watch.begin(pedido.session_id, "ExitPlanMode")
+    decidido = False
+    try:
+        with dual_surface.waiting(pedido.session_id) as espera:
+            canal.beside_dialog(espera, dual_surface.LocalAnswer(payload))
+            painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id)
+            decisao = resolve(pedido, store=loja, on_undecided="defer", channel=canal,
+                              panel_available=painel is not None, run_panel=painel)
+        saida = protocol.to_permission_output(decisao, payload.get("tool_input"))
+        decidido = bool(saida)
+        return _emit(saida) if saida else 0
+    finally:
+        permission_watch.finish(chamada, decidido)
+
+
 def record_native_approval(payload: dict, *, store) -> str:
     """Registra a aprovação que você deu no prompt nativo. Devolve um resumo para telemetria.
 
@@ -253,8 +299,16 @@ def main(stdin_text=None) -> int:
                 pass
             return 0
 
+        papel = _dual_role(payload) if isinstance(payload, dict) else ""
+        if papel == "off":
+            return 0
         pedido = protocol.build_request(payload)
         loja = PlanReviewStore()
+        if papel == "wait":
+            try:
+                return _decide_beside_dialog(pedido, payload, configuracao, loja)
+            except Exception:
+                return 0  # o `PreToolUse` já passou por aqui; o diálogo está aberto e decide
         canal = None
         try:
             from plan_review.manual import build_channel, build_panel_runner
@@ -270,7 +324,10 @@ def main(stdin_text=None) -> int:
                                         session_id=pedido.session_id)
         except Exception:
             painel = None
-        decisao = resolve(pedido, store=loja, on_undecided=configuracao.on_undecided,
+        sem_decisao = configuracao.on_undecided
+        if papel == "hand_over" and canal is not None:
+            canal, sem_decisao = None, "defer"
+        decisao = resolve(pedido, store=loja, on_undecided=sem_decisao,
                           channel=canal, panel_available=painel is not None,
                           run_panel=painel)
         return _emit(protocol.to_hook_output(decisao,
@@ -304,11 +361,19 @@ def _so_botoes(configuracao, stdin_text: Optional[str]) -> int:
         payload = json.loads(bruto or "{}")
         if not isinstance(payload, dict) or payload.get("hook_event_name") == "PostToolUse":
             return 0
+        papel = _dual_role(payload)
+        if papel == "off":
+            return 0
         canal = build_channel(configuracao)
         if canal is None or not canal.available():
             return 0
         pedido = protocol.build_request(payload)
         loja = PlanReviewStore()
+        if papel == "wait":
+            return _decide_beside_dialog(pedido, payload, configuracao, loja)
+        if papel == "hand_over":
+            decisao = resolve(pedido, store=loja, on_undecided="defer")
+            return _emit(protocol.to_hook_output(decisao))
         painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id)
         decisao = resolve(pedido, store=loja, on_undecided="defer", channel=canal,
                           panel_available=painel is not None, run_panel=painel)

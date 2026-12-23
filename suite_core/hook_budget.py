@@ -62,6 +62,8 @@ BUDGET_KEYS = frozenset({
     "GATEKEEPER_REMOTE",
     "GATEKEEPER_REMOTE_TIMEOUT",
     "GATEKEEPER_HOOK_BUDGET",
+    "GATEKEEPER_DUAL_SURFACE",
+    "GATEKEEPER_REMOTE_MODE",
 })
 
 
@@ -131,6 +133,12 @@ def compute_hook_timeout(env: Optional[Mapping[str, str]] = None) -> int:
     return max(MIN_TIMEOUT_S, min(MAX_TIMEOUT_S, budget + margin))
 
 
+def permission_timeout(env: Mapping[str, str], default: int) -> int:
+    """Limite do `PermissionRequest`: longo so quando ele espera o dono com o dialogo aberto."""
+    from .dual_surface import HOOK_TIMEOUT_S, enabled
+    return HOOK_TIMEOUT_S if enabled(env) else default
+
+
 def settings_env() -> Dict[str, str]:
     """Bloco `env` do settings.json (fonte deterministica; {} na ausencia)."""
     dados = load_json(settings_path(), {})
@@ -140,7 +148,7 @@ def settings_env() -> Dict[str, str]:
     return {str(k): str(v) for k, v in bloco.items()}
 
 
-def sync_hook_timeouts(dados: dict, timeout: int) -> bool:
+def sync_hook_timeouts(dados: dict, timeout: int, permission: Optional[int] = None) -> bool:
     """Aplica `timeout` as entradas gatekeeper.py gerenciadas em `dados`.
 
     Muta `dados` in-place (o chamador ja detem o lease e faz a escrita atomica).
@@ -152,7 +160,8 @@ def sync_hook_timeouts(dados: dict, timeout: int) -> bool:
     hooks = dados.get("hooks")
     if not isinstance(hooks, dict):
         return False
-    for blocks in hooks.values():
+    for evento, blocks in hooks.items():
+        alvo = permission if evento == "PermissionRequest" and permission else timeout
         if not isinstance(blocks, list):
             continue
         for block in blocks:
@@ -164,7 +173,7 @@ def sync_hook_timeouts(dados: dict, timeout: int) -> bool:
                 if "gatekeeper.py" not in str(hook.get("command", "")):
                     continue
                 atual = hook.get("timeout")
-                if isinstance(atual, int) and atual >= DYNAMIC_FLOOR_S and atual != timeout:
-                    hook["timeout"] = timeout
+                if isinstance(atual, int) and atual >= DYNAMIC_FLOOR_S and atual != alvo:
+                    hook["timeout"] = alvo
                     changed = True
     return changed

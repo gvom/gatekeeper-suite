@@ -107,12 +107,12 @@ class InstallerTestCase(unittest.TestCase):
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit, e o PostToolUse do
         # fechamento na decisao local (ETAPA-B Fase 5), e o aviso de terminal esperando
         # (Notification, Rodada 7).
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 11)
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 12)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, UserPromptSubmit (pedido em lista), PostToolUse e
         # PostToolUseFailure inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
         # nao no gatekeeper, porque quem consome o manifesto e o verificador de encerramento.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 7)
-        self.assertEqual(len(install._hook_specs(hooks)), 18)
+        self.assertEqual(len(install._hook_specs(hooks)), 19)
 
     def test_inflight_marker_is_removed_when_the_tool_fails(self):
         # PostToolUse nao dispara em falha; sem PostToolUseFailure o marcador ficava ate o TTL.
@@ -125,9 +125,9 @@ class InstallerTestCase(unittest.TestCase):
         # plano, e dois hooks no mesmo evento seriam processamento duplicado.
         specs = install._hook_specs(os.path.join(self.tmpdir, "hooks"), (COMPONENT_GATEKEEPER,))
         plano = [s for s in specs if s[2].get("matcher") == "ExitPlanMode"]
-        # Dois: o gate que decide (PreToolUse) e o registrador da aprovacao nativa (PostToolUse).
-        # Nenhum dos dois e o classificador geral de ferramentas.
-        self.assertEqual({s[0] for s in plano}, {"PreToolUse", "PostToolUse"})
+        # Tres: o gate que decide (PreToolUse), a espera ao lado do dialogo (PermissionRequest) e o
+        # registrador da aprovacao nativa (PostToolUse). Nenhum deles e o classificador geral de ferramentas.
+        self.assertEqual({s[0] for s in plano}, {"PreToolUse", "PermissionRequest", "PostToolUse"})
         for evento, identificador, bloco, prepend in plano:
             with self.subTest(evento=evento):
                 self.assertIn("plan_gate.py", identificador)

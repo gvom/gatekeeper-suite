@@ -198,7 +198,7 @@ class GatekeeperTests(_Base):
         self.assertIn("3h12", gk._auto_since("s-a", now=ts + 3 * 3600 + 12 * 60 + 5))
         self.assertIn("7min", gk._auto_since("s-a", now=ts + 7 * 60))
         linha = gk._ask_session_line({"session_id": "s-a", "cwd": str(self.proj)})
-        self.assertTrue("ligado ha" in linha or "on for" in linha, linha)
+        self.assertTrue("ligado há" in linha or "on for" in linha, linha)
         self.assertEqual(gk._auto_since("nunca"), "")
 
     def test_gk_status_mostra_ha_quanto_tempo_esta_ligado(self):
