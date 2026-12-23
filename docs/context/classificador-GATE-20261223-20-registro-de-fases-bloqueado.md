@@ -1,6 +1,6 @@
 # GATE-20261223-20 — Gatekeeper bloqueia o próprio registro de fases
 
-**Estado:** aberto. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -30,10 +30,11 @@ Médio: allow determinístico. A lista não contém nenhuma mutação de regime.
 
 ## Aceite
 
-- [ ] `manifest phase` nunca é negado por risco.
+- [ ] (gate) `manifest phase` nunca é negado por risco.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: incluída nas 24 falhas de `tests/test_classificador_r12.py`.
+- Implementado: `guard_policy.is_safe_suite_command`, antes do piso. Aceita o CLI instalado, a própria sessão e leitura simples encadeada. O verificador passou a sugerir o caminho instalado.
+- Commit: o mesmo do ticket 06.
+- Gate ao vivo: pendente, após a Reinstalação 1.

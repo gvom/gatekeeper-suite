@@ -1582,7 +1582,10 @@ CRITÉRIOS GERAIS:
   @EventSourcingHandler, @Aggregate, @TargetAggregateIdentifier),
   Lombok (@Value, @Data, @Builder) e Spring (@Service, @Component,
   @Repository) sao SEMPRE codigo normal -- nunca pedem revisao.
-- "ask": deleção, reset destrutivo, push para remoto, sudo, .env/secrets,
+- "allow" também para a entrega da tarefa pedida: commit, push de branch de trabalho sem force,
+  abrir/editar/comentar PR e atualizar o ticket citado. Quem pede a correção de um PR ou um ticket
+  já pediu a publicação dela; não exija que o usuário repita isso.
+- "ask": deleção, reset destrutivo, force-push, push em branch protegida, merge, deploy, sudo, .env/secrets,
   envio de dados para fora, scripts inline com chamadas de sistema, qualquer
   redirect de saída para arquivo, qualquer coisa ambígua ou irreversível
   — SALVO quando a análise de AUTONOMIA POR OBJETIVO abaixo aprovar.
@@ -1941,6 +1944,20 @@ def _make_safe_visitor():
                 self.reasons.append(f"comando fora da whitelist: {clean}")
                 return
 
+            if clean in ("rg", "less", "file") and any(
+                    re.match(r"--(?:pre|hostname-bin|compile|log-file)|-\w*[oOC]", _get_word(p)) for p in parts[1:]
+                    if clean != "rg" or _get_word(p).startswith("--")):
+                self.safe = False
+                self.reasons.append(f"{clean} com opcao que grava ou executa")
+                return
+
+            if clean == "gh":
+                mods = _policy_modules()
+                if mods is None or not mods[0].gh_is_read_only([_get_word(p) for p in parts]):
+                    self.safe = False
+                    self.reasons.append("gh fora da lista de leitura")
+                return
+
             if clean == "git":
                 # Rodada 11: `git -C <dir>` e `--no-pager` nao mudam o que o subcomando faz.
                 # `-c chave=valor` NAO entra: core.pager/sshCommand executam programa.
@@ -2045,6 +2062,9 @@ def _make_safe_visitor():
                     if subcmd in RTK_DANGEROUS_SUBCOMMANDS:
                         self.safe = False
                         self.reasons.append(f"rtk {subcmd!r} pode ser destrutivo")
+                    elif subcmd in ("git", "gh", "proxy", "curl", "wget"):
+                        # O `rtk` so repassa: vale a regra do comando que ele vai rodar.
+                        self.visitcommand(n, parts[2:] if subcmd == "proxy" else parts[1:])
                 return
 
         # ─── Nós ignorados (v7.1.1) ─────────────────────────────────
@@ -2181,12 +2201,62 @@ def _extract_features(command: str) -> Tuple[dict, list, bool]:
             features["parse_error"] += 1
     return features, trees, True
 
-def quick_decision_command(command: str) -> Optional[Tuple[str, str]]:
+def _policy_modules():
+    """(delivery_policy, guard_policy, task_intent) ou None. Sem `suite_core` nada aqui libera: os
+    atalhos somem e o comando vai a cadeia."""
+    try:
+        from suite_core import delivery_policy, guard_policy, task_intent
+        return delivery_policy, guard_policy, task_intent
+    except Exception as e:
+        log(f"AVISO politica de entrega indisponivel: {type(e).__name__}: {e}")
+        return None
+
+
+_SECRET_TOKEN_RE = re.compile(
+    r"\b(?:sk|pk|ghp|gho|ghs|ghr)[_-][A-Za-z0-9]{15,}|\bATATT[A-Za-z0-9_\-=]{20,}")
+_SECRET_ASSIGN_RE = re.compile(
+    r"(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"\']?[A-Za-z0-9_\-/+=]{12,}", re.IGNORECASE)
+
+
+def _has_secret_text(texto: str) -> bool:
+    return bool(_SECRET_TOKEN_RE.search(texto) or _SECRET_ASSIGN_RE.search(texto))
+
+
+# A decisao depende do estado do repositorio ou do pedido do dono, e nao so do comando: cachear
+# faria um `git push` aprovado na branch de trabalho valer depois de um checkout da master.
+_DECISION_CONTEXTUAL = False
+
+
+def _contextual(decision: str, reason: str) -> Tuple[str, str]:
+    globals()["_DECISION_CONTEXTUAL"] = True
+    return decision, reason
+
+
+def _delivery_decision(command: str, cwd: str) -> Optional[Tuple[str, str]]:
+    """Publicacao sem volta pergunta sempre; entrega normal da tarefa segue (GATE-20261223-06)."""
+    mods = _policy_modules()
+    if mods is None:
+        return None
+    delivery = mods[0]
+    achado = delivery.irreversible(command, cwd)
+    if achado:
+        return _contextual("ask", _t(f"reason_irreversible_{achado.kind}", target=achado.target))
+    if _has_secret_text(command):
+        return None
+    tipo = delivery.routine_delivery(command, cwd, is_sensitive_word)
+    return _contextual("allow", _t("reason_delivery", kind=tipo)) if tipo else None
+
+
+def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, str]]:
     # Padroes perigosos Windows/PowerShell: checar SEMPRE, mesmo sem bashlex.
     # bashlex nao parseia PS/cmd, entao estes vetores escapariam do scoring.
     _win_danger = windows_danger_reason(command)
     if _win_danger:
         return "ask", f"[Pre-filtro] padrao Windows/PS perigoso: {_win_danger}"
+
+    _entrega = _delivery_decision(command, cwd)
+    if _entrega:
+        return _entrega
 
     if not HAS_BASHLEX:
         return None
@@ -2218,7 +2288,7 @@ def quick_decision_command(command: str) -> Optional[Tuple[str, str]]:
     if _is_mvnw_safe(command):
         parts = command.strip().split(None, 1)
         normalized = "mvn " + parts[1] if len(parts) > 1 else "mvn"
-        return quick_decision_command(normalized)
+        return quick_decision_command(normalized, cwd)
 
     # python -c somente-leitura (json.load, print, filter -- sem writes/subprocess)
     if _is_python_readonly_oneliner(command):
@@ -2269,135 +2339,6 @@ def quick_decision_command(command: str) -> Optional[Tuple[str, str]]:
         if re.search(r'--(?:help|version)', command):
             if not re.search(r'[;&`]', command):
                 return 'allow', '[Pre-filtro] uvx/pipx --help/--version somente-leitura'
-
-    # git commit/push (sem --force, --amend, $(...), pipes, secrets) - workflow comum
-    # Aceita comando isolado OU chain 'cd "..." && git add ... && git commit ... && git push'
-    if re.search(r"\bgit\s+(?:commit|push)\b", command, re.IGNORECASE):
-        # Guards string-level (imunes a edge cases de regex):
-        _has_subst = bool(re.search(r"\$\(|\$\{|`", command))
-        _has_amend = "--amend" in command
-        # C2: force push detectada via TOKENS (regex em string crua casa branch names tipo -foo)
-        # Tokeniza primeiro para identificar tokens reais; se shlex falha, conservador.
-        _is_force_push = False
-        _force_check_tokens = None
-        try:
-            import shlex as _shlex_pre
-            _lex_pre = _shlex_pre.shlex(command, posix=True, punctuation_chars=";&|<>")
-            _force_check_tokens = list(_lex_pre)
-        except (ValueError, ImportError):
-            _force_check_tokens = None
-        if _force_check_tokens is not None:
-            _has_push_token = any(t.lower() == "push" for t in _force_check_tokens)
-            if _has_push_token:
-                for _tok in _force_check_tokens:
-                    # Long form: --force, --force-with-lease
-                    if _tok.lower() in ("--force", "--force-with-lease"):
-                        _is_force_push = True
-                        break
-                    # Short form: -f isolado OU em combinacao curta (-fu, -fq, -uf, -fv, -fn, etc.)
-                    # Branch names tipo "feat/lgo-32-foo" NAO sao tokens iniciados em "-"
-                    if (_tok.startswith("-") and not _tok.startswith("--")
-                            and len(_tok) <= 5 and "f" in _tok[1:].lower()):
-                        _is_force_push = True
-                        break
-        else:
-            # Shlex falhou (unmatched quote etc.) - usa regex conservadora
-            _is_force_push = bool(re.search(
-                r"(?:--force|--force-with-lease)\b|(?:^|\s)-[a-zA-Z]{0,4}f[a-zA-Z]{0,4}\b",
-                command, re.IGNORECASE | re.DOTALL
-            ))
-        if not (_has_subst or _has_amend or _is_force_push):
-            _has_secret = (
-                re.search(
-                    r"\b(?:sk|pk|ghp|gho|ghs|ghr)[_-][A-Za-z0-9]{15,}|\bATATT[A-Za-z0-9_\-=]{20,}",
-                    command
-                )
-                or re.search(
-                    r"(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"\']?[A-Za-z0-9_\-/+=]{12,}",
-                    command, re.IGNORECASE
-                )
-            )
-            if not _has_secret:
-                # Tokeniza via shlex para deteccao precisa de pipes/redirects fora de aspas
-                _has_unquoted_pipe = False
-                try:
-                    import shlex as _shlex
-                    # punctuation_chars separa ;|&<> em tokens proprios
-                    # (shlex.split posix NAO separa, ex: 'msg;' fica como UM token)
-                    _lex = _shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
-                    _tokens = list(_lex)
-                    # Detecta pipe simples FORA de aspas
-                    _has_unquoted_pipe = any(_tok == "|" for _tok in _tokens)
-                    # Detecta redirecionamentos < > >> << - sempre bloqueia auto-allow
-                    # Detecta qualquer token contendo > ou < (cobre >&, <&, &>, 2>, etc.)
-                    _has_redirect = any(
-                        any(_c in _tok for _c in ("<", ">")) for _tok in _tokens
-                    )
-                    # Reconstroi chain quebrando em separadores
-                    _chain_parts = []
-                    _cur = []
-                    for _tok in _tokens:
-                        if _tok in ("&&", "||", "|", ";"):
-                            if _cur:
-                                _chain_parts.append(" ".join(_cur))
-                                _cur = []
-                            # Pipe simples ou ; invalida o auto-allow se houver coisa nao-git depois
-                            if _tok in ("|", ";"):
-                                # Marcador: o que vier depois precisa ser git puro
-                                pass
-                        else:
-                            _cur.append(_tok)
-                    if _cur:
-                        _chain_parts.append(" ".join(_cur))
-                    if _has_unquoted_pipe or _has_redirect:
-                        _chain_parts = None
-                except (ValueError, ImportError):
-                    # Fallback regex: rejeita se ha pipe simples ou ; ou redirect
-                    if re.search(r"(?<!\|)\|(?!\|)|;|(?:^|\s)[<>]", command):
-                        _chain_parts = None
-                    else:
-                        _chain_parts = re.split(r"&&|\|\|", command)
-                    _has_unquoted_pipe = _chain_parts is None
-
-                if not _has_unquoted_pipe and _chain_parts is not None:
-                    _all_safe = True
-                    for _p in _chain_parts:
-                        _p = _p.strip()
-                        if not _p:
-                            continue
-                        # Remove prefix 'rtk ' se houver
-                        _p = re.sub(r"^rtk\s+", "", _p)
-                        # Permite 'cd <path>' como parte (mudanca de diretorio)
-                        if re.match(r"^cd\s+\S", _p):
-                            continue
-                        # Demais partes devem ser git com subcomando seguro
-                        _m = re.match(r"^git\s+(\S+)", _p, re.IGNORECASE)
-                        if not _m:
-                            _all_safe = False
-                            break
-                        _subcmd = _m.group(1).lower()
-                        if _subcmd not in GIT_PRE_FILTER_SAFE_OPS:
-                            _all_safe = False
-                            break
-                    if _all_safe:
-                        _op = "push" if re.search(r"\bgit\s+push\b", command, re.IGNORECASE) else "commit"
-                        return "allow", f"[Pre-filtro] git {_op} seguro (sem --force/--amend/$()/pipe/secrets)"
-
-    # gh subcommands comuns sem secrets visiveis no comando
-    if re.match(r"\s*gh\s+", command.strip(), re.IGNORECASE):
-        _GH_DEV_SUBCMDS = {"pr", "issue", "repo", "status", "auth", "run",
-                           "workflow", "release", "browse", "extension", "label", "gist"}
-        _gh_parts = command.strip().split(None, 2)
-        if len(_gh_parts) >= 2 and _gh_parts[1].lower() in _GH_DEV_SUBCMDS:
-            _has_secret = (
-                re.search(r"\b(?:sk|pk|ghp|gho|ghs|ghr)[_-][A-Za-z0-9]{15,}|\bATATT[A-Za-z0-9_\-=]{20,}", command)
-                or re.search(
-                    r"(?:api[_-]?key|password|secret|token)\s*[=:]\s*[\"\']?[A-Za-z0-9_\-/+=]{12,}",
-                    command, re.IGNORECASE
-                )
-            )
-            if not _has_secret:
-                return "allow", f"[Pre-filtro] gh {_gh_parts[1]} sem secrets visiveis"
 
     # rm de arquivos temp/log nao-sensiveis (sem -r, sem wildcards, extensoes seguras)
     if re.match(r"\s*rm\s+", command.strip(), re.IGNORECASE):
@@ -2599,19 +2540,15 @@ _GUARD_STATE_RE = re.compile(
 )
 
 
-_GUARD_STATE_SUITE_RE = (
-    r"(?:gatekeeper-suite/(?:links|inbox|mods|usage)(?:/|$)"
-    r"|gatekeeper-suite/(?:live_flags|spawn_seen_dirs)\.json$"
-    r"|plugins/(?:cache|marketplaces)/gatekeeper-suite(?:[^/]*)(?:/|$))"
-)
-
-
 def _is_guard_state_path(value: str) -> bool:
     """Se `value` aponta para estado do guard (nome proprio ou arvore de config)."""
     text = str(value or "")
     if not text:
         return False
     if _GUARD_STATE_RE.search(text):
+        return True
+    mods = _policy_modules()
+    if mods is not None and mods[1].is_hook_module(text):
         return True
     try:
         expanded = os.path.abspath(os.path.expanduser(text))
@@ -2623,24 +2560,26 @@ def _is_guard_state_path(value: str) -> bool:
     relative = expanded[len(config) + 1:].replace("\\", "/").lower()
     if relative.startswith("hooks/") or re.match(r"settings[^/]*\.json$", relative) is not None:
         return True
-    # Rodada 10: estado das sessoes (links, inbox assinado, live por sessao) e o codigo do mod
-    # da suite, que roda dentro do Claude Code e le a chave. Reescrever qualquer um deles e
-    # mudar o que o guard decide ou entrega.
-    return re.match(_GUARD_STATE_SUITE_RE, relative) is not None
+    # Rodada 12: a arvore instalada inteira (manifestos, modo do governor, codigo) e os
+    # transcripts, que sao de onde sai "o que o dono pediu". Sem `suite_core`, conservador.
+    mods = _policy_modules()
+    if mods is None:
+        return relative.startswith(("gatekeeper-suite", "projects/", "plugins/"))
+    return mods[1].is_state_relative(relative)
 
 
 def _command_touches_guard_state(command: str, cwd: str) -> bool:
-    """Derivacao propria para Bash: varre palavras e alvos de `rm`.
+    """O comando pode ALTERAR estado do guard? Ler nao conta, exceto a chave de assinatura.
 
     Nao usa `feats["touches_sensitive"]`, que e alias de `secrets` e casaria segredo genérico.
     """
     text = str(command or "")
+    mods = _policy_modules()
+    if mods is not None:
+        return mods[1].writes_state(text, cwd, _gatekeeper_config_dir(), _is_guard_state_path)
     if _GUARD_STATE_RE.search(text):
         return True
-    for word in re.split(r"[\s;|&()<>\"']+", text):
-        if word and _is_guard_state_path(word):
-            return True
-    return False
+    return any(_is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"']+", text) if w)
 
 
 def _edit_target_path(tool_input: dict) -> str:
@@ -2711,6 +2650,45 @@ def _is_plan_file(file_path: str, cwd: str = "") -> bool:
     return any(_forma(diretorio) == _forma(c) for c in candidatos)
 
 
+_CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: .*)?$|^={7}$")
+# Markdown que o agente executa como instrucao: continua sob os padroes de codigo.
+_INSTRUCTION_MD = re.compile(r"(?:^|/)(?:\.\w+/|(?:commands|agents|skills|prompts)/"
+                             r"|(?:claude|agents|gemini|skill)(?:\.local)?\.md$)",
+                             re.IGNORECASE)
+
+
+def _is_conflict_resolution(old: str, new: str) -> bool:
+    """`new` so REMOVE linhas de um trecho com marcadores de conflito, e nao sobra marcador."""
+    antes = str(old or "").splitlines()
+    depois = str(new or "").splitlines()
+    if not any(_CONFLICT_MARKER.match(l) for l in antes) or any(
+            _CONFLICT_MARKER.match(l) for l in depois):
+        return False
+    restante = iter(antes)
+    return all(any(l == a for a in restante) for l in depois)
+
+
+def _only_resolves_conflict(tool_input: dict, file_path: str, cwd: str) -> bool:
+    """Edit, MultiEdit ou Write que so tira linhas de um trecho com marcadores de conflito."""
+    edits = tool_input.get("edits")
+    if isinstance(edits, list) and edits:
+        return all(isinstance(e, dict) and _is_conflict_resolution(
+            e.get("old_string"), e.get("new_string")) for e in edits)
+    if "content" not in tool_input:
+        return _is_conflict_resolution(tool_input.get("old_string"), tool_input.get("new_string"))
+    try:
+        with open(os.path.join(cwd or os.getcwd(), file_path), encoding="utf-8") as f:
+            return _is_conflict_resolution(f.read(), tool_input.get("content"))
+    except (OSError, ValueError):
+        return False
+
+
+def _is_project_doc(file_path: str, cwd: str) -> bool:
+    caminho = os.path.realpath(os.path.join(cwd or os.getcwd(), file_path)).replace("\\", "/")
+    return (caminho.lower().endswith(".md") and not _INSTRUCTION_MD.search(caminho)
+            and _is_within_project(caminho, os.path.realpath(cwd or os.getcwd())))
+
+
 def _classify_edit(tool_input: dict, cwd: str) -> str:
     """
     Classifica uma edição em três tiers:
@@ -2754,11 +2732,15 @@ def _classify_edit(tool_input: dict, cwd: str) -> str:
     old_str       = tool_input.get("old_string", "")
     new_str       = tool_input.get("new_string", "")
     content       = tool_input.get("content", "")
-    check_content = new_str or content
+    check_content = "\n".join([new_str or content] + [
+        str(e.get("new_string") or "") for e in (edits or []) if isinstance(e, dict)])
 
-    # Padrões proibidos no conteúdo → suspicious
+    # Padrões proibidos no conteúdo → suspicious. Dois casos nao introduzem codigo (GATE-20261223-25):
+    # resolver conflito so removendo linhas, e texto de documentacao do projeto.
     if check_content and _FORBIDDEN_PATTERNS.search(check_content):
-        return "suspicious"
+        _resolve = _is_within_project(file_path, cwd) and _only_resolves_conflict(tool_input, file_path, cwd)
+        if not _resolve and not _is_project_doc(file_path, cwd):
+            return "suspicious"
 
     # Arquivo de plano nunca toma o atalho 'safe'. Ele fica fora do projeto e, na primeira
     # escrita, ainda nao existe em disco — a combinacao exata que caia em "arquivo novo fora do
@@ -3697,6 +3679,9 @@ def _resolve_tool_info(event: dict) -> Tuple[str, dict]:
             if not tool_input and "command" in ctx:
                 tool_input = {"command": ctx["command"]}
 
+    # Desde a 2.1.314 os hooks de Bash rodam nos comandos do Monitor: mesma analise.
+    if tool_name == "Monitor" and isinstance(tool_input, dict) and isinstance(tool_input.get("command"), str):
+        tool_name = "Bash"
     return tool_name, tool_input if isinstance(tool_input, dict) else {}
 
 # ─── Decisão principal ───────────────────────────────────────────────────────
@@ -3883,9 +3868,14 @@ def _get_session_intent(event: dict) -> dict:
         for e in intent_log[-4:]
         if isinstance(e, dict) and e.get("text")
     ]
+    # O arquivo de sessao e compartilhado e nao traz o pedido; o transcript traz. Do mais antigo
+    # para o mais novo, porque os leitores usam o ultimo item como a instrucao vigente.
+    pedidos = _task_requests(event)
+    if pedidos:
+        recent_prompts = [p[:_RESOLVER_GOAL_CAP] for p in reversed(pedidos)]
     modified = data.get("modified_files_session", [])
     return {
-        "active_task": (data.get("active_task") or "")[:120],
+        "active_task": (pedidos[0] if pedidos else data.get("active_task") or "")[:_RESOLVER_GOAL_CAP],
         "recent_prompts": recent_prompts,
         "modified_files": modified[-8:],
         "work_pattern": _infer_work_pattern(modified),
@@ -4225,11 +4215,23 @@ def make_decision(event: dict) -> Tuple[str, str]:
 
     log(f"  make_decision | hook={hook_event} tool={tool_name} input_keys={list(tool_input.keys())[:5]}")
 
-    if tool_name == "Bash" and HAS_BASHLEX and isinstance(tool_input, dict):
+    contextual = _task_decision(event, tool_name, tool_input)
+    if contextual:
+        log(f"Regra de contexto decidiu: {contextual[0]} | {contextual[1]}")
+        _set_audit_source("contexto")
+        return contextual
+
+    # Antes do pre-filtro: `python suite_cli.py disable` e `rm` em pasta temporaria passavam por
+    # atalhos que so olham a forma do comando.
+    if "guard_state" in _floor_categories({**event, "tool_name": tool_name, "tool_input": tool_input}):
+        _set_audit_source("estado-do-guard")
+        return "ask", _t("reason_guard_state")
+
+    if tool_name == "Bash" and isinstance(tool_input, dict):
         command = tool_input.get("command", "")
         if command:
             try:
-                quick = quick_decision_command(command)
+                quick = quick_decision_command(command, cwd)
             except Exception as e:
                 log(f"AVISO pré-filtro lançou {type(e).__name__}: {e}")
                 quick = None
@@ -5390,6 +5392,9 @@ def _command_risk_tier(command: str) -> str:
         return "medium"
     if windows_danger_reason(command):
         return "veto"
+    mods = _policy_modules()
+    if mods is not None and mods[0].irreversible(command):
+        return "high"
     features, _trees, parse_ok = _extract_features(command)
     if not parse_ok or features.get("parse_error"):
         # nao verificavel estaticamente ⇒ nunca fail-open
@@ -5432,6 +5437,14 @@ def _risk_tier(event: dict) -> str:
         if et == "suspicious":
             return "high"
         return "low"  # safe/project: analise estatica ja passou
+    if tool == "PowerShell" and isinstance(ti, dict):
+        comando = str(ti.get("command") or "")
+        if windows_danger_reason(comando):
+            return "veto"
+        return "low" if _is_ps_readonly_command(comando) else "high"
+    if tool.startswith("mcp__"):
+        mods = _policy_modules()
+        return "low" if mods is not None and mods[0].mcp_kind(tool) == "read" else "high"
     # Ferramentas de leitura/consulta (Grep, Read, Glob, AskUserQuestion...) = baixo
     return "low"
 
@@ -6051,6 +6064,13 @@ def _floor_categories(event: dict) -> set:
             cats.add("eval_obfusc_pipe")
         if feats.get("has_rm") or feats.get("has_rm_recursive"):
             cats.add("destroy_inside" if _rm_target_scope(cmd, cwd) == "inside" else "destroy_outside")
+    elif tn == "PowerShell" and isinstance(ti, dict):
+        cmd = str(ti.get("command") or "")
+        if windows_danger_reason(cmd):
+            cats.add("privilege_system")
+        if not _is_ps_readonly_command(cmd) and any(
+                _is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"',=]+", cmd) if w):
+            cats.add("guard_state")
     elif tn in EDIT_TOOLS and isinstance(ti, dict):
         fp = _edit_target_path(ti)
         if fp and is_sensitive_word(fp):
@@ -6075,10 +6095,10 @@ def _floor_hard_stop(event: dict, floor: str) -> Optional[str]:
 _RESOLVER_DEFAULT_STEER = ("prossiga sem esta acao: escolha outro caminho para o objetivo "
                            "(outro comando, outra ferramenta ou outra abordagem) e nao peca "
                            "confirmacao ao dono")
+_RESOLVER_COMMAND_CAP = 6000
 _RESOLVER_FIELD_CAP = 1200
 _RESOLVER_EDIT_CAP = 4000
 _RESOLVER_GOAL_CAP = 800
-_SESSION_GOAL_TAIL = 2_097_152
 
 
 def _resolver_isolation_rule(nonce: str) -> str:
@@ -6145,61 +6165,102 @@ def _resolver_edit_excerpt(tool_input: dict) -> str:
     return texto
 
 
-def _session_goal(event: dict) -> str:
-    """Ultimo pedido do dono (entrada `user` com texto, ignorando tool_result), redigido.
+def _task_requests(event: dict) -> Tuple[str, ...]:
+    """Ultimos pedidos digitados pelo dono, do mais novo ao mais antigo (texto cru)."""
+    mods = _policy_modules()
+    return mods[2].recent_requests(str(event.get("transcript_path") or "")) if mods else ()
 
-    Mesma leitura de cauda de `_question_transcript_context`, mas independente de
-    QUESTION_CONTEXT_CHARS. Best-effort: qualquer falha devolve "".
-    """
-    path = str(event.get("transcript_path") or "")
-    if not path or not path.lower().endswith(".jsonl"):
-        return ""
+
+def _session_goal(event: dict) -> str:
+    """Pedido do dono que vale agora, redigido: "continue" e afins nao contam como pedido."""
+    pedidos = _task_requests(event)
+    return redact(pedidos[0])[:_RESOLVER_GOAL_CAP] if pedidos else ""
+
+
+def _task_context(event: dict) -> str:
+    """Pedidos recentes do dono e fases do manifesto, para a analise. Dado, nunca autorizacao."""
+    linhas = [f"{i}. {redact(p)[:_RESOLVER_GOAL_CAP]}"
+              for i, p in enumerate(_task_requests(event), 1)]
     try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            # Janela maior que a do contexto da pergunta: numa sessao longa o ultimo pedido HUMANO
-            # fica atras de muitos turnos de ferramenta (medido: alem de 256 KB no gate).
-            f.seek(max(0, f.tell() - _SESSION_GOAL_TAIL))
-            bruto = f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-    for linha in reversed(bruto.splitlines()):
-        try:
-            entrada = json.loads(linha)
-        except ValueError:
-            continue
-        if not isinstance(entrada, dict) or entrada.get("type") != "user" or entrada.get("isMeta"):
-            continue
-        # Notificacao de tarefa, mensagem de subagente e afins tambem chegam como `user`. Medido no
-        # gate da Rodada 7: sem este filtro o "objetivo" virava um <task-notification>. Quando o
-        # CC grava a origem, so `human` e pedido do dono; sem origem (transcript antigo), o prefixo
-        # das mensagens de sistema e o que os distingue.
-        origem = entrada.get("origin")
-        if isinstance(origem, dict) and origem.get("kind") not in (None, "human"):
-            continue
-        if entrada.get("promptSource") == "system":
-            continue
-        conteudo = (entrada.get("message") or {}).get("content")
-        if isinstance(conteudo, str):
-            texto = conteudo
-        elif isinstance(conteudo, list):
-            texto = "\n".join(str(b.get("text") or "") for b in conteudo
-                              if isinstance(b, dict) and b.get("type") == "text")
-        else:
-            texto = ""
-        texto = texto.strip()
-        if texto.startswith(("<task-notification", "<system-reminder", "Another Claude session sent")):
-            continue
-        if texto:
-            return redact(texto)[:_RESOLVER_GOAL_CAP]
-    return ""
+        from suite_core.run_manifest import ManifestStore
+        manifesto = ManifestStore().load(str(event.get("session_id") or ""))
+        fases = [f"- {f.title} ({f.status})" for f in manifesto.phases[:15]] if manifesto else []
+    except Exception:
+        fases = []
+    if fases:
+        linhas.append("Fases do plano em execucao (contexto, nao autorizacao):")
+        linhas.extend(redact(f)[:160] for f in fases)
+    return "\n".join(linhas)
+
+
+def _irreversible_action(event: dict) -> Optional[Tuple[str, str]]:
+    """(tipo, alvo) da publicacao sem volta, por Bash ou MCP."""
+    mods = _policy_modules()
+    if mods is None:
+        return None
+    tn, ti = _resolve_tool_info(event)
+    if tn in ("Bash", "PowerShell"):
+        achado = mods[0].irreversible(str(ti.get("command") or ""), str(event.get("cwd") or ""))
+        return (achado.kind, achado.target) if achado else None
+    return mods[0].mcp_irreversible(tn, ti) if tn.startswith("mcp__") else None
+
+
+def _is_safe_suite_cli(event: dict, tn: str, ti: dict) -> bool:
+    mods = _policy_modules()
+    if mods is None or tn != "Bash":
+        return False
+    return mods[1].is_safe_suite_command(
+        str(ti.get("command") or ""), session_id=str(event.get("session_id") or ""),
+        config=_gatekeeper_config_dir(), cwd=str(event.get("cwd") or ""),
+        is_sensitive=lambda w: is_sensitive_word(w))
+
+
+def _task_decision(event: dict, tn: str, ti: dict) -> Optional[Tuple[str, str]]:
+    """Decisoes que dependem da sessao: consulta/registro da suite e ticket citado pelo dono."""
+    if _is_safe_suite_cli(event, tn, ti):
+        return _contextual("allow", _t("reason_suite_cli"))
+    mods = _policy_modules()
+    if mods is None or not (tn == "PowerShell" or tn.startswith("mcp__")):
+        return None
+    acao = _irreversible_action(event)
+    if acao:
+        return _contextual("ask", _t(f"reason_irreversible_{acao[0]}", target=acao[1]))
+    chave = mods[0].mcp_ticket(tn, ti)
+    if chave and not _has_secret_text(json.dumps(ti, ensure_ascii=False)) and \
+            mods[2].cites_ticket(_task_requests(event), chave):
+        return _contextual("allow", _t("reason_ticket_cited", ticket=chave))
+    return None
+
+
+def _is_cacheable(event: dict) -> bool:
+    """O que uma linha com git/gh faz depende da branch e do remoto, que mudam entre duas chamadas."""
+    tn, ti = _resolve_tool_info(event)
+    return tn not in ("Bash", "PowerShell") or not re.search(
+        r"\b(?:git|gh|glab)\b", str(ti.get("command") or ""), re.IGNORECASE)
+
+
+def _decision_cache_key(event: dict, key: str) -> str:
+    """Chave do cache de decisao: a do pedido mais a sessao e o que o dono pediu nela.
+
+    Separada de `make_cache_key`, que identifica o pedido remoto e tem de ser igual no PreToolUse
+    e no PermissionRequest."""
+    contexto = "\n".join(_task_requests(event))
+    return hashlib.sha256(
+        f"{key}|{event.get('session_id', '')}|{contexto}".encode("utf-8", "replace")).hexdigest()
 
 
 def _build_resolver_prompt(event: dict, base_reason: str, floor: str, nonce: str = "") -> str:
     tn, ti = _resolve_tool_info(event)
     nonce = nonce or secrets.token_hex(8)
     if tn == "Bash" and isinstance(ti, dict):
-        detail = "Comando: " + redact(str(ti.get("command", ""))[:600]) + "\n"
+        # Inteiro ate o teto, com o corte declarado: 19 de 19 negacoes Bash por "comando truncado"
+        # tinham mais que os 600 caracteres que chegavam aqui.
+        comando = redact(str(ti.get("command", "")))
+        sobra = len(comando) - _RESOLVER_COMMAND_CAP
+        if sobra > 0:
+            metade = _RESOLVER_COMMAND_CAP // 2
+            comando = f"{comando[:metade]}\n[... {sobra} caracteres omitidos]\n{comando[-metade:]}"
+        detail = "Comando: " + comando + "\n"
     elif isinstance(ti, dict):
         detail = "Alvo: " + redact(str(ti.get("file_path") or ti.get("path")
                                        or ti.get("notebook_path") or "")[:300]) + "\n"
@@ -6209,10 +6270,10 @@ def _build_resolver_prompt(event: dict, base_reason: str, floor: str, nonce: str
                 detail += _resolver_data_block(nonce, "Conteudo da edicao", trecho)
     else:
         detail = ""
-    objetivo = _session_goal(event)
+    objetivo = _task_context(event)
     return (
         f"Ferramenta: {tn}\n{detail}"
-        + (_resolver_data_block(nonce, "Objetivo da sessao (ultimo pedido do dono)", objetivo)
+        + (_resolver_data_block(nonce, "Pedidos recentes do dono (o 1 e o mais novo)", objetivo)
            if objetivo else "")
         + f"Motivo do guardiao (por que caiu em ask/deny): {base_reason[:400]}\n"
         f"Piso ativo: {floor} ({_FLOOR_LEGEND.get(floor, '')}).\n"
@@ -6353,11 +6414,31 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
     alternativa para o agente seguir sozinho."""
     sid = event.get("session_id", "")
     floor = _auto_floor(sid)
+    # Antes do hard-stop: o registro de fase escreve na arvore da suite, que e estado do guard.
+    if _is_safe_suite_cli(event, *_resolve_tool_info(event)):
+        return ("allow", _t("reason_suite_cli"), None)
     _hard = _floor_hard_stop(event, floor)
     if _hard:
         # O nucleo inegociavel continua bloqueado; so deixa de ir ao dono.
         log(f"[AUTO-RESOLVE] hard-stop no piso '{floor}'; deny com alternativa")
         return _autonomous_steer(floor, _hard)
+    acao = _irreversible_action(event)
+    if acao:
+        # Sem volta: so vai a analise se o dono pediu isto com todas as letras.
+        mods = _policy_modules()
+        if mods is None or not mods[2].asks_for(_task_requests(event), acao[0], acao[1]):
+            log(f"[AUTO-RESOLVE] publicacao sem volta ({acao[0]}) nao pedida pelo dono; deny")
+            return _autonomous_steer(floor, _t(f"reason_irreversible_{acao[0]}", target=acao[1]),
+                                     _t("alt_unknown_publish" if acao[0] == "unknown" else "alt_irreversible"))
+    _tn, _ti_ctx = _resolve_tool_info(event)
+    if base_decision == "ask":
+        ctx = _task_decision(event, _tn, _ti_ctx)
+        if ctx and ctx[0] == "allow":
+            return ("allow", ctx[1], None)
+        if _tn == "Bash" and not acao:
+            entrega = _delivery_decision(str(_ti_ctx.get("command") or ""), str(event.get("cwd") or ""))
+            if entrega and entrega[0] == "allow":
+                return ("allow", entrega[1], None)
     tier = _risk_tier(event)
     # Auditoria do open ANTES do fast-path (painel de seguranca do P01, bloqueante #2): um
     # Edit/Write fora do projeto pode carregar categoria `destroy_outside` e ainda assim sair
@@ -6403,7 +6484,7 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
     # rewrite
     tn, _ti = _resolve_tool_info(event)
     cmd = verdict["command"].strip()
-    if verdict["tool"] == "same" and tn == "Bash" and cmd:
+    if verdict["tool"] == "same" and tn == "Bash" and event.get("_original_tool") != "Monitor" and cmd:
         rtier = _command_risk_tier(cmd)
         safe_event = dict(event); safe_event["tool_name"] = "Bash"; safe_event["tool_input"] = {"command": cmd}
         if _RISK_ORDER.get(rtier, 4) <= _RISK_ORDER["medium"] and not _floor_hard_stop(safe_event, floor):
@@ -7229,6 +7310,18 @@ _FALLBACK_PT = {
     "reason_remote_unknown": "[REMOTE] resposta desconhecida",
     "reason_reused": "{reason} (reusada no re-ask da regra nativa)",
     "reason_edit_safe": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
+    "reason_delivery": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
+    "reason_ticket_cited": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
+    "reason_suite_cli": "[Suite] consulta ou registro de fase da própria sessão",
+    "reason_irreversible_force": "Push que reescreve o histórico remoto ({target}): precisa de um pedido explícito",
+    "reason_irreversible_protected": "Push direto em branch protegida ou destino externo ({target}): precisa de um pedido explícito",
+    "reason_irreversible_delete": "Apaga algo no servidor remoto ({target}): precisa de um pedido explícito",
+    "reason_irreversible_merge": "Faz merge ({target}): precisa de um pedido explícito",
+    "reason_irreversible_deploy": "Publica ou dispara deploy ({target}): precisa de um pedido explícito",
+    "reason_irreversible_unknown": "Fala de publicar, mas não dá para saber de antemão o que faz ({target})",
+    "alt_unknown_publish": "escreva a publicação sozinha, num comando simples, com branch, remoto e número do PR por extenso, sem variável nem comando dentro de outro",
+    "alt_irreversible": "deixe pronto numa branch de trabalho com PR aberto, siga com o resto da tarefa e relate no fim que falta esta etapa",
+    "reason_guard_state": "Altera o estado ou o código do próprio Gatekeeper: só o dono faz isso, pelo terminal, chat ou Mini App",
     "reason_edit_project": "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou",
     "reason_content_deny": "[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}",
     "reason_content_allow": "[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}",
@@ -10504,6 +10597,11 @@ def main() -> None:
         sys.exit(0)
 
     _validate_config_once()
+    try:
+        from suite_core import git_push
+        git_push.MEMO = {}   # um processo, uma decisao: nao repete a mesma consulta ao git
+    except Exception as e:
+        log(f"AVISO memo do git: {type(e).__name__}: {e}")
 
     hook_event = event.get("hook_event_name", "PreToolUse")
     tool_name  = event.get("tool_name", "?")
@@ -10529,7 +10627,9 @@ def main() -> None:
         sys.exit(0)
 
     key = make_cache_key(event)
-    cached = cache_get(key)
+    ctx_key = _decision_cache_key(event, key)
+    _cacheavel = _is_cacheable(event)
+    cached = cache_get(ctx_key) if _cacheavel else None
     if cached:
         decision, reason = cached
         _set_audit_source("cache")
@@ -10540,8 +10640,10 @@ def main() -> None:
             # daquela invocacao. Cachea-la por CACHE_TTL fazia o mesmo comando continuar
             # recebendo `ask` com a trilha do 402 por uma hora depois de o credito voltar,
             # sem nenhuma tentativa nova.
-            if not _is_infra_reason(reason):
-                cache_set(key, decision, reason)
+            if _DECISION_CONTEXTUAL or not _cacheavel:
+                log("[CACHE] decisao que depende do contexto nao cacheada")
+            elif not _is_infra_reason(reason):
+                cache_set(ctx_key, decision, reason)
             else:
                 log("[CACHE] decisao por falha de infra nao cacheada")
         except Exception as e:
@@ -10599,6 +10701,7 @@ def main() -> None:
         sid = event.get("session_id", "")
         _tn, _ti = _resolve_tool_info(event)
         ev_risk = dict(event); ev_risk["tool_name"] = _tn; ev_risk["tool_input"] = _ti
+        ev_risk["_original_tool"] = event.get("tool_name", "")
         tier = _risk_tier(ev_risk)
         _audit_tier = tier
         vetoed = tier in ("veto", "high")

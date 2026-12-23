@@ -1,6 +1,6 @@
 # GATE-20261223-25 — Resolução de conflito bloqueada
 
-**Estado:** aberto. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -29,10 +29,12 @@ Escolher um lado pode perder conteúdo; é reversível pelo git.
 
 ## Aceite
 
-- [ ] Remover marcadores e duplicatas passa.
+- [ ] (gate) Remover marcadores e duplicatas passa.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: incluída nas 24 falhas de `tests/test_classificador_r12.py`.
+- Implementado: `_only_resolves_conflict` em Edit, MultiEdit e Write; padrões de código deixam de valer em `.md` comum do projeto, e continuam valendo em arquivos de instrução.
+- Não provado: o motivo literal do bloqueio original em `classes.context.md`.
+- Commit: o mesmo do ticket 06.
+- Gate ao vivo: pendente, após a Reinstalação 1.

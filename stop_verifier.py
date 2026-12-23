@@ -96,8 +96,8 @@ _LABELS = {
             "Continue exatamente daqui: não refaça fase já concluída, não desfaça alteração "
             "válida, não amplie o escopo com fase nova, e não execute sugestão fora do escopo "
             "sem autorização. Se o que falta exigir permissão nova, peça pelo fluxo normal. "
-            "Registre cada fase concluída com: python suite_cli.py manifest phase <id-da-fase> "
-            "done --evidence <caminho-real-que-prova>."),
+            "Registre cada fase concluída com: python {cli} manifest phase <id-da-fase> "
+            "done --session {session} --evidence <caminho-real-que-prova>, num comando só para isso."),
     },
     "en": {
         "COMPLETED": "✅ Completed successfully",
@@ -121,8 +121,9 @@ _LABELS = {
             "Continue exactly from here: do not redo a completed phase, do not undo valid "
             "changes, do not widen the scope with a new phase, and do not run an out-of-scope "
             "suggestion without authorisation. If what remains needs a new permission, request "
-            "it through the normal flow. Record each finished phase with: python suite_cli.py "
-            "manifest phase <phase-id> done --evidence <real-path-that-proves-it>."),
+            "it through the normal flow. Record each finished phase with: python {cli} "
+            "manifest phase <phase-id> done --session {session} --evidence <real-path-that-proves-it>, "
+            "as a command of its own."),
     },
 }
 
@@ -238,7 +239,13 @@ def build_message(manifest, verdict, *, lang: str = "", state: str = "") -> str:
     return texto[:TELEGRAM_LIMIT - len(_t("truncated", lang)) - 1] + "\n" + _t("truncated", lang)
 
 
-def build_resume_reason(verdict, *, lang: str = "") -> str:
+def _installed_cli() -> str:
+    """Caminho da CLI instalada: a sessao roda em outro projeto, onde `suite_cli.py` nao existe."""
+    from suite_core.paths import suite_dir
+    return f'"{(suite_dir() / "suite_cli.py").as_posix()}"'
+
+
+def build_resume_reason(verdict, *, lang: str = "", session_id: str = "") -> str:
     """Texto que reabre a execução. Nomeia só o que falta — nada além do manifesto.
 
     Listar fase concluída convidaria a refazer trabalho, e é o oposto de "não repita operações
@@ -258,7 +265,8 @@ def build_resume_reason(verdict, *, lang: str = "") -> str:
     if verdict.pending_tests:
         linhas.append(_t("resume_tests", lang) + ":")
         linhas.extend(f"  - {comando}" for comando in verdict.pending_tests)
-    linhas.extend(["", _t("resume_rules", lang)])
+    regras = _t("resume_rules", lang).replace("{cli}", _installed_cli())
+    linhas.extend(["", regras.replace("{session}", session_id or "<session-id>")])
     return "\n".join(linhas)
 
 
@@ -374,7 +382,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
                cycles=manifesto.verify_cycles + 1)
         return HookResult(verdict=veredito,
                           response={"decision": "block",
-                                    "reason": build_resume_reason(veredito)})
+                                    "reason": build_resume_reason(veredito, session_id=session_id)})
 
     notificado = False
     # Retomada já tentada e o trabalho continua pendente: não posso bloquear de novo neste

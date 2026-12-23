@@ -65,7 +65,7 @@ class TestFontesPorCallSite(BaseAuditoria):
         salvo = (self.qg.HAS_BASHLEX, self.qg.quick_decision_command)
         try:
             self.qg.HAS_BASHLEX = True
-            self.qg.quick_decision_command = lambda c: ("allow", "whitelist")
+            self.qg.quick_decision_command = lambda c, cwd="": ("allow", "whitelist")
             dec = self.qg.make_decision(self.evento_bash("git status"))
             self.assertEqual(dec[0], "allow")
             self.assertEqual(self.qg._AUDIT_SOURCE, "prefiltro")

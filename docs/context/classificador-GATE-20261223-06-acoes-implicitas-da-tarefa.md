@@ -1,6 +1,6 @@
 # GATE-20261223-06 — Bloqueio de ações que fazem parte da tarefa
 
-**Estado:** aberto. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 1. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -38,10 +38,14 @@ Alto: é o caminho de permissão. MCP hoje só chega por `PermissionRequest`; o 
 
 ## Aceite
 
-- [ ] Commit, push de feature, PR e ticket citado passam sem confirmação.
+- [ ] (gate) Commit, push de feature, PR e ticket citado passam sem confirmação.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: 24 falhas em `tests/test_classificador_r12.py`; 18 em `tests/test_classificador_r12_seguranca.py`; 12 em `tests/test_publicacao_r12.py` (as duas últimas vindas de revisões de segurança).
+- Implementado em `suite_core/`: `shell_split`, `delivery_policy`, `git_push`, `gh_policy`, `guard_policy`, `code_reads`, `task_intent`, chamados por `gatekeeper.py`.
+- Regra final: linha que fala de publicar e não pode ser lida por inteiro conta como desconhecida e é barrada. No manual pergunta; no autônomo nega com alternativa, salvo ordem literal do dono com o alvo citado.
+- Limites aceitos: resposta por botão ou "sim" não conta como ordem literal; pedido condicional ("faça o merge depois que eu aprovar") também não. Script gravado num comando e executado em outro não é seguido.
+- Testes: 69 dos três arquivos verdes; suíte completa sem falha nova frente à Fase 0.
+- Commit: o mesmo dos tickets 20 e 25 (trechos entrelaçados em `gatekeeper.py`).
+- Gate ao vivo: pendente, após a Reinstalação 1.

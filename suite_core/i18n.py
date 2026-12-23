@@ -273,6 +273,54 @@ GATEKEEPER = {
     "reason_edit_safe": {
         "pt": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
         "en": "[Safe edit] cosmetic or new file without dangerous content"},
+    "reason_delivery": {
+        "pt": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
+        "en": "[Delivery] {kind}: normal step of the task, no force, merge or protected branch",
+    },
+    "reason_ticket_cited": {
+        "pt": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
+        "en": "[Delivery] updates {ticket}, which you named in this session",
+    },
+    "reason_suite_cli": {
+        "pt": "[Suite] consulta ou registro de fase da própria sessão",
+        "en": "[Suite] read-only query or phase record of this session",
+    },
+    "reason_irreversible_force": {
+        "pt": "Push que reescreve o histórico remoto ({target}): precisa de um pedido explícito",
+        "en": "Push that rewrites remote history ({target}): needs an explicit request",
+    },
+    "reason_irreversible_protected": {
+        "pt": "Push direto em branch protegida ou destino externo ({target}): precisa de um pedido explícito",
+        "en": "Push straight to a protected branch or outside destination ({target}): needs an explicit request",
+    },
+    "reason_irreversible_delete": {
+        "pt": "Apaga algo no servidor remoto ({target}): precisa de um pedido explícito",
+        "en": "Deletes something on the remote server ({target}): needs an explicit request",
+    },
+    "reason_irreversible_merge": {
+        "pt": "Faz merge ({target}): precisa de um pedido explícito",
+        "en": "Merges ({target}): needs an explicit request",
+    },
+    "reason_irreversible_deploy": {
+        "pt": "Publica ou dispara deploy ({target}): precisa de um pedido explícito",
+        "en": "Publishes or triggers a deploy ({target}): needs an explicit request",
+    },
+    "reason_irreversible_unknown": {
+        "pt": "Fala de publicar, mas não dá para saber de antemão o que faz ({target})",
+        "en": "It looks like a publish step, but its effect cannot be known in advance ({target})"},
+    "alt_unknown_publish": {
+        "pt": "escreva a publicação sozinha, num comando simples, com branch, remoto e número do PR "
+              "por extenso, sem variável nem comando dentro de outro",
+        "en": "write the publish step on its own, as a simple command, spelling out branch, remote and "
+              "PR number, with no variable and no nested command"},
+    "alt_irreversible": {
+        "pt": "deixe pronto numa branch de trabalho com PR aberto, siga com o resto da tarefa e relate no fim que falta esta etapa",
+        "en": "leave it ready on a working branch with an open PR, carry on with the rest of the task and report at the end that this step is missing",
+    },
+    "reason_guard_state": {
+        "pt": "Altera o estado ou o código do próprio Gatekeeper: só o dono faz isso, pelo terminal, chat ou Mini App",
+        "en": "Changes the state or code of Gatekeeper itself: only the owner does that, from the terminal, chat or Mini App",
+    },
     "reason_edit_project": {
         "pt": "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou",
         "en": "[Project edit] non-sensitive file, static analysis passed"},

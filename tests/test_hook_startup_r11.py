@@ -91,8 +91,8 @@ class LancadorTests(unittest.TestCase):
         self.assertEqual(lancado.returncode, 2)
 
     def test_pre_tool_use_produz_a_mesma_decisao(self):
-        evento = {"hook_event_name": "PreToolUse", "tool_name": "Read", "session_id": "s1",
-                  "cwd": str(RAIZ), "tool_input": {"file_path": str(RAIZ / "README.md")}}
+        evento = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+                  "cwd": str(RAIZ), "tool_input": {"command": "git status"}}
         direto, lancado = _hook("gatekeeper.py", evento), _hook("run_gatekeeper.py", evento)
         self.assertEqual(lancado.returncode, direto.returncode)
         self.assertEqual(json.loads(lancado.stdout or b"{}").get("hookSpecificOutput", {}).get(
