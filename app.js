@@ -38,6 +38,11 @@
           kindPermissionSub: 'Uma ferramenta espera sua autorização',
           kindQuestionSub: 'O Claude precisa de uma escolha sua',
           kindPlanSub: 'Um plano aguarda sua aprovação',
+          kindStopped: 'Sessão parada', kindStoppedSub: 'Parou e espera você decidir como seguir',
+          stoppedPending: 'Ainda falta', stoppedText: 'Diga como seguir (opcional)', stoppedGo: 'Continuar', stoppedEnd: 'Parar aqui',
+          stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
+          stoppedDone: 'Este pedido já foi resolvido ou venceu.',
+          stoppedConflict: 'A sessão foi fechada no computador ou o pedido já foi resolvido.',
           openDecision: 'Abrir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
@@ -72,6 +77,11 @@
           kindPermissionSub: 'A tool is waiting for your authorization',
           kindQuestionSub: 'Claude needs a choice from you',
           kindPlanSub: 'A plan is waiting for your approval',
+          kindStopped: 'Session stopped', kindStoppedSub: 'It stopped and waits for you to decide how to go on',
+          stoppedPending: 'Still to do', stoppedText: 'Say how to go on (optional)', stoppedGo: 'Continue', stoppedEnd: 'Stop here',
+          stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
+          stoppedDone: 'This request was already resolved or has expired.',
+          stoppedConflict: 'The session was closed on the computer, or the request was already resolved.',
           openDecision: 'Open', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
@@ -621,7 +631,59 @@
   var KIND_META = {
     permission: { icon: 'shield', title: 'kindPermission', sub: 'kindPermissionSub' },
     question: { icon: 'help-circle', title: 'kindQuestion', sub: 'kindQuestionSub' },
-    plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' }
+    plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' },
+    session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' }
+  };
+
+  // GATE-20261223-08: a sessão terminou o turno precisando do dono. O texto vai cru para o
+  // servidor, que limpa e limita; em falha ele fica no campo para tentar de novo.
+  SCREENS.session_stopped = function (ctx, root, h) {
+    var limpar = h.skeleton(root);
+    h.api(ctx, 'GET', 'cards/' + encodeURIComponent(ctx.card || '')).then(function (card) {
+      limpar();
+      root.appendChild(backLink(ctx));
+      root.appendChild(h.el('h2', '', L.kindStopped));
+      var dados = card.payload || {};
+      if (card.kind !== 'session_stopped' || card.state !== 'open') { root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
+      if (dados.project) root.appendChild(h.el('p', 'meta', dados.project));
+      root.appendChild(h.el('p', '', dados.reason || L.kindStoppedSub));
+      if ((dados.pending || []).length) {
+        root.appendChild(h.el('h3', 'group-title', L.stoppedPending));
+        var lista = h.el('ul');
+        dados.pending.forEach(function (item) { lista.appendChild(h.el('li', '', item)); });
+        root.appendChild(lista);
+      }
+      var campo = document.createElement('textarea');
+      campo.rows = 4;
+      campo.maxLength = 4000;
+      campo.placeholder = L.stoppedText;
+      campo.setAttribute('aria-label', L.stoppedText);
+      root.appendChild(campo);
+      var barra = h.el('div', 'action-buttons');
+      var continuar = h.el('button', 'btn-primary', L.stoppedGo);
+      var parar = h.el('button', 'btn-secondary', L.stoppedEnd);
+      function enviar(valor) {
+        continuar.disabled = parar.disabled = true;
+        h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: valor, text: valor === 'continue' ? campo.value : '' })
+          .then(function () {
+            showToast(valor === 'continue' ? L.stoppedSent : L.stoppedEnded, 'success');
+            if (currentCtx === ctx) renderScreen({ api: ctx.api, who: ctx.who, screen: 'home', card: '' });
+          })
+          .catch(function (erro) {
+            var status = String((erro && erro.message) || '').replace('http_', '');
+            continuar.disabled = parar.disabled = false;
+            showToast(status === '409' ? L.stoppedConflict : L.qSendFail + status + ').', 'danger');
+          });
+      }
+      continuar.onclick = function () { enviar('continue'); };
+      parar.onclick = function () { enviar('stop'); };
+      [continuar, parar].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
+      root.appendChild(barra);
+    }).catch(function (erro) {
+      limpar();
+      if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(backLink(ctx)); root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
+      h.fallback(erro, function () { renderScreen(ctx); });
+    });
   };
 
   // Aprova sem fechar o app: outros pedidos podem estar esperando na mesma aba.

@@ -18,7 +18,8 @@
           modelProbeFailed: 'Não deu pra confirmar a lista real de modelos (rede ou credencial). Digite o nome manualmente.',
           modelProbeLoading: 'Buscando modelos reais do provedor...',
           moveUp: 'Mover pra cima', moveDown: 'Mover pra baixo', removeItem: 'Remover',
-          addItem: 'Adicionar' },
+          addItem: 'Adicionar',
+          criticalConfirm: 'Chave crítica. Trocar {key} de {from} para {to}?' },
     en: { state: 'State', session: 'Session', inflight: 'Tools in flight', subagents: 'Subagents',
           indicative: 'indicative', goal: 'Goal', phase: 'Phase', open: 'Open phases',
           waiting: 'Waiting', activity: 'Last activity', notes: 'Notes', failures: 'Failures',
@@ -32,7 +33,8 @@
           modelProbeFailed: 'Could not confirm the real model list (network or credential). Type the name manually.',
           modelProbeLoading: 'Looking up the real models from the provider...',
           moveUp: 'Move up', moveDown: 'Move down', removeItem: 'Remove',
-          addItem: 'Add' }
+          addItem: 'Add',
+          criticalConfirm: 'Critical key. Change {key} from {from} to {to}?' }
   };
 
   function row(h, k, v) {
@@ -149,7 +151,8 @@
     setConfig(ctx, item.key, value, false).then(function (r) {
       if (r.status === 409 && r.json && r.json.code === 'confirm_required') {
         new Promise(function (res) {
-          tg.showConfirm('Chave crítica. Trocar ' + item.key + ' de ' + (r.json.current || '?') + ' para ' + value + '?', res);
+          var partes = { key: item.key, from: r.json.current || '?', to: value };
+          tg.showConfirm(T[pickLang(tg)].criticalConfirm.replace(/\{(\w+)\}/g, function (_, k) { return partes[k]; }), res);
         }).then(function (ok) {
           if (!ok) { if (onDone) onDone(); return; }
           setConfig(ctx, item.key, value, true).then(function (r2) { handleWriteResult(ctx, r2.status, r2.json, onDone, h); });
