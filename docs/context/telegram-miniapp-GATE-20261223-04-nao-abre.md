@@ -35,6 +35,6 @@ O `initData` segue para o host escolhido: por isso a comparação é exata.
 
 - Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
 - Implementado: `originOnly`, `fixedApi` e `apiOk` fechado em `app.js`; nova tentativa em 2/4/8/15 s. `scripts/publish_miniapp.py` monta a página do HEAD com `api.json` e publica sem force (só com `--push`).
-- Atenção: com `GATEKEEPER_MINIAPP_API_URL` configurada, o nome do host do túnel fica público no `api.json` da gh-pages. Sem ela, nada é publicado e só valem os hosts de túnel conhecidos.
+- Decisão do dono (23/12/2026): publicar **sem** `api.json`, para não expor o nome do computador e da rede. Botão antigo com endereço vencido mostra a causa e pede o menu do bot. Quem quiser o arquivo usa `--with-api-address`.
 - Não provado: a causa exata no celular do dono.
 - Gate ao vivo: pendente, após a Reinstalação 1.

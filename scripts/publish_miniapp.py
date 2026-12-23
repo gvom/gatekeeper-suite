@@ -1,10 +1,11 @@
-"""Publica `miniapp/web` do HEAD na branch gh-pages, com `api.json` quando ha endereco fixo.
+"""Publica `miniapp/web` do HEAD na branch gh-pages.
 
     python scripts/publish_miniapp.py            # so mostra o que seria publicado
     python scripts/publish_miniapp.py --push     # publica
 
-`api.json` leva GATEKEEPER_MINIAPP_API_URL: com ele, a pagina so fala com esse host e um botao
-antigo do chat continua abrindo. O arquivo fica publico na gh-pages e nunca entra nesta branch.
+Com `--with-api-address`, publica tambem `api.json` com GATEKEEPER_MINIAPP_API_URL: a pagina so fala
+com esse host e um botao antigo do chat continua abrindo. O endereco (nome do computador e da rede)
+fica PUBLICO, inclusive no historico da gh-pages; por isso nao e o padrao.
 Cada publicacao e um commit novo em cima do anterior, sem force.
 """
 from __future__ import annotations
@@ -82,15 +83,17 @@ def _configured_api_url() -> str:
 def main() -> int:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     args.add_argument("--push", action="store_true", help="envia para origin/gh-pages")
+    args.add_argument("--with-api-address", action="store_true",
+                      help="torna publico o endereco do tunel, em api.json")
     opcoes = args.parse_args()
     try:
-        url = _configured_api_url()
+        url = _configured_api_url() if opcoes.with_api_address else ""
         commit = publish(ROOT, url, push=opcoes.push)
     except PublishError as erro:
         print(f"nao publicado: {erro}", file=sys.stderr)
         return 1
     print(f"{'publicado' if opcoes.push else 'pronto (sem --push nada foi enviado)'}: {commit[:12]}"
-          f" | api.json: {fixed_origin(url) or 'nao, sem endereco fixo configurado'}")
+          f" | api.json: {fixed_origin(url) or 'nao'}")
     return 0
 
 
