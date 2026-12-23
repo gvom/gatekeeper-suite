@@ -6068,9 +6068,15 @@ def _floor_categories(event: dict) -> set:
         cmd = str(ti.get("command") or "")
         if windows_danger_reason(cmd):
             cats.add("privilege_system")
-        if not _is_ps_readonly_command(cmd) and any(
-                _is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"',=]+", cmd) if w):
-            cats.add("guard_state")
+        if not _is_ps_readonly_command(cmd):
+            try:
+                from suite_core import guard_policy
+                grava = guard_policy.powershell_writes_state(cmd, cwd, _is_guard_state_path)
+            except Exception as e:
+                log(f"AVISO guard_policy indisponivel: {type(e).__name__}: {e}")
+                grava = any(_is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"',=]+", cmd) if w)
+            if grava:
+                cats.add("guard_state")
     elif tn in EDIT_TOOLS and isinstance(ti, dict):
         fp = _edit_target_path(ti)
         if fp and is_sensitive_word(fp):

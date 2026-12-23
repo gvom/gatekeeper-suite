@@ -40,6 +40,7 @@ _GIT_READS = frozenset({"status", "diff", "log", "show", "rev-parse", "ls-files"
                         "cat-file", "describe", "shortlog", "rev-list", "check-ignore", "count-objects"})
 _GIT_KEEPS_FILES = _GIT_READS | {"add", "commit", "push", "fetch", "tag"}
 _REMOVERS = frozenset({"rm", "mv", "rmdir", "chmod", "chown", "icacls", "del", "rd", "robocopy"})
+_FILE_WRITERS = _REMOVERS | {"cp", "tee", "ln", "install", "dd", "truncate", "touch", "rsync", "unlink", "shred"}
 _PYTHONS = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|py|pythonw)$")
 _FIND_WRITES = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
                           "-fprintf", "-fls"})
@@ -256,15 +257,29 @@ def _reads_only(seg: Segment) -> bool:
 
 
 _VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
-_LITERAL_ASSIGN = re.compile(r"(?:^|[;\n&|(]|\bexport\s)\s*([A-Za-z_]\w*)=([\w./:~\\-]+|\"[^\"$`]*\"|'[^']*')(?=\s|;|&|$)")
+_LITERAL_ASSIGN = re.compile(r"(?:^|[;\n&|(]|\bexport\s)\s*([A-Za-z_]\w*)=([\w./:~\\${}-]+|\"[^\"`(]*\"|'[^']*')(?=\s|;|&|$)")
+# A pasta de config sem nada depois, ou a variavel dela: o resto do caminho vem de outro lugar.
+_CONFIG_ALONE = re.compile(r"\.claude[/\\]?(?=[\s\"'`;)]|$)|CLAUDE_CONFIG_DIR(?!\W*\]?\s*=[^=])")
+_BUILT_WORD = re.compile(r"\$|`")
 
 
 def _expand(command: str) -> str:
     """Troca variaveis conhecidas pelo valor: as do ambiente do hook e as atribuidas na linha."""
     valores = {n: v.replace("\\", "/") for n, v in os.environ.items() if re.search(r"[/\\]", v) and len(v) < 400}
     for nome, valor in _LITERAL_ASSIGN.findall(command):
-        valores[nome] = valor.strip("\"'").replace("\\", "/")
+        valores[nome] = _VAR.sub(lambda m: valores.get(m.group(1) or m.group(2), m.group(0)),
+                                 valor.strip("\"'").replace("\\", "/"))
     return _VAR.sub(lambda m: valores.get(m.group(1) or m.group(2), m.group(0)), command)
+
+
+def powershell_writes_state(command: str, cwd: str, is_state: Callable[[str], bool]) -> bool:
+    """Mesma pergunta para um comando PowerShell que nao e so leitura. Na duvida, True."""
+    texto = re.sub(r"\$env:(\w+)|\$\{env:(\w+)\}",
+                   lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), command, flags=re.IGNORECASE)
+    texto = re.sub(r"\$HOME\b", lambda _m: os.path.expanduser("~"), texto, flags=re.IGNORECASE)
+    palavras = [p for p in re.split(r"[\s;|&()<>\"',=]+", texto) if p]
+    return any(is_state(p) or is_state(_join(cwd, p)) for p in palavras) or (
+        _CONFIG_ALONE.search(texto) is not None)
 
 
 def _reads_secret(seg: Segment, pasta: str, config: str) -> bool:
@@ -311,6 +326,9 @@ def writes_state(command: str, cwd: str, config: str, is_state: Callable[[str], 
             continue
         if not _reads_only(seg) and _segment_hits(seg, pasta, config, is_state):
             return True
+        if seg.name in _FILE_WRITERS and _CONFIG_ALONE.search(command) and any(
+                _BUILT_WORD.search(a) for a in (seg.argv[-1:] if seg.name == "cp" else seg.argv[1:])):
+            return True
     return False
 
 
@@ -354,7 +372,8 @@ def _segment_hits(seg: Segment, pasta: str, config: str, is_state: Callable[[str
     if embutido:
         codigo = " ".join(seg.argv[2:])
         if not any(is_state(p) or is_state(_join(pasta, p)) for p in _words([codigo])):
-            return False
+            # `Path.home() / ".claude" / nome`: o caminho inteiro nunca aparece escrito.
+            return _CONFIG_ALONE.search(codigo) is not None and _CODE_WRITES.search(codigo) is not None
         return _CODE_WRITES.search(codigo) is not None or (
             _PYTHONS.match(seg.name) is not None and not only_reads(seg.argv[2]))
     if _unpacks_over_config(seg, pasta, config):
@@ -388,7 +407,10 @@ def _git_hits(seg: Segment, pasta: str, config: str, is_state: Callable[[str], b
     if alcanca and op not in _GIT_KEEPS_FILES:
         return True
     if op in _GIT_KEEPS_FILES:
-        return any(re.match(r"--output", a) and is_state(_join(pasta, a.split("=", 1)[-1])) for a in resto)
+        # `--output=arq` e `--output arq`; o git tambem aceita o nome abreviado.
+        saidas = [a.split("=", 1)[1] if "=" in a else "".join(resto[i + 1:i + 2])
+                  for i, a in enumerate(resto) if re.match(r"--outp(?:u|ut)?(?:=|$)", a)]
+        return any(is_state(_join(pasta, a)) for a in saidas)
     alvos = [a.split("=", 1)[-1] for a in resto]
     return any(is_state(_join(pasta, a)) or (op in ("clone", "init", "worktree") and config_relative(
         a, config, pasta) == "") for a in alvos if a and not a.startswith("-"))

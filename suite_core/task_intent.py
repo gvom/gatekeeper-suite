@@ -66,10 +66,13 @@ def _orders(kind: str, clausula: str) -> List[int]:
 
 # A ordem depende de algo, ou e relato: quem decide e o dono, na hora.
 _CONDICAO = re.compile(r"\b(?:antes|se|if|quando|when|depois que|ap[oó]s|at[eé]|until|caso|unless|before|after|tentou"
-                       r"|como|how|por ?que|why|quem|s[oó]|only|avise|pergunte|confirme|talvez|maybe)\b", re.IGNORECASE)
+                       r"|como|how|por ?que|why|quem|s[oó]|only|avise|pergunte|confirme|talvez|maybe"
+                       r"|once|assim que|desde que|contanto|depois de|as long as|provided|as soon as"
+                       r"|amanh[aã]|tomorrow|later|mais tarde)\b", re.IGNORECASE)
 _AO_TERMINAR = re.compile(r"\b(?:quando|assim que|depois que|when|once|after)\s+(?:voc[eê]\s+|tudo\s+|you(?:'re| are)?\s+)?"
                           r"(?:terminar|acabar|concluir|finalizar|estiver pronto|done|finish\w*)\b", re.IGNORECASE)
 _CANCELA = re.compile(r"\b(?:cancel\w*|pare|parem|espera|espere|aguarde|segura|desist\w+|stop|wait|hold on|ainda n[aã]o"
+                      r"|deix[ae]\s+(?:como|aberto|aberta|assim|quieto|pra l[aá])|leave it"
                       r"|n[aã]o\s+(?:fa[cç]a|precisa|quero|mexa)(?:\s+(?:mais|isso|nada|ainda))*\s*(?:$|[.,!;]))",
                       re.IGNORECASE)
 # O que vem entre "apague" e o nome: so a palavra que diz que o alvo e uma referencia do git.
@@ -84,7 +87,9 @@ _NAO_E_PEDIDO = re.compile(r"(?:conflitos?\s+(?:de|do|no)\s+merge|merge\s+confli
 # Entre a ordem e a branch, estas palavras dizem que a branch e outra coisa que nao o destino.
 _NAO_DESTINO = re.compile(r"\b(?:prs?|pull\s+requests?|contra|against|base|from|partir|compar\w+|desde)\b", re.IGNORECASE)
 _CLAUSULA = re.compile(r"(?<=[^\d\W])\.(?=\s|$)|[;\n!]|,\s|(?<=\d)\.\s|\bmas\b|\bbut\b")
-_PR_NUMERO = re.compile(r"(?:\b(?:prs?|pull\s+requests?|mrs?)\s*#?|#)\s*(\d+)", re.IGNORECASE)
+# "PRs 12 e 13" sim; "PR 12 e rode os 40 testes" cita so o 12.
+_PR_NUMERO = re.compile(r"(?:\b(?:prs?|pull\s+requests?|mrs?)\s*#?|#)\s*(\d+(?:\s*(?:,|e|and|&)\s*#?\d+)*)", re.IGNORECASE)
+_RECUSA = re.compile(r"^\W*(?:n[aã]o|no)\s*[,.!]|\b(?:n[aã]o|not)\s*$", re.IGNORECASE)
 _PR_CITADO = re.compile(r"\b(?:prs?|pull\s+requests?|mrs?)\b", re.IGNORECASE)
 
 
@@ -177,9 +182,7 @@ def _covers(kind: str, clausula: str, fim: int, alvos: Sequence[str]) -> bool:
     """A oracao cita o que o comando vai afetar?"""
     if kind == "merge":
         numeros = set(re.findall(r"\d+", " ".join(alvos)))
-        citados = set(_PR_NUMERO.findall(clausula))
-        # Lista ("PRs 12 e 13"): vale qualquer numero da oracao.
-        citados |= set(re.findall(r"\b\d+\b", clausula)) if citados else set()
+        citados = {n for lista in _PR_NUMERO.findall(clausula) for n in re.findall(r"\d+", lista)}
         return numeros <= citados and bool(numeros) if citados else bool(_PR_CITADO.search(clausula))
     if not alvos:
         return False
@@ -209,8 +212,9 @@ def asks_for(requests: Sequence[str], kind: str, target: str = "") -> bool:
             nega = _NEGA.search(clausula or "")
             if nega and re.search(rf"\b(?:{_NOMES[kind]})\b", clausula[nega.start():], re.IGNORECASE):
                 return False
-        agora = any(_covers(kind, c, fim, alvos) for c in _clauses(texto) for fim in _orders(kind, c))
+        agora = any(_covers(kind, c, fim, alvos) for c in _clauses(texto) for fim in _orders(kind, c)
+                    if not _RECUSA.search(c))
         pediu = pediu or agora
-        if not agora and _CANCELA.search(texto):
+        if not agora and (_CANCELA.search(texto) or _RECUSA.search(texto)):
             break  # "espera, cancela isso": o que veio antes deixou de valer
     return pediu

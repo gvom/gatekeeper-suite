@@ -16,6 +16,8 @@ _READ = {
     "workflow": {"list", "view"},
     "release": {"list", "view"},
     "label": {"list"}, "extension": {"list"}, "auth": {"status"},
+    "cache": {"list"}, "secret": {"list"}, "variable": {"list"}, "config": {"get", "list"},
+    "ruleset": {"view", "list", "check"},
 }
 _DELIVERY = {"pr": {"create", "edit", "comment", "ready"}, "issue": {"create", "edit", "comment"}}
 # Mudam algo, mas da para desfazer: seguem para a analise comum.
@@ -35,6 +37,9 @@ _VALUE_FLAGS = frozenset({
 _PLAIN_FLAGS = frozenset({"--draft", "-d", "--fill", "-f", "--fill-first", "--fill-verbose", "--undo"})
 _API_READ_VALUE = frozenset({"--jq", "-q", "--template", "-t", "--cache"})
 _API_READ_PLAIN = frozenset({"--paginate", "--slurp", "--include", "-i", "--silent", "--verbose"})
+_API_VALUE_FLAGS = _API_READ_VALUE | {"-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header",
+                                      "--input", "--hostname", "-p", "--preview"}
+_API_TARGET = re.compile(r"/pulls/(\d+)/merge$|/git/refs/(?:heads|tags)/(.+)$")
 _API_COMMENT = re.compile(r"^/?repos/[^/]+/[^/]+/(?:pulls|issues)/\d+(?:/(?:comments|reviews|labels"
                           r"|assignees|requested_reviewers))?(?:/\d+/replies)?$")
 _GRAPHQL_SAFE = frozenset({"resolveReviewThread", "unresolveReviewThread", "addComment",
@@ -57,6 +62,19 @@ def _without_repo(argv: Sequence[str]) -> Tuple[List[str], bool]:
     return saida, achou
 
 
+def _api_route(args: Sequence[str]) -> str:
+    """Rota do `gh api`, em qualquer posicao; '' se nao houver exatamente uma."""
+    rotas, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("-"):
+            rotas.append(a)
+        elif a in _API_VALUE_FLAGS:
+            i += 1
+        i += 1
+    return rotas[0] if len(rotas) == 1 else ""
+
+
 def _api_kind(args: Sequence[str]) -> Optional[str]:
     """Tipo da chamada `gh api` que escreve; None se ela so le ou so comenta."""
     if api_reads(args):
@@ -68,15 +86,18 @@ def _api_kind(args: Sequence[str]) -> Optional[str]:
     verbo = (metodo.group(1) or metodo.group(2)).upper() if metodo else "POST"
     if verbo == "DELETE":
         return "delete"
-    if re.search(r"/merges?\b|mergePullRequest|mergeBranch", texto):
+    rota = _api_route(args)
+    graphql = rota == "graphql"
+    onde = texto if graphql or not rota else rota
+    if re.search(r"/merges?\b|mergePullRequest|mergeBranch", onde):
         return "merge"
-    if "/dispatches" in texto:
+    if "/dispatches" in onde:
         return "deploy"
-    if args and args[0] == "graphql":
+    if graphql:
         mutacoes = set(re.findall(r"\b([a-z]\w+)\s*\(\s*input\s*:", texto))
         return None if "mutation" in texto and mutacoes and mutacoes <= _GRAPHQL_SAFE else (
             "unknown" if "mutation" in texto or "@" in texto else None)
-    if args and verbo in ("POST", "PATCH", "PUT") and _API_COMMENT.match(args[0]):
+    if args and verbo in ("POST", "PATCH", "PUT") and _API_COMMENT.match(rota):
         return None
     return "unknown"
 
@@ -92,7 +113,8 @@ def irreversible_kind(argv: Sequence[str]) -> Optional[Tuple[str, str]]:
     grupo, sub = pos[0].lower(), (args[1].lower() if len(args) > 1 else "")
     if grupo == "api":
         tipo = _api_kind(args[1:])
-        return (tipo, "gh api") if tipo else None
+        alvo = _API_TARGET.search(_api_route(args[1:]))
+        return (tipo, next(g for g in alvo.groups() if g) if alvo else "gh api") if tipo else None
     if (grupo, sub) in _FINAL:
         return _FINAL[(grupo, sub)], " ".join(pos[2:3])
     if any(re.match(r"--delete|--yes$", a) for a in args) or (

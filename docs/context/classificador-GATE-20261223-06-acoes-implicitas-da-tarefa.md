@@ -48,4 +48,6 @@ Alto: é o caminho de permissão. MCP hoje só chega por `PermissionRequest`; o 
 - Limites aceitos: resposta por botão ou "sim" não conta como ordem literal; pedido condicional ("faça o merge depois que eu aprovar") também não. Script gravado num comando e executado em outro não é seguido.
 - Testes: 69 dos três arquivos verdes; suíte completa sem falha nova frente à Fase 0.
 - Commit: o mesmo dos tickets 20 e 25 (trechos entrelaçados em `gatekeeper.py`).
+- Terceira revisão: 12 testes vermelhos em `tests/test_publicacao_r12b.py`, hoje verdes.
+- Prazo do LLM: o OpenRouter mandava sinais de vida e a decisão levava 208 a 256 s com orçamento de 130 s. Agora o prazo é de parede.
 - Gate ao vivo: pendente, após a Reinstalação 1.

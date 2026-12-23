@@ -38,14 +38,30 @@ _GH_PUBLISH = re.compile(
     r"\b(?:merge|merges|delete|archive|release|workflow|rerun|transfer|rename|secret|variable|mutation)\b"
     r"|--delete|\bapi\b[\s\S]*?\s(?:-\w*[XfF]|--(?:method|field|raw-field|input))", re.IGNORECASE)
 _DEPLOY = re.compile(
-    r"\b(npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|gradle|gradlew)\b(?:\s+\S+)*?\s+:?publish\b"
+    r"\b(npm|pnpm|yarn|bun|cargo|poetry|uv|lerna)\b(?!\s+(?:test|t|why|info|view|search|help|install|i|add|remove"
+    r"|doc|bench|check|build|clippy|run\s+(?!\S*publish)\S+)\b)(?:\s+\S+)*?\s+\S*\bpublish\b"
+    r"|\b(gradle|gradlew)\b(?:\s+\S+)*?\s+\S*:?publish\w*"
+    r"|\b(npm|pnpm|yarn|bun|make|just|task|rake|nx|turbo)\b(?:\s+run)?\s+(?:\w+:)?deploy\b"
+    r"|\b(npm|pnpm|yarn|bun)\b(?:\s+run)?\s+release\b"
+    r"|((?:(?:bash|sh|zsh|pwsh|powershell|python3?|node)\s+)?(?:\S*/)?deploy[\w-]*\.(?:sh|ps1|py|m?js))\b"
     r"|\b(docker|podman)\b(?=.*(?:\s(?:push)\b|\s--push\b))|\b(gem)\s+push\b|\b(twine)\s+upload\b"
     r"|\b(vercel|netlify)\b(?=.*(?:\s--prod\b|\s(?:deploy|promote|rollback)\b))"
     r"|\b(terraform|tofu|terragrunt)\b(?=.*\s(?:apply|destroy)\b)|\b(pulumi)\s+(?:up|destroy)\b"
-    r"|\b(kubectl|oc)\b(?=.*\s(?:apply|delete|rollout|scale|patch|replace|set)\b)"
+    r"|\b(kubectl|oc)\b(?!\s+config\b)(?=.*\s(?:apply|delete|rollout\s+(?:restart|undo|pause|resume)|scale|patch"
+    r"|replace|set)\b)"
     r"|\b(helm)\b(?=.*\s(?:install|upgrade|uninstall|rollback)\b)"
+    r"|\b(aws)\b(?=.*\s(?:--delete|deploy|rb|delete-\S+|terminate-\S+|update-function-code)(?:\s|$))"
+    r"|\b(supabase)\b(?=.*\s(?:push|deploy)\b)|\b(prisma)\b(?=.*\s(?:deploy|reset)\b)"
+    r"|\b(heroku)\b(?=.*(?:releases:rollback|:promote|container:release))"
     r"|\b(serverless|sls|sam|cdk|firebase|fly|flyctl|railway|gcloud|wrangler|mvn|mvnw)\b(?=.*\sdeploy\b)"
     r"|\b(ansible-playbook)\b", re.IGNORECASE)
+_RUNNER = re.compile(r"^(?:(?:npx|bunx|uvx|pnpx)|(?:uv|poetry|pdm|hatch)\s+run|(?:npm|pnpm|yarn)\s+(?:exec|dlx))"
+                     r"\s+(?:-\S+\s+)*")
+_HTTP = frozenset({"curl", "wget", "invoke-restmethod", "invoke-webrequest", "irm", "iwr", "http", "https"})
+_FORGE_API = re.compile(r"https?://(?:api\.github\.com|[^/\s\"']+/api/v[34])(/[^\s\"'?]*)", re.IGNORECASE)
+_HTTP_METHOD = re.compile(r"(?:^|\s)(?:-X\s*|--request[ =]|-Method\s+|--method[ =]|)(GET|HEAD|PUT|POST|PATCH|DELETE)(?=\s|$)",
+                          re.IGNORECASE)
+_HTTP_BODY = re.compile(r"\s(?:-d|--data\S*|-F|--form\S*|-T|--upload-file|--json|-Body|-InFile|--post-\S+)(?:\s|=|$)")
 # So mostram o texto que recebem.
 _INERT = frozenset({"grep", "rg", "cat", "head", "tail", "echo", "printf", "ls", "wc", "test", "[",
                     "cd", "jq", "diff", "true", "mkdir", "touch", "for", "done", "fi", "esac", "case", "in"})
@@ -120,7 +136,8 @@ def _after_git(git: Git, st: _State) -> _State:
     if git.op == "rebase" and len(livres) > 1:
         return replace(st, known=False)  # `git rebase <base> <branch>` troca de branch
     leitura = (not args or args[0] in ("-v", "show", "get-url", "--get", "--list", "-l", "--show-current",
-                                       "-a", "-r", "-vv", "list"))
+                                       "-a", "-r", "-vv", "list")
+               or (git.op == "config" and len(args) == 1))
     if git.op in _KEEPS_BRANCH and args[:1] != ("branch",) or leitura:
         return st
     return replace(st, known=False)
@@ -195,7 +212,7 @@ def _scan(segs: Sequence[Segment], cwd: str, texto: str) -> Optional[Irreversibl
 
 def _only_quotes(argv: Sequence[str], nome: str) -> bool:
     """Programa que so mostra ou procura o texto que recebe."""
-    if nome in _INERT:
+    if nome in _INERT or (nome in _SHELLS and tuple(argv[1:2]) == ("-n",)):  # `bash -n`: so confere
         return True
     if nome == "sed":
         return sed_only_prints(argv[1:])
@@ -209,14 +226,30 @@ def _scan_other(argv: Sequence[str], nome: str, fed: bool, texto: str) -> Option
     if _only_quotes(tuple(argv), nome):
         return None
     linha = _plain(" ".join((nome,) + tuple(argv[1:])))
-    deploy = _DEPLOY.match(re.sub(r"^(?:npx|bunx|uvx|pnpx)\s+(?:-\S+\s+)*", "", linha))
+    if nome in _HTTP:
+        return _scan_http(" ".join(argv))
+    deploy = _DEPLOY.match(_RUNNER.sub("", linha))
     if deploy:
-        return None if "--dry-run" in argv else Irreversible(
+        ensaio = any(re.match(r"--dry-run(?!=(?:none|false))", a) for a in argv)
+        return None if ensaio else Irreversible(
             "deploy", next(g for g in deploy.groups() if g).lower())
     fala = _talks(texto)
     if _talks(linha) or (fala and (_DYNAMIC.search(argv[0]) or (nome in _SHELLS and fed))):
         return Irreversible("unknown", nome)
     return None
+
+
+def _scan_http(linha: str) -> Optional[Irreversible]:
+    """`curl` na API do GitHub ou GitLab faz o mesmo que o `gh`; o resto da web nao e publicacao."""
+    rota = _FORGE_API.search(linha)
+    if not rota:
+        return None
+    metodo = _HTTP_METHOD.search(linha.replace(rota.group(0), " "))
+    verbo = metodo.group(1).upper() if metodo else ("POST" if _HTTP_BODY.search(linha) else "GET")
+    if verbo in ("GET", "HEAD"):
+        return None
+    tipo = gh_policy.irreversible_kind(("gh", "api", "-X", verbo, rota.group(1)))
+    return Irreversible(*tipo) if tipo else None
 
 
 def _runs_what_it_wrote(segs: Sequence[Segment]) -> bool:
@@ -237,7 +270,7 @@ def irreversible(command: str, cwd: str = "") -> Optional[Irreversible]:
     visivel, codigos = drop_inert_heredocs(command if limpo is None else limpo)
     texto = _plain("\n".join([visivel] + [corpo for _p, corpo in codigos]))
     fala = _talks(texto) or (visivel != command and _talks(_plain(command)))
-    if not fala and not re.search(r"\b(?:git|gh|glab)\b", texto, re.IGNORECASE):
+    if not fala and not re.search(r"\b(?:git|gh|glab)\b", texto, re.IGNORECASE) and not _FORGE_API.search(texto):
         return None
     segs = split_strict(command)
     if segs is not None:
@@ -358,6 +391,8 @@ _MCP_DELETE = frozenset({"delete", "remove", "drop", "purge", "destroy", "prune"
 _MCP_WRITE = frozenset({"create", "replace", "update", "set", "add", "write", "send", "post", "edit",
                         "insert", "upsert", "execute", "exec", "run", "put", "patch", "push", "apply"})
 _MCP_DEPLOY = frozenset({"deploy", "publish", "promote", "release", "rollback", "migration"})
+_MCP_TARGET = {"merge": ("pull_number", "pullNumber", "pull_request_number", "merge_request_iid", "number"),
+               "delete": ("branch", "branch_name", "ref", "tag")}
 _MCP_TICKET = frozenset({"jira_add_comment", "jira_edit_comment", "jira_transition_issue",
                          "jira_add_worklog", "addcommenttojiraissue", "transitionjiraissue",
                          "addworklogtojiraissue"})
@@ -390,10 +425,13 @@ def mcp_kind(tool: str) -> str:
 def mcp_irreversible(tool: str, tool_input: dict) -> Optional[Tuple[str, str]]:
     """(tipo, alvo) da chamada MCP sem volta, inclusive gravar direto em branch protegida."""
     tipo = mcp_kind(tool)
+    entrada = tool_input if isinstance(tool_input, dict) else {}
     if tipo in ("delete", "merge", "deploy"):
-        return tipo, tool
+        # O alvo de verdade, para o pedido do dono ("mescle o PR 12") poder ser conferido.
+        campos = _MCP_TARGET.get(tipo, ())
+        return tipo, next((str(entrada[c]) for c in campos if entrada.get(c)), tool)
     if tipo == "write" and re.search(r"push_files|create_or_update_file|commit_files", tool):
-        branch = str((tool_input or {}).get("branch") or "")
+        branch = str(entrada.get("branch") or "")
         if not branch or git_push.is_protected_name(branch):
             return "protected", branch or tool
     return None
