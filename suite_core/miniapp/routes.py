@@ -326,7 +326,7 @@ def _desfecho(session_id: str, atividade: str) -> dict:
 def _extras_por_sessao(vivas) -> dict:
     """Rodada 10: o que o card de cada sessao mostra (autonomo/piso, live, links) numa chamada
     so, em vez de uma requisicao por card a cada polling."""
-    from .. import live_mirror, session_links
+    from .. import link_context, live_mirror, session_links
     from .routes_sessions import auto_state
     links = [l for l in session_links.all_links() if l.get("active")]
     saida = {}
@@ -339,7 +339,7 @@ def _extras_por_sessao(vivas) -> dict:
             live = live_mirror.session_enabled(viva.session_id)
         except Exception:
             live = False
-        meus = [session_links.public_view(l) for l in links
+        meus = [link_context.view(l) for l in links
                 if viva.session_id in session_links.sessions_of(l)]
         saida[viva.session_id] = {"auto": auto, "live": live, "links": meus}
     return saida
@@ -464,8 +464,8 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_route("GET", ROUTE_PLAN_CURRENT, plan_current)
     # Rodada 10: plano da sessao do card, nao o mais recente de todas.
     server.add_prefix_route("GET", ROUTE_PREFIX + "plan/session/", plan_current)
-    server.add_route("POST", ROUTE_CONFIG_UNDO, make_config_undo(authorized_chat_id))
     server.add_prefix_route("GET", ROUTE_PREFIX + "plan/changes/", plan_changes)
+    server.add_route("POST", ROUTE_CONFIG_UNDO, make_config_undo(authorized_chat_id))
     server.add_prefix_route("POST", ROUTE_CONFIG_PREFIX, make_config_set(authorized_chat_id))
     server.add_route("POST", ROUTE_DAEMON_RESTART, daemon_restart)
     server.add_prefix_route("GET", ROUTE_CARDS_PREFIX, card_get)

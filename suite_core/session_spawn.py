@@ -114,7 +114,7 @@ def child_env(source: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return {k: v for k, v in origem.items() if k.upper() in permitido}
 
 
-def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str) -> List[str]:
+def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str, resume: str = "") -> List[str]:
     """Windows Terminal com argv em lista. Sem wt a função fica indisponível: abrir console pelo
     `start` do cmd exigiria passar o pedido por um shell."""
     if not wt:
@@ -125,7 +125,7 @@ def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str) -> List
     if ";" in cwd:
         raise SpawnError("dir_not_allowed")
     return [wt, "-w", "new", "new-tab", "-d", cwd, "--title", "Claude (Mini App)",
-            claude, "--", prompt.replace(";", "\\;")]
+            claude, *(["--resume", resume] if resume else []), "--", prompt.replace(";", "\\;")]
 
 
 def validate(cwd: object, prompt: object, live_cwds: Optional[List[str]] = None) -> tuple:
@@ -153,6 +153,30 @@ def spawn(cwd: object, prompt: object, *, live_cwds: Optional[List[str]] = None,
     argv = build_argv(real, texto, wt=which("wt"), claude=claude)
     _abrir(popen or subprocess.Popen, argv, real)
     return {"cwd": real}
+
+
+def reopen(session_id: str, prompt: object, *, popen=None, which=None) -> dict:
+    """Retoma num terminal novo uma sessão fechada que não terminou. A pasta vem do histórico, nunca
+    de quem pediu."""
+    import shutil
+    import subprocess
+    from . import session_history
+    if not enabled():
+        raise SpawnError("spawn_disabled", 403)
+    texto = clean_prompt(prompt)
+    motivo = session_history.refusal(session_id)
+    if motivo:
+        raise SpawnError(motivo, 404 if motivo == "unknown_session" else 409)
+    which = which or shutil.which
+    claude = which("claude")
+    if not claude:
+        raise SpawnError("no_claude", 503)
+    pasta = _norm(session_history.folder_of(session_id))
+    if pasta is None:
+        raise SpawnError("no_folder", 409)
+    _abrir(popen or subprocess.Popen,
+           build_argv(pasta, texto, wt=which("wt"), claude=claude, resume=session_id), pasta)
+    return {"cwd": pasta}
 
 
 def _abrir(popen, argv: List[str], cwd: str) -> None:

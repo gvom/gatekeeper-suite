@@ -10,6 +10,10 @@
 // the suite key the agent is denied from reading, and the inbox directory is guard state. Expired
 // or already consumed entries are ignored, so a copied file does not replay.
 
+import {
+  TOOLS, deliverText, linkStatus, markPeer, outcome, resetTurns, say, sendFile, sendReply, sendRequest,
+} from './links.mjs'
+
 export const INBOX_VERSION = 'inbox-v1'
 export const MAX_AGE_MS = 120000
 export const MAX_TEXT = 8192
@@ -27,10 +31,6 @@ const TEXTS = {
     noLink: 'Nenhum link ativo para esta sessão.',
     manyLinks: 'Mais de um link ativo; informe "link": {ids}',
     rateLimit: 'Limite de {max} mensagens por minuto neste link.',
-    sentLocal: 'Entregue à sessão vinculada.',
-    notSent: 'Não entregue: {reason}',
-    sentRemote: 'Entregue ao outro computador.',
-    notSentHttp: 'Não entregue (HTTP {status}).',
     failed: 'Falhou: {err}',
   },
   en: {
@@ -40,19 +40,19 @@ const TEXTS = {
     noLink: 'No active link for this session.',
     manyLinks: 'More than one active link; give "link": {ids}',
     rateLimit: 'Limit of {max} messages per minute on this link.',
-    sentLocal: 'Delivered to the linked session.',
-    notSent: 'Not delivered: {reason}',
-    sentRemote: 'Delivered to the other computer.',
-    notSentHttp: 'Not delivered (HTTP {status}).',
     failed: 'Failed: {err}',
   },
 }
 
 // Mesma chave e mesmo padrão (`en`) do resto da suíte.
-async function translator($) {
+async function language($) {
   let code = ''
   try { code = String((await $.env.get('GATEKEEPER_UI_LANGUAGE')) || '') } catch (e) { code = '' }
-  const table = TEXTS[code.trim().toLowerCase().startsWith('pt') ? 'pt' : 'en']
+  return code.trim().toLowerCase().startsWith('pt') ? 'pt' : 'en'
+}
+
+async function translator($) {
+  const table = TEXTS[await language($)]
   return (key, values = {}) => table[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]))
 }
 
@@ -171,6 +171,8 @@ async function poll($) {
     try { raw = await $.fs.read(dir + '/' + item.name) } catch (e) { continue }
     const entry = await verifyEntry(raw, { keyText, sessionId, now, consumed })
     if (!entry) continue
+    // A marca vem antes de tudo: se ela falhar, a entrada continua no inbox.
+    if (entry.kind === 'link') await markPeer($, { base, now }, sessionId)
     // Grava o consumo ANTES de entregar: dois polls sobrepostos (clock.every de 2s) entregariam
     // a mesma entrada duas vezes se o registro só fosse salvo no fim do laço.
     consumed[entry.nonce] = now
@@ -234,37 +236,61 @@ async function allowSend($, linkId, now) {
   return true
 }
 
-export async function sendOnLink($, input) {
-  const t = await translator($)
-  const text = cleanText(input && input.text)
-  if (!text) return t('badText', { max: MAX_TEXT })
+async function linkContext($) {
   const sessionId = await $.session.id()
   const base = configDir({
     CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR'),
     USERPROFILE: await $.env.get('USERPROFILE'),
     HOME: await $.env.get('HOME'),
   })
-  let links = linksFor(await readLinks($, base), sessionId)
-  if (input && input.link) links = links.filter((l) => l.id === input.link)
-  if (!links.length) return t('noLink')
-  if (links.length > 1) return t('manyLinks', { ids: links.map((l) => l.id).join(', ') })
-  const link = links[0]
-  const now = await $.clock.now()
-  if (!(await allowSend($, link.id, now))) return t('rateLimit', { max: SEND_PER_MIN })
-  if (link.kind === 'local') {
-    const other = link.a === sessionId ? link.b : link.a
-    const cwd = String((await $.session.cwd()) || '').split(/[\\/]/).pop()
-    const sent = await $.session.send({ to: { sessionId: other },
-      text: linkEnvelope({ from: cwd + '|' + sessionId.slice(0, 8), link: link.id, text }) })
-    return sent.isDelivered ? t('sentLocal') : t('notSent', { reason: sent.reason })
+  return {
+    base, sessionId, now: await $.clock.now(), key: await readKey($, base), lang: await language($),
+    links: linksFor(await readLinks($, base), sessionId),
+    hmacHex, randomHex, envelope: linkEnvelope, sha256Hex: async (bytes) => hex(await sha256(bytes)),
   }
-  const nonce = randomHex(16)
-  const mac = await hmacHex(link.secret, relayMacMessage(link.id, now, nonce, sessionId, text))
-  const resp = await $.http.fetch(link.peer_url + '/v1/relay/message', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: link.id, ts: now, nonce, from_sid: sessionId, text, mac }) })
-  return resp.ok ? t('sentRemote') : t('notSentHttp', { status: resp.status })
 }
+
+// O link da chamada: o informado, ou o único ativo.
+async function pickLink(ctx, input, t) {
+  const links = input && input.link ? ctx.links.filter((l) => l.id === input.link) : ctx.links
+  if (!links.length) return { error: t('noLink') }
+  if (links.length > 1) return { error: t('manyLinks', { ids: links.map((l) => l.id).join(', ') }) }
+  return { link: links[0] }
+}
+
+// Toda ferramenta que manda algo passa por aqui: link, chave da suíte e limite por minuto.
+async function onLink($, input, send) {
+  const t = await translator($)
+  const ctx = await linkContext($)
+  const { link, error } = await pickLink(ctx, input, t)
+  if (error) return error
+  if (!ctx.key) return say(ctx, 'no_key')
+  if (!(await allowSend($, link.id, ctx.now))) return t('rateLimit', { max: SEND_PER_MIN })
+  return send(ctx, link)
+}
+
+export async function sendOnLink($, input) {
+  const text = cleanText(input && input.text)
+  if (!text) return (await translator($))('badText', { max: MAX_TEXT })
+  return onLink($, input, async (ctx, link) => {
+    return outcome(ctx, await deliverText($, ctx, link, text), 'sent')
+  })
+}
+
+export async function callLinkTool($, name, raw) {
+  const input = { ...raw }
+  if (typeof input.text === 'string') input.text = cleanText(input.text)
+  if (name === 'link_request') return onLink($, input, (ctx, link) => sendRequest($, ctx, link, input))
+  if (name === 'link_file') return onLink($, input, (ctx, link) => sendFile($, ctx, link, input))
+  const ctx = await linkContext($)
+  if (!ctx.key) return say(ctx, 'no_key')
+  if (name === 'link_reply') return sendReply($, ctx, input)
+  const { link, error } = await pickLink(ctx, input, await translator($))
+  return error && (!ctx.links.length || input.link) ? error : linkStatus($, ctx, link, input)
+}
+
+const PEER_KINDS = ['peer', 'peer-send-message']
+const OWNER_KINDS = ['composer', 'bridge']
 
 // ─── uso da conta para o governor (GATE-20261013-01, C) ─────────────────────────
 
@@ -321,6 +347,7 @@ export function register(on) {
             link: { type: 'string', description: 'Id do link, quando houver mais de um' } },
           required: ['text'] },
         })
+        for (const tool of TOOLS) await $.tool.register(tool)
       } catch (err) { $.ui.log('gatekeeper: link_send indisponível (' + err + ')') }
     }
     return next(e)
@@ -330,4 +357,36 @@ export function register(on) {
       return { result: (await translator($))('failed', { err }) }
     }
   }).catch(() => ({ result: TEXTS.en.failed.replace('{err}', 'internal error in the mod') }))
+  for (const { name } of TOOLS) {
+    on('tool.call', { tool: 'mcp__gatekeeper-session__' + name }, async ($, e) => {
+      try { return { result: await callLinkTool($, name, e) } } catch (err) {
+        return { result: (await translator($))('failed', { err }) }
+      }
+    }).catch(() => ({ result: TEXTS.en.failed.replace('{err}', 'internal error in the mod') }))
+  }
+  // Mensagem de par, venha de que ferramenta vier, marca o turno (GATE-20261223-24).
+  on('session.receive', async ($, e, next) => {
+    if (e.origin && PEER_KINDS.includes(e.origin.kind) && !e.agentId) {
+      try { await markPeer($, await linkContext($), await $.session.id()) } catch (err) {
+        $.ui.log('gatekeeper: peer mark failed (' + err + ')')
+      }
+    }
+    return next(e)
+  })
+  // O dono falou com a sessão: os turnos abertos por pares voltam a contar do zero. A mensagem do
+  // link que saiu da fila só agora marca de novo: o dono pode ter falado enquanto ela esperava.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin && e.origin.kind === 'plugin' && e.origin.name === 'gatekeeper-session' && !e.origin.asUser) {
+      try { await markPeer($, await linkContext($), await $.session.id()) } catch (err) {
+        $.ui.log('gatekeeper: peer mark failed (' + err + ')')
+      }
+    }
+    if (e.origin && OWNER_KINDS.includes(e.origin.kind)) {
+      try {
+        const ctx = await linkContext($)
+        if (ctx.key && ctx.links.length) await resetTurns($, ctx)
+      } catch (err) { $.ui.log('gatekeeper: turn count failed (' + err + ')') }
+    }
+    return next(e)
+  })
 }

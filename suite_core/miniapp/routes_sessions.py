@@ -6,6 +6,7 @@ gravar estado de alguém que não existe mais.
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Optional, Tuple
 
@@ -235,10 +236,59 @@ def sessions_new(verified, body: dict, *, clock=time.monotonic) -> Tuple[int, di
     return 200, {"ok": True, "cwd": aberto["cwd"]}
 
 
+ROUTE_SESSIONS_HISTORY_PREFIX = ROUTE_PREFIX + "sessions-history/"
+ROUTE_SESSIONS_REOPEN_PREFIX = ROUTE_PREFIX + "sessions-reopen/"
+_reabertas: dict = {}
+_reabrir_lock = threading.Lock()  # dois toques juntos abririam duas janelas na mesma sessao
+
+
+def sessions_history(verified, body: dict, suffix: str = "") -> Tuple[int, dict]:
+    """`sessions-history/<filtro>-<inicio>`: uma pagina do historico."""
+    from .. import session_history, session_spawn
+    filtro, _, inicio = suffix.partition("-")
+    if filtro not in session_history.FILTERS or not (inicio or "0").isdecimal() or len(inicio) > 6:
+        return 400, {"ok": False, "code": "bad_filter"}
+    return 200, {"ok": True, "enabled": session_spawn.enabled(),
+                 **session_history.page(filtro, int(inicio or 0))}
+
+
+def sessions_reopen(verified, body: dict, session_id: str, *, clock=time.monotonic) -> Tuple[int, dict]:
+    with _reabrir_lock:
+        return _reopen(body, session_id, clock)
+
+
+def _reopen(body: dict, session_id: str, clock) -> Tuple[int, dict]:
+    """Retoma uma sessao fechada que nao terminou. Divide com a sessao nova o limite por minuto; o
+    segundo toque na mesma sessao e recusado enquanto a janela dela ainda nao apareceu."""
+    from .. import session_spawn
+    from ..i18n import tr
+    agora = clock()
+    _spawn_recentes[:] = [t for t in _spawn_recentes if agora - t < _SPAWN_JANELA_S]
+    if len(_spawn_recentes) >= _SPAWN_LIMITE:
+        return 429, {"ok": False, "code": "rate_limited"}
+    if agora - _reabertas.get(session_id, -_SPAWN_JANELA_S) < _SPAWN_JANELA_S:
+        return 409, {"ok": False, "code": "session_open"}
+    texto = body.get("prompt") if isinstance(body, dict) else None
+    try:
+        aberto = session_spawn.reopen(
+            session_id, texto or tr("Continue de onde parou.", "Continue where you left off."))
+    except session_spawn.SpawnError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+    _spawn_recentes.append(agora)
+    _reabertas[session_id] = agora
+    try:
+        from ..telemetry import record_event
+        record_event("miniapp_session_reopen", {"cwd": aberto["cwd"], "sessionId": session_id})
+    except Exception:
+        pass
+    return 200, {"ok": True, "cwd": aberto["cwd"]}
+
+
 ROUTE_LINKS = ROUTE_PREFIX + "links"
 ROUTE_LINKS_INVITE = ROUTE_PREFIX + "links-invite"
 ROUTE_LINKS_ACCEPT = ROUTE_PREFIX + "links-accept"
 ROUTE_LINKS_CLOSE_PREFIX = ROUTE_PREFIX + "links-close/"
+ROUTE_LINKS_ROLES_PREFIX = ROUTE_PREFIX + "links-roles/"
 
 
 def _public_api_url() -> str:
@@ -250,8 +300,8 @@ def _public_api_url() -> str:
 
 
 def links_list(verified, body: dict) -> Tuple[int, dict]:
-    from .. import session_links
-    return 200, {"ok": True, "links": [session_links.public_view(l)
+    from .. import link_context, session_links
+    return 200, {"ok": True, "links": [link_context.view(l)
                                        for l in session_links.all_links() if l.get("active")]}
 
 
@@ -295,6 +345,24 @@ def links_accept(verified, body: dict) -> Tuple[int, dict]:
     return 200, {"ok": True, "link": session_links.public_view(link)}
 
 
+def links_roles(verified, body: dict, link_id: str) -> Tuple[int, dict]:
+    """O dono define os papeis (`{roles, goal}`) ou aceita a proposta de uma das sessoes (`{accept: at}`, com
+    o `at` da proposta que ele viu)."""
+    from .. import link_context, link_roles, session_links
+    corpo = body if isinstance(body, dict) else {}
+    objetivo = corpo.get("goal") or ""
+    if not isinstance(objetivo, str) or len(objetivo) > link_roles.MAX_GOAL:
+        return 400, {"ok": False, "code": "bad_goal"}
+    try:
+        if corpo.get("accept") is not None:
+            link_roles.accept_proposal(link_id, corpo["accept"])
+        else:
+            link_roles.define(link_id, corpo.get("roles"), goal=objetivo)
+        return 200, {"ok": True, "link": link_context.view(session_links.load(link_id))}
+    except session_links.LinkError as erro:
+        return erro.status, {"ok": False, "code": erro.code}
+
+
 def links_close(verified, body: dict, link_id: str) -> Tuple[int, dict]:
     from .. import session_links
     try:
@@ -305,6 +373,7 @@ def links_close(verified, body: dict, link_id: str) -> Tuple[int, dict]:
 
 
 def register_all(server) -> None:
+    server.add_prefix_route("POST", ROUTE_LINKS_ROLES_PREFIX, links_roles)
     server.add_route("GET", ROUTE_LINKS, links_list)
     server.add_route("POST", ROUTE_LINKS, links_create)
     server.add_route("POST", ROUTE_LINKS_INVITE, links_invite)
@@ -312,6 +381,8 @@ def register_all(server) -> None:
     server.add_prefix_route("POST", ROUTE_LINKS_CLOSE_PREFIX, links_close)
     server.add_route("GET", ROUTE_SESSIONS_NEW_DIRS, sessions_new_dirs)
     server.add_route("POST", ROUTE_SESSIONS_NEW, sessions_new)
+    server.add_prefix_route("GET", ROUTE_SESSIONS_HISTORY_PREFIX, sessions_history)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_REOPEN_PREFIX, sessions_reopen)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)

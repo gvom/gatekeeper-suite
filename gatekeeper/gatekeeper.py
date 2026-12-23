@@ -7427,7 +7427,7 @@ _FALLBACK_PT = {
     "gk_help_auto_on": "  gk auto on | total     liga o Autônomo ou o Autônomo total",
     "gk_help_auto_off": "  gk auto off | status   desliga / consulta",
     "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nível do piso de execução",
-    "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão)",
+    "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão; --aqui = só esta)",
     "gk_help_help": "  gk help                esta ajuda",
     "gk_help_floors_title": "Pisos de execução (modo autônomo):",
     "gk_help_aliases": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open",
@@ -7437,8 +7437,15 @@ _FALLBACK_PT = {
     "gk_status_usage_unavailable": "  Uso: indisponível ({err})",
     "gk_status_usage": "  Uso {label}: {pct}% (reset {reset})",
     "gk_status_auto": "  Modo: {estado} | piso '{floor}' ({legend})",
-    "gk_live_usage": "uso: gk live on|off|status",
+    "gk_live_usage": "uso: gk live on|off|status [--aqui]",
     "gk_live_status_on": "[LIVE] ativo — cada sessão mantém sua mensagem no Telegram",
+    "card_truncated": "Texto cortado: faltam {n} caracteres. Confira no terminal antes de permitir.",
+    "production_guard_state": (" O mesmo comando mexe no estado do Gatekeeper, e isso não é liberado por aqui: "
+                               "separe as duas coisas."),
+    "production_no_answer": (" Sem a resposta do dono, a ação fica negada: siga com o que não depende dela e "
+                             "relate o que faltou."),
+    "gk_live_here_on": "[LIVE] ligado só nesta sessão",
+    "gk_live_here_off": "[LIVE] desligado só nesta sessão",
     "gk_live_status_off": "[LIVE] inativo",
     "gk_live_write_fail": "[LIVE] falha ao gravar o toggle: {err}",
     "gk_live_env_wins": ("[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={env!r} "
@@ -9513,6 +9520,17 @@ MINIAPP_FLOW_PERMISSION = "permission"
 _MINIAPP_PERMISSION_CODES = ("a", "d", "l")
 
 
+_CARD_TEXT_MAX = 60_000
+
+
+def _card_text(text: str) -> str:
+    """O pedido inteiro. Se nem assim couber, o corte e dito no comeco: o dono nao aprova sem saber."""
+    texto = str(text)
+    if len(texto) <= _CARD_TEXT_MAX:
+        return texto
+    return _t("card_truncated").format(n=len(texto) - _CARD_TEXT_MAX) + "\n\n" + texto[:_CARD_TEXT_MAX]
+
+
 def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, reason: str,
                               session_id: str = "") -> str:
     """Card da permissao na Mini App (6d, decisao do dono). '' quando a superficie e o chat.
@@ -9531,7 +9549,7 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
             return ""
         card = inbox.post_card("permission", {
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
-            "reason": redact(str(reason))[:300], "text": str(text)[:4000],
+            "reason": redact(str(reason))[:300], "text": _card_text(text),
             "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
         }, list(_MINIAPP_PERMISSION_CODES), _human_wait(), session_id=session_id)
         _dual_note(card=card.id)
@@ -9811,10 +9829,13 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             except Exception as _e:
                 log(f"[REMOTE] liberacao do lease falhou: {type(_e).__name__}: {_e}")
 
-    if tool_name == "Bash" and isinstance(tool_input, dict):
+    if tool_name in ("Bash", "PowerShell") and isinstance(tool_input, dict):
         detail = redact(str(tool_input.get("command", "")))
     elif isinstance(tool_input, dict):
         detail = redact(str(tool_input.get("file_path") or tool_input.get("path") or ""))
+        if tool_input and (tool_name.startswith("mcp__") or not detail):
+            # Sem isto o dono aprovaria sem ver o que vai rodar.
+            detail = redact(json.dumps(tool_input, ensure_ascii=False))
     else:
         detail = ""
 
@@ -9953,7 +9974,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             text = "\n".join(_cabecalho) + "\n\n" + detail[:400]
             _texto_simples = text
             _usar_html = False
-        _miniapp_card = _miniapp_permission_card(nonce, text, tool_name, tier, reason,
+        _miniapp_card = _miniapp_permission_card(nonce, "\n".join(_cabecalho) + "\n\n" + detail, tool_name, tier, reason,
                                                   session_id=event.get("session_id", ""))
         keyboard = _permission_keyboard(nonce, event.get("session_id", ""), card_id=_miniapp_card)
 
@@ -10844,6 +10865,18 @@ def _apply_live(sub: str) -> str:
     return _t("gk_live_on") if sub == "on" else _t("gk_live_off")
 
 
+def _apply_live_here(sid: str, sub: str) -> str:
+    """So nesta sessao, sem apagar a escolha das outras."""
+    if sub not in ("on", "off") or not sid:
+        return _t("gk_live_usage")
+    try:
+        from suite_core import live_mirror as _lm
+        _lm.set_session(sid, sub == "on")
+    except Exception as e:
+        return _t("gk_live_write_fail", err=type(e).__name__)
+    return _t("gk_live_here_on" if sub == "on" else "gk_live_here_off")
+
+
 def _live_push(event: dict) -> None:
     """Best-effort no PostToolUse/Stop: NUNCA atrasa a ferramenta (timeout 2s, sem retry)."""
     if not (_live_enabled(str(event.get("session_id") or "")) and REMOTE_ENABLED
@@ -10906,10 +10939,92 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
         # P11: escopo GLOBAL de propósito (todas as sessões emitem; o isolamento do
         # requisito do dono é por MENSAGEM — uma por sessão, cada uma edita só a sua).
         sub = parts[2].lower() if len(parts) > 2 else "status"
+        if len(parts) > 3 and parts[3].lower() in ("--aqui", "--here", "aqui", "here"):
+            return _apply_live_here(sid, sub)
         return _apply_live(sub)
     return _help_report()
 
 # ─── Entrada principal ───────────────────────────────────────────────────────
+_PRODUCTION_NOTE_S = 30.0
+
+
+def _production_note(event: dict) -> str:
+    """Nome do registro assinado com a resposta do dono no `PreToolUse`, para o `PermissionRequest` da
+    mesma chamada."""
+    return hashlib.sha256(f"{event.get('session_id')}|{make_cache_key(event)}".encode("utf-8")).hexdigest()[:32]
+
+
+def _production_note_take(event: dict) -> str:
+    """'allow', 'terminal' ou ''. Vale uma vez e por poucos segundos: outra chamada igual pergunta de novo."""
+    from suite_core import link_state
+    nome = _production_note(event)
+    dados = link_state.read_doc("answer", nome)
+    link_state.drop_doc("answer", nome)
+    if not dados:
+        return ""
+    recente = 0 <= time.time() - float(dados.get("ts") or 0) <= _PRODUCTION_NOTE_S
+    return str(dados.get("answer") or "") if recente else ""
+
+
+def _ask_production(event: dict, motivo: str) -> Tuple[str, str]:
+    """Pergunta so ao dono, sem reaproveitar resposta de outra chamada."""
+    nome, entrada = _resolve_tool_info(event)
+    risco = {**event, "tool_name": nome, "tool_input": entrada, "_original_tool": event.get("tool_name", "")}
+    unica = hashlib.sha256(f"producao|{make_cache_key(event)}|{secrets.token_hex(8)}".encode("utf-8")).hexdigest()
+    try:
+        return remote_ask(risco, nome, entrada, _risk_tier(risco), motivo, unica)
+    except Exception as e:
+        log(f"AVISO producao/remote_ask: {type(e).__name__}: {e}")
+        return "ask", motivo
+
+
+def _production_gate(event: dict) -> bool:
+    """Acao em producao num turno influenciado por sessao vinculada: so o dono libera, em qualquer
+    modo (GATE-20261223-24). True quando a decisao ja saiu, ou quando o dialogo aberto e quem decide.
+
+    Roda antes do cache, do classificador e do autonomo. Sem resposta: negado no autonomo, onde nao ha
+    ninguem no terminal; no manual o proprio dialogo do Claude Code pergunta.
+    """
+    hook_event = event.get("hook_event_name", "PreToolUse")
+    if hook_event not in ("PreToolUse", "PermissionRequest"):
+        return False
+    try:
+        from suite_core import production_guard
+    except ImportError as e:
+        log(f"AVISO producao: regra ausente nesta instalacao: {e}")
+        return False
+    veredito = production_guard.decide(event)
+    if veredito.action != production_guard.ASK:
+        return False
+    autonomo = _is_autonomous(str(event.get("session_id") or ""))
+    dada = _production_note_take(event)
+    if hook_event == "PreToolUse":
+        dada = ""  # chamada nova: o que sobrou de outra igual nao vale
+    decision, reason = "ask", veredito.reason
+    if "guard_state" in _floor_categories(event):
+        # O nucleo inegociavel nao vai de carona no mesmo sim.
+        decision, reason = "deny", veredito.reason + _t("production_guard_state")
+    elif dada == "allow":
+        decision = "allow"
+    elif dada != "terminal":
+        dual = _dual_module()
+        if REMOTE_ENABLED and not (dual is not None and dual.hands_over(event) and not autonomo):
+            decision, reason = _ask_production(event, veredito.reason)
+    if decision == "ask" and autonomo:
+        decision, reason = "deny", veredito.reason + _t("production_no_answer")
+    log(f"[PRODUCAO] {decision} | {veredito.what}")
+    if hook_event == "PreToolUse" and decision in ("allow", "ask") and _DUAL["wait"] is None \
+            and not (decision == "ask" and _dual_module() is not None and _dual_module().hands_over(event)):
+        from suite_core import link_state
+        link_state.write_doc("answer", _production_note(event),
+                             {"answer": "allow" if decision == "allow" else "terminal", "ts": time.time()})
+    _audit_decision(event, hook_event, decision, reason, make_cache_key(event), source="producao",
+                    tier="high", cached=False)
+    if decision != "ask" or hook_event == "PreToolUse":
+        print(json.dumps(build_output(hook_event, decision, reason, None), ensure_ascii=True))
+    return True
+
+
 def main() -> None:
     try:
         _run_hook()
@@ -11006,6 +11121,19 @@ def _run_hook() -> None:
     hook_event = event.get("hook_event_name", "PreToolUse")
     tool_name  = event.get("tool_name", "?")
     log(f"→ {hook_event} | {tool_name} | {event.get('cwd', '')}")
+
+    try:
+        if _production_gate(event):
+            sys.exit(0)
+    except Exception as e:
+        # Hook que quebra libera a ferramenta: aqui a duvida vira pergunta no terminal.
+        log(f"ERRO producao: {type(e).__name__}: {e}")
+        print(json.dumps(build_output("PreToolUse", "ask", _t("reason_after_error", err=e), None))
+              if hook_event == "PreToolUse" else "")
+        sys.exit(0)
+    if hook_event == "PreToolUse" and (tool_name in ("PowerShell", "RemoteTrigger", "Agent", "Task", "CronCreate",
+                                                     "ScheduleWakeup") or tool_name.startswith("mcp__")):
+        sys.exit(0)  # aqui so a regra de producao; o resto e decidido no PermissionRequest
 
     # Decisoes interativas seguem por caminho proprio: nao sao pedidos de permissao.
     if hook_event == "Elicitation":

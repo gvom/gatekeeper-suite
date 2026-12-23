@@ -509,6 +509,17 @@ def _work_evidence(payload: dict, manifest: Optional[RunManifest], cwd: str, ses
             "actions": feito.actions + int(feito.last_check)}, feito
 
 
+def _peer_waits(session_id: str, now: float) -> Tuple[str, ...]:
+    """Pedidos que esta sessão fez a uma vinculada e ainda têm prazo: a resposta abre turno novo."""
+    try:
+        from .link_protocol import waiting_on_peer
+        return tuple(tr("resposta da sessão vinculada {p} ao pedido {id}",
+                        "answer from linked session {p} to request {id}", p=str(p["peer"])[:8], id=p["id"])
+                     for p in waiting_on_peer(session_id, now=now)) if session_id else ()
+    except Exception:
+        return ()
+
+
 def collect(*, payload: dict, manifest: Optional[RunManifest],
             now: Optional[float] = None) -> Evidence:
     """Coleta a evidência. O único ponto deste módulo que toca disco.
@@ -571,7 +582,7 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
         complete=not falhas, failures=tuple(falhas), notes=tuple(notas),
         background_tasks=vivas,
         stale_background_tasks=obsoletas,
-        session_crons=_ids((payload or {}).get("session_crons")),
+        session_crons=_ids((payload or {}).get("session_crons")) + _peer_waits(sessao, agora),
         missing_files=tuple(ausentes),
         governor_paused=pausado, governor_reason=motivo, governor_reset_at=reset,
         pending_permission=_pending_permission(agora),

@@ -11,6 +11,8 @@ Um link liga duas sessões nos dois sentidos. A sessão envia pela ferramenta `l
 Os arquivos ficam em `<config>/gatekeeper-suite/links/` (guard_state). O formato do MAC do relay é
 compartilhado com `mods/gatekeeper-session/hooks/register.mjs`:
     HMAC-SHA256(secret, "relay-v1|<id>|<ts>|<nonce>|<from_sid>|<text>")
+Pedidos (`/v1/relay/protocol`) e anexos (`/v1/relay/file`) assinam também o tipo:
+    HMAC-SHA256(secret, "relay-v2|<kind>|<id>|<ts>|<nonce>|<from_sid>|<payload>")
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from .paths import atomic_write_json, suite_dir
 
 INVITE_TTL_S = 600.0
 MAX_TEXT = 8192
+MAX_PROTOCOL_TEXT = 4096
 _ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 
 
@@ -116,6 +119,12 @@ def close(link_id: str, *, clock=time.time) -> dict:
 
 def relay_mac(secret: str, link_id: str, ts: int, nonce: str, from_sid: str, text: str) -> str:
     mensagem = "|".join(["relay-v1", link_id, str(ts), nonce, from_sid, text])
+    return hmac.new(secret.encode("utf-8"), mensagem.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def protocol_mac(secret: str, kind: str, link_id: str, ts: int, nonce: str, from_sid: str,
+                 payload: str) -> str:
+    mensagem = "|".join(["relay-v2", kind, link_id, str(ts), nonce, from_sid, payload])
     return hmac.new(secret.encode("utf-8"), mensagem.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -236,8 +245,21 @@ def _link_bucket(link_id: str, agora: float) -> bool:
     return True
 
 
+def refusal(session_id: str) -> str:
+    """Por que a sessão local não vai receber: `no_session`, `turn_limit`, ou '' se vai."""
+    from . import link_state
+    from .session_registry import find
+    if find(session_id) is None:
+        return "no_session"
+    return "" if link_state.turns_left(session_id) else "turn_limit"
+
+
 def relay_message(body: dict, *, clock=time.time, deliver=None) -> bool:
-    """Mensagem de um host pareado. True só quando tudo confere e a entrega foi gravada."""
+    """Mensagem de um host pareado. True só quando tudo confere e a entrega foi gravada.
+
+    Autêntica, mas sem ninguém para receber: levanta `LinkError` com o motivo. Quem não assina
+    continua sem saber se a sessão está aberta.
+    """
     agora = clock()
     link = load(body.get("id")) if _valid_id(body.get("id")) else None
     if not link or link.get("kind") != "remote" or not link.get("active"):
@@ -253,10 +275,41 @@ def relay_message(body: dict, *, clock=time.time, deliver=None) -> bool:
     if not _fresh_nonce(body.get("nonce"), agora) or not _link_bucket(link["id"], agora):
         return False
     if deliver is None:
+        recusa = refusal(link["local_sid"])
+        if recusa:
+            raise LinkError(recusa, 200)
+        from .link_state import add_turn
         from .session_inbox import post as deliver
+        add_turn(link["local_sid"])
     deliver(link["local_sid"], "link", texto,
             extra={"from": str(link.get("peer_name") or "outra máquina")[:80], "link": link["id"]})
     return True
+
+
+def relay_body_limit(path: str) -> int:
+    """Maior corpo aceito na rota. Só o anexo passa do limite geral: 256 KB em base64."""
+    return 360 * 1024 if path == "/v1/relay/file" else 16 * 1024
+
+
+def relay_protocol(body: dict, *, files: bool = False, clock=time.time) -> Optional[dict]:
+    """Pedido, resposta, estado, papel ou anexo de um host pareado. None se não for autêntico."""
+    agora = clock()
+    link = load(body.get("id")) if _valid_id(body.get("id")) else None
+    if not link or link.get("kind") != "remote" or not link.get("active"):
+        return None
+    kind, payload = body.get("kind"), body.get("payload")
+    if not (isinstance(kind, str) and isinstance(payload, str) and (kind == "file") == files
+            and body.get("from_sid") == link.get("peer_sid") and _within_window(body.get("ts"), agora)):
+        return None
+    esperado = protocol_mac(link["secret"], kind, link["id"], body["ts"], str(body.get("nonce")),
+                            link["peer_sid"], payload)
+    if not hmac.compare_digest(str(body.get("mac") or ""), esperado):
+        return None
+    if not _fresh_nonce(body.get("nonce"), agora) or not _link_bucket(link["id"], agora):
+        return None
+    dados = json.loads(payload)
+    from .link_protocol import receive
+    return receive(link, kind, dados) if isinstance(dados, dict) else None
 
 
 def relay_close(body: dict, *, clock=time.time) -> bool:
@@ -306,6 +359,15 @@ def _post_json(url: str, body: dict, timeout: float = 15.0) -> Optional[dict]:
     return dados if isinstance(dados, dict) else None
 
 
+def post_protocol(link: dict, kind: str, payload: dict, *, post=None, clock=time.time) -> Optional[dict]:
+    """Manda uma mensagem do protocolo ao host pareado, assinada com o segredo do vínculo."""
+    ts, nonce, texto = int(clock() * 1000), secrets.token_hex(16), json.dumps(payload, ensure_ascii=False)
+    return (post or _post_json)(link["peer_url"] + "/v1/relay/protocol", {
+        "id": link["id"], "ts": ts, "nonce": nonce, "from_sid": link["local_sid"], "kind": kind,
+        "payload": texto, "mac": protocol_mac(link["secret"], kind, link["id"], ts, nonce,
+                                              link["local_sid"], texto)})
+
+
 def accept_invite(code: str, local_sid: str, local_url: str, *, local_name: str = "",
                   post=_post_json, clock=time.time) -> dict:
     """Este host aceita o convite de outro: pede o link ao relay de lá e guarda o lado daqui."""
@@ -339,7 +401,8 @@ def close_remote(link_id: str, *, post=_post_json, clock=time.time) -> dict:
 
 
 def relay_dispatch(path: str, body: dict) -> tuple:
-    """Entrada única do api_server. 404 uniforme em qualquer falha (não diz o que falhou)."""
+    """Entrada única do api_server. 404 uniforme para o que não é autêntico (não diz o que falhou);
+    ao par autenticado, `{"ok": false, "code": ...}` diz por que ninguém recebeu."""
     try:
         if path.endswith("/accept"):
             resultado = relay_accept(body)
@@ -348,6 +411,11 @@ def relay_dispatch(path: str, body: dict) -> tuple:
             return (200, {"ok": True}) if relay_message(body) else (404, {})
         if path.endswith("/close"):
             return (200, {"ok": True}) if relay_close(body) else (404, {})
+        if path.endswith(("/protocol", "/file")):
+            resultado = relay_protocol(body, files=path.endswith("/file"))
+            return (200, resultado) if resultado else (404, {})
+    except LinkError as erro:
+        return (200, {"ok": False, "code": erro.code}) if erro.status == 200 else (404, {})
     except Exception:
         return 404, {}
     return 404, {}

@@ -19,6 +19,16 @@ except Exception:
     pass
 
 
+def _linked_context() -> str:
+    """Pares, papéis e pedidos abertos desta sessão; vazio sem vínculo."""
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        from suite_core.link_context import session_start
+        return session_start(str(payload.get("session_id") or ""))
+    except Exception:
+        return ""
+
+
 def main() -> int:
     # P07: interruptor mestre — dono desligou a suite; nem o daemon sobe.
     try:
@@ -48,12 +58,13 @@ def main() -> int:
 
     try:
         from suite_core.instructions import session_context
+        contexto = "\n\n".join(t for t in (session_context(), _linked_context()) if t)
         # `ensure_ascii=True`: este stdout é lido como JSON e o console do Windows é cp1252. O texto
         # da instrução é ASCII de propósito, mas escapar é o que garante que continue saindo caso
         # alguém acrescente um acento depois.
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": session_context(),
+            "additionalContext": contexto,
         }}, ensure_ascii=True))
     except Exception:
         # Sessão segue normalmente sem a instrução. Falhar aqui não pode custar o daemon nem o turno.

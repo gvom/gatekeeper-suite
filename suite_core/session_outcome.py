@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from .paths import atomic_write_json, load_json, suite_dir
+from .secret_patterns import redact_text
 
 WORKING = "working"
 COMPLETED, INCOMPLETE, NEEDS_USER, UNVERIFIED = "completed", "incomplete", "needs_user", "unverified"
@@ -42,7 +43,8 @@ def record(session_id: str, outcome: str, *, reason: str = "", pending: Sequence
     if outcome not in OUTCOMES:
         raise ValueError(f"desfecho invalido: {outcome}")
     dados = {"sessionId": session_id, "outcome": outcome, "at": time.time() if now is None else now,
-             "promptAt": float(load(session_id).get("promptAt") or 0.0), "reason": str(reason)[:300],
-             "pending": [str(p)[:200] for p in list(pending)[:20]], "card": str(card)}
+             "promptAt": float(load(session_id).get("promptAt") or 0.0), "reason": redact_text(str(reason))[:300],
+             # Os itens vem do pedido do dono: podem trazer senha.
+             "pending": [redact_text(str(p))[:200] for p in list(pending)[:20]], "card": str(card)}
     atomic_write_json(outcome_path(session_id), dados)
     return dados

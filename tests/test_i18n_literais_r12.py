@@ -196,7 +196,7 @@ def _fontes_py():
 
 def _fontes_js():
     yield from sorted((ROOT / "miniapp" / "web").glob("*.js"))
-    yield ROOT / "mods" / "gatekeeper-session" / "hooks" / "register.mjs"
+    yield from sorted((ROOT / "mods" / "gatekeeper-session" / "hooks").glob("*.mjs"))
 
 
 def _contagem(fontes, detector):

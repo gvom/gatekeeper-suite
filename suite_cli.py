@@ -1195,6 +1195,74 @@ def command_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_sessions(args) -> int:
+    from suite_core import session_commands as sc
+    try:
+        if args.sessions_command == "list":
+            rows = sc.sessions()
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return 0
+            for row in rows:
+                print(f"{row['id'][:8]}  {row['mode']:<6}  {'paused' if row['paused'] else 'active':<6}  "
+                      f"live={'on' if row['live'] else 'off'}  {row['cwd']}")
+            if not rows:
+                print("no open session")
+            return 0
+        session = sc.resolve(args.session)
+        if args.sessions_command == "pause":
+            sc.pause(session)
+            print(f"paused: {session[:8]}")
+        elif args.sessions_command == "resume":
+            print(f"resumed: {session[:8]}" + (" (sent \"continue\")" if sc.resume(session) else ""))
+        elif args.sessions_command == "mode":
+            sc.set_mode(session, args.mode)
+            print(f"mode {args.mode}: {session[:8]}")
+        else:
+            sc.set_live(session, args.state == "on")
+            print(f"live {args.state}: {session[:8]}")
+    except sc.CommandError as exc:
+        print(f"[gatekeeper-suite] {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _print_link(row: dict) -> None:
+    from suite_core.link_roles import members
+    roles = row.get("roles") or {}
+    sides = " <-> ".join(f"{sid[:8]} ({roles.get(sid, 'free')})" for sid in members(row))
+    print(f"{row['id']}  {row['kind']}  {sides}" + (f"  goal: {row['goal']}" if row.get("goal") else ""))
+
+
+def command_link(args) -> int:
+    from suite_core import session_commands as sc
+    try:
+        if args.link_command == "list":
+            rows = sc.links()
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return 0
+            for row in rows:
+                _print_link(row)
+            if not rows:
+                print("no active link")
+        elif args.link_command == "remove":
+            sc.unlink(args.link)
+            print("link closed")
+        elif args.link_command == "invite":
+            print(sc.invite(args.session))
+        elif args.link_command == "add":
+            _print_link(sc.link(args.a, args.b))
+        elif args.link_command == "accept":
+            _print_link(sc.accept(args.code, args.session))
+        else:
+            _print_link(sc.set_roles(args.link, args.first, args.second, goal=args.goal))
+    except sc.CommandError as exc:
+        print(f"[gatekeeper-suite] {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gatekeeper-suite", description="Operate and diagnose gatekeeper-suite.")
     parser.add_argument("--version", action="version", version=SUITE_VERSION)
@@ -1365,6 +1433,34 @@ def build_parser() -> argparse.ArgumentParser:
         "restart", help="recycle the daemon so a fix on disk takes effect")
     govrestart.add_argument("--json", action="store_true")
     governor.set_defaults(func=command_governor, governor_command="status", json=False)
+
+    sessions = sub.add_parser("sessions", help="list, pause, resume or change the mode of open sessions")
+    sessub = sessions.add_subparsers(dest="sessions_command")
+    sessub.add_parser("list", help="open sessions, with mode and pause").add_argument("--json", action="store_true")
+    for name, text in (("pause", "hold the next tool call of a session"), ("resume", "let a paused session go on")):
+        item = sessub.add_parser(name, help=text)
+        item.add_argument("session", nargs="?", default="", help="first characters of the id; optional with one session")
+    sesmode = sessub.add_parser("mode", help="manual, auto (Autonomous) or total (Full autonomous)")
+    sesmode.add_argument("mode", choices=("manual", "auto", "total"))
+    sesmode.add_argument("session", nargs="?", default="")
+    seslive = sessub.add_parser("live", help="terminal mirror of one session on Telegram")
+    seslive.add_argument("state", choices=("on", "off"))
+    seslive.add_argument("session", nargs="?", default="")
+    sessions.set_defaults(func=command_sessions, sessions_command="list", json=False)
+
+    link = sub.add_parser("link", help="link two sessions so that they can work together")
+    linksub = link.add_subparsers(dest="link_command")
+    linksub.add_parser("list", help="active links, roles and goal").add_argument("--json", action="store_true")
+    linkadd = linksub.add_parser("add", help="link two open sessions of this computer")
+    linkadd.add_argument("a"); linkadd.add_argument("b")
+    linksub.add_parser("remove", help="close a link").add_argument("link")
+    linksub.add_parser("invite", help="code to link a session of another computer").add_argument("session", nargs="?", default="")
+    linkaccept = linksub.add_parser("accept", help="use a code made on the other computer")
+    linkaccept.add_argument("code"); linkaccept.add_argument("session", nargs="?", default="")
+    linkroles = linksub.add_parser("roles", help="who does what; order as shown by `link list`")
+    linkroles.add_argument("link"); linkroles.add_argument("first"); linkroles.add_argument("second")
+    linkroles.add_argument("--goal")
+    link.set_defaults(func=command_link, link_command="list", json=False)
 
     broker = sub.add_parser("broker", help="inspect, stop and pause the hybrid Telegram broker")
     brsub = broker.add_subparsers(dest="broker_command")

@@ -43,12 +43,14 @@ _KNOWN_VARS = ((re.compile(r"\$\?"), "0"), (re.compile(r"\$(?:PWD\b|\{PWD\})"), 
 @dataclass(frozen=True)
 class Segment:
     """Um comando simples. `piped` = recebe a saida do anterior por `|`. `op` = operador antes dele.
-    `alone` = roda num shell a parte (`&` ou meio de pipeline): um `cd` ali nao vale para o resto."""
+    `alone` = roda num shell a parte (`&` ou meio de pipeline): um `cd` ali nao vale para o resto.
+    `reads` = arquivos entregues na entrada (`< arquivo`)."""
     argv: Tuple[str, ...]
     piped: bool = False
     writes: Tuple[str, ...] = ()
     op: str = ""
     alone: bool = False
+    reads: Tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -165,15 +167,17 @@ def _segments(tokens: List[str]) -> List[Segment]:
     segs: List[Segment] = []
     argv: List[str] = []
     writes: List[str] = []
+    reads: List[str] = []
     op = ""
     i = 0
 
     def fecha(proximo: str = "") -> None:
         if argv or writes:
             sozinho = op in ("|", "|&") or proximo in ("|", "|&", "&")
-            segs.append(Segment(tuple(argv), op in ("|", "|&"), tuple(writes), op, sozinho))
+            segs.append(Segment(tuple(argv), op in ("|", "|&"), tuple(writes), op, sozinho, tuple(reads)))
         argv.clear()
         writes.clear()
+        reads.clear()
 
     while i < len(tokens):
         t = tokens[i]
@@ -187,6 +191,8 @@ def _segments(tokens: List[str]) -> List[Segment]:
                 writes.append(("&" if t.endswith("&") else "") + alvo)
             elif t != "<":
                 writes.append("<<")
+            else:
+                reads.append(alvo)
             i += 2
             continue
         else:

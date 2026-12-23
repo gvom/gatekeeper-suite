@@ -103,6 +103,10 @@ def post(session_id: str, kind: str, text: str, *, extra: Optional[dict] = None,
         if campo not in entrada:
             entrada[campo] = valor
     entrada["mac"] = sign(chave, entrada)
+    if kind == "link":
+        # Antes de gravar a entrada: nenhuma mensagem de par chega sem a marca (GATE-20261223-24).
+        from .link_state import touch_mark
+        touch_mark(session_id, now=agora)
     pasta = inbox_dir(session_id)
     pasta.mkdir(parents=True, exist_ok=True)
     _gc(pasta, agora)

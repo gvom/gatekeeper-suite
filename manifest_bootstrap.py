@@ -43,7 +43,8 @@ def main(stdin_text=None) -> int:
 
         if isinstance(payload, dict) and payload.get("hook_event_name") == "UserPromptSubmit":
             from suite_core.manifest_bootstrap import on_prompt
-            contexto = on_prompt(payload)
+            from suite_core.link_context import if_changed
+            contexto = "\n\n".join(t for t in (on_prompt(payload), if_changed(sessao)) if t)
             if contexto:
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                          "additionalContext": contexto}}))

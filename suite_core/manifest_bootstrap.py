@@ -207,6 +207,11 @@ def on_prompt(payload: dict, *, store: Optional[ManifestStore] = None) -> str:
         return ""  # aviso do harness, nao fala do dono
     from .stopped_card import close_for
     session_outcome.note_prompt(sessao)
+    try:
+        from . import session_history
+        session_history.note(payload)
+    except OSError:
+        pass  # o historico e so consulta: o pedido do dono segue
     close_for(sessao)
     loja = store if store is not None else ManifestStore()
     if _CONTINUE.fullmatch(pedido):

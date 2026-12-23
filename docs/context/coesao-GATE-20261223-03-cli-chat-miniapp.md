@@ -34,6 +34,9 @@ Médio: mais comandos de mutação expostos.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- CLI: `sessions list|pause|resume|mode|live` e `link list|add|remove|invite|accept|roles`. Bot: `/sessions` e `/mode`. Terminal: `gk live on|off --aqui`.
+- As três superfícies usam os mesmos handlers (`suite_core/session_commands.py`). Mutação só pelo dono: chamada por ferramenta cai em `guard_state`.
+- `tests/surface_matrix.py` lista cada função e onde ela existe, com motivo escrito nas lacunas; `tests/test_surface_parity_r12.py` falha se surgir comando ou rota fora da lista.
+- Baseline vermelha: não registrada.
+- Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.
+- Gate ao vivo: pendente (botões do bot no Telegram).

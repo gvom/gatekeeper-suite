@@ -23,7 +23,7 @@ _TRANSCRIPT = re.compile(r"projects/.+\.jsonl$", re.IGNORECASE)
 # Modulo de hooks de mod/skill roda dentro do Claude Code e age sem pedir (2.1.321).
 _HOOK_MODULE = re.compile(r"(?:^|/)\.claude/(?:skills|plugins|mods)/(?:.+/)?hooks/", re.IGNORECASE)
 _HOOK_MODULE_CONFIG = re.compile(r"(?:skills|plugins|mods)/(?:.+/)?hooks/", re.IGNORECASE)
-_SECRET = re.compile(r"(?:gatekeeper|qwen_guardian)_secret|gatekeeper-suite/(?:broker-secret|secrets)\b",
+_SECRET = re.compile(r"(?:gatekeeper|qwen_guardian)_secret|gatekeeper-suite/(?:broker-secret\b|secrets\b|links(?:/|$))",
                      re.IGNORECASE)
 
 _READERS = frozenset({"cat", "head", "tail", "grep", "rg", "wc", "ls", "dir", "stat", "file", "diff",
@@ -53,7 +53,8 @@ _CODE_WRITES = re.compile(
 # tanto quanto a CLI. Citar o nome so para ler o arquivo nao conta (`only_reads`).
 _STATE_MODULES = re.compile(
     r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
-    r"decision_inbox|stopped_card|session_outcome|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
+    r"decision_inbox|stopped_card|session_outcome|session_history|session_commands|sessions_ui|miniapp\.routes\w*|routes_sessions|"
+    r"link_state|link_protocol|link_roles|link_context|link_files|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
     r"import\s+(?:un)?install)\b")
 
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.
@@ -62,6 +63,7 @@ _CLI_READ = {
     "doctor": None, "policy": {"show"}, "notifications": {"show"}, "secrets": {"list"},
     "providers": {"list"}, "profile": {"list", "show"}, "recovery": {"list", "show", "commands"},
     "governor": {"status"}, "broker": {"status"}, "miniapp": {"status"}, "manifest": {"list"},
+    "sessions": {"list"}, "link": {"list"},
     "configure": {"--list", "--find"}, "--help": None, "-h": None, "--version": None,
 }
 _CLI_MUTATING_FLAGS = ("--repair", "--set", "--unset", "--preset", "--apply", "--fix")

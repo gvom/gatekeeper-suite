@@ -583,6 +583,16 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 False,
             ),
             (
+                # Production actions asked by a linked session. Leaves at once for anything else.
+                "PreToolUse",
+                "gatekeeper.py::Production",
+                {
+                    "matcher": "PowerShell|RemoteTrigger|Agent|Task|CronCreate|ScheduleWakeup|mcp__.*",
+                    "hooks": [{"type": "command", "command": _cmd(hooks_dir, GATEKEEPER_LAUNCHER), "timeout": gk_timeout}],
+                },
+                False,
+            ),
+            (
                 # Interactive decisions Claude raises for the user, relayed to Telegram so
                 # they can be answered without returning to the terminal.
                 "PreToolUse",

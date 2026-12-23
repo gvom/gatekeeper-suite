@@ -1,6 +1,6 @@
 # GATE-20261223-24 — Sessões vinculadas que cooperam
 
-**Estado:** aberto. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** módulos e mod prontos e testados; falta ligar os hooks e as rotas. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -37,8 +37,28 @@ Alto: texto de par é entrada não confiável.
 
 - [ ] Mesma máquina: pedido, resposta, arquivo e papéis provados. Entre computadores e produção: pendente até haver segundo host.
 
+## Segundo computador
+
+1. Instale a suíte no segundo computador e abra uma sessão interativa: o mod não atua em `claude -p`.
+2. Nos dois, deixe a API da Mini App acessível por uma URL pública em `https://`.
+3. Na Mini App do primeiro, abra a sessão, escolha vincular e gere o convite. Ele vale 10 minutos e uma vez.
+4. Na Mini App do segundo, abra a sessão que vai cooperar e cole o código.
+5. Defina os papéis. Em vínculo com produção, o dono aprova cada ação pedida pelo par.
+6. Teste com `link_status` e um `link_request` curto. `no_session` significa que a outra sessão está fechada.
+
+Os relógios precisam bater: mensagem com mais de 60 s de diferença é recusada.
+
 ## Execução
 
-- Baseline vermelha: pendente.
+- Baseline vermelha, Python: 3 erros de coleta (`test_link_cooperation_r12`, `test_production_detector_r12`, `test_production_mark_r12`), módulos inexistentes.
+- Mod: o corpo de `links.mjs` foi escrito antes dos testes dele; não há baseline vermelha para essa parte.
+- Revisão, com teste vermelho antes: mensagem lida da fila depois do pedido do dono, entrega que falha com pedido aberto e id de sessão inválido (3 falhas em Python, 1 no Node).
+- `claude plugin validate`: passou. Recusou duas versões anteriores que os testes no Node não acusavam.
+- Depois da última mudança: 694 testes e 381 subtestes em Python (vínculo, inbox, i18n, guard, sessão, Mini App, produção); 84 no Node.
+- Ligado: `PreToolUse` (`PowerShell`, `Agent`, `RemoteTrigger`, agendamentos e `mcp__.*`), `SessionStart`, `UserPromptSubmit`, verificador de encerramento, limite de corpo de `/v1/relay/file` e tela de papéis. O gancho de Bash já cobre o Monitor.
+- Segurança: três rodadas de revisão. As duas primeiras bloquearam; a terceira passou, com dois achados médios corrigidos depois. Baseline vermelha da segunda rodada: 39 falhas em `tests/test_production_detector_r12.py`.
+- Na dúvida, conta: script gravado na mesma linha, tarefa sem arquivo legível, script de outro pacote e pedido agendado também pedem a aprovação do dono.
+- Limites: código ofuscado em `python -c` ou `node -e` pode passar; reiniciar a API abre até 60 s para repetir uma mensagem do relay; pedido pela Mini App pode não apagar a marca do turno, e aí pede aprovação a mais.
+- Não provado: entrega ao vivo, formato real da origem de mensagem de par no transcript, dois computadores.
 - Commit: pendente.
 - Gate ao vivo: pendente.

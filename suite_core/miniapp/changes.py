@@ -62,11 +62,12 @@ def _actions(_alvo: dict) -> str:
 
 def _home(_alvo: dict) -> str:
     from governor.config import load_config
-    from .. import live_mirror, session_links
+    from .. import link_state, live_mirror, session_links
     from ..paths import config_base_dir, settings_path, suite_dir
     from ..run_manifest import runs_dir
     base = suite_dir()
-    pastas = (runs_dir(), base / "miniapp" / "session_pause", base / "session-outcome", session_links.links_dir())
+    pastas = (runs_dir(), base / "miniapp" / "session_pause", base / "session-outcome", session_links.links_dir(),
+              *(link_state._root() / tipo for tipo in ("role", "proposal", "request")))
     arquivos = (settings_path(), config_base_dir() / "gatekeeper_session_auto.json", live_mirror.flags_path(),
                 load_config().state_file_path)
     return digest(_abertos(), live_marks(), _transcripts(), [dir_marks(p) for p in pastas],
@@ -81,6 +82,12 @@ def _config(_alvo: dict) -> str:
     from ..paths import settings_path, suite_dir
     base = suite_dir()
     return digest([file_mark(a) for a in (settings_path(), base / "secrets.json", base / "notifications.json")])
+
+
+def _history(_alvo: dict) -> str:
+    from ..paths import suite_dir
+    return digest([dir_marks(suite_dir() / p) for p in ("session-history", "session-outcome")],
+                  [s.session_id for s in live()])
 
 
 def _card(alvo: dict) -> str:
@@ -106,7 +113,7 @@ def _live(alvo: dict) -> str:
 
 _SECOES: Dict[str, Callable[[dict], str]] = {
     "home": lambda alvo: _home(alvo), "actions": lambda alvo: _actions(alvo), "status": _status,
-    "config": _config, "card": _card, "live": _live}
+    "config": _config, "card": _card, "live": _live, "history": _history}
 
 
 def _versao(secao: str, alvo: dict) -> str:
@@ -146,10 +153,11 @@ def _com_versao(secao: str, alvo_de: Callable[..., dict] = lambda *_s: {}):
 
 
 def register(servidor) -> None:
-    from .routes_sessions import ROUTE_LIVE_PREFIX
+    from .routes_sessions import ROUTE_LIVE_PREFIX, ROUTE_SESSIONS_HISTORY_PREFIX
     servidor.add_route("GET", ROUTE_CHANGES, changes_handler)
     for rota, secao in ((routes.ROUTE_DASHBOARD, "home"), (routes.ROUTE_PENDING, "actions"),
                         (routes_read.ROUTE_CONFIG, "config"), (overview.ROUTE_OVERVIEW, "status")):
         servidor.wrap_route("GET", rota, _com_versao(secao))
     servidor.wrap_route("GET", routes.ROUTE_CARDS_PREFIX, _com_versao("card", lambda sid: {"card": sid}))
+    servidor.wrap_route("GET", ROUTE_SESSIONS_HISTORY_PREFIX, _com_versao("history"))
     servidor.wrap_route("GET", ROUTE_LIVE_PREFIX, _com_versao("live", lambda sid: {"session": sid}))

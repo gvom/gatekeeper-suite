@@ -300,7 +300,14 @@
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     var prazo = setTimeout(function () { ctl.abort(); }, method === 'GET' ? GET_TIMEOUT_MS : POST_TIMEOUT_MS);
     return fetch(ctx.api.replace(/\/$/, '') + '/v1/miniapp/' + path, opts).then(function (r) {
-      if (!r.ok) throw apiError(httpKind(r.status), 'http_' + r.status, path);
+      if (!r.ok) {
+        // O motivo da recusa (`code`) vem no corpo; o 404 de acesso chega sem corpo nenhum.
+        return r.json().catch(function () { return {}; }).then(function (corpo) {
+          var erro = apiError(httpKind(r.status), 'http_' + r.status, path);
+          erro.code = (corpo && corpo.code) || '';
+          throw erro;
+        });
+      }
       return r.json();
     }).then(function (json) {
       clearTimeout(prazo);

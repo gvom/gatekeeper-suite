@@ -227,8 +227,8 @@ GATEKEEPER = {
                          "en": "  gk auto off | status   disables / shows"},
     "gk_help_floor": {"pt": "  gk floor [nivel|up]    mostra, troca ou sobe um nível do piso de execução",
                       "en": "  gk floor [level|up]    shows, sets or raises the execution floor one level"},
-    "gk_help_live": {"pt": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão)",
-                     "en": "  gk live on|off|status  terminal mirror on Telegram (1 msg per session)"},
+    "gk_help_live": {"pt": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão; --aqui = só esta)",
+                     "en": "  gk live on|off|status  terminal mirror on Telegram (1 msg per session; --here = this one)"},
     "gk_help_help": {"pt": "  gk help                esta ajuda", "en": "  gk help                this help"},
     "gk_help_floors_title": {"pt": "Pisos de execução (modo autônomo):",
                              "en": "Execution floors (autonomous mode):"},
@@ -244,9 +244,24 @@ GATEKEEPER = {
                         "en": "  Usage {label}: {pct}% (reset {reset})"},
     "gk_status_auto": {"pt": "  Modo: {estado} | piso '{floor}' ({legend})",
                        "en": "  Mode: {estado} | floor '{floor}' ({legend})"},
-    "gk_live_usage": {"pt": "uso: gk live on|off|status", "en": "usage: gk live on|off|status"},
+    "gk_live_usage": {"pt": "uso: gk live on|off|status [--aqui]", "en": "usage: gk live on|off|status [--here]"},
     "gk_live_status_on": {"pt": "[LIVE] ativo — cada sessão mantém sua mensagem no Telegram",
                           "en": "[LIVE] active — each session keeps its own Telegram message"},
+    "card_truncated": {"pt": "Texto cortado: faltam {n} caracteres. Confira no terminal antes de permitir.",
+                       "en": "Text cut: {n} characters are missing. Check the terminal before allowing."},
+    "production_guard_state": {
+        "pt": (" O mesmo comando mexe no estado do Gatekeeper, e isso não é liberado por aqui: "
+               "separe as duas coisas."),
+        "en": " The same command changes the Gatekeeper state, which cannot be allowed here: split them.",
+    },
+    "production_no_answer": {
+        "pt": (" Sem a resposta do dono, a ação fica negada: siga com o que não depende dela e "
+               "relate o que faltou."),
+        "en": (" Without the owner's answer the action is denied: go on with what does not depend on it and "
+               "report what was left out."),
+    },
+    "gk_live_here_on": {"pt": "[LIVE] ligado só nesta sessão", "en": "[LIVE] on for this session only"},
+    "gk_live_here_off": {"pt": "[LIVE] desligado só nesta sessão", "en": "[LIVE] off for this session only"},
     "gk_live_status_off": {"pt": "[LIVE] inativo", "en": "[LIVE] off"},
     "gk_live_write_fail": {"pt": "[LIVE] falha ao gravar o toggle: {err}",
                            "en": "[LIVE] failed to write the toggle: {err}"},

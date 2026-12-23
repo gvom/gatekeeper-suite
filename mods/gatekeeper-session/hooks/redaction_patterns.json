@@ -1,0 +1,110 @@
+[
+  {
+    "source": "(Bearer\\s+)[A-Za-z0-9_\\-\\.=/+]{8,}",
+    "flags": "i"
+  },
+  {
+    "source": "(://[^:/\\s]+:)[^@\\s]+(@)",
+    "flags": ""
+  },
+  {
+    "source": "((?:api[_-]?key|secret|token|password|credential|access[_-]?key)[\"\\']?\\s*[=:]\\s*[\"\\']?)([A-Za-z0-9_\\-/+=]{12,})",
+    "flags": "i"
+  },
+  {
+    "source": "\\b(?:AKIA|ASIA|AROA|AIDA|APKA|ANPA|ANVA|AGPA)[0-9A-Z]{16}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bxox[a-z]-[A-Za-z0-9%_\\-]{20,}",
+    "flags": ""
+  },
+  {
+    "source": "\\bAIza[A-Za-z0-9_\\-]{30,}",
+    "flags": ""
+  },
+  {
+    "source": "\\bsk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\\-]{20,}",
+    "flags": ""
+  },
+  {
+    "source": "\\bsk-[A-Za-z0-9]{32,}",
+    "flags": ""
+  },
+  {
+    "source": "\\bcsk-[A-Za-z0-9]{20,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bsk-or-v1-[A-Za-z0-9]{20,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bgsk_[A-Za-z0-9]{20,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bwhsec_[A-Za-z0-9]{32,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bgithub_pat_[A-Za-z0-9_]{20,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bgl(?:pat|rt|dt|ptt|cbt|soat|oas|agent|ft|imt)-[A-Za-z0-9_\\-]{16,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\b(?:npm|hf)_[A-Za-z0-9]{28,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bPMAK-[A-Za-z0-9]{24,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bdp\\.(?:st|pt|ct|sa|scim|audit)\\.(?:[a-zA-Z0-9_\\-]{2,35}\\.)?[A-Za-z0-9]{40,44}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\bSG\\.[A-Za-z0-9_\\-]{16,32}\\.[A-Za-z0-9_\\-]{32,}",
+    "flags": ""
+  },
+  {
+    "source": "\\b(?:SK|AC)[0-9a-fA-F]{32}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\beyJ[A-Za-z0-9_\\-]{6,}\\.[A-Za-z0-9_\\-]{6,}\\.[A-Za-z0-9_\\-]{6,}",
+    "flags": ""
+  },
+  {
+    "source": "\\bbot\\d{8,12}:[A-Za-z0-9_\\-]{30,}",
+    "flags": ""
+  },
+  {
+    "source": "\\b\\d{8,12}:(?=[A-Za-z0-9_\\-]{30,})(?=[A-Za-z0-9_\\-]*[a-z])(?=[A-Za-z0-9_\\-]*[A-Z])[A-Za-z0-9_\\-]{30,}",
+    "flags": ""
+  },
+  {
+    "source": "\\b[0-9a-fA-F]{32}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b|\\bATATT[A-Za-z0-9_\\-=]{20,}\\b",
+    "flags": ""
+  },
+  {
+    "source": "\\b[A-Za-z0-9+/]{60,}={0,2}\\b",
+    "flags": ""
+  },
+  {
+    "source": "(\\[(?:KEY_LIKE|BASE64_LIKE|JWT)_REDACTED\\])[A-Za-z0-9+/=]{12,}",
+    "flags": ""
+  }
+]

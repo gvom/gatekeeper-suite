@@ -21,7 +21,7 @@ function backend(extra = {}) {
 const hash = (screen, card = '', api = HOST) => '#screen=' + screen + '&card=' + card + '&api=' + encodeURIComponent(api)
 
 test('index.html carrega os scripts da página na ordem', () => {
-  assert.deepEqual(scriptsDoIndex(), ['app.js', 'live_sync.js', 'screens_read.js', 'screens_status.js', 'screens_sessions.js', 'screens_plan.js', 'screens_question.js'])
+  assert.deepEqual(scriptsDoIndex(), ['app.js', 'live_sync.js', 'screens_read.js', 'screens_status.js', 'screens_sessions.js', 'screens_history.js', 'screens_plan.js', 'screens_question.js'])
 })
 
 test('plano com card aberto mostra os botões de decisão', async () => {

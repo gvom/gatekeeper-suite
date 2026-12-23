@@ -1,6 +1,6 @@
 {
   "name": "gatekeeper-session",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Delivers signed prompts from the Gatekeeper Mini App and messages between linked sessions.",
   "author": {
     "name": "Gabriel Meneses"

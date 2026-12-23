@@ -159,6 +159,8 @@ class BotMenuTests(TriggerTestCase):
         despachantes = {
             "config": lambda: self.gatilho._parse_command("/config") is not None,
             "status": lambda: self.gatilho._is_status_command("/status"),
+            **{nome[1:]: (lambda nome=nome: self.gatilho._is_command(nome, nome))
+               for nome in self.gatilho.SESSION_COMMANDS},
         }
         for nome in nomes:
             reconhece = despachantes.get(nome)

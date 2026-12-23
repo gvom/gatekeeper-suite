@@ -41,6 +41,7 @@ OFFSET_NAME_HYBRID = "config-trigger-hybrid.json"
 CONSUMER = "config-trigger"
 COMMAND = "/config"
 STATUS_COMMAND = "/status"
+SESSION_COMMANDS = ("/sessions", "/mode")
 
 
 # Comandos anunciados no menu do bot. Só o que a suite realmente atende: anunciar `/start` ou
@@ -52,6 +53,9 @@ BOT_COMMANDS = (
                 "en": "View and change suite settings"}),
     ("status", {"pt": "Ver o que a sessao esta fazendo agora",
                 "en": "See what the session is doing right now"}),
+    ("sessions", {"pt": "Pausar, retomar ou trocar o modo de uma sessão",
+                  "en": "Pause, resume or change the mode of a session"}),
+    ("mode", {"pt": "Trocar o modo de uma sessão", "en": "Change the mode of a session"}),
 )
 
 
@@ -187,15 +191,19 @@ def _parse_command(texto: str) -> Optional[str]:
 
 
 def _is_status_command(texto: str) -> bool:
+    return _is_command(texto, STATUS_COMMAND)
+
+
+def _is_command(texto: str, comando: str) -> bool:
     """`/status`, com ou sem sufixo de bot (`/status@meubot`). Nada mais.
 
     Mesma estreiteza de `_parse_command`: um bot que responde a qualquer coisa e um bot conversavel,
     e nao e isso que este e.
     """
     bruto = str(texto or "").strip()
-    if not bruto.lower().startswith(STATUS_COMMAND):
+    if not bruto.lower().startswith(comando):
         return False
-    resto = bruto[len(STATUS_COMMAND):]
+    resto = bruto[len(comando):]
     return resto == "" or resto.startswith("@")
 
 
@@ -398,6 +406,10 @@ def _handle(update: dict, transport: Callable) -> bool:
         if _is_status_command(mensagem.get("text")):
             _send_status(autorizado, transport)
             return True
+        if any(_is_command(mensagem.get("text"), c) for c in SESSION_COMMANDS):
+            from .sessions_ui import send
+            send(autorizado, transport)
+            return True
         termo = _parse_command(mensagem.get("text"))
         if termo is None:
             return False
@@ -416,6 +428,9 @@ def _handle(update: dict, transport: Callable) -> bool:
             from .suggestion_ui import SuggestionSession
             SuggestionSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
             return True
+        if dado.startswith("g:"):
+            from .sessions_ui import answer_callback as sessao_callback
+            return sessao_callback(consulta, autorizado, transport)
         if dado.startswith("z:"):
             from suite_core.stopped_card import answer_callback
             return answer_callback(consulta, autorizado, transport)

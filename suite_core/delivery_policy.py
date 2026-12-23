@@ -407,7 +407,7 @@ def _mcp_words(tool: str) -> List[str]:
 
 def mcp_kind(tool: str) -> str:
     """'read', 'write', 'delete', 'merge' ou 'deploy' pelo nome. Desconhecido conta como escrita."""
-    if tool == "mcp__gatekeeper-session__link_send":
+    if re.fullmatch(r"mcp__gatekeeper-session__link_(?:send|status|request|reply|file)", tool):
         return "read"  # canal assinado da propria suite; o vinculo e criado pelo dono
     palavras = _mcp_words(tool)
     conjunto = set(palavras)

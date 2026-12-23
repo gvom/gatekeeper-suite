@@ -106,13 +106,13 @@ class InstallerTestCase(unittest.TestCase):
         # Gatekeeper: PreToolUse Bash / Write|Edit|MultiEdit / AskUserQuestion /
         # ExitPlanMode, Elicitation, PermissionRequest, UserPromptSubmit, e o PostToolUse do
         # fechamento na decisao local (ETAPA-B Fase 5), e o aviso de terminal esperando
-        # (Notification, Rodada 7).
-        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 12)
+        # (Notification, Rodada 7), e a regra de producao em PowerShell e MCP.
+        self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GATEKEEPER,))), 13)
         # Governor: PreToolUse barrier, SessionStart monitor, Stop verifier, UserPromptSubmit (pedido em lista), PostToolUse e
         # PostToolUseFailure inflight, e o bootstrap de manifesto em PostToolUse|ExitPlanMode — que entra aqui, e
         # nao no gatekeeper, porque quem consome o manifesto e o verificador de encerramento.
         self.assertEqual(len(install._hook_specs(hooks, (COMPONENT_GOVERNOR,))), 7)
-        self.assertEqual(len(install._hook_specs(hooks)), 19)
+        self.assertEqual(len(install._hook_specs(hooks)), 20)
 
     def test_inflight_marker_is_removed_when_the_tool_fails(self):
         # PostToolUse nao dispara em falha; sem PostToolUseFailure o marcador ficava ate o TTL.

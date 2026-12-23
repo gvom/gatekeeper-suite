@@ -33,6 +33,11 @@ Médio: abre processo no PC por comando remoto. Limite de 3/min mantido.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- `suite_core/session_history.py`: índice local de 30 dias, sem o texto dos pedidos e com o título mascarado. Começa vazio: sessões anteriores à instalação não aparecem.
+- Mini App: tela Histórico com filtro; só a sessão fechada e não concluída oferece Retomar. `session_spawn.reopen` abre `claude --resume` na pasta do índice, nunca na que veio no pedido.
+- Recusa sessão viva, concluída, sem transcript ou em pasta não permitida; um segundo toque é recusado.
+- Baseline vermelha: não registrada. Achados da revisão corrigidos com teste.
+- Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.
+- Falta: ligar `GATEKEEPER_MINIAPP_SPAWN` depois da Reinstalação 3 (autorizado pelo dono).
+- Não provado: `claude --resume <sessão> -- "<texto>"` pelo Windows Terminal.
 - Gate ao vivo: pendente.

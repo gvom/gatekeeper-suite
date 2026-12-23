@@ -3,9 +3,10 @@
 Rodar `gatekeeper.py` direto como script recompila os ~500KB a cada processo de hook (430-730ms
 medidos): `__main__` nunca reaproveita `.pyc`. Importado como módulo, ele usa o `__pycache__`.
 
-Antes do import pesado, três atalhos saem sem fazer nada, com a mesma regra do gatekeeper:
+Antes do import pesado, quatro atalhos saem sem fazer nada, com a mesma regra do gatekeeper:
 - `GATEKEEPER_INSIDE=1` (filho headless do próprio guardião);
 - UserPromptSubmit que não é comando `gk` (mesma regex de `_PROMPT_CMD_RE`);
+- PreToolUse de PowerShell, MCP ou agente fora da regra de produção (é só ela que olha esses eventos);
 - PostToolUse sem fechamento remoto e sem live na sessão (os dois únicos trabalhos dele).
 
 Qualquer dúvida ou erro cai no gatekeeper completo: o atalho só existe para economizar.
@@ -51,6 +52,15 @@ def fast_exit(event: dict) -> bool:
         return isinstance(prompt, str) and not PROMPT_CMD_RE.match(prompt)
     if nome == "PostToolUse":
         return not _post_tool_use_has_work(event)
+    ferramenta = str(event.get("tool_name") or "")
+    if nome == "PreToolUse" and ferramenta not in ("Bash", "Monitor", "AskUserQuestion", "ExitPlanMode"):
+        try:
+            from suite_core import kill_switch, production_guard
+            if not production_guard.only_this_rule(ferramenta):
+                return False
+            return kill_switch.suite_disabled() or production_guard.decide(event).action == production_guard.GO
+        except Exception:
+            return False
     return False
 
 

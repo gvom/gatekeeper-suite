@@ -39,7 +39,6 @@ ROUTE_WHOAMI = ROUTE_PREFIX + "whoami"
 # Rodada 10, Fase 8: relay entre hosts pareados. Nao passa pelo pipeline do dono (Origin +
 # initData): quem chama e o outro host, autenticado pelo segredo do link ou pelo convite.
 RELAY_PREFIX = "/v1/relay/"
-MAX_RELAY_BODY_BYTES = 16 * 1024
 
 MAX_BODY_BYTES = 64 * 1024
 ANON_LIMIT_PER_MIN = 30
@@ -296,7 +295,8 @@ class MiniAppServer:
                     tamanho = int(self.headers.get("Content-Length") or 0)
                 except (TypeError, ValueError):
                     tamanho = -1
-                if not 0 < tamanho <= MAX_RELAY_BODY_BYTES:
+                from ..session_links import relay_body_limit
+                if not 0 < tamanho <= relay_body_limit(self._caminho()):
                     self._vazio(404)
                     self._registrar(404, "relay_size")
                     return
