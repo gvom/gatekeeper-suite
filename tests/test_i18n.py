@@ -30,7 +30,7 @@ from suite_core import i18n  # noqa: E402
 
 # Os literais de antes desta fase. Se algum destes mudar, é regressão visível no seu celular.
 LITERAIS_PT = {
-    "ask_header": "🛡 Guardian pede confirmacao",
+    "ask_header": "🛡 Guardian pede confirmação",
     "ask_tool": "Ferramenta",
     "ask_risk": "Risco",
     "ask_reason": "Motivo",
@@ -44,7 +44,7 @@ LITERAIS_PT = {
     "btn_decline": "✖ Recusar",
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
-    "outcome_local": "🤔 Você pediu decisao local",
+    "outcome_local": "🤔 Você pediu decisão local",
     # P06: outcome_auto/outcome_floor saíram do catálogo — clique de estado não encerra
     # a mensagem; o snapshot acompanha a remoção deliberada, não uma regressão.
     "answered_terminal": "⌨️ Respondido no terminal",
@@ -150,7 +150,7 @@ class TestGuardiao(unittest.TestCase):
 
     def test_pt_preserva_o_texto_do_pedido(self):
         m = self.carregar("pt")
-        self.assertEqual(m._t("ask_header"), "🛡 Guardian pede confirmacao")
+        self.assertEqual(m._t("ask_header"), "🛡 Guardian pede confirmação")
         self.assertEqual(m._t("ask_tool"), "Ferramenta")
 
     def test_en_traduz_o_pedido(self):
@@ -283,7 +283,7 @@ class TestGuardiao(unittest.TestCase):
         try:
             m._UI_LANG = None
             rotulo = m._t("ack_mode_now", icon="⚠", mode="Autônomo total", sid="abc")
-            self.assertEqual(rotulo, "⚠ Modo agora: Autônomo total (so nesta sessao abc). "
+            self.assertEqual(rotulo, "⚠ Modo agora: Autônomo total (só nesta sessão abc). "
                                      "Decida: Allow/Deny/Local.")
             self.assertNotIn("{", rotulo, "o template vazou para o botão")
         finally:

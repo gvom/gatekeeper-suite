@@ -8,8 +8,10 @@ Nada de rede: as lentes, o árbitro e o validador são funções injetadas.
 """
 from __future__ import annotations
 
+import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +56,11 @@ def orcamento(**limites):
 
 
 class ApprovalTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_all_lenses_passing_approves(self):
         desfecho = en.review(painel(), run_lens=lentes({}), budget=orcamento())
         self.assertEqual(desfecho.state, en.APPROVED)
@@ -77,7 +84,7 @@ class ApprovalTests(unittest.TestCase):
         desfecho = en.review(painel(), run_lens=lentes({en.SECURITY: {"approved": True}}),
                              budget=orcamento())
         self.assertEqual(desfecho.state, en.CHANGES_REQUIRED)
-        self.assertTrue(any("invalida" in a for a in desfecho.abstentions))
+        self.assertTrue(any("inválida" in a for a in desfecho.abstentions))
 
     def test_a_non_blocking_finding_does_not_prevent_approval(self):
         desfecho = en.review(
@@ -210,12 +217,17 @@ class ValidatorTests(unittest.TestCase):
 
 
 class HashTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_a_plan_changed_during_review_is_not_approved(self):
         # O painel revisou um texto; aprovar outro seria autorizar o que ninguem leu.
         desfecho = en.review(painel(), run_lens=lentes({}), budget=orcamento(),
                              current_hash=lambda: "outro" * 12)
         self.assertEqual(desfecho.state, en.CHANGES_REQUIRED)
-        self.assertTrue(any("mudou durante a revisao" in r for r in desfecho.reasons))
+        self.assertTrue(any("mudou durante a revisão" in r for r in desfecho.reasons))
 
     def test_the_same_hash_keeps_the_approval(self):
         desfecho = en.review(painel(), run_lens=lentes({}), budget=orcamento(),
@@ -232,11 +244,16 @@ class HashTests(unittest.TestCase):
 
 
 class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_exceeding_the_call_ceiling_blocks_instead_of_approving(self):
         desfecho = en.review(painel(), run_lens=lentes({}),
                              budget=orcamento(max_calls=2, max_calls_per_reviewer=1))
         self.assertEqual(desfecho.state, en.BLOCKED_INFRA)
-        self.assertTrue(any("orcamento" in r for r in desfecho.reasons))
+        self.assertTrue(any("orçamento" in r for r in desfecho.reasons))
 
     def test_exceeding_the_round_ceiling_blocks(self):
         b = orcamento(max_rounds=1)
@@ -271,6 +288,11 @@ class BudgetTests(unittest.TestCase):
 
 
 class TruncationTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_a_truncated_plan_is_reported_as_a_caveat(self):
         # Revisar uma fatia nao impede a revisao, mas impede chama-la de completa.
         desfecho = en.review(painel(truncated=True), run_lens=lentes({}), budget=orcamento())

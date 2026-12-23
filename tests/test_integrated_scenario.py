@@ -155,11 +155,13 @@ class TestCenarioIntegrado(unittest.TestCase):
         self.verificar()
         self.assertEqual(len(self.enviadas), 1)
 
-    def test_stop_hook_active_nao_bloqueia_de_novo(self):
+    def test_sem_progresso_para_de_devolver(self):
         mb.bootstrap({"session_id": self.sessao, "prompt_id": "p1", "cwd": str(self.tmp),
                       "tool_response": {"plan": PLANO, "filePath": "", "isAgent": False}})
-        # Reentrante: a retomada já foi tentada, então a pendência vai para você em vez de
-        # encadear outro `block` — é o que evita laço infinito.
+        # Duas devoluções sem nada mudar; depois a pendência vai para você em vez de encadear
+        # outro `block` — é o que evita laço infinito.
+        self.verificar()
+        self.verificar(stop_hook_active=True)
         resultado = self.verificar(stop_hook_active=True)
         self.assertIsNone((resultado.response or {}).get("decision"))
 

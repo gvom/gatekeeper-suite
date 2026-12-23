@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Tuple
 
+from .i18n import tr
 from .paths import atomic_write_json, load_json, suite_dir
 
 # Teto padrão. Acima da execução mais longa que esta suíte realmente tem (a suíte completa leva
@@ -101,6 +102,18 @@ def _ultimo_sinal(tasks_dir: Optional[Path], task_id: str) -> Optional[float]:
         return None
 
 
+def _sinal_do_subagente(session_id: str, task_id: str) -> Optional[float]:
+    """Ultima escrita do transcript do subagente: o `.output` dele fica vazio e nunca muda."""
+    try:
+        from .session_status import transcript_for_session
+        principal = transcript_for_session(session_id)
+        if principal is None:
+            return None
+        return (principal.with_suffix("") / "subagents" / f"agent-{task_id}.jsonl").stat().st_mtime
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def _carregar(session_id: str) -> Dict[str, float]:
     dados = load_json(state_path(session_id), None)
     if not isinstance(dados, dict):
@@ -156,7 +169,7 @@ def partition(task_ids: Iterable[str], *, session_id: str,
         if idade < limite:
             ativas.append(tid)
             continue
-        sinal = _ultimo_sinal(pasta, tid)
+        sinal = max(filter(None, (_ultimo_sinal(pasta, tid), _sinal_do_subagente(session_id, tid))), default=None)
         if sinal is not None and (agora - sinal) < limite:
             ativas.append(tid)   # escreveu dentro da janela: viva, por mais horas que leve
             continue
@@ -170,6 +183,8 @@ def describe(stale: Iterable[str]) -> str:
     if not ids:
         return ""
     minutos = int(_limite() // 60)
-    return (f"{len(ids)} tarefa(s) em segundo plano sem sinal de vida ha mais de {minutos} min "
-            f"e por isso ignorada(s) na verificacao: {', '.join(ids[:6])}"
-            + (" ..." if len(ids) > 6 else ""))
+    return (tr("{n} tarefa(s) em segundo plano sem sinal de vida há mais de {minutos} min "
+               "e por isso ignorada(s) na verificação: ",
+               "{n} background task(s) with no sign of life for more than {minutos} min, "
+               "so ignored in the check: ", n=len(ids), minutos=minutos)
+            + ", ".join(ids[:6]) + (" ..." if len(ids) > 6 else ""))

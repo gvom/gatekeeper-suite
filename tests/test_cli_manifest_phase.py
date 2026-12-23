@@ -18,7 +18,7 @@ from suite_core.run_manifest import Phase, RunManifest  # noqa: E402
 
 def _args(**kw):
     base = {"manifest_command": "phase", "phase_id": "fase-1", "status": "done",
-            "session": "", "evidence": [], "error": "", "json": False}
+            "session": "", "evidence": ["docs/gate.md"], "error": "", "reason": "", "json": False}
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -66,14 +66,14 @@ class DispatchTests(unittest.TestCase):
              mock.patch("suite_core.run_manifest.ManifestStore.record_phase",
                         return_value=_manifesto()) as gravar:
             self.assertEqual(suite_cli.command_manifest(_args()), 0)
-        gravar.assert_called_once_with("abc123", "fase-1", "done", evidence=[], error="")
+        gravar.assert_called_once_with("abc123", "fase-1", "done", evidence=["docs/gate.md"], error="", note="")
 
     def test_session_explicita_tem_prioridade_sobre_o_ambiente(self):
         with mock.patch.dict("os.environ", {"CLAUDE_SESSION_ID": "outra"}), \
              mock.patch("suite_core.run_manifest.ManifestStore.record_phase",
                         return_value=_manifesto()) as gravar:
             self.assertEqual(suite_cli.command_manifest(_args(session="abc123")), 0)
-        gravar.assert_called_once_with("abc123", "fase-1", "done", evidence=[], error="")
+        gravar.assert_called_once_with("abc123", "fase-1", "done", evidence=["docs/gate.md"], error="", note="")
 
     def test_fase_desconhecida_falha_sem_traceback(self):
         with mock.patch.dict("os.environ", {"CLAUDE_SESSION_ID": "abc123"}), \

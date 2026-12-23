@@ -38,7 +38,7 @@ class DispatchTests(unittest.TestCase):
                 mock.patch("builtins.print") as saida:
             self.assertEqual(suite_cli.command_miniapp(_args()), 0)
         sonda.assert_called_once_with("https://a.b")
-        self.assertIn("publico:     sem resposta", saida.call_args[0][0])
+        self.assertIn("public:      no answer", saida.call_args[0][0])
 
     def test_stop_sem_yes_cancela(self):
         with mock.patch("suite_core.miniapp.api_process.stop_miniapp") as parada, \

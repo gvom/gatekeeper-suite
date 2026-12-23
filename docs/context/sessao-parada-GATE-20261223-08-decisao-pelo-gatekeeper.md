@@ -1,6 +1,6 @@
 # GATE-20261223-08 — Sessão parada pede decisão pelo Gatekeeper
 
-**Estado:** aberto. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -32,6 +32,12 @@ Falso positivo na detecção de pergunta. Depende do ticket 19: a resposta chega
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Baseline vermelha: 8 dos 11 testes iniciais de `tests/test_sessao_parada_r12.py`; 3 em `tests-node/miniapp_shell.test.mjs`.
+- `suite_core/stopped_card.py` publica o card, trata o clique do chat (`z:c:`/`z:s:`) e a resposta da Mini App pelo mesmo caminho, uma vez só. O texto chega à sessão pelo inbox assinado.
+- Gera card: pergunta que encerra a mensagem do agente, fase esperando o dono, execução bloqueada, e lista ou plano sem progresso após 2 devoluções. Um card aberto por sessão.
+- Encerramento de cortesia ("há próximos passos?", "posso considerar concluída?") não gera card.
+- No autônomo, a primeira pergunta volta ao agente com "decida e siga"; se ele insistir, o card vai ao dono.
+- Responder no terminal fecha o card. Aviso automático do Claude Code não conta como resposta.
+- Continuar com a sessão fechada explica a causa e mantém o card.
 - Gate ao vivo: pendente.
+- Revisão: o card some quando a sessão segue sem a resposta; outro motivo troca o card; falha na entrega mantém o pedido aberto.

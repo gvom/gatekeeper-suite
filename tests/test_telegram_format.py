@@ -302,7 +302,7 @@ class TestReescritaAposResposta(unittest.TestCase):
     def test_expiracao_tambem_usa_html(self):
         # O caminho de expiracao passava o HTML do store para uma edicao sem `parse_mode`.
         fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
-        trecho = fonte.split("ASK_EXPIRED_LABEL,", 1)[1][:200]
+        trecho = fonte.split("_t(\"expired_terminal\"),", 1)[1][:200]
         self.assertIn("nonce=nonce", trecho)
 
     def test_o_desfecho_e_escapado(self):

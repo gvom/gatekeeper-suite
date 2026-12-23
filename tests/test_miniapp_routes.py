@@ -473,6 +473,19 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(corpo["usage"]["fiveHour"]["utilization"], 12.5)
         self.assertEqual(corpo["usage"]["sevenDay"]["utilization"], 40.0)
 
+    def test_governor_desligado_avisa_e_nao_mostra_uso_velho(self):
+        from governor.config import load_config
+        from governor.state_store import GlobalPauseStateStore
+        from suite_core.paths import atomic_write_json, settings_path
+        loja = GlobalPauseStateStore(load_config())
+        loja.record_windows({"five_hour": {"utilization": 99.0}, "seven_day": {"utilization": 40.0}})
+        loja.mark_waiting_for_reset(99.0, None)
+        self.assertTrue(routes.dashboard(VERIFIED, {})[1]["governorEnabled"])
+        atomic_write_json(settings_path(), {"env": {"GOVERNOR_ENABLED": "false"}})
+        corpo = routes.dashboard(VERIFIED, {})[1]
+        self.assertEqual((corpo["governorEnabled"], corpo["waitingReset"]), (False, False))
+        self.assertEqual(corpo["usage"], {"fiveHour": None, "sevenDay": None})
+
     def test_estado_esperando_reset_marca_todas_as_sessoes(self):
         from governor.config import load_config
         from governor.state_store import GlobalPauseStateStore
@@ -482,6 +495,20 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(corpo["waitingReset"])
         self.assertEqual(corpo["sessions"][0]["status"], "waiting_reset")
+
+    def test_sessao_parada_diz_como_terminou(self):
+        from suite_core import session_outcome as so
+        self._abre_sessao("sess-1")
+
+        def lida(atividade):
+            with mock.patch.object(routes, "_atividade", return_value=atividade):
+                return routes.dashboard(VERIFIED, {})[1]["sessions"][0]
+        self.assertEqual(lida("idle")["outcome"], "unverified", "sem veredito nunca vira concluida")
+        so.record("sess-1", so.INCOMPLETE, reason="faltou", pending=["criar a tela"])
+        self.assertEqual((lida("idle")["outcome"], lida("idle")["outcomePending"]), ("incomplete", ["criar a tela"]))
+        self.assertEqual(lida("busy")["outcome"], "")
+        so.note_prompt("sess-1")
+        self.assertEqual(lida("idle")["outcome"], "unverified")
 
     def test_sessao_pausada_por_sessao_aparece_paused(self):
         from suite_core.miniapp import session_pause

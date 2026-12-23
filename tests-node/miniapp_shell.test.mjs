@@ -178,3 +178,69 @@ test('dois planos na mesma sessão têm nomes diferentes em Ações', async () =
   await app.iniciar()
   assert.match(app.texto(), /a\.md/); assert.match(app.texto(), /b\.md/)
 })
+
+test('os botões de cada sessão seguem o estado dela', async () => {
+  const casos = [
+    [{ activity: 'busy', status: 'running' }, ['Pausar'], ['Continuar', 'Retomar', 'Novo pedido'], /Executando/],
+    [{ activity: 'idle', status: 'running', outcome: 'completed' }, ['Novo pedido'], ['Continuar', 'Pausar'], /Concluída/],
+    [{ activity: 'idle', status: 'running', outcome: 'incomplete', outcomePending: ['criar a tela'] }, ['Continuar'], ['Pausar', 'Novo pedido'], /criar a tela/],
+    [{ activity: 'idle', status: 'running', outcome: 'needs_user', outcomeReason: 'Qual banco usar?' }, ['Continuar'], ['Pausar'], /Qual banco usar\?/],
+    [{ activity: 'idle', status: 'running', outcome: 'unverified' }, ['Continuar'], ['Pausar'], /não verificada/],
+    [{ activity: 'idle', status: 'paused', outcome: 'incomplete' }, ['Retomar'], ['Continuar', 'Pausar'], /Pausada/]
+  ]
+  for (const [s, tem, naoTem, texto] of casos) {
+    const sessions = [{ sessionId: 's1', cwd: 'C:/x/projeto', tokens: 0, ...s }]
+    const app = abrirMiniApp({ hash: hash('home'), rota: backend({ dashboard: () => ({ status: 200, json: { ok: true, usage: {}, sessions } }) }) })
+    await app.iniciar()
+    for (const t of tem) assert.ok(app.botao(new RegExp(t)), t + ' em ' + JSON.stringify(s))
+    for (const t of naoTem) assert.ok(!app.botao(new RegExp(t)), 'sobrou ' + t + ' em ' + JSON.stringify(s))
+    assert.match(app.texto(), texto)
+  }
+})
+
+const PARADA = { id: 'z1', kind: 'session_stopped', state: 'open', sessionId: 's1', options: ['continue', 'stop'],
+  payload: { reason: 'Uso o banco A ou o banco B?', project: 'projeto', pending: ['criar a tela'] } }
+
+test('sessão parada: aba Ações leva ao card com motivo, pendências e texto livre', async () => {
+  const app = abrirMiniApp({ hash: hash('actions'), rota: backend({
+    pending: () => ({ status: 200, json: { ok: true, cards: [{ id: 'z1', kind: 'session_stopped', sessionId: 's1', label: '' }] } }),
+    'cards/z1': () => ({ status: 200, json: PARADA })
+  }) })
+  await app.iniciar()
+  assert.match(app.texto(), /Sessão parada/)
+  await app.botao(/Sessão parada/).onclick(); await app.esperar()
+  assert.match(app.texto(), /banco A ou o banco B\?/); assert.match(app.texto(), /criar a tela/)
+  app.tela().querySelector('textarea').value = 'use o B'
+  await app.botao(/Continuar/).onclick(); await app.esperar()
+  const envio = app.chamadas.find((c) => c.method === 'POST')
+  assert.match(envio.url, /cards-answer\/z1$/)
+  assert.deepEqual(envio.body, { value: 'continue', text: 'use o B' })
+})
+
+test('sessão parada: falha explica a causa e mantém o texto digitado', async () => {
+  const app = abrirMiniApp({ hash: hash('session_stopped', 'z1'), rota: backend({
+    'cards/z1': () => ({ status: 200, json: PARADA }),
+    'cards-answer/z1': () => ({ status: 409, json: { ok: false, code: 'no_session' } })
+  }) })
+  await app.iniciar()
+  const campo = app.tela().querySelector('textarea'); campo.value = 'use o B'
+  await app.botao(/Continuar/).onclick(); await app.esperar()
+  assert.equal(app.tela().querySelector('textarea').value, 'use o B')
+  assert.ok(!app.botao(/Continuar/).disabled)
+})
+
+test('sessão parada já resolvida não oferece botões', async () => {
+  const app = abrirMiniApp({ hash: hash('session_stopped', 'z1'), rota: backend({ 'cards/z1': () => ({ status: 200, json: { ...PARADA, state: 'taken' } }) }) })
+  await app.iniciar()
+  assert.match(app.texto(), /já foi resolvid/); assert.ok(!app.botao(/Continuar/))
+})
+
+test('governor desligado aparece na home no lugar do uso', async () => {
+  const dash = (ligado) => ({ dashboard: () => ({ status: 200, json: { ok: true, governorEnabled: ligado, usage: {}, sessions: [] } }) })
+  const off = abrirMiniApp({ rota: backend(dash(false)), hash: hash('home') })
+  await off.iniciar()
+  assert.match(off.texto(), /Governor desligado/)
+  const on = abrirMiniApp({ rota: backend(dash(true)), hash: hash('home') })
+  await on.iniciar()
+  assert.doesNotMatch(on.texto(), /Governor desligado/)
+})

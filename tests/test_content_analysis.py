@@ -23,6 +23,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -189,6 +190,11 @@ class TestVeredito(unittest.TestCase):
 class TestModoDePrivacidade(unittest.TestCase):
     local = staticmethod(lambda b: b in ("ollama", "custom"))
 
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_off_nunca_analisa(self):
         ok, motivo = ca.resolve_mode(ca.OFF, "ollama", is_local=self.local)
         self.assertFalse(ok)
@@ -210,6 +216,11 @@ class TestModoDePrivacidade(unittest.TestCase):
 
 
 class TestAgregacao(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def unidade(self, conteudo="print(1)\n", kind="inline"):
         return ca.Unit(kind, "python -c", conteudo)
 
@@ -243,7 +254,7 @@ class TestAgregacao(unittest.TestCase):
 
         r = ca.analyse([self.unidade()], explode)
         self.assertEqual(r["verdict"], "unclear")
-        self.assertTrue(any("indisponivel" in m for m in r["reasons"]))
+        self.assertTrue(any("indisponível" in m for m in r["reasons"]))
 
     def test_resposta_fora_do_contrato_vira_unclear(self):
         r = ca.analyse([self.unidade()], caller_fixo("prosa sem json"))
@@ -374,7 +385,7 @@ class TestIntegracaoNoGuardiao(unittest.TestCase):
         for tier in ("low", "medium", "high", "veto"):
             decisao, nota = self.qg._content_review(self.evento(self.CMD), tier)
             self.assertIsNone(decisao, tier)
-            self.assertIn("nao encontrou a feicao", nota)
+            self.assertIn("não encontrou a feição", nota)
             self.assertIn("suspeita infundada", nota)
 
     def test_corroboracao_reconhece_as_feicoes_de_veto(self):
@@ -406,7 +417,7 @@ class TestIntegracaoNoGuardiao(unittest.TestCase):
         self.qg.CONTENT_ANALYSIS_MODE = "local"
         decisao, nota = self.qg._content_review(self.evento(self.CMD), "high")
         self.assertIsNone(decisao)
-        self.assertIn("piso nao libera", nota)
+        self.assertIn("piso não libera", nota)
 
     def test_veto_tambem_nao_e_liberado(self):
         self.responder("safe")

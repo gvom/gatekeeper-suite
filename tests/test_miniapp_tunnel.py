@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -124,7 +125,9 @@ class TunelZumbiTests(unittest.TestCase):
     URL = "https://velho-host.trycloudflare.com"
 
     def setUp(self):
-        import os
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         self.base = Path(tempfile.mkdtemp(prefix="miniapp-tn3-"))
         self.pid = os.getpid()  # "vivo"; o killer e falso, nada e morto de verdade
         self.mortos = []
@@ -216,7 +219,7 @@ class TunelZumbiTests(unittest.TestCase):
         self._estado(probe_ts=self.relogio["t"] - (tn.SUSPEND_GAP_S + 60), probe_fails=0)
         r = self._rodar(lambda url: False)
         self.assertEqual(r["code"], "respawned")
-        self.assertIn("suspensao", r["reason"])
+        self.assertIn("suspensão", r["reason"])
 
     def test_sucesso_zera_o_contador(self):
         self._estado(probe_ts=self.relogio["t"] - tn.PROBE_INTERVAL_S - 1, probe_fails=1)

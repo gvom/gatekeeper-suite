@@ -1,6 +1,6 @@
 # GATE-20261223-15 — Status não identifica a sessão
 
-**Estado:** aberto. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -31,6 +31,8 @@ O governor usa a contagem total: ela precisa continuar igual.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Baseline vermelha: 5 testes de `tests/test_status_sessao_viva_r12.py`; 4 de `governor/tests/test_inflight_sessao_r12.py`.
+- Sessões vivas primeiro (ocupada, depois a de atividade mais recente); o manifesto só complementa.
+- Marcador de chamada em voo com a sessão no nome; a contagem total usada pelo governor não muda.
+- Seletor de sessão fica para a nova tela Status (ticket 10).
 - Gate ao vivo: pendente.

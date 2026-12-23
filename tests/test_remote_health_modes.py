@@ -17,6 +17,7 @@ Três invariantes, cada um por um defeito concreto:
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,9 @@ def _no_modo(modo: str):
 
 class TestDoctorNaoPescaNoHibrido(unittest.TestCase):
     def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         rm.reset_active_mode()
         self.addCleanup(rm.reset_active_mode)
 
@@ -86,11 +90,11 @@ class TestDoctorNaoPescaNoHibrido(unittest.TestCase):
         probe, chamados = self._sondar("hybrid")
         self.assertEqual(chamados, [])
         self.assertFalse(probe.delivered)
-        self.assertIn("hibrido", probe.detail)
+        self.assertIn("híbrido", probe.detail)
         self.assertIn("broker", probe.detail)
         # O motivo tem de dizer o que fazer, e sem sugerir export de shell.
         self.assertIn("settings.json", probe.remediation)
-        self.assertIn("sessao nova", probe.remediation)
+        self.assertIn("sessão nova", probe.remediation)
 
     def test_confirm_receipt_recusa_no_hibrido_sem_tocar_a_rede(self):
         import urllib.request
@@ -103,7 +107,7 @@ class TestDoctorNaoPescaNoHibrido(unittest.TestCase):
             with mock.patch.object(urllib.request, "urlopen", _nao):
                 r = rh.confirm_receipt({**AMBIENTE, "GATEKEEPER_REMOTE_MODE": "hybrid"})
         self.assertFalse(r.confirmed)
-        self.assertIn("hibrido", r.detail)
+        self.assertIn("híbrido", r.detail)
         self.assertIn("broker", r.detail)
         # O motivo tem de dizer o que fazer, não só que não deu.
         self.assertIn("legacy", r.detail)

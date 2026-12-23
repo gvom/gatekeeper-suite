@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -69,11 +70,16 @@ class BaseIsolada(unittest.TestCase):
 
 
 class TestExtracao(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_objetivo_vem_do_titulo(self):
         self.assertEqual(mb.extract_goal(PLANO), "Correcao do encaminhamento remoto")
 
     def test_objetivo_padrao_sem_titulo(self):
-        self.assertEqual(mb.extract_goal("- lista\n- so lista"), mb.OBJETIVO_PADRAO)
+        self.assertEqual(mb.extract_goal("- lista\n- so lista"), "Execução do plano aprovado")
 
     def test_fases_por_cabecalho_explicito(self):
         self.assertEqual([f["id"] for f in mb.extract_phases(PLANO)], ["fase-a", "fase-b"])

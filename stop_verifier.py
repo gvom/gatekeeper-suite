@@ -23,13 +23,13 @@ Nada é retomado por cima de pausa do governor, permissão pendente, subagente v
 alterado por fora do store.
 
 `stop_hook_active` foi medido em execução real: o `Stop` que segue um bloqueio chega com o sinal
-já verdadeiro. Ele proíbe **bloquear** de novo, não verificar — o desenho anterior voltava
-imediatamente e calava a conclusão do próprio trabalho que a retomada tinha pedido. Quando esse
-`Stop` reentrante ainda encontra trabalho pendente, a pendência é encaminhada ao dono uma vez por
-execução, em vez de a sessão terminar em silêncio.
+já verdadeiro. Ele não impede bloquear de novo: a sessão volta enquanto houver progresso (fase
+registrada, edição, commit, verificação). Sem progresso, são `MAX_STALLED` devoluções; depois a
+pendência é encaminhada ao dono uma vez por execução, em vez de a sessão terminar em silêncio.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -72,6 +72,8 @@ CLOSING = {
 }
 
 PENDING_AFTER_RESUME = "PENDING_AFTER_RESUME"
+# Devolucoes seguidas sem nada mudar antes de a sessao parar como incompleta (decisao do dono).
+MAX_STALLED = 2
 
 _LABELS = {
     "pt": {
@@ -97,7 +99,8 @@ _LABELS = {
             "válida, não amplie o escopo com fase nova, e não execute sugestão fora do escopo "
             "sem autorização. Se o que falta exigir permissão nova, peça pelo fluxo normal. "
             "Registre cada fase concluída com: python {cli} manifest phase <id-da-fase> "
-            "done --session {session} --evidence <caminho-real-que-prova>, num comando só para isso."),
+            "done --session {session} --evidence <arquivo-alterado, commit ou comando que prova>, num comando só para isso. "
+            "Depois da última edição de código, rode a verificação do projeto."),
     },
     "en": {
         "COMPLETED": "✅ Completed successfully",
@@ -122,8 +125,8 @@ _LABELS = {
             "changes, do not widen the scope with a new phase, and do not run an out-of-scope "
             "suggestion without authorisation. If what remains needs a new permission, request "
             "it through the normal flow. Record each finished phase with: python {cli} "
-            "manifest phase <phase-id> done --session {session} --evidence <real-path-that-proves-it>, "
-            "as a command of its own."),
+            "manifest phase <phase-id> done --session {session} --evidence <changed-file, commit or command that proves it>, "
+            "as a command of its own. After the last code edit, run the project's checks."),
     },
 }
 
@@ -148,9 +151,9 @@ def _t(chave: str, lang: str) -> str:
     return _LABELS.get(lang, _LABELS["pt"]).get(chave, _LABELS["pt"].get(chave, chave))
 
 
-def _default_notifier(text: str, *, event: str, critical: bool) -> bool:
+def _default_notifier(text: str, *, event: str, critical: bool, reply_markup=None) -> bool:
     from governor.remote import RemoteInteractionBridge
-    return RemoteInteractionBridge().notify(text, event=event, critical=critical)
+    return RemoteInteractionBridge().notify(text, event=event, critical=critical, reply_markup=reply_markup)
 
 
 def _default_publisher(manifest) -> bool:
@@ -329,11 +332,140 @@ def _record_state(store, session_id: str, manifest, verdict) -> None:
             return
 
 
+def _close_card(session_id: str) -> None:
+    """A sessao seguiu sem a resposta do dono: o card antigo ja nao pergunta nada."""
+    try:
+        from suite_core import stopped_card
+        stopped_card.close_for(session_id)
+    except Exception:
+        pass
+
+
+def _record_outcome(session_id: str, outcome: str, *, reason: str = "", pending=()) -> None:
+    try:
+        from suite_core import session_outcome
+        if outcome in ("completed", "unverified", "working"):
+            _close_card(session_id)
+        session_outcome.record(session_id, outcome, reason=reason, pending=pending)
+    except Exception:
+        pass  # so a tela inicial le isto; o encerramento nao depende dele
+
+
+def _with_card(send, session_id: str, cwd: str, verdict):
+    """O aviso de sessao que parou precisando do dono leva os botoes de continuar e parar."""
+    def enviar(texto: str, *, event: str, critical: bool) -> bool:
+        from suite_core import stopped_card
+        saida = []
+
+        def entrega(corpo: str, **opcoes) -> bool:
+            saida.append(bool(send(corpo, **{**opcoes, "event": event, "critical": critical})))
+            return saida[-1]
+        falta = [f.title or f.id for f in verdict.pending_phases] + list(verdict.pending_tests)
+        stopped_card.publish(session_id, verdict.reasons[0] if verdict.reasons else "", cwd=cwd, text=texto,
+                             pending=falta, notifier=entrega)
+        return bool(saida and saida[0])
+    return enviar
+
+
+def _set_aside(manifest, session_id: str) -> bool:
+    """Lista ja entregue ao dono como incompleta e pedido novo sobre outra coisa: nao cobra de novo."""
+    if manifest.source != "request" or PENDING_AFTER_RESUME not in manifest.notified:
+        return False
+    try:
+        from suite_core import session_outcome
+        from suite_core.run_evidence import _instante
+        atual = session_outcome.load(session_id)
+        if atual.get("outcome") == session_outcome.INCOMPLETE:
+            return False  # nenhum pedido novo desde a entrega
+        # Item registrado depois do pedido novo: o dono voltou a lista.
+        pedido = int(float(atual.get("promptAt") or 0.0))
+        return all(_instante(f.updated_at) < pedido for f in manifest.phases)
+    except Exception:
+        return False
+
+
+def _untracked(payload: dict, session_id: str, notifier) -> HookResult:
+    """Pedido sem lista nem plano: so a pergunta no fim diz que a sessao espera o dono."""
+    from suite_core import stopped_card
+    pergunta = stopped_card.final_question(stopped_card.last_message(payload))
+    if not pergunta:
+        _record_outcome(session_id, "unverified")
+        return HookResult()
+    return _ask_owner(payload, session_id, pergunta, notifier)
+
+
+def _ask_owner(payload: dict, session_id: str, motivo: str, notifier, verdict=None) -> HookResult:
+    """Leva a pergunta ao dono; no autonomo, manda decidir e seguir, uma vez por encadeamento."""
+    from suite_core import session_auto, stopped_card
+    from suite_core.i18n import tr
+    try:
+        autonomo = session_auto.effective_enabled(session_id)
+    except Exception:
+        autonomo = False
+    if autonomo and not payload.get("stop_hook_active"):
+        return HookResult(verdict=verdict, response={"decision": "block", "reason": tr(
+            "Modo autônomo: o dono não está acompanhando. Escolha você a opção mais segura e reversível, registre "
+            "o motivo e siga. O que não puder ser desfeito fica de fora: deixe pronto e relate no final.",
+            "Autonomous mode: the owner is not watching. Pick the safest reversible option yourself, write down "
+            "why, and go on. Leave out anything that cannot be undone: get it ready and report it at the end.")})
+    _record_outcome(session_id, "needs_user", reason=motivo)
+    try:
+        stopped_card.publish(session_id, motivo, cwd=str(payload.get("cwd") or ""), notifier=notifier)
+    except Exception:
+        pass
+    return HookResult(verdict=verdict)
+
+
+def _closed_before_prompt(manifest, session_id: str) -> bool:
+    """A execucao ja tinha fechado quando o pedido atual chegou: a conclusao dela nao vale para ele."""
+    if not manifest.closed_at:
+        return False
+    try:
+        from suite_core import session_outcome
+        from suite_core.run_evidence import _instante
+        return _instante(manifest.closed_at) < float(session_outcome.load(session_id).get("promptAt") or 0.0)
+    except Exception:
+        return False
+
+
+def _progress_mark(manifest, evidence) -> str:
+    """Muda quando uma fase muda de estado ou quando algo e editado, publicado ou verificado."""
+    fases = "|".join(f"{f.id}:{f.status}" for f in manifest.phases)
+    return hashlib.sha256(f"{fases}#{getattr(evidence, 'actions', 0)}".encode("utf-8")).hexdigest()[:16]
+
+
+def _record_verdict_outcome(session_id: str, manifest, verdict) -> None:
+    from suite_core.i18n import tr
+    motivo = verdict.reasons[0] if verdict.reasons else ""
+    if verdict.is_success():
+        dispensadas = [f.title or f.id for f in manifest.phases if f.status == "skipped"]
+        if dispensadas and manifest.source == "plan":
+            # Fase de plano dispensada nao foi feita: o plano nao esta completo.
+            _record_outcome(session_id, "incomplete", pending=dispensadas,
+                            reason=tr("fases dispensadas", "phases skipped"))
+            return
+        if dispensadas:
+            motivos = "; ".join(f"{f.title or f.id} ({f.note})" for f in manifest.phases if f.status == "skipped")
+            feita = any(f.status == "done" for f in manifest.phases)
+            _record_outcome(session_id, "completed" if feita else "unverified",
+                            reason=tr("itens dispensados: ", "items skipped: ") + motivos)
+            return
+        _record_outcome(session_id, "completed", reason=verdict.warnings[0] if verdict.warnings else "")
+    elif verdict.state in ("BLOCKED", "FAILED", "WAITING_USER"):
+        _record_outcome(session_id, "needs_user", reason=motivo)
+    elif verdict.state in ("PENDING_WORK", "PAUSED_BY_GOVERNOR", "CANCELLED"):
+        falta = [f.title or f.id for f in verdict.pending_phases] + list(verdict.pending_tests)
+        _record_outcome(session_id, "incomplete", pending=falta, reason="" if falta else motivo)
+    else:
+        _record_outcome(session_id, "working")
+
+
 def run(payload: dict, *, collector: Optional[Callable] = None,
         notifier: Optional[Callable] = None,
         publisher: Optional[Callable] = None) -> HookResult:
     """Verifica o encerramento deste turno. Nunca levanta, nunca bloqueia nesta fase."""
     from suite_core import completion_check as cc
+    from suite_core.i18n import tr
     from suite_core.run_manifest import ManifestStore
 
     session_id = str(payload.get("session_id") or "")
@@ -342,15 +474,12 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
 
     store = ManifestStore()
     manifesto = store.load(session_id)
-    if manifesto is None:
-        # Caminho quente: nada rastreado, nada a dizer. Uma leitura de arquivo ausente.
-        return HookResult()
+    if manifesto is None or _closed_before_prompt(manifesto, session_id) \
+            or _set_aside(manifesto, session_id):
+        # Nada rastreado neste pedido: nada a avisar, e a home diz que nao foi verificado.
+        return _untracked(payload, session_id, notifier)
 
-    # Medido em execução real: o `Stop` que segue um bloqueio chega com `stop_hook_active` já
-    # verdadeiro. Tratar isso como "volte imediatamente" era o desenho anterior, e ele calava a
-    # conclusão do próprio trabalho que a retomada pediu — o bloqueio funcionava e o resultado
-    # nunca era anunciado. O sinal agora proíbe apenas BLOQUEAR de novo: verificar e avisar
-    # continuam, e a garantia de que a sessão sempre consegue terminar fica intacta.
+    # Só para a auditoria: quem garante que a sessão termina é o limite de devoluções sem progresso.
     reentrante = bool(payload.get("stop_hook_active"))
 
     coletar = collector or cc.collect
@@ -359,19 +488,34 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     except Exception as erro:
         # Coleta que falhou não pode virar conclusão.
         evidencia = cc.Evidence(complete=False,
-                                failures=(f"coleta falhou: {type(erro).__name__}: {erro}",))
+                                failures=(tr("coleta falhou: {tipo}: {erro}",
+                                             "collection failed: {tipo}: {erro}",
+                                             tipo=type(erro).__name__, erro=erro),))
 
+    marca = _progress_mark(manifesto, evidencia)
+    parado = manifesto.progress == marca
     veredito = cc.verify(manifesto, evidencia,
-                         previous_signatures=manifesto.signature_map())
+                         previous_signatures=manifesto.signature_map() if parado else {})
     _record_state(store, session_id, manifesto, veredito)
 
-    if veredito.resumable and veredito.state == cc.PENDING_WORK and not reentrante:
+    _record_verdict_outcome(session_id, manifesto, veredito)
+
+    # Enquanto o trabalho anda, a sessao volta quantas vezes precisar; sem andar, MAX_STALLED vezes.
+    devolver = veredito.resumable and veredito.state == cc.PENDING_WORK
+    if devolver:
+        try:
+            devolver = store.note_progress(session_id, marca) < MAX_STALLED
+        except Exception:
+            devolver = False
+    if devolver:
         # Gravar ANTES de bloquear, e só bloquear se a gravação confirmou. Um teto que não
         # persiste não é teto: a execução voltaria para o mesmo ponto para sempre.
         atuais = {f.id: f.error_signature for f in veredito.pending_phases if f.error_signature}
         try:
             store.record_signatures(session_id, atuais)
             store.bump_verify_cycle(session_id)
+            if PENDING_AFTER_RESUME in manifesto.notified:
+                store.release_notification(session_id, PENDING_AFTER_RESUME)  # voltou a andar
         except Exception:
             _audit(veredito, session_id=session_id, notified=False,
                    reason="retomada abortada: o manifesto nao persistiu",
@@ -379,20 +523,31 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
             return HookResult(verdict=veredito)
         _audit(veredito, session_id=session_id, notified=False,
                reason=veredito.reasons[0] if veredito.reasons else "",
-               cycles=manifesto.verify_cycles + 1)
+               cycles=manifesto.verify_cycles + 1, reentrant=reentrante)
+        _close_card(session_id)
         return HookResult(verdict=veredito,
                           response={"decision": "block",
                                     "reason": build_resume_reason(veredito, session_id=session_id)})
 
+    if veredito.state == cc.WAITING_USER and not manifesto.open_interactions() \
+            and not evidencia.pending_permission:
+        # Fase marcada como esperando o dono: nenhum outro card a representa.
+        from suite_core import stopped_card
+        pergunta = stopped_card.final_question(stopped_card.last_message(payload))
+        _audit(veredito, session_id=session_id, notified=False, reason=veredito.reasons[0],
+               cycles=manifesto.verify_cycles, reentrant=reentrante)
+        return _ask_owner(payload, session_id, pergunta or veredito.reasons[0], notifier, veredito)
+
     notificado = False
-    # Retomada já tentada e o trabalho continua pendente: não posso bloquear de novo neste
-    # encadeamento, então a pendência vai para você em vez de a sessão terminar em silêncio.
-    # Uma vez por execução, não por ciclo.
-    pos_retomada = reentrante and veredito.state == cc.PENDING_WORK
+    # Devoluções esgotadas sem progresso: a pendência vai para você em vez de a sessão terminar
+    # em silêncio. Uma vez por execução, não por ciclo.
+    pos_retomada = veredito.state == cc.PENDING_WORK
     if pos_retomada or veredito.state in NOTIFIABLE:
         chave = PENDING_AFTER_RESUME if pos_retomada else _notification_key(veredito, evidencia)
         if store.claim_notification(session_id, chave):
             enviar = notifier or _default_notifier
+            if pos_retomada or veredito.state in CRITICAL:
+                enviar = _with_card(enviar, session_id, str(payload.get("cwd") or ""), veredito)
             try:
                 notificado = bool(enviar(
                     build_message(manifesto, veredito,
@@ -500,7 +655,8 @@ def main(stdin_text: Optional[str] = None) -> int:
     except Exception:
         pass
     try:
-        bruto = sys.stdin.read() if stdin_text is None else stdin_text
+        from suite_core.hook_input import read_stdin
+        bruto = read_stdin() if stdin_text is None else stdin_text
         payload = json.loads(bruto or "{}")
     except Exception:
         return 0

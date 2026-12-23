@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
+from .i18n import tr
 from .paths import config_base_dir
 from .run_manifest import PHASE_STATUSES, Phase, RunManifest
 
@@ -94,6 +96,10 @@ class Evidence:
     subagent_detection_reliable: bool = False
     pending_permission: str = ""
     cancelled: bool = False
+    # Fases `done` cuja prova nao se confirma, com o motivo; e codigo mudado sem verificacao depois.
+    unproven: Tuple[Tuple[str, str], ...] = ()
+    unverified_edit: bool = False
+    actions: int = 0                         # edicoes, commits e chamadas externas desde a abertura
 
 
 @dataclass(frozen=True)
@@ -142,68 +148,85 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
 
     # ── o que não é fim, em ordem de precedência ─────────────────────────────
     if evidence.cancelled:
-        return veredito(CANCELLED, "a execucao foi cancelada")
+        return veredito(CANCELLED, tr("a execução foi cancelada", "the run was cancelled"))
 
     if evidence.governor_paused:
         # Pausa não é fim, nem com fase pendente nem com teste vermelho. E quem retoma da pausa é
         # o governor, então o verificador não se declara retomável aqui.
-        motivo = f"pausado pelo governor: {evidence.governor_reason or 'motivo nao informado'}"
+        motivo = (tr("pausado pelo governor: ", "paused by the governor: ")
+                  + (evidence.governor_reason or tr("motivo não informado", "no reason given")))
         if evidence.governor_reset_at:
-            motivo += f" (reset previsto {evidence.governor_reset_at})"
+            motivo += tr(" (reset previsto {quando})", " (expected reset {quando})",
+                         quando=evidence.governor_reset_at)
         return veredito(PAUSED_BY_GOVERNOR, motivo)
 
     if evidence.live_subagents > 0:
         if not evidence.subagent_detection_reliable:
             # A sonda não confirmou `isSidechain`. Enquanto não confirmar, contagem positiva vale
             # como espera e o aviso diz que o número é indicativo.
-            avisos.append(f"deteccao de subagente nao confirmada: "
-                          f"{evidence.live_subagents} observado(s) por heuristica")
+            avisos.append(tr("detecção de subagente não confirmada: {n} observado(s) por heurística",
+                             "subagent detection not confirmed: {n} seen by heuristic",
+                             n=evidence.live_subagents))
         return veredito(WAITING_SUBAGENT,
-                        f"{evidence.live_subagents} subagente(s) ainda em execucao")
+                        tr("{n} subagente(s) ainda em execução", "{n} subagent(s) still running",
+                           n=evidence.live_subagents))
 
     ocupado = tuple(evidence.background_tasks) + tuple(evidence.session_crons)
     if ocupado:
-        return veredito(WAITING_TOOL, "trabalho assincrono em andamento: " + ", ".join(ocupado))
+        return veredito(WAITING_TOOL, tr("trabalho assíncrono em andamento: ",
+                                         "async work in progress: ") + ", ".join(ocupado))
 
     if evidence.pending_permission:
         # Retomar por cima de uma permissão pendente contornaria a autorização.
         return veredito(WAITING_USER,
-                        f"aguardando sua decisao: {evidence.pending_permission}")
+                        tr("aguardando sua decisão: ", "waiting for your decision: ")
+                        + evidence.pending_permission)
 
     # ── a coleta tem de ser confiável antes de qualquer conclusão ────────────
     if not evidence.complete or evidence.failures:
-        return veredito(BLOCKED, "a evidencia nao pode ser coletada: "
-                        + "; ".join(evidence.failures or ("motivo nao informado",)))
+        return veredito(BLOCKED, tr("a evidência não pôde ser coletada: ",
+                                    "the evidence could not be collected: ")
+                        + "; ".join(evidence.failures
+                                    or (tr("motivo não informado", "no reason given"),)))
 
     if evidence.unresolved_errors:
-        return veredito(BLOCKED, "erro nao resolvido: " + "; ".join(evidence.unresolved_errors))
+        return veredito(BLOCKED, tr("erro não resolvido: ", "unresolved error: ")
+                        + "; ".join(evidence.unresolved_errors))
 
     # ── sem manifesto: evidência pura, e o estado diz isso ───────────────────
     if manifest is None:
-        avisos.append("sem manifesto de execucao: veredito por evidencia apenas, o escopo "
-                      "declarado nao foi verificado")
+        avisos.append(tr("sem manifesto de execução: veredito por evidência apenas, o escopo "
+                         "declarado não foi verificado",
+                         "no run manifest: verdict from evidence only, the declared scope was "
+                         "not checked"))
         avisos.extend(_marker_warnings(evidence))
         return veredito(COMPLETED_WITH_WARNINGS,
-                        "nenhum indicio de trabalho pendente no disco")
+                        tr("nenhum indício de trabalho pendente no disco",
+                           "no sign of pending work on disk"))
 
     # ── manifesto × evidência ────────────────────────────────────────────────
     if not manifest.scope_intact():
         # A lista de fases mudou por fora do store. É exatamente assim que o verificador
         # ampliaria o próprio escopo, então nada é concluído e nada é retomado.
-        return veredito(BLOCKED, "a lista de fases nao corresponde ao escopo gravado na abertura "
-                        "da execucao: nada e retomado sobre escopo alterado")
+        return veredito(BLOCKED, tr(
+            "a lista de fases não corresponde ao escopo gravado na abertura da execução: nada é "
+            "retomado sobre escopo alterado",
+            "the phase list does not match the scope recorded when the run opened: nothing is "
+            "resumed on a changed scope"))
 
     desconhecidas = [f.id for f in manifest.phases if f.status not in PHASE_STATUSES]
     if desconhecidas:
         # Estado desconhecido é BLOCKED, nunca COMPLETED.
-        return veredito(BLOCKED, "fase em estado desconhecido: " + ", ".join(desconhecidas))
+        return veredito(BLOCKED, tr("fase em estado desconhecido: ",
+                                    "phase in unknown state: ") + ", ".join(desconhecidas))
 
     reprovados = [t for t in manifest.tests if t.status == "failed"]
     if reprovados:
         # Vem antes da retomada: empilhar fase nova sobre teste vermelho constrói sobre base
         # quebrada.
-        return veredito(FAILED, "teste obrigatorio falhou: " + "; ".join(
-            f"{t.command} (saida {t.exit_code})" for t in reprovados))
+        return veredito(FAILED, tr("teste obrigatório falhou: ", "required test failed: ") + "; ".join(
+            tr("{comando} (saída {codigo})", "{comando} (exit {codigo})",
+               comando=t.command, codigo=t.exit_code) for t in reprovados))
 
     # Espera declarada no manifesto. Vem depois de escopo e teste vermelho — que sao mais graves —
     # e antes da retomada, porque retomar sozinho sobre uma pergunta aberta responderia por voce.
@@ -218,63 +241,82 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
     # literalmente pior que nao ter registro nenhum.
     pendente = manifest.pending_interaction
     if pendente and any(i.id == pendente for i in abertas):
-        return veredito(WAITING_USER, f"interacao aguardando resolucao: {pendente}")
+        return veredito(WAITING_USER, tr("interação aguardando resolução: {id}",
+                                         "interaction awaiting resolution: {id}", id=pendente))
     if abertas:
         # O ponteiro cobre a interação corrente; a lista cobre o caso de o processo que a abriu ter
         # morrido antes de fechá-la. `DELEGATED_TERMINAL` não conta como aberta, de propósito: o
         # prompt nativo resolve dentro da chamada de ferramenta e ninguém marcaria a resolução.
-        return veredito(WAITING_USER, "interacao(oes) sem resolucao: " + ", ".join(
+        return veredito(WAITING_USER, tr("interação(ões) sem resolução: ",
+                                         "unresolved interaction(s): ") + ", ".join(
             f"{i.type}:{i.id}" for i in abertas[:4]))
     esperando = [f.id for f in manifest.phases if f.status == "waiting_user"]
     if esperando:
-        return veredito(WAITING_USER, "fase aguardando sua decisao: " + ", ".join(esperando))
+        return veredito(WAITING_USER, tr("fase aguardando sua decisão: ",
+                                         "phase waiting for your decision: ") + ", ".join(esperando))
 
     contradicoes = _contradictions(manifest, evidence)
     if contradicoes:
         # O manifesto é minha palavra; o disco é o fato. Retomar sozinho esconderia a divergência.
-        return veredito(BLOCKED, "fase marcada como concluida sem a evidencia declarada: "
+        return veredito(BLOCKED, tr("fase marcada como concluída sem a evidência declarada: ",
+                                    "phase marked done without the declared evidence: ")
                         + "; ".join(contradicoes))
 
-    pendentes = tuple(manifest.pending())
+    motivos = dict(evidence.unproven)
+    pendentes = tuple(replace(f, status="running", last_error=motivos[f.id]) if f.id in motivos else f
+                      for f in manifest.phases if f.is_open() or f.id in motivos)
     orfas = tuple(a for a in evidence.missing_files if not _declared_anywhere(manifest, a))
     if orfas:
-        avisos.append("arquivo ausente fora do escopo declarado: " + ", ".join(orfas))
+        avisos.append(tr("arquivo ausente fora do escopo declarado: ",
+                         "missing file outside the declared scope: ") + ", ".join(orfas))
 
     repetidas = _repeated_failures(pendentes, previous_signatures or {})
     if repetidas:
-        return veredito(BLOCKED, "a retomada nao mudou nada, mesma falha repetida em: "
+        return veredito(BLOCKED, tr("a retomada não mudou nada, mesma falha repetida em: ",
+                                    "resuming changed nothing, same failure again in: ")
                         + ", ".join(repetidas))
 
     esgotadas = [f.id for f in pendentes if f.attempts > max_phase_attempts]
     if esgotadas:
-        return veredito(BLOCKED, f"teto de tentativa atingido ({max_phase_attempts}) em: "
+        return veredito(BLOCKED, tr("teto de tentativas atingido ({n}) em: ",
+                                    "attempt limit reached ({n}) in: ", n=max_phase_attempts)
                         + ", ".join(esgotadas))
 
     nao_rodados = tuple(t.command for t in manifest.tests if t.status == "not_run")
+    if evidence.unverified_edit and not pendentes:
+        nao_rodados += (tr("rodar a verificação do projeto: o código mudou depois da última; a última "
+                           "edição ainda não foi testada",
+                           "run the project's checks: the code changed after the last run, and the latest "
+                           "edit is untested"),)
     if pendentes or nao_rodados:
         if not manifest.plan_signature:
             # A assinatura existe para limitar a RETOMADA. Sem nada pendente não há o que limitar,
             # por isso o aviso só aparece aqui — e ele diz que a conferência não pôde ser feita,
             # em vez de deixar passar como se tivesse sido.
-            avisos.append("escopo declarado nao pode ser conferido: manifesto sem assinatura "
-                          "de plano")
+            avisos.append(tr("escopo declarado não pôde ser conferido: manifesto sem assinatura "
+                             "de plano",
+                             "the declared scope could not be checked: manifest without a plan "
+                             "signature"))
         if manifest.verify_cycles >= max_run_cycles:
             return veredito(BLOCKED,
-                            f"teto de {max_run_cycles} ciclos de verificacao atingido com "
-                            "trabalho ainda pendente",
+                            tr("teto de {n} ciclos de verificação atingido com trabalho ainda "
+                               "pendente",
+                               "limit of {n} verification cycles reached with work still "
+                               "pending", n=max_run_cycles),
                             pending_phases=pendentes, pending_tests=nao_rodados)
         detalhe = []
         if pendentes:
-            detalhe.append("fases " + ", ".join(f"{f.id} ({f.status})" for f in pendentes))
+            detalhe.append(tr("fases ", "phases ") + ", ".join(f"{f.id} ({f.status})" for f in pendentes))
         if nao_rodados:
-            detalhe.append("testes nao executados " + ", ".join(nao_rodados))
-        return veredito(PENDING_WORK, "trabalho no escopo ainda por fazer: " + "; ".join(detalhe),
+            detalhe.append(tr("testes não executados ", "tests not run ") + ", ".join(nao_rodados))
+        return veredito(PENDING_WORK, tr("trabalho no escopo ainda por fazer: ",
+                                         "work in scope still to do: ") + "; ".join(detalhe),
                         resumable=True, pending_phases=pendentes, pending_tests=nao_rodados)
 
     # ── conclusões ───────────────────────────────────────────────────────────
     aguardando = len(manifest.pending_suggestions())
-    avisos.extend(f"teste nao pudera ser executado: {t.command}"
-                  f"{' — ' + t.summary if t.summary else ''}"
+    avisos.extend(tr("teste não pôde ser executado: ", "test could not run: ") + t.command
+                  + (" — " + t.summary if t.summary else "")
                   for t in manifest.tests if t.status == "unavailable")
     avisos.extend(_marker_warnings(evidence))
 
@@ -282,26 +324,67 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
         # A ressalva é sobre o trabalho autorizado, então ela nomeia o estado; a contagem de
         # sugestões viaja junto para caber na mesma mensagem.
         return veredito(COMPLETED_WITH_WARNINGS,
-                        "trabalho no escopo concluido, com ressalvas",
+                        tr("trabalho no escopo concluído, com ressalvas",
+                           "work in scope finished, with caveats"),
                         pending_suggestions=aguardando)
     if aguardando:
         return veredito(COMPLETED_PENDING_SUGGESTIONS,
-                        f"trabalho no escopo concluido; {aguardando} sugestao(oes) aguardando "
-                        "sua decisao", pending_suggestions=aguardando)
-    return veredito(COMPLETED, "todas as fases concluidas e a evidencia confere")
+                        tr("trabalho no escopo concluído; {n} sugestão(ões) aguardando sua decisão",
+                           "work in scope finished; {n} suggestion(s) awaiting your decision",
+                           n=aguardando), pending_suggestions=aguardando)
+    return veredito(COMPLETED, tr("todas as fases concluídas e a evidência confere",
+                                  "all phases done and the evidence matches"))
+
+
+_COMMIT_ID = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])")
+
+
+def _proves(item: str, work, *, cwd: str, since: float, reads: bool) -> bool:
+    """A evidencia declarada aponta para algo que aconteceu depois da abertura da execucao?"""
+    if work.touched(item) or work.ran(item) or (reads and work.saw(item)):
+        return True
+    if work.commits and _COMMIT_ID.search(item):
+        return True
+    try:
+        # Gerado por script ou por comando: nao passa por ferramenta de edicao.
+        return _looks_like_path(item) and os.path.getmtime(os.path.join(cwd, item)) >= since
+    except (OSError, ValueError):
+        return False
+
+
+def _unproven(manifest: RunManifest, work, cwd: str, since: float) -> Tuple[Tuple[str, str], ...]:
+    vistas, saida = {}, []
+    for fase in manifest.phases:
+        if fase.status != "done":
+            continue
+        chave = frozenset(fase.evidence)
+        if not any(_proves(e, work, cwd=cwd, since=since, reads=manifest.source == "request")
+                   for e in fase.evidence):
+            saida.append((fase.id, tr(
+                "marcada como feita, mas a evidência não aponta arquivo alterado, commit ou comando "
+                "desta execução",
+                "marked as done, but the evidence points to no changed file, commit or command from this "
+                "run")))
+        elif len(chave) == 1 and chave in vistas:
+            saida.append((fase.id, tr("a mesma evidência única já foi usada em {id}",
+                                      "the same single evidence was already used in {id}", id=vistas[chave])))
+        vistas.setdefault(chave, fase.id)
+    return tuple(saida)
 
 
 def _marker_warnings(evidence: Evidence) -> list:
     if not evidence.new_markers:
         return []
-    return ["marcador temporario adicionado nesta execucao: " + ", ".join(evidence.new_markers)]
+    return [tr("marcador temporário adicionado nesta execução: ",
+               "temporary marker added in this run: ") + ", ".join(evidence.new_markers)]
 
 
 def _contradictions(manifest: RunManifest, evidence: Evidence) -> list:
     # Sem caractere fora do ASCII no motivo: ele vai para log e para o Telegram, e um `print`
     # em console cp1252 morre com UnicodeEncodeError em cima de uma seta decorativa.
     ausentes = set(evidence.missing_files)
-    return [f"{f.id} falta {', '.join(sorted(set(f.evidence) & ausentes))}"
+    return [tr("{id} falta ", "{id} lacks ", id=f.id)
+            + ", ".join(sorted(set(f.evidence) & ausentes))
             for f in manifest.phases
             if f.status == "done" and set(f.evidence) & ausentes]
 
@@ -388,7 +471,7 @@ def _pending_permission(now: float) -> str:
             continue
         if 0 <= idade <= PENDING_ASK_MAX_AGE_S:
             resumo = " ".join(str(entrada.get("text") or "").split())[:80]
-            return resumo or "pedido de permissao aberto"
+            return resumo or tr("pedido de permissão aberto", "open permission request")
     return ""
 
 
@@ -411,6 +494,21 @@ def _governor_pause() -> Tuple[bool, str, str, Tuple[str, ...]]:
             str(estado.expected_reset_at or ""), ())
 
 
+def _work_evidence(payload: dict, manifest: Optional[RunManifest], cwd: str, sessao: str) -> tuple:
+    """`(checagens, trabalho)` de cada fase feita contra o transcript. `({}, None)` quando ele nao pode ser lido."""
+    if manifest is None:
+        return {}, None
+    from .run_evidence import _instante, scan
+    from .session_status import transcript_for_session
+    caminho = str(payload.get("transcript_path") or transcript_for_session(sessao) or "")
+    desde = _instante(manifest.created_at)
+    feito = scan(caminho, desde) if desde else None
+    if feito is None or not feito.readable:
+        return {}, None
+    return {"unproven": _unproven(manifest, feito, cwd, desde), "unverified_edit": feito.unverified_edit(),
+            "actions": feito.actions + int(feito.last_check)}, feito
+
+
 def collect(*, payload: dict, manifest: Optional[RunManifest],
             now: Optional[float] = None) -> Evidence:
     """Coleta a evidência. O único ponto deste módulo que toca disco.
@@ -425,7 +523,8 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
     if not os.path.isdir(cwd):
         # Sem diretório de trabalho não há como conferir arquivo declarado: o veredito seria
         # adivinhação.
-        falhas.append(f"diretorio de trabalho inexistente: {cwd}")
+        falhas.append(tr("diretório de trabalho inexistente: ",
+                         "working directory does not exist: ") + cwd)
 
     ausentes = []
     if manifest is not None and not falhas:
@@ -461,6 +560,13 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
     if obsoletas:
         notas.append(async_watch.describe(obsoletas))
 
+    provas, feito = _work_evidence(payload or {}, manifest, cwd, sessao)
+    # Caminho relativo a outro repositorio ou worktree: a edicao no transcript prova que existe.
+    ausentes = [a for a in ausentes if feito is None or not feito.touched(a)]
+    if manifest is not None and not provas:
+        notas.append(tr("transcript não lido: a evidência das fases não foi conferida",
+                        "transcript not read: the evidence of the phases was not checked"))
+
     return Evidence(
         complete=not falhas, failures=tuple(falhas), notes=tuple(notas),
         background_tasks=vivas,
@@ -469,5 +575,5 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
         missing_files=tuple(ausentes),
         governor_paused=pausado, governor_reason=motivo, governor_reset_at=reset,
         pending_permission=_pending_permission(agora),
-        subagent_detection_reliable=False,
+        subagent_detection_reliable=False, **provas,
     )

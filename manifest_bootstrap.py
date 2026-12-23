@@ -8,7 +8,10 @@ registrador que quebrasse a sessão seria dano puro, sem nada protegido em troca
 Que o plano foi aprovado vem do próprio evento: `PostToolUse` só dispara depois de a ferramenta
 executar, e `ExitPlanMode` recusado não executa. Não há aprovação a inferir.
 
-Sai sempre 0, sem output. `PostToolUse` aceita `additionalContext`, mas encher o contexto do modelo
+Tambem atende `UserPromptSubmit`: um pedido em lista abre um controle dos itens, e o agente recebe os
+ids para registrar cada um (GATE-20261223-14).
+
+Na aprovacao, sai sempre 0, sem output. `PostToolUse` aceita `additionalContext`, mas encher o contexto do modelo
 com "abri um manifesto" a cada plano seria ruído — o registro fica na telemetria.
 """
 from __future__ import annotations
@@ -38,6 +41,13 @@ def main(stdin_text=None) -> int:
         payload = json.loads(bruto or "{}")
         sessao = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
 
+        if isinstance(payload, dict) and payload.get("hook_event_name") == "UserPromptSubmit":
+            from suite_core.manifest_bootstrap import on_prompt
+            contexto = on_prompt(payload)
+            if contexto:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                         "additionalContext": contexto}}))
+            return 0
         from suite_core.manifest_bootstrap import bootstrap
         resumo = bootstrap(payload)
     except BaseException as erro:  # noqa: BLE001 - nada aqui pode escapar e derrubar o turno

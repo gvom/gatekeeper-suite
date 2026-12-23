@@ -134,6 +134,7 @@ class Phase:
     attempts: int = 0
     last_error: str = ""
     error_signature: str = ""
+    note: str = ""          # por que o item foi dispensado
     updated_at: str = ""
 
     def is_open(self) -> bool:
@@ -143,6 +144,7 @@ class Phase:
         return {"id": self.id, "title": self.title, "status": self.status,
                 "evidence": list(self.evidence), "attempts": self.attempts,
                 "lastError": self.last_error, "errorSignature": self.error_signature,
+                "note": self.note,
                 "updatedAt": self.updated_at}
 
     @staticmethod
@@ -153,7 +155,7 @@ class Phase:
             evidence=tuple(d.get("evidence") or ()),
             attempts=int(d.get("attempts") or 0),
             last_error=str(d.get("lastError") or ""),
-            error_signature=str(d.get("errorSignature") or ""),
+            error_signature=str(d.get("errorSignature") or ""), note=str(d.get("note") or ""),
             updated_at=str(d.get("updatedAt") or ""))
 
 
@@ -292,6 +294,11 @@ class RunManifest:
     # da sessão: é ela que faz um `PostToolUse|ExitPlanMode` duplicado reconhecer o manifesto que já
     # existe em vez de abrir outro por cima.
     approval_key: str = ""
+    # `plan`: plano aprovado. `request`: itens de um pedido em lista, sem plano.
+    source: str = "plan"
+    # Marca do andamento na ultima devolucao, e quantas devolucoes seguidas nao a mudaram.
+    progress: str = ""
+    stalled: int = 0
     created_at: str = ""
     updated_at: str = ""
 
@@ -373,6 +380,7 @@ class RunManifest:
             "pendingInteraction": self.pending_interaction,
             "interactions": [i.to_dict() for i in self.interactions],
             "approvalKey": self.approval_key,
+            "source": self.source, "progress": self.progress, "stalled": self.stalled,
             "createdAt": self.created_at, "updatedAt": self.updated_at,
         }
 
@@ -398,6 +406,8 @@ class RunManifest:
             interactions=tuple(Interaction.from_dict(x) for x in (d.get("interactions") or [])
                                if isinstance(x, dict)),
             approval_key=str(d.get("approvalKey") or ""),
+            source=str(d.get("source") or "plan"), progress=str(d.get("progress") or ""),
+            stalled=int(d.get("stalled") or 0),
             created_at=str(d.get("createdAt") or ""), updated_at=str(d.get("updatedAt") or ""))
 
 
@@ -520,21 +530,46 @@ class ManifestStore:
             return atual
         novas = tuple(Phase(id=str(p.get("id")), title=str(p.get("title") or p.get("id")))
                       for p in phases)
-        # Sugestões e notificações sobrevivem a uma execução nova na mesma sessão: uma decisão
-        # sua sobre uma sugestão não deixa de valer porque o plano mudou.
+        # Sugestões sobrevivem a uma execução nova na mesma sessão: uma decisão sua não deixa de
+        # valer porque o plano mudou. O livro de avisos não: a conclusão do plano novo é outra.
         return self._write(RunManifest(
             session_id=session_id, goal=goal, plan_path=plan_path,
             plan_signature=assinatura, state=RUNNING, phases=novas,
             tests=tuple(TestRun(command=c) for c in planned_tests),
             acceptance=tuple(acceptance),
             suggestions=atual.suggestions if atual else (),
-            notified=atual.notified if atual else (),
             approval_key=approval_key,
             created_at=_now()))
 
+    def open_request(self, session_id: str, items: Sequence[str]) -> Optional[RunManifest]:
+        """Abre o controle de um pedido em lista. None quando um plano aprovado está em andamento.
+
+        Um segundo pedido soma ao que o primeiro deixou aberto: pedir mais não cancela o que falta.
+        """
+        caminho = manifest_path(session_id)
+        lease = self._lease(caminho)
+        try:
+            atual = self.load(session_id)
+            ativo = atual is not None and atual.lifecycle == ACTIVE and bool(atual.pending())
+            if ativo and atual.source != "request":
+                return None
+            # Ja entregue ao dono como incompleta: a lista nova nao carrega a antiga.
+            ativo = ativo and "PENDING_AFTER_RESUME" not in atual.notified
+            titulos = [p.title for p in atual.pending()] if ativo else []
+            titulos = list(dict.fromkeys(titulos + [str(i) for i in items]))
+            fases = tuple(Phase(id=f"item-{n}", title=t) for n, t in enumerate(titulos, 1))
+            return self._persist(RunManifest(
+                session_id=session_id, goal=titulos[0], source="request", phases=fases,
+                plan_signature=_signature(f"|{'|'.join(p.id for p in fases)}"),
+                suggestions=atual.suggestions if atual else (),
+                # O que falta comecou antes: a evidencia dele tambem vale.
+                created_at=atual.created_at if ativo else _now()), caminho)
+        finally:
+            lease.release()
+
     # ── fases ────────────────────────────────────────────────────────────────
     def record_phase(self, session_id: str, phase_id: str, status: str, *,
-                     evidence: Sequence[str] = (), error: str = "",
+                     evidence: Sequence[str] = (), error: str = "", note: str = "",
                      lease_timeout: float = 5.0) -> RunManifest:
         if status not in PHASE_STATUSES:
             raise ValueError(f"status invalido: {status}")
@@ -552,6 +587,7 @@ class ManifestStore:
                 last_error=error or ("" if status == "done" else alvo.last_error),
                 error_signature=_signature(error) if error else (
                     "" if status == "done" else alvo.error_signature),
+                note=str(note)[:300],
                 updated_at=_now())
             return replace(m, phases=tuple(atualizada if p.id == phase_id else p
                                            for p in m.phases))
@@ -653,6 +689,16 @@ class ManifestStore:
         """Guarda as assinaturas desta volta para a próxima poder compará-las."""
         limpas = tuple(sorted((str(k), str(v)) for k, v in (signatures or {}).items() if v))
         return self._mutate(session_id, lambda m: replace(m, last_signatures=limpas))
+
+    def note_progress(self, session_id: str, mark: str) -> int:
+        """Compara o andamento com o da última devolução. Devolve quantas seguidas não mudaram nada."""
+        return self._mutate(session_id, lambda m: replace(m, stalled=m.stalled + 1) if m.progress == mark
+                            else replace(m, progress=mark, stalled=0, verify_cycles=0)).stalled
+
+    def clear_stall(self, session_id: str) -> RunManifest:
+        """O dono mandou continuar: as devoluções voltam a valer."""
+        return self._mutate(session_id, lambda m: replace(m, progress="", stalled=0)
+                            if m.stalled or m.progress else m)
 
     def bump_verify_cycle(self, session_id: str) -> int:
         manifesto = self._mutate(session_id, lambda m: replace(

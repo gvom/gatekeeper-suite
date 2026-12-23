@@ -13,8 +13,10 @@ a case here, keyed to what actually happened.
 """
 from __future__ import annotations
 
+import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from suite_core.remote_health import (  # noqa: E402
-    CONFIRM_BUTTON, RemoteUnconfigured, confirm_receipt, credentials, probe_remote,
+    RemoteUnconfigured, confirm_receipt, credentials, probe_remote,
 )
 
 ENV = {"GATEKEEPER_REMOTE_TOKEN": "8:tok", "GATEKEEPER_REMOTE_CHAT_ID": "42"}
@@ -92,6 +94,11 @@ class CredentialTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_unconfigured_is_reported_not_raised(self):
         probe = probe_remote({})
         self.assertFalse(probe.ok)
@@ -202,6 +209,11 @@ class ProbeTests(unittest.TestCase):
 
 
 class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def _click(self, data, sender="42", update_id=5):
         return {"ok": True, "result": [{
             "update_id": update_id,
@@ -226,7 +238,7 @@ class ReceiptTests(unittest.TestCase):
         keyboard = send[1]["reply_markup"]["inline_keyboard"]
         self.assertEqual(len(keyboard), 1, "uma linha")
         self.assertEqual(len(keyboard[0]), 1, "um unico botao")
-        self.assertEqual(keyboard[0][0]["text"], CONFIRM_BUTTON)
+        self.assertEqual(keyboard[0][0]["text"], "✅ Confirmar recebimento")
         self.assertEqual(keyboard[0][0]["callback_data"], "r:ab12")
         self.assertIn("5 min", send[1]["text"])
 

@@ -754,18 +754,18 @@ def command_remote(args: argparse.Namespace) -> int:
                 latency = "" if step.latency_ms is None else f" ({step.latency_ms:.0f} ms)"
                 print(f"[{'OK  ' if step.ok else 'FAIL'}] {step.name}: {step.detail}{latency}")
             print()
-            print(("OK: " if probe.ok else "FALHA: ") + probe.detail)
+            print(("OK: " if probe.ok else "FAILED: ") + probe.detail)
             if probe.remediation:
                 print("  ->", probe.remediation)
             if probe.ok:
-                print("  O clique do dono nao e verificavel sem interacao; para cobri-lo, "
-                      "rode `gatekeeper-suite remote confirm`.")
+                print("  The owner's tap cannot be checked without interaction; to cover it, "
+                      "run `gatekeeper-suite remote confirm`.")
         return 0 if probe.ok else 1
     if args.remote_command == "confirm":
         try:
             result = confirm_receipt(env, timeout=args.timeout)
         except RemoteUnconfigured as exc:
-            print("FALHA:", exc)
+            print("FAILED:", exc)
             return 1
         if getattr(args, "json", False):
             _print_json(result.to_dict())
@@ -773,7 +773,7 @@ def command_remote(args: argparse.Namespace) -> int:
             for step in result.steps:
                 print(f"[{'OK  ' if step.ok else 'FAIL'}] {step.name}: {step.detail}")
             print()
-            print(("OK: " if result.confirmed else "FALHA: ") + result.detail)
+            print(("OK: " if result.confirmed else "FAILED: ") + result.detail)
         return 0 if result.confirmed else 1
     return 2
 
@@ -828,11 +828,11 @@ def command_broker(args: argparse.Namespace) -> int:
         estado = bp.broker_status()
         held = estado.get("held_until")
         linhas = [
-            f"anunciado:   {'sim' if estado['announced'] else 'nao'}",
-            f"pid:         {estado['pid'] or '-'} ({'vivo' if estado['pid_alive'] else 'morto/ausente'})",
-            f"health:      {'OK' if estado['healthy'] else 'sem resposta'}",
-            f"lease poll:  {('pid ' + str(estado['poll_lease_other_pid'])) if estado['poll_lease_other_pid'] else 'livre/proprio'}",
-            f"pausa:       {('ate ' + _time.strftime('%H:%M', _time.localtime(held))) if held else 'nenhuma'}",
+            f"announced:   {'yes' if estado['announced'] else 'no'}",
+            f"pid:         {estado['pid'] or '-'} ({'alive' if estado['pid_alive'] else 'dead/absent'})",
+            f"health:      {'OK' if estado['healthy'] else 'no answer'}",
+            f"lease poll:  {('pid ' + str(estado['poll_lease_other_pid'])) if estado['poll_lease_other_pid'] else 'free/own'}",
+            f"pause:       {('until ' + _time.strftime('%H:%M', _time.localtime(held))) if held else 'none'}",
         ]
         print("\n".join(linhas))
         return 0
@@ -840,9 +840,9 @@ def command_broker(args: argparse.Namespace) -> int:
     if args.broker_command == "resume":
         ok = bp.resume_broker()
         if ok:
-            print("Pausa removida; o daemon do governor pode ressuscitar o broker no proximo ciclo.")
+            print("Pause removed; the governor daemon can bring the broker back on the next cycle.")
             return 0
-        print("Nao consegui remover o arquivo de pausa.", file=sys.stderr)
+        print("Could not remove the pause file.", file=sys.stderr)
         return 1
 
     # stop [--hold MIN]
@@ -852,28 +852,28 @@ def command_broker(args: argparse.Namespace) -> int:
         try:
             hold_s = max(1.0, float(hold_min) * 60.0)
         except (TypeError, ValueError):
-            print(f"Nao entendi --hold {hold_min!r}. Use minutos, ex.: --hold 10.")
+            print(f"Invalid --hold {hold_min!r}. Use minutes, e.g. --hold 10.")
             return 2
         ate = _time.strftime("%H:%M", _time.localtime(_time.time() + min(hold_s, bp.HOLD_MAX_S)))
-        print(f"O broker sera encerrado e o daemon NAO o ressuscitara ate {ate} — "
-              "permissoes e perguntas remotas ficam INDISPONIVEIS nesse periodo.")
+        print(f"The broker will stop and the daemon will NOT bring it back until {ate} — "
+              "remote permissions and questions are UNAVAILABLE during that time.")
     else:
-        print("O broker sera encerrado, mas SEM --hold o daemon do governor o ressuscita em "
-              "segundos (medido: ~11s). Use --hold N para uma pausa real.")
+        print("The broker will stop, but WITHOUT --hold the governor daemon brings it back in "
+              "seconds (measured: ~11s). Use --hold N for a real pause.")
     if not getattr(args, "yes", False):
         try:
-            resposta = input("Continuar? [y/N]: ").strip().lower()
+            resposta = input("Continue? [y/N]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             return 130
         if resposta not in {"y", "yes", "s", "sim"}:
-            print("Cancelado.")
+            print("Cancelled.")
             return 0
     ok = bp.stop_broker(hold_for_s=hold_s)
     if ok:
-        print("Broker encerrado." + (" Pausa registrada." if hold_s is not None else ""))
+        print("Broker stopped." + (" Pause recorded." if hold_s is not None else ""))
         return 0
-    print("Encerramento NAO confirmado (broker anunciado vivo e inalcancavel, ou o dreno "
-          "nao venceu no prazo).", file=sys.stderr)
+    print("Stop NOT confirmed (announced broker alive and unreachable, or the drain "
+          "did not finish in time).", file=sys.stderr)
     return 1
 
 
@@ -887,30 +887,30 @@ def command_miniapp(args: argparse.Namespace) -> int:
         estado = ap.miniapp_status()
         url = tn.public_url()
         # O health local sozinho escondeu por dias um tunel com hostname ja inexistente.
-        publico = ("OK" if tn.probe_public(url) else "sem resposta") if url else "-"
+        publico = ("OK" if tn.probe_public(url) else "no answer") if url else "-"
         print("\n".join([
-            f"anunciada:   {'sim' if estado['announced'] else 'nao'}",
-            f"pid:         {estado['pid'] or '-'} ({'vivo' if estado['pid_alive'] else 'morto/ausente'})",
-            f"porta:       {estado['port'] or '-'}",
-            f"health:      {'OK' if estado['healthy'] else 'sem resposta'}",
-            f"url publica: {url or '-'}",
-            f"publico:     {publico}",
+            f"announced:   {'yes' if estado['announced'] else 'no'}",
+            f"pid:         {estado['pid'] or '-'} ({'alive' if estado['pid_alive'] else 'dead/absent'})",
+            f"port:        {estado['port'] or '-'}",
+            f"health:      {'OK' if estado['healthy'] else 'no answer'}",
+            f"public url:  {url or '-'}",
+            f"public:      {publico}",
         ]))
         return 0
-    print("A API da Mini App sera encerrada. Com GATEKEEPER_MINIAPP_ENABLED=true o daemon a "
-          "ressuscita no proximo ciclo; desligue a chave para parar de verdade.")
+    print("The Mini App API will stop. With GATEKEEPER_MINIAPP_ENABLED=true the daemon brings it "
+          "back on the next cycle; turn the key off to stop it for good.")
     if not getattr(args, "yes", False):
         try:
-            resposta = input("Continuar? [y/N]: ").strip().lower()
+            resposta = input("Continue? [y/N]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             return 130
         if resposta not in {"y", "yes", "s", "sim"}:
-            print("Cancelado.")
+            print("Cancelled.")
             return 0
     if ap.stop_miniapp():
-        print("API da Mini App encerrada.")
+        print("Mini App API stopped.")
         return 0
-    print("Encerramento NAO confirmado.", file=sys.stderr)
+    print("Stop NOT confirmed.", file=sys.stderr)
     return 1
 
 
@@ -926,29 +926,40 @@ def command_governor(args: argparse.Namespace) -> int:
     if args.governor_command == "restart":
         from governor.monitor import spawn_detached, stop_running_monitor
         stopped = stop_running_monitor()
-        print(f"Daemon anterior: {'encerrado pid=' + str(stopped) if stopped else 'nenhum vivo'}")
+        print(f"Previous daemon: {'stopped pid=' + str(stopped) if stopped else 'none alive'}")
         started = spawn_detached()
-        print(f"Novo daemon: {'iniciado' if started else 'NAO iniciou'} "
+        print(f"New daemon: {'started' if started else 'did NOT start'} "
               f"(build {package_version()})")
         return 0 if started else 1
+
+    if args.governor_command in ("on", "off"):
+        from suite_core import settings_writer
+        ligar = args.governor_command == "on"
+        res = settings_writer.set_key("GOVERNOR_ENABLED", "true" if ligar else "false", require_editable=False)
+        if not res.ok:
+            print(f"[error] {res.detail}", file=sys.stderr)
+            return 1
+        print("governor ON: sessions pause before the usage limit is hit." if ligar else
+              "governor OFF: nothing pauses because of usage. Per-session pauses, Telegram and the Mini App keep working.")
+        return 0
 
     if args.governor_command == "override":
         if getattr(args, "clear", False):
             store.clear_override()
-            print("Override removido; a pausa volta a valer imediatamente.")
+            print("Override removed; the pause applies again right away.")
             return 0
         if not getattr(args, "until", None):
-            print("Informe --until (ex.: 90m, 2h, 23:00) ou --clear.")
+            print("Provide --until (e.g. 90m, 2h, 23:00) or --clear.")
             return 2
         try:
             until = _parse_until(args.until)
         except ValueError:
-            print(f"Nao entendi --until {args.until!r}. Use 90m, 2h ou 23:00.")
+            print(f"Invalid --until {args.until!r}. Use 90m, 2h or 23:00.")
             return 2
-        store.set_override(until, reason=getattr(args, "reason", None) or "sem motivo informado")
-        print(f"Pausa suspensa ate {_local(until)} (motivo: "
-              f"{getattr(args, 'reason', None) or 'sem motivo informado'}).")
-        print("  A pausa segue registrada; apenas a barreira para de bloquear.")
+        store.set_override(until, reason=getattr(args, "reason", None) or "no reason given")
+        print(f"Pause suspended until {_local(until)} (reason: "
+              f"{getattr(args, 'reason', None) or 'no reason given'}).")
+        print("  The pause stays on record; only the barrier stops blocking.")
         return 0
 
     windows = {}
@@ -972,6 +983,7 @@ def command_governor(args: argparse.Namespace) -> int:
         entry["resetsAt"] = window.resets_at.isoformat() if window.resets_at else None
     payload = {
         **state.to_dict(),
+        "enabled": state.enforced,
         "monitorStale": monitor_is_stale(state, config),
         "installedMonitorVersion": package_version(),
         "overrideActive": state.override_active(),
@@ -982,33 +994,35 @@ def command_governor(args: argparse.Namespace) -> int:
         _print_json(payload)
         return 0 if not payload["monitorStale"] else 1
 
-    print(f"Estado: {state.state}" + ("  [OVERRIDE ATIVO]" if state.override_active() else ""))
-    print(f"Motivo: {state.reason or '-'}   |   bloqueando: "
-          f"{'nao' if state.allows_execution() else 'sim'}")
+    if not state.enforced:
+        print("Governor: OFF (turn on with `gatekeeper-suite governor on`)")
+    print(f"State: {state.state}" + ("  [OVERRIDE ACTIVE]" if state.override_active() else ""))
+    print(f"Reason: {state.reason or '-'}   |   blocking: "
+          f"{'no' if state.allows_execution() else 'yes'}")
     if state.override_active():
-        print(f"Override ate {_local(state.override_until)} — {state.override_reason or '-'}")
+        print(f"Override until {_local(state.override_until)} — {state.override_reason or '-'}")
     print()
     if merged:
         for name, entry in sorted(merged.items()):
             ceiling = entry.get("threshold")
             rate = entry.get("burnRatePerMin")
             projection = entry.get("minutesTo100")
-            print(f"  {name:11} uso={str(entry.get('utilization')):>6}%"
-                  f"  teto={'-' if ceiling is None else f'{ceiling:.0f}%'}"
-                  f"  taxa={'-' if rate is None else f'{rate:+.2f}%/min'}"
-                  f"  ate 100%={'-' if projection is None else ('nunca' if projection == float('inf') else f'{projection:.0f} min')}"
+            print(f"  {name:11} usage={str(entry.get('utilization')):>6}%"
+                  f"  limit={'-' if ceiling is None else f'{ceiling:.0f}%'}"
+                  f"  rate={'-' if rate is None else f'{rate:+.2f}%/min'}"
+                  f"  to 100%={'-' if projection is None else ('never' if projection == float('inf') else f'{projection:.0f} min')}"
                   f"  reset={_local(entry.get('resetsAt'))}")
     else:
-        print(f"  metricas indisponiveis: {metrics_error}")
+        print(f"  metrics unavailable: {metrics_error}")
     print()
-    print(f"Monitor: versao no state={state.monitor_version or '-'} "
-          f"instalada={package_version()} pid={state.monitor_pid or '-'}")
-    print(f"         ultimo heartbeat={_local(state.monitor_heartbeat_at)}")
+    print(f"Monitor: version in state={state.monitor_version or '-'} "
+          f"installed={package_version()} pid={state.monitor_pid or '-'}")
+    print(f"         last heartbeat={_local(state.monitor_heartbeat_at)}")
     if monitor_is_stale(state, config):
-        print("  [!] nenhum monitor vivo carimbou o estado; rode `gatekeeper-suite governor restart`")
+        print("  [!] no live monitor stamped the state; run `gatekeeper-suite governor restart`")
         return 1
     if state.monitor_version and state.monitor_version != package_version():
-        print("  [!] o daemon roda um build diferente do instalado; reinicie-o")
+        print("  [!] the daemon runs a different build from the installed one; restart it")
         return 1
     return 0
 
@@ -1077,9 +1091,16 @@ def command_manifest(args: argparse.Namespace) -> int:
             print("error: no session id — pass --session or set CLAUDE_SESSION_ID",
                   file=sys.stderr)
             return 2
+        if args.status == "skipped" and not args.reason.strip():
+            print("error: skipping an item needs --reason", file=sys.stderr)
+            return 2
+        if args.status == "done" and not args.evidence:
+            print("error: done needs --evidence: a changed file, a commit or a command you ran",
+                  file=sys.stderr)
+            return 2
         try:
             manifesto = store.record_phase(sessao_alvo, args.phase_id, args.status,
-                                           evidence=args.evidence, error=args.error)
+                                           evidence=args.evidence, error=args.error, note=args.reason)
         except (KeyError, ValueError) as erro:
             print(f"error: {erro}", file=sys.stderr)
             return 2
@@ -1325,7 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
     remconfirm = remsub.add_parser(
         "confirm", help="one tap: proves the click round-trip the unattended check cannot")
     remconfirm.add_argument("--timeout", type=float, default=300.0,
-                            help="segundos de espera pelo toque (default 300 = 5 min)")
+                            help="seconds to wait for the tap (default 300 = 5 min)")
     remconfirm.add_argument("--json", action="store_true")
     remote.set_defaults(func=command_remote, remote_command="check", timeout=20.0, json=False)
 
@@ -1333,9 +1354,11 @@ def build_parser() -> argparse.ArgumentParser:
     govsub = governor.add_subparsers(dest="governor_command")
     govstatus = govsub.add_parser("status", help="usage per window, trend, monitor liveness")
     govstatus.add_argument("--json", action="store_true")
+    govsub.add_parser("on", help="pause sessions before the usage limit is hit (default)")
+    govsub.add_parser("off", help="never pause because of usage; applies right away")
     govover = govsub.add_parser("override", help="suspend the pause, on the record")
-    govover.add_argument("--until", help="90m, 2h ou 23:00 (fuso local)")
-    govover.add_argument("--reason", help="registrado no state e no log")
+    govover.add_argument("--until", help="90m, 2h or 23:00 (local time)")
+    govover.add_argument("--reason", help="recorded in the state and in the log")
     govover.add_argument("--clear", action="store_true", help="remove o override agora")
     govover.add_argument("--json", action="store_true")
     govrestart = govsub.add_parser(
@@ -1349,9 +1372,9 @@ def build_parser() -> argparse.ArgumentParser:
     brstop = brsub.add_parser(
         "stop", help="drain and stop; WITHOUT --hold the governor daemon resurrects it in seconds")
     brstop.add_argument("--hold", type=float, metavar="MIN",
-                        help="pausa real: o daemon nao ressuscita o broker por MIN minutos "
-                             "(teto 60); remoto fica indisponivel no periodo")
-    brstop.add_argument("-y", "--yes", action="store_true", help="nao pedir confirmacao")
+                        help="real pause: the daemon does not bring the broker back for MIN minutes "
+                             "(max 60); remote is unavailable meanwhile")
+    brstop.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     brsub.add_parser("resume", help="remove the pause so the daemon can bring the broker back")
     broker.set_defaults(func=command_broker, broker_command="status", hold=None, yes=False)
 
@@ -1391,8 +1414,10 @@ def build_parser() -> argparse.ArgumentParser:
     manphase.add_argument("--session", default="",
                           help="session id (defaults to $CLAUDE_SESSION_ID)")
     manphase.add_argument("--evidence", action="append", default=[],
-                          help="path proving the phase is done, checked against disk "
-                          "(repeatable)")
+                          help="what proves the phase is done: a file changed in this run, a commit "
+                          "or a command that ran (repeatable)")
+    manphase.add_argument("--reason", default="",
+                          help="why the item does not need doing, required for status skipped")
     manphase.add_argument("--error", default="",
                           help="failure description, for status blocked/failed")
     manphase.add_argument("--json", action="store_true")

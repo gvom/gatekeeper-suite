@@ -27,10 +27,11 @@ import hashlib
 import re
 from typing import List, Optional
 
+from .i18n import tr
+from . import request_items
 from .run_manifest import ManifestStore, RunManifest
 
 FASE_PADRAO = "implementacao"
-OBJETIVO_PADRAO = "Execucao do plano aprovado"
 
 # `## Fase 3 — título`, `### Phase 1: título`, `## Degrau A`, `## Etapa 2`, `## Step 4`.
 #
@@ -88,11 +89,27 @@ def extract_goal(plan: str) -> str:
         texto = linha.strip()
         if texto and not texto.startswith(("#", "-", "*", ">", "|", "`")):
             return texto[:200]
-    return OBJETIVO_PADRAO
+    return tr("Execução do plano aprovado", "Execution of the approved plan")
+
+
+def _list_phases(plan: str) -> List[dict]:
+    """Plano sem cabecalho de fase: checklist aberto ou, na falta, a unica lista numerada dele.
+
+    Duas listas numeradas ja nao dizem qual e a de tarefas, entao nenhuma vale.
+    """
+    texto = request_items.without_blocks(plan)
+    itens = [m.group(1) for m in re.finditer(r"^ {0,3}[-*+] \[ \] +(\S.*)$", texto, re.MULTILINE)]
+    if not itens:
+        numerados = re.findall(r"^ {0,3}(\d{1,2})[.)] +(\S.*)$", texto, re.MULTILINE)
+        if [int(n) for n, _ in numerados] == list(range(1, len(numerados) + 1)):
+            itens = [t for _, t in numerados]
+    if not request_items.MIN_ITEMS <= len(itens) <= request_items.MAX_ITEMS:
+        return []
+    return [{"id": f"item-{i}", "title": t.strip(" *_`")[:200]} for i, t in enumerate(itens, 1)]
 
 
 def extract_phases(plan: str) -> List[dict]:
-    """Fases a partir de cabeçalhos explícitos de fase. Sem eles, uma fase só.
+    """Fases a partir de cabeçalhos explícitos de fase; sem eles, da lista de tarefas; senão, uma só.
 
     Deliberadamente conservador: transformar todo `##` do plano em fase produziria "Contexto",
     "Riscos" e "Verificação" como trabalho a fazer, e aí o verificador passaria a exigir conclusão
@@ -117,7 +134,8 @@ def extract_phases(plan: str) -> List[dict]:
             continue
         vistos.add(identificador)
         fases.append({"id": identificador, "title": (titulo or rotulo or identificador)[:200]})
-    return fases or [{"id": FASE_PADRAO, "title": "Implementacao do plano aprovado"}]
+    return fases or _list_phases(plan) or [{"id": FASE_PADRAO, "title": tr("Implementação do plano aprovado",
+                                                "Implementation of the approved plan")}]
 
 
 def bootstrap(payload: dict, *, store: Optional[ManifestStore] = None) -> str:
@@ -156,3 +174,56 @@ def bootstrap(payload: dict, *, store: Optional[ManifestStore] = None) -> str:
         phases=fases, planned_tests=(), acceptance=(), approval_key=chave)
     return (f"aberto: {len(manifesto.phases)} fase(s) "
             f"({', '.join(f.id for f in manifesto.phases[:6])}) chave {chave[:12]}")
+
+
+_CONTINUE = re.compile(r"\s*(?:continue|continuar|continua|prossiga|prosseguir|segue|siga|pode continuar|go on|"
+                       r"proceed|keep going)\s*[.!]*\s*", re.IGNORECASE)
+
+
+def resume(session_id: str, *, store: Optional[ManifestStore] = None) -> None:
+    """O dono mandou seguir: as devolucoes voltam a valer e parar de novo volta a avisar."""
+    loja = store if store is not None else ManifestStore()
+    atual = loja.load(session_id)
+    if atual is None:
+        return
+    for chave in ("BLOCKED", "FAILED", "PENDING_AFTER_RESUME"):
+        if chave in atual.notified:
+            loja.release_notification(session_id, chave)
+    loja.clear_stall(session_id)
+
+
+def on_prompt(payload: dict, *, store: Optional[ManifestStore] = None) -> str:
+    """Pedido novo: invalida o veredito anterior e, se for uma lista, abre o controle dos itens.
+
+    Devolve o texto para o agente, ou vazio. Um plano aprovado em andamento nunca e substituido.
+    """
+    from . import session_outcome
+    from .i18n import tr
+    from .paths import suite_dir
+    sessao, pedido = str(payload.get("session_id") or ""), payload.get("prompt")
+    if not sessao or not isinstance(pedido, str):
+        return ""
+    if pedido.lstrip().startswith("<"):
+        return ""  # aviso do harness, nao fala do dono
+    from .stopped_card import close_for
+    session_outcome.note_prompt(sessao)
+    close_for(sessao)
+    loja = store if store is not None else ManifestStore()
+    if _CONTINUE.fullmatch(pedido):
+        resume(sessao, store=loja)
+        return ""
+    itens = request_items.extract(pedido)
+    aberto = loja.open_request(sessao, itens) if itens else None
+    if aberto is None:
+        return ""
+    cli = f'python "{(suite_dir() / "suite_cli.py").as_posix()}" manifest phase'
+    return tr(
+        "[Gatekeeper Suite] Este pedido tem {n} itens, e o encerramento confere um por um:\n{lista}\n"
+        "Ao terminar cada item, registre num comando só para isso: {cli} <id> done --session {s} "
+        "--evidence <arquivo alterado, commit ou comando que prova>. Depois da última edição de código, rode a "
+        "verificação do projeto. Item que não é tarefa: {cli} <id> skipped --session {s} --reason <motivo>.",
+        "[Gatekeeper Suite] This request has {n} items, and the turn end checks them one by one:\n{lista}\n"
+        "When you finish an item, record it in a command of its own: {cli} <id> done --session {s} "
+        "--evidence <changed file, commit or command that proves it>. After the last code edit, run the project's "
+        "checks. An item that is not a task: {cli} <id> skipped --session {s} --reason <why>.",
+        n=len(aberto.phases), lista="\n".join(f"- {f.id}: {f.title}" for f in aberto.phases), cli=cli, s=sessao)

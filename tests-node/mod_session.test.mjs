@@ -130,7 +130,7 @@ function linkApi({ links, sessionId = SID, delivered = true, httpOk = true }) {
   const $ = {
     session: { id: async () => sessionId, cwd: async () => 'C:/proj/api',
       send: async (msg) => { sent.push(msg); return delivered ? { isDelivered: true } : { isDelivered: false, reason: 'refused' } } },
-    env: { get: async (n) => (n === 'CLAUDE_CONFIG_DIR' ? 'C:/cfg' : undefined) },
+    env: { get: async (n) => ({ CLAUDE_CONFIG_DIR: 'C:/cfg', GATEKEEPER_UI_LANGUAGE: 'pt' })[n] },
     fs: { exists: async () => true, list: async () => Object.keys(files).map((name) => ({ name, kind: 'file' })),
       read: async (p) => files[p.split('/').pop()] },
     clock: { now: async () => 5000000 },
@@ -174,6 +174,12 @@ test('sem link, com dois links ou texto inválido não envia', async () => {
   assert.equal(dois.sent.length, 0)
   assert.equal(cleanText('x'.repeat(9000)), '')
   assert.match(await sendOnLink(dois.$, { text: ' ' }), /Nada enviado/)
+})
+
+test('sem idioma configurado, a resposta sai em inglês', async () => {
+  const f = linkApi({ links: [] })
+  f.$.env.get = async (n) => (n === 'CLAUDE_CONFIG_DIR' ? 'C:/cfg' : undefined)
+  assert.match(await sendOnLink(f.$, { text: 'x' }), /No active link/)
 })
 
 test('limite por minuto no link', async () => {

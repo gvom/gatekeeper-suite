@@ -76,6 +76,7 @@ class PublicGovernorCompatibilityTest(unittest.TestCase):
             # Keeps the Telegram lease and notification preferences out of the real
             # ~/.claude, where a live Gatekeeper approval would compete with them.
             "CLAUDE_CONFIG_DIR": str(self.temp / "claude"),
+            "GATEKEEPER_UI_LANGUAGE": "pt",
             "GOVERNOR_STATE_FILE_PATH": str(self.temp / "state.json"),
             "GOVERNOR_CHECKPOINT_PATH": str(self.temp / "checkpoint.json"),
             "GOVERNOR_LOG_FILE_PATH": str(self.temp / "governor.log"),

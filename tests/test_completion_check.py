@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
@@ -103,6 +104,11 @@ class TestOutcomeTests(unittest.TestCase):
 
 
 class LoopGuardTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_a_repeated_error_signature_blocks_without_waiting_for_the_cap(self):
         fase = (("f1", "blocked", {"attempts": 2, "error_signature": "abc123",
                                    "last_error": "mesma falha"}),)
@@ -136,6 +142,11 @@ class LoopGuardTests(unittest.TestCase):
 
 
 class ActivityPrecedenceTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_a_governor_pause_precedes_every_other_verdict(self):
         # Pausa nao e fim, mesmo com uma fase pendente e um teste vermelho.
         pausa = replace(LIMPA, governor_paused=True, governor_reason="usage_threshold")
@@ -154,7 +165,7 @@ class ActivityPrecedenceTests(unittest.TestCase):
         duvidoso = replace(LIMPA, live_subagents=1, subagent_detection_reliable=False)
         veredito = cc.verify(manifesto(), duvidoso)
         self.assertEqual(veredito.state, cc.WAITING_SUBAGENT)
-        self.assertTrue(any("nao confirmad" in w or "não confirmad" in w
+        self.assertTrue(any("não confirmad" in w or "não confirmad" in w
                             for w in veredito.warnings))
 
     def test_a_background_task_is_waiting_not_completion(self):
@@ -231,6 +242,11 @@ class SuggestionVerdictTests(unittest.TestCase):
 
 
 class EvidenceOnlyTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_no_manifest_says_so_instead_of_pretending_to_have_verified_a_plan(self):
         veredito = cc.verify(None, LIMPA)
         self.assertEqual(veredito.mode, cc.MODE_EVIDENCE_ONLY)

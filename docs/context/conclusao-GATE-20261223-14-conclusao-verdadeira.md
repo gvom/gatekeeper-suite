@@ -1,6 +1,6 @@
 # GATE-20261223-14 — Implementação dada como completa sem estar
 
-**Estado:** aberto. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -40,6 +40,18 @@ Insistir à toa quando a lista é só contexto. Limite de 2 devoluções.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Baseline vermelha: 11 testes de `tests/test_conclusao_r12.py`.
+- Pedido com 2 a 40 itens de lista abre um controle no `UserPromptSubmit`, e o agente recebe os ids. Plano aprovado em andamento nunca é substituído.
+- `done` só vale com prova conferida no transcript: arquivo editado, commit, comando ou chamada externa depois da abertura. Pedido de análise também aceita arquivo lido. A CLI recusa `done` sem `--evidence` e `skipped` sem `--reason`.
+- **Desvio do desenho:** a prova vem do transcript, não de um registro novo dos hooks. Ele já guarda tudo, inclusive o dos subagentes, e uma segunda cópia poderia divergir. Transcript ilegível: a checagem é pulada e o veredito avisa.
+- Código alterado depois da última verificação devolve a sessão.
+- Progresso = fase registrada, edição, commit, chamada externa ou verificação. Com progresso, volta sem limite próprio; sem progresso, 2 devoluções.
+- Fase de plano dispensada não gera "Concluída": o plano fica incompleto, com a lista do que faltou.
+- Conclusão de um pedido não vale para o seguinte.
+- Plano sem cabeçalho de fase: o checklist aberto ou a única lista numerada viram itens.
+- Subagente vivo é reconhecido pela escrita do transcript dele; antes, depois de 30 min o Stop cobrava com ele rodando.
 - Gate ao vivo: pendente.
+- Revisão independente: 11 achados, todos corrigidos. Os mais graves: o próprio comando de registro provava a fase; `cat pytest.ini` contava como teste; o Stop lia acento errado no Windows; lista já entregue ao dono voltava a cobrar em pedidos sobre outro assunto.
+- `suite_core/work_checks.py` decide pelo programa de cada trecho e pela saída, não pelo texto do comando. Teste em segundo plano só conta quando o Claude Code avisa que terminou bem.
+- Dispensar todos os itens de uma lista não gera "Concluída".
+- Limite conhecido: código gravado por um script (sem redirecionamento, `sed -i`, `tee`, `cp`) não é visto como edição. Leitura de um transcript de 18 MB leva cerca de 2 s.

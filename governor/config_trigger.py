@@ -416,5 +416,8 @@ def _handle(update: dict, transport: Callable) -> bool:
             from .suggestion_ui import SuggestionSession
             SuggestionSession(chat_id=autorizado, transport=transport).handle_callback(consulta)
             return True
+        if dado.startswith("z:"):
+            from suite_core.stopped_card import answer_callback
+            return answer_callback(consulta, autorizado, transport)
         return _answer_orphan(consulta, autorizado, transport)
     return False

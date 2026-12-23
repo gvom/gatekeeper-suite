@@ -85,7 +85,7 @@ class AllowlistTests(WriterTestCase):
         resultado = sw.set_key("GATEKEEPER_TIMEOUT", "240", chat_id="999",
                                authorized_chat_id="42")
         self.assertFalse(resultado.ok)
-        self.assertIn("nao autorizado", resultado.detail)
+        self.assertIn("não autorizado", resultado.detail)
         self.assertEqual(self._lido(), ORIGINAL)
 
 
@@ -135,7 +135,7 @@ class PersistenceTests(WriterTestCase):
         resultado = sw.set_key("GATEKEEPER_TIMEOUT", "240", chat_id="42",
                                _writer=escrita_muda)
         self.assertFalse(resultado.ok)
-        self.assertIn("nao persistiu", resultado.detail)
+        self.assertIn("não persistiu", resultado.detail)
 
     def test_a_concurrent_writer_holding_the_lease_is_refused_not_silently_dropped(self):
         from suite_core.locks import FileLease
@@ -144,7 +144,7 @@ class PersistenceTests(WriterTestCase):
         try:
             resultado = sw.set_key("GATEKEEPER_TIMEOUT", "240", chat_id="42", lease_timeout=0.0)
             self.assertFalse(resultado.ok)
-            self.assertIn("outra alteracao", resultado.detail)
+            self.assertIn("outra alteração", resultado.detail)
             self.assertEqual(self._lido()["env"]["GATEKEEPER_TIMEOUT"], "180")
         finally:
             lease.release()
@@ -174,7 +174,7 @@ class ShadowTests(WriterTestCase):
             resultado = sw.set_key("GATEKEEPER_TIMEOUT", "240", chat_id="42")
             self.assertTrue(resultado.ok, "gravar e legitimo")
             self.assertTrue(resultado.shadowed)
-            self.assertIn("variavel de ambiente", resultado.detail)
+            self.assertIn("variável de ambiente", resultado.detail)
         finally:
             os.environ.pop("GATEKEEPER_TIMEOUT", None)
 
@@ -227,7 +227,7 @@ class AuditTests(WriterTestCase):
         sw.set_key("GATEKEEPER_TIMEOUT", "5", chat_id="42")     # fora da faixa
         resultado = sw.undo(sw.recent(limit=1)[0], chat_id="42")
         self.assertFalse(resultado.ok)
-        self.assertIn("nao aplicada", resultado.detail)
+        self.assertIn("não aplicada", resultado.detail)
 
 
 class HookBudgetResyncTests(WriterTestCase):

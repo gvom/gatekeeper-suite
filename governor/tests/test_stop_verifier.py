@@ -37,7 +37,7 @@ class Enviadas:
         self.ok = ok
         self.mensagens = []
 
-    def __call__(self, texto, *, event, critical):
+    def __call__(self, texto, *, event, critical, reply_markup=None):
         self.mensagens.append({"texto": texto, "event": event, "critical": critical})
         return self.ok
 
@@ -79,6 +79,9 @@ class StopVerifierTestCase(unittest.TestCase):
         return sv.run(payload or {"session_id": "s1", "cwd": str(self.tmp)},
                       collector=lambda **_: evidencia or cc.Evidence(),
                       notifier=self.notificador)
+
+    def _reentrante(self):
+        return self._executa({"session_id": "s1", "stop_hook_active": True})
 
 
 class FastPathTests(StopVerifierTestCase):
@@ -436,11 +439,10 @@ class ResumeTests(StopVerifierTestCase):
                                                         subagent_detection_reliable=True))
         self.assertIsNone(resultado.response)
 
-    def test_a_reentrant_stop_never_reopens_the_execution(self):
+    def test_a_reentrant_stop_reopens_only_until_the_stall_limit(self):
         self._manifesto((("f1", "planned"),))
-        resultado = sv.run({"session_id": "s1", "stop_hook_active": True},
-                           collector=lambda **_: cc.Evidence(), notifier=self.notificador)
-        self.assertIsNone(resultado.response)
+        respostas = [self._reentrante().response for _ in range(4)]
+        self.assertEqual([bool(r) for r in respostas], [True, True, False, False])
 
 
 class LoopGuardIntegrationTests(StopVerifierTestCase):
@@ -492,11 +494,11 @@ class LoopGuardIntegrationTests(StopVerifierTestCase):
         self.assertIn('"reentrant":true', texto.replace(" ", ""))
 
     def test_pending_work_after_a_resume_goes_to_the_owner(self):
-        # Nao posso bloquear de novo neste encadeamento, entao a pendencia e encaminhada em vez
-        # de a sessao terminar em silencio.
+        # Devolucoes esgotadas sem progresso: a pendencia e encaminhada em vez de a sessao terminar
+        # em silencio.
         self._manifesto((("f1", "planned"),))
-        resultado = sv.run({"session_id": "s1", "stop_hook_active": True},
-                           collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+        for _ in range(3):
+            resultado = self._reentrante()
         self.assertIsNone(resultado.response)
         self.assertEqual(len(self.notificador.mensagens), 1)
         self.assertIn("Retomada tentada", self.notificador.mensagens[0]["texto"])
@@ -505,26 +507,24 @@ class LoopGuardIntegrationTests(StopVerifierTestCase):
     def test_the_post_resume_notice_is_sent_once_per_run_not_once_per_cycle(self):
         self._manifesto((("f1", "planned"),))
         for _ in range(4):
-            sv.run({"session_id": "s1", "stop_hook_active": True},
-                   collector=lambda **_: cc.Evidence(), notifier=self.notificador)
+            self._reentrante()
         self.assertEqual(len(self.notificador.mensagens), 1)
 
-    def test_the_run_cycle_cap_hands_the_problem_over(self):
+    def test_progress_keeps_the_execution_going(self):
         self._manifesto((("f1", "planned"),))
-        estados = []
-        for _ in range(7):
-            resultado = self._executa()
-            estados.append(resultado.verdict.state)
-        self.assertEqual(estados[-1], cc.BLOCKED)
-        self.assertEqual(estados.count(cc.PENDING_WORK), 5,
-                         "cinco retomadas e o teto declarado, nem mais nem menos")
+        for n in range(8):
+            resultado = self._executa(evidencia=cc.Evidence(actions=n))
+            self.assertEqual((resultado.response or {}).get("decision"), "block", n)
+        self.assertEqual(self.notificador.mensagens, [])
 
-    def test_reaching_the_cap_notifies_the_owner(self):
+    def test_the_stall_notice_carries_the_buttons(self):
+        recebidos = []
         self._manifesto((("f1", "planned"),))
-        for _ in range(7):
-            self._executa()
-        self.assertEqual(len(self.notificador.mensagens), 1)
-        self.assertIn("Bloqueado", self.notificador.mensagens[0]["texto"])
+        for _ in range(3):
+            sv.run({"session_id": "s1"}, collector=lambda **_: cc.Evidence(),
+                   notifier=lambda _t, **k: recebidos.append(k["reply_markup"]) or True)
+        self.assertEqual(len(recebidos), 1)
+        self.assertTrue(recebidos[0]["inline_keyboard"][0][0]["callback_data"].startswith("z:c:"))
 
 
 class RunStateTests(StopVerifierTestCase):

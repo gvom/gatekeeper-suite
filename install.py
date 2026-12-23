@@ -504,6 +504,21 @@ def _hook_specs(hooks_dir: str, components: Iterable[str] = VALID_COMPONENTS,
                 False,
             ),
             (
+                # Pedido em lista sem plano: abre o controle dos itens e invalida o veredito do
+                # turno anterior (GATE-20261223-14).
+                "UserPromptSubmit",
+                "manifest_bootstrap.py::Request",
+                {
+                    "matcher": ".*",
+                    "hooks": [{
+                        "type": "command",
+                        "command": _cmd(hooks_dir, "manifest_bootstrap.py"),
+                        "timeout": 10,
+                    }],
+                },
+                False,
+            ),
+            (
                 "PostToolUse",
                 "governor_inflight_end.py",
                 {

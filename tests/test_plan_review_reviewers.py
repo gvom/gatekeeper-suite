@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -327,7 +329,9 @@ class RunnerTests(unittest.TestCase):
     """A cola: motor + transporte + store. Aprovar aqui autoriza de verdade."""
 
     def setUp(self):
-        import os
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         import shutil
         import tempfile
         self.tmp = Path(tempfile.mkdtemp(prefix="pr-run-"))
@@ -445,7 +449,7 @@ class RunnerTests(unittest.TestCase):
             lambda *_a: rv.CallResult(payload={"status": "pass", "findings": []})
         )(self.pedido, self.ciclo, self.revisao)
         self.assertEqual(decisao.kind, self.pr.ALLOW)
-        self.assertIn("intencao original indisponivel", decisao.reason)
+        self.assertIn("intenção original indisponível", decisao.reason)
 
 
 if __name__ == "__main__":

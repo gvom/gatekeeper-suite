@@ -75,8 +75,8 @@ class DispatchTests(unittest.TestCase):
                 redirect_stdout(saida):
             suite_cli.command_broker(_args(broker_command="stop", hold=10, yes=True))
         texto = saida.getvalue()
-        self.assertIn("INDISPONIVEIS", texto)
-        self.assertRegex(texto, r"ate \d{2}:\d{2}")
+        self.assertIn("UNAVAILABLE", texto)
+        self.assertRegex(texto, r"until \d{2}:\d{2}")
 
     def test_resume_remove_a_pausa(self):
         with mock.patch("suite_core.remote.broker_process.resume_broker",

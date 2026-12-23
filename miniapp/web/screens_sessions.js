@@ -9,12 +9,15 @@
 
   var T = {
     pt: { resumedContinuing: 'Sessão retomada e continuando de onde parou.', usage5h: 'Janela de 5 horas', usageWeek: 'Janela semanal', resetsAt: 'reinicia ',
+          governorOff: 'Governor desligado: as sessões não pausam antes de o limite de uso estourar.',
           noUsage: 'Sem dados de uso agora.', noSessions: 'Nenhuma sessão aberta agora.',
           noSessionsHint: 'Abra o Claude Code num terminal ou toque em + para começar uma.',
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
           paused: 'Pausada', waitingReset: 'Esperando reset do limite',
           mode: 'Modo', live: 'Live',
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
+          completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
+          unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
           play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
           modeManual: 'Manual — você decide cada pedido',
@@ -45,12 +48,15 @@
           linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.' },
     en: { resumedContinuing: 'Session resumed and continuing where it stopped.', usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
+          governorOff: 'Governor is off: sessions do not pause before the usage limit is hit.',
           noUsage: 'No usage data right now.', noSessions: 'No session open right now.',
           noSessionsHint: 'Open Claude Code in a terminal or tap + to start one.',
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
           paused: 'Paused', waitingReset: 'Waiting for limit reset',
           mode: 'Mode', live: 'Live',
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
+          completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
+          unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
           play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
           modeManual: 'Manual — you decide each request',
@@ -163,9 +169,15 @@
 
   var ACTIVITY = { busy: 'busy', idle: 'idle', waiting: 'waiting' };
 
+  // Como terminou o turno de uma sessão parada: [cor do chip, texto].
+  var OUTCOME = { completed: ['busy', 'completed'], incomplete: ['waiting', 'incomplete'],
+                  needs_user: ['waiting', 'needsUser'], unverified: ['idle', 'unverified'] };
+
   function activityChip(h, s) {
     var tipo = s.status === 'waiting_reset' ? 'reset' : (ACTIVITY[s.activity] || 'unknown');
     var texto = tipo === 'reset' ? L.waitingReset : (L[tipo] || L.unknown);
+    var fim = tipo === 'idle' && OUTCOME[s.outcome];
+    if (fim) { tipo = fim[0]; texto = L[fim[1]]; }
     var chip = h.el('span', 'chip-activity chip-activity-' + tipo);
     chip.appendChild(h.el('span', 'dot'));
     chip.appendChild(document.createTextNode(texto));
@@ -338,11 +350,13 @@
 
   function sessionActions(ctx, h, s, refresh) {
     var barra = h.el('div', 'session-actions');
-    if (s.activity === 'idle' && s.status !== 'waiting_reset') {
-      barra.appendChild(actionButton(h, 'play', L.play, 'btn-chip-primary',
+    var parada = s.activity === 'idle' && s.status !== 'paused';
+    if (parada && s.status !== 'waiting_reset') {
+      var feita = s.outcome === 'completed';
+      barra.appendChild(actionButton(h, 'play', feita ? L.newRequest : L.play, feita ? '' : 'btn-chip-primary',
         function () { openPlaySheet(ctx, h, s); }));
     }
-    if (s.status !== 'waiting_reset') barra.appendChild(pauseToggle(ctx, h, s, refresh));
+    if (!parada && s.status !== 'waiting_reset') barra.appendChild(pauseToggle(ctx, h, s, refresh));
     if (s.live) {
       barra.appendChild(actionButton(h, 'eye', L.openLive, '', function () {
         h.go('live', { session: s.sessionId });
@@ -378,6 +392,11 @@
     card.appendChild(sessionHead(h, s));
     if (s.goal) card.appendChild(h.el('p', 'session-goal', s.goal));
     if (s.currentPhase) card.appendChild(h.el('p', 'session-phase', s.currentPhase));
+    if (s.outcomeReason) card.appendChild(h.el('p', 'session-phase', s.outcomeReason));
+    if ((s.outcomePending || []).length) {
+      var resto = s.outcomePending.length - 3;
+      card.appendChild(h.el('p', 'session-phase', L.missing + s.outcomePending.slice(0, 3).join('; ') + (resto > 0 ? ' (+' + resto + ')' : '')));
+    }
     card.appendChild(sessionMeta(h, s));
     var acoes = sessionActions(ctx, h, s, refresh);
     // Redesenha só a barra de ações deste card (ex.: "Ver live" ao ligar o live), sem esperar o
@@ -410,7 +429,8 @@
       var janelas = h.el('div', 'usage-grid');
       janelas.appendChild(usageCard(h, L.usage5h, usage.fiveHour));
       janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
-      lista.appendChild(janelas);
+      if (resp.governorEnabled === false) lista.appendChild(h.el('p', 'card warn', L.governorOff));
+      else lista.appendChild(janelas);
       var sessoes = resp.sessions || [];
       if (!sessoes.length) { lista.appendChild(emptySessions(h)); return; }
       sessoes.forEach(function (s) { lista.appendChild(sessionCard(ctx, h, s, carregar)); });
@@ -495,7 +515,7 @@
     openSheet(h, L.playTitle + ' · ' + sessionTitle(s), function (corpo, fechar) {
       corpo.appendChild(h.el('p', 'muted small', L.playHint));
       var texto = document.createElement('textarea');
-      texto.value = 'continue';
+      texto.value = s.outcome === 'completed' ? '' : 'continue';
       texto.maxLength = 4000;
       texto.rows = 3;
       corpo.appendChild(texto);

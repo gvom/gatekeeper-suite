@@ -173,6 +173,11 @@ def card_answer(verified, body: dict, card_id: str):
         return 404, {"ok": False, "code": "no_card"}
     if dados.get("state") != inbox.OPEN:
         return 409, {"ok": False, "code": "not_open"}
+    if dados.get("kind") == "session_stopped":
+        from .. import stopped_card
+        ok, codigo = stopped_card.resolve(card_id, str(body.get("value") or ""), text=body.get("text") or "",
+                                          actor=str(verified.user_id))
+        return (200 if ok else {"bad_answer": 400, "no_key": 503}.get(codigo, 409)), {"ok": ok, "code": codigo}
     carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body)
     if carga is None:
         return 400, {"ok": False, "code": "bad_answer"}
@@ -237,6 +242,8 @@ def _pendentes_por_sessao() -> dict:
     from . import decision_inbox
     contagem: dict = {}
     for card in decision_inbox.list_open():
+        if card.get("kind") == "session_stopped":
+            continue  # a sessao ja parou: nada nela espera; o desfecho e que diz isso
         sid = card.get("sessionId") or ""
         contagem[sid] = contagem.get(sid, 0) + 1
     return contagem
@@ -281,6 +288,19 @@ def _janela(windows, nome):
     return {"utilization": dados.get("utilization"), "resetsAt": dados.get("resetsAt")}
 
 
+def _desfecho(session_id: str, atividade: str) -> dict:
+    """Como terminou o ultimo turno de uma sessao parada; sem veredito, nunca "concluida"."""
+    from .. import session_outcome as so
+    if atividade != "idle":
+        return {"outcome": "", "outcomeReason": "", "outcomePending": []}
+    dados = so.load(session_id)
+    fim = dados.get("outcome")
+    if fim in (None, so.WORKING):
+        return {"outcome": so.UNVERIFIED, "outcomeReason": "", "outcomePending": []}
+    return {"outcome": fim, "outcomeReason": str(dados.get("reason") or ""),
+            "outcomePending": list(dados.get("pending") or [])}
+
+
 def _extras_por_sessao(vivas) -> dict:
     """Rodada 10: o que o card de cada sessao mostra (autonomo/piso, live, links) numa chamada
     so, em vez de uma requisicao por card a cada polling."""
@@ -319,8 +339,10 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
     from . import session_pause, session_usage
 
     estado = GlobalPauseStateStore(load_config()).read()
-    esperando_reset = estado.state == PAUSED_WAITING_FOR_RESET
-    janela_semanal = _janela(estado.windows, "seven_day")
+    esperando_reset = estado.is_paused() and estado.state == PAUSED_WAITING_FOR_RESET
+    # Desligado, ninguem mede o uso: o ultimo numero gravado seria apresentado como atual.
+    janelas = estado.windows if estado.enforced else None
+    janela_semanal = _janela(janelas, "seven_day")
     utilizacao_semanal = janela_semanal.get("utilization") if janela_semanal else None
 
     agora = _time.time()
@@ -349,11 +371,12 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
         if utilizacao_semanal is not None and total_tokens_ativos > 0:
             pct_estimado = round(tokens / total_tokens_ativos * utilizacao_semanal, 2)
         inicio = viva.started_at_ms / 1000.0 if viva.started_at_ms else None
+        atividade = _atividade(viva, pendentes)
         sessoes.append({
             "sessionId": viva.session_id, "name": viva.name, "cwd": viva.cwd,
             "goal": manifesto.goal if manifesto else "",
             "currentPhase": _fase_corrente(manifesto) if manifesto else "",
-            "status": status, "activity": _atividade(viva, pendentes),
+            "status": status, "activity": atividade, **_desfecho(viva.session_id, atividade),
             "pending": pendentes.get(viva.session_id, 0),
             "elapsedS": max(0.0, agora - inicio) if inicio else None, "tokens": tokens,
             "estimatedPercent": pct_estimado, "estimated": pct_estimado is not None,
@@ -361,8 +384,9 @@ def dashboard(verified, body: dict) -> Tuple[int, dict]:
         })
 
     return 200, {"ok": True,
-                "usage": {"fiveHour": _janela(estado.windows, "five_hour"),
+                "usage": {"fiveHour": _janela(janelas, "five_hour"),
                          "sevenDay": janela_semanal},
+                "governorEnabled": estado.enforced,
                 "waitingReset": esperando_reset, "sessions": sessoes}
 
 

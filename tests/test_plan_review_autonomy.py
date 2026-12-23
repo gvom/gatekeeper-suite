@@ -55,13 +55,18 @@ class FloorTests(unittest.TestCase):
 
 
 class AuthorityTests(unittest.TestCase):
+    def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
     def test_autonomous_off_makes_the_panel_advisory_at_every_floor(self):
         # `gk auto` e o interruptor mestre de "pode decidir sem mim".
         for piso in ("strict", "balanced", "open"):
             with self.subTest(piso=piso):
                 poder = au.panel_authority("s", floor=piso, autonomous=False)
                 self.assertFalse(poder.may_auto_approve)
-                self.assertIn("autonomo desligado", poder.reason)
+                self.assertIn("autônomo desligado", poder.reason)
 
     def test_legacy_strict_behaves_as_balanced(self):
         poder = au.panel_authority("s", floor="strict", autonomous=True)
@@ -85,7 +90,7 @@ class AuthorityTests(unittest.TestCase):
         with mock.patch.object(au, "_guard_module", return_value=falso), \
                 mock.patch.object(au, "read_floor", return_value=("balanced", "env")):
             piso, origem = au.session_floor("s")
-        self.assertEqual((piso, origem), ("open", "sessao do guardiao"))
+        self.assertEqual((piso, origem), ("open", "sessão do guardião"))
         falso._auto_floor.assert_called_once_with("s")
 
     def test_without_the_guard_the_session_floor_falls_back_to_the_global_one(self):
@@ -115,6 +120,9 @@ class PanelAuthorityIntegrationTests(unittest.TestCase):
     """O painel roda, não acha bloqueio, e não aprova quando não tem autoridade."""
 
     def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         self.tmp = Path(tempfile.mkdtemp(prefix="aut-"))
         self.anterior = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp)
@@ -160,7 +168,7 @@ class PanelAuthorityIntegrationTests(unittest.TestCase):
     def test_without_authority_the_result_still_reaches_you(self):
         poder = au.Authority(may_auto_approve=False, floor="strict", reason="piso 'strict'")
         decisao = self._runner(poder)(self.pedido, self.ciclo, self.revisao)
-        self.assertIn("nao encontrou achado bloqueante", decisao.additional_context)
+        self.assertIn("não encontrou achado bloqueante", decisao.additional_context)
         self.assertIn("Executar", decisao.additional_context)
 
     def test_without_authority_the_cycle_goes_back_to_waiting_you(self):

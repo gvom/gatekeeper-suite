@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from .i18n import tr
+
 # Acima disto a sessão não deu sinal recente. Não é "morta" — é "sem sinal", e a diferença aparece
 # no texto: um turno longo de raciocínio não produz chamada de ferramenta.
 IDLE_AFTER_S = 90.0
@@ -74,14 +76,17 @@ class SessionStatus:
         }
 
 
-def _inflight() -> Tuple[int, float, List[str]]:
+def _inflight(session_id: str) -> Tuple[int, float, List[str]]:
     """`(quantas, idade da mais antiga, falhas)`. O governor já conta isso para a barreira."""
     try:
         from governor.inflight import InflightTracker
         rastreador = InflightTracker()
-        return int(rastreador.count()), float(rastreador.total_age_s()), []
+        # Sem sessao, o relatorio e global; com ela, a ferramenta de outra sessao nao entra.
+        alvo = session_id or None
+        return int(rastreador.count(alvo)), float(rastreador.total_age_s(session_id=alvo)), []
     except Exception as erro:
-        return 0, 0.0, [f"contagem em voo indisponivel ({type(erro).__name__})"]
+        return 0, 0.0, [tr("contagem em voo indisponível ({tipo})",
+                             "in-flight count unavailable ({tipo})", tipo=type(erro).__name__)]
 
 
 def _governor() -> Tuple[bool, str, List[str]]:
@@ -93,7 +98,8 @@ def _governor() -> Tuple[bool, str, List[str]]:
         pausado = bool(estado.is_paused())
         return pausado, str(getattr(estado, "reason", "") or ""), []
     except Exception as erro:
-        return False, "", [f"estado do governor indisponivel ({type(erro).__name__})"]
+        return False, "", [tr("estado do governor indisponível ({tipo})",
+                              "governor state unavailable ({tipo})", tipo=type(erro).__name__)]
 
 
 def _manifest(session_id: str):
@@ -101,7 +107,8 @@ def _manifest(session_id: str):
         from suite_core.run_manifest import ManifestStore
         return ManifestStore().load(session_id), []
     except Exception as erro:
-        return None, [f"manifesto indisponivel ({type(erro).__name__})"]
+        return None, [tr("manifesto indisponível ({tipo})", "manifest unavailable ({tipo})",
+                         tipo=type(erro).__name__)]
 
 
 def _subagents(payload: dict, manifest) -> Tuple[int, bool, List[str]]:
@@ -148,7 +155,7 @@ def collect(payload: Optional[dict] = None) -> SessionStatus:
     falhas: List[str] = []
     notas: List[str] = []
 
-    em_voo, idade_voo, f1 = _inflight()
+    em_voo, idade_voo, f1 = _inflight(sessao)
     falhas.extend(f1)
     pausado, motivo_pausa, f2 = _governor()
     falhas.extend(f2)
@@ -170,12 +177,16 @@ def collect(payload: Optional[dict] = None) -> SessionStatus:
         pendente = manifesto.pending_interaction
 
     if subagentes and not confiavel:
-        notas.append("contagem de subagentes e indicativa: a deteccao por `isSidechain` nunca foi "
-                     "confirmada nesta maquina")
+        notas.append(tr("contagem de subagentes é indicativa: a detecção por `isSidechain` nunca foi "
+                        "confirmada nesta máquina",
+                        "subagent count is indicative: detection through `isSidechain` was never "
+                        "confirmed on this machine"))
     if manifesto is None and sessao:
-        notas.append("sem manifesto: esta sessao nao teve plano aprovado")
+        notas.append(tr("sem manifesto: esta sessão não teve plano aprovado",
+                        "no manifest: this session had no approved plan"))
     if not sessao:
-        notas.append("sem identificacao de sessao: o relatorio cobre o estado global")
+        notas.append(tr("sem identificação de sessão: o relatório cobre o estado global",
+                        "no session id: the report covers the global state"))
 
     # A ordem é a resposta. Pausa e espera vencem "rodando" porque descrevem por que **não** anda;
     # `running` exige sinal ativo, não ausência de problema.
@@ -183,8 +194,10 @@ def collect(payload: Optional[dict] = None) -> SessionStatus:
         estado = PAUSED
     elif pendente:
         estado = WAITING_USER
-    elif em_voo > 0 or assincronos:
+    elif em_voo > 0 or assincronos or dados.get("live_status") == "busy":
         estado = RUNNING
+    elif dados.get("live_status") == "idle":
+        estado = IDLE
     elif idade_atividade is not None and idade_atividade > STALE_AFTER_S:
         estado = STALE
     elif idade_atividade is not None and idade_atividade > IDLE_AFTER_S:
@@ -217,14 +230,39 @@ def transcript_for_session(session_id: str):
     return None
 
 
+def _live_payload() -> dict:
+    """Sessao aberta agora, com plano ou sem: a que trabalha primeiro, depois a mais recente."""
+    from .session_registry import live_sessions
+    candidatas = []
+    for viva in live_sessions():
+        caminho = transcript_for_session(viva.session_id)
+        try:
+            mtime = caminho.stat().st_mtime if caminho is not None else 0.0
+        except OSError:
+            mtime = 0.0
+        candidatas.append(((viva.status == "busy", mtime), viva, caminho))
+    if not candidatas:
+        return {}
+    _ordem, viva, caminho = max(candidatas, key=lambda c: c[0])
+    return {"session_id": viva.session_id, "cwd": viva.cwd or os.getcwd(), "live_status": viva.status,
+            **({"transcript_path": str(caminho)} if caminho is not None else {})}
+
+
 def default_payload() -> dict:
     """Identidade da sessao para o relatorio quando quem pergunta nao esta dentro de uma.
 
     Veio de `governor.config_trigger._status_payload` (Arco C): a API da Mini App precisa do
     mesmo criterio. D13 (2026-08-13): entre as execucoes abertas vence a de transcript mais
     fresco — `open_runs()[0]` escolhia manifesto de processo morto. Sem transcript, vale a ordem
-    antiga; sem execucao aberta, `{}` e o relatorio sai global.
+    antiga; sem execucao aberta, `{}` e o relatorio sai global. As sessoes vivas vem antes disso:
+    uma sessao sem plano nao tem manifesto, e o relatorio dizia que nao havia sessao.
     """
+    try:
+        viva = _live_payload()
+        if viva:
+            return viva
+    except Exception:
+        pass  # registro ilegivel: vale o criterio antigo, pelos manifestos
     try:
         from .run_manifest import ManifestStore
         abertas = ManifestStore().open_runs()
@@ -252,13 +290,13 @@ def default_payload() -> dict:
 _TITULOS = {
     "pt": {
         RUNNING: "▶️ Executando", IDLE: "⏸ Sem atividade recente",
-        WAITING_USER: "❓ Aguardando sua decisao", PAUSED: "⏳ Pausado pelo governor",
-        STALE: "💤 Sessao sem sinal", UNKNOWN: "❔ Estado indeterminado",
-        "session": "Sessao", "inflight": "Ferramentas em voo", "subagents": "Subagentes",
+        WAITING_USER: "❓ Aguardando sua decisão", PAUSED: "⏳ Pausado pelo governor",
+        STALE: "💤 Sessão sem sinal", UNKNOWN: "❔ Estado indeterminado",
+        "session": "Sessão", "inflight": "Ferramentas em voo", "subagents": "Subagentes",
         "goal": "Objetivo", "phase": "Fase", "open": "Fases abertas",
-        "waiting": "Interacao pendente", "async": "Trabalho assincrono",
-        "activity": "Ultima atividade", "ago": "ha", "notes": "Ressalvas",
-        "failures": "Nao foi possivel ler", "none": "nenhum", "indicative": "indicativo",
+        "waiting": "Interação pendente", "async": "Trabalho assíncrono",
+        "activity": "Última atividade", "ago": "há", "notes": "Ressalvas",
+        "failures": "Não foi possível ler", "none": "nenhum", "indicative": "indicativo",
     },
     "en": {
         RUNNING: "▶️ Running", IDLE: "⏸ No recent activity",
