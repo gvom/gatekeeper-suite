@@ -36,11 +36,27 @@ function hex(buffer) {
   return Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const HMAC_BLOCK = 64
+
+async function sha256(bytes) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+}
+
+function concat(a, b) {
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a)
+  out.set(b, a.length)
+  return out
+}
+
+// HMAC-SHA256 (RFC 2104) sobre `digest`: o runtime dos mods nao tem `importKey` nem `sign`.
 export async function hmacHex(keyText, message) {
   const enc = new TextEncoder()
-  const key = await crypto.subtle.importKey(
-    'raw', enc.encode(keyText), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(message)))
+  const raw = enc.encode(keyText)
+  const key = new Uint8Array(HMAC_BLOCK)
+  key.set(raw.length > HMAC_BLOCK ? await sha256(raw) : raw)
+  const inner = await sha256(concat(key.map((b) => b ^ 0x36), enc.encode(message)))
+  return hex(await sha256(concat(key.map((b) => b ^ 0x5c), inner)))
 }
 
 function sameText(a, b) {
@@ -237,6 +253,7 @@ async function recordUsage($, rateLimits) {
 }
 
 export function register(on) {
+  let ciclo = 0
   on('session.measure', async ($, e, next) => {
     try { await recordUsage($, e.rateLimits) } catch (err) { /* o governor cai no endpoint */ }
     return next(e)
@@ -244,8 +261,12 @@ export function register(on) {
   on('session.start', async ($, e, next) => {
     // `claude -p` (including the Gatekeeper's own headless fallback) is not a session the owner
     // drives from the Mini App.
+    // O evento se repete na mesma sessao (`/clear`, retomada). O ciclo novo aposenta o velho:
+    // nem leitura em dobro, nem inbox parado se a plataforma cancelou o relogio anterior.
     if (e.isInteractive) {
+      const meu = ++ciclo
       $.clock.every(POLL_MS, async () => {
+        if (meu !== ciclo) return
         try { await poll($) } catch (err) { $.ui.log('gatekeeper: inbox falhou (' + err + ')') }
       })
       try {

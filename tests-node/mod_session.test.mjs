@@ -196,3 +196,42 @@ test('usagePayload grava so as janelas da conta, com resetsAt', () => {
   assert.equal(usagePayload([], 1), null)
   assert.equal(usagePath('C:/c'), 'C:/c/gatekeeper-suite/usage/mod.json')
 })
+
+// ─── HMAC sobre `digest` (GATE-20261223-19) ─────────────────────────────────
+// O runtime de mods só tem `crypto.subtle.digest`; no Node a API é completa e esconde o defeito.
+async function comSubtleReduzido(fn) {
+  const real = globalThis.crypto
+  const reduzido = { subtle: { digest: real.subtle.digest.bind(real.subtle) }, randomUUID: real.randomUUID.bind(real), getRandomValues: real.getRandomValues.bind(real) }
+  Object.defineProperty(globalThis, 'crypto', { value: reduzido, configurable: true, writable: true })
+  try { return await fn() } finally { Object.defineProperty(globalThis, 'crypto', { value: real, configurable: true, writable: true }) }
+}
+
+test('hmacHex funciona no runtime de mods e bate com os vetores da RFC 4231', async () => {
+  await comSubtleReduzido(async () => {
+    assert.equal(await hmacHex('Jefe', 'what do ya want for nothing?'),
+      '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843')
+    assert.equal(await hmacHex('\x0b'.repeat(20), 'Hi There'),
+      'b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7')
+  })
+})
+
+test('hmacHex é igual ao node:crypto, inclusive com chave acima de 64 bytes e acento', async () => {
+  const { createHmac } = await import('node:crypto')
+  await comSubtleReduzido(async () => {
+    for (const chave of ['a', 'k'.repeat(64), 'k'.repeat(65), 'ção'.repeat(40)]) {
+      for (const msg of ['', 'olá, mundo', 'x'.repeat(200)]) {
+        assert.equal(await hmacHex(chave, msg), createHmac('sha256', chave).update(msg).digest('hex'))
+      }
+    }
+  })
+})
+
+test('session.start repetido: só o ciclo novo lê o inbox', async () => {
+  const f = fakeApi({ files: {} })
+  const ciclos = []; let leituras = 0
+  f.$.clock.every = (_ms, fn) => { ciclos.push(fn) }
+  f.$.fs.exists = async () => { leituras += 1; return false }
+  await f.start(); await f.start()
+  await ciclos[0](); assert.equal(leituras, 0, 'o ciclo velho ainda lê')
+  await ciclos[1](); assert.ok(leituras > 0, 'o ciclo novo não lê')
+})

@@ -1,6 +1,6 @@
 # GATE-20261223-19 — `crypto.subtle.importKey is not a function`
 
-**Estado:** aberto. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, pendente de gate. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -26,10 +26,10 @@ Baixo. Vale depois de reinstalar o mod.
 
 ## Aceite
 
-- [ ] Play da Mini App chega à sessão, sem erro.
+- [ ] (gate) Play da Mini App chega à sessão, sem erro.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
-- Gate ao vivo: pendente.
+- Baseline vermelha: 19 falhas em `tests-node` e 16 em `tests/test_plan_delivery_r12.py`, somando os tickets 01, 04, 07, 09 e 19.
+- Implementado: HMAC-SHA256 sobre `crypto.subtle.digest` em `register.mjs`, conferido com `node:crypto`; mod 1.0.1.
+- Gate ao vivo: pendente, após a Reinstalação 1.
