@@ -18,7 +18,7 @@
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
           completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
           unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
-          play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
+          history: 'Histórico de sessões', play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
           modeManual: 'Manual — você decide cada pedido',
           modeAuto: 'Autônomo — decide sozinho, nega se a análise falhar',
@@ -46,7 +46,13 @@
           linkAccepted: 'Vínculo com o outro computador criado.',
           linkNone: 'Nenhuma outra sessão aberta neste computador.',
           linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
-          unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.' },
+          unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.',
+          roles: 'Papéis', rolesTitle: 'Quem faz o quê', rolesHint: 'O papel orienta as duas sessões. Ele não dá permissão nenhuma.',
+          rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.',
+          productionQ: 'Com produção, toda escrita pedida pela outra sessão passa a depender de você, mesmo no Autônomo total. Continuar?',
+          proposed: 'Uma das sessões sugeriu: ', acceptProposal: 'Aceitar sugestão', openRequests: '{n} pedido(s) em aberto',
+          role: { free: 'livre', planner: 'planejador', executor: 'executor', frontend: 'frontend', backend: 'backend',
+                  project: 'projeto', gatekeeper: 'gatekeeper', local: 'local', production: 'produção' } },
     en: { resumedContinuing: 'Session resumed and continuing where it stopped.', usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
           governorOff: 'Governor is off: sessions do not pause before the usage limit is hit.',
           noUsage: 'No usage data right now.', noSessions: 'No session open right now.',
@@ -57,7 +63,7 @@
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
           completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
           unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
-          play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
+          history: 'Session history', play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
           modeManual: 'Manual — you decide each request',
           modeAuto: 'Autonomous — decides alone, denies if the analysis fails',
@@ -85,7 +91,13 @@
           linkAccepted: 'Link with the other computer created.',
           linkNone: 'No other session open on this computer.',
           linkHow: 'Both sessions get the link_send tool to exchange messages.',
-          unlinkQ: 'Unlink this session?', unlinked: 'Link closed.' }
+          unlinkQ: 'Unlink this session?', unlinked: 'Link closed.',
+          roles: 'Roles', rolesTitle: 'Who does what', rolesHint: 'A role guides both sessions. It grants no permission.',
+          rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.',
+          productionQ: 'With production, every write asked by the other session depends on you, even in Full autonomous. Continue?',
+          proposed: 'One of the sessions suggested: ', acceptProposal: 'Accept suggestion', openRequests: '{n} open request(s)',
+          role: { free: 'free', planner: 'planner', executor: 'executor', frontend: 'frontend', backend: 'backend',
+                  project: 'project', gatekeeper: 'gatekeeper', local: 'local', production: 'production' } }
   };
   var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
   var L = T[String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'];
@@ -367,12 +379,82 @@
     return barra;
   }
 
+  // Pares aceitos pelo PC (suite_core/link_roles.py), nos dois sentidos.
+  var ROLE_PAIRS = [['free', 'free'], ['planner', 'executor'], ['executor', 'planner'], ['frontend', 'backend'], ['backend', 'frontend'],
+                    ['project', 'gatekeeper'], ['gatekeeper', 'project'], ['local', 'production'], ['production', 'local']];
+
+  function pairText(par) {
+    return L.rolePair.replace('{a}', L.role[par[0]] || par[0]).replace('{b}', L.role[par[1]] || par[1]);
+  }
+
+  function otherMember(s, link) {
+    if (link.kind === 'local') return String(link.a === s.sessionId ? link.b : link.a);
+    return String(link.local_sid === s.sessionId ? link.peer_sid : link.local_sid);
+  }
+
+  function openRolesSheet(ctx, h, s, link, refresh) {
+    var outro = otherMember(s, link);
+    var par = function (roles) { return [roles[s.sessionId] || 'free', roles[outro] || 'free']; };
+    openSheet(h, L.rolesTitle, function (corpo, fechar) {
+      function gravar(botao, dados) {
+        botao.disabled = true;
+        h.api(ctx, 'POST', 'links-roles/' + encodeURIComponent(link.id), dados)
+          .then(function () { haptic('success'); fechar(); h.showToast(L.rolesSaved, 'success'); refresh(); })
+          .catch(function (erro) { botao.disabled = false; failToast(h, erro); });
+      }
+      corpo.appendChild(h.el('p', 'muted small', L.rolesHint));
+      if (link.proposal) {
+        corpo.appendChild(h.el('p', null, L.proposed + pairText(par(link.proposal.roles))));
+        var aceitar = h.el('button', 'btn-secondary', L.acceptProposal);
+        aceitar.type = 'button';
+        aceitar.onclick = function () { gravar(aceitar, { accept: link.proposal.at }); };
+        corpo.appendChild(aceitar);
+      }
+      var escolha = document.createElement('select');
+      escolha.className = 'row-control field';
+      var atual = par(link.roles || {}).join('/');
+      ROLE_PAIRS.forEach(function (p) {
+        var op = document.createElement('option');
+        op.value = p.join('/');
+        op.textContent = pairText(p);
+        escolha.appendChild(op);
+      });
+      escolha.value = atual;
+      corpo.appendChild(escolha);
+      corpo.appendChild(h.el('label', 'field-label', L.goal));
+      var objetivo = document.createElement('textarea');
+      objetivo.rows = 2;
+      objetivo.maxLength = 300;
+      // O objetivo que veio do outro computador só é mostrado: salvar os papéis não o torna do dono.
+      objetivo.value = link.goalFromPeer ? '' : link.goal || '';
+      corpo.appendChild(objetivo);
+      if (link.goalFromPeer && link.goal) corpo.appendChild(h.el('p', 'muted small', L.peerGoal + link.goal));
+      corpo.appendChild(sheetButtons(h, L.save, function (botao) {
+        var p = escolha.value.split('/'), roles = {};
+        roles[s.sessionId] = p[0];
+        roles[outro] = p[1];
+        var enviar = function () { gravar(botao, { roles: roles, goal: objetivo.value }); };
+        if (p.indexOf('production') < 0 || escolha.value === atual) { enviar(); return; }
+        confirmar(L.productionQ).then(function (ok) { if (ok) enviar(); });
+      }, fechar));
+    });
+  }
+
   function linkRow(ctx, h, s, link, refresh) {
     var outro = link.kind === 'local'
       ? String(link.a === s.sessionId ? link.b : link.a).slice(0, 8)
       : (link.peer_name || String(link.peer_sid || '').slice(0, 8));
     var linha = h.el('div', 'link-row');
-    linha.appendChild(h.iconLabel('span', 'link', L.linked + outro));
+    var papel = link.roles && link.roles[otherMember(s, link)];
+    var detalhe = (papel && papel !== 'free' ? ' (' + (L.role[papel] || papel) + ')' : '')
+      + (link.open ? ' · ' + L.openRequests.replace('{n}', link.open) : '');
+    linha.appendChild(h.iconLabel('span', 'link', L.linked + outro + detalhe));
+    if (link.roles) {
+      var papeis = h.el('button', 'btn-text', L.roles);
+      papeis.type = 'button';
+      papeis.onclick = function () { openRolesSheet(ctx, h, s, link, refresh); };
+      linha.appendChild(papeis);
+    }
     var sair = h.el('button', 'btn-text', L.unlink);
     sair.type = 'button';
     sair.onclick = function () {
@@ -418,22 +500,39 @@
     return vazio;
   }
 
-  // Home (Rodada 10): só as sessões abertas AGORA, atualizando a cada 5s. Não redesenha com um
-  // sheet aberto ou um campo em foco, para não roubar o que o dono está fazendo.
+  // O que o card mostra: o relógio e os tokens vêm com fração e mudariam o card a cada busca.
+  function sessionData(s) {
+    return Object.assign({}, s, { elapsedS: formatElapsed(s.elapsedS), tokens: formatTokens(s.tokens) });
+  }
+
+  // Home (Rodada 10): só as sessões abertas AGORA, atualizando quando algo muda (a cada 5s num PC
+  // sem a rota `changes`). Não redesenha com um sheet aberto ou um campo em foco, para não roubar o
+  // que o dono está fazendo.
   S.home = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     var lista = h.el('div', 'home-list');
     function desenhar(resp) {
-      h.clear(lista);
       var usage = resp.usage || {};
-      var janelas = h.el('div', 'usage-grid');
-      janelas.appendChild(usageCard(h, L.usage5h, usage.fiveHour));
-      janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
-      if (resp.governorEnabled === false) lista.appendChild(h.el('p', 'card warn', L.governorOff));
-      else lista.appendChild(janelas);
+      var itens = [resp.governorEnabled === false
+        ? { key: 'governor-off', build: function () { return h.el('p', 'card warn', L.governorOff); } }
+        : { key: 'uso', data: usage, build: function () {
+            var janelas = h.el('div', 'usage-grid');
+            janelas.appendChild(usageCard(h, L.usage5h, usage.fiveHour));
+            janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
+            return janelas;
+          } }];
       var sessoes = resp.sessions || [];
-      if (!sessoes.length) { lista.appendChild(emptySessions(h)); return; }
-      sessoes.forEach(function (s) { lista.appendChild(sessionCard(ctx, h, s, carregar)); });
+      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(h); } });
+      sessoes.forEach(function (s) {
+        itens.push({ key: 's-' + s.sessionId, data: sessionData(s), build: function () { return sessionCard(ctx, h, s, carregar); } });
+      });
+      itens.push({ key: 'historico', build: function () {
+        var b = h.el('button', 'btn-text', L.history);
+        b.type = 'button';
+        b.onclick = function () { h.go('history'); };
+        return b;
+      } });
+      window.GK_SYNC.reconcile(lista, itens);
     }
     function ocupado() {
       var foco = document.activeElement;
@@ -444,7 +543,9 @@
     }
     function carregar() {
       return h.api(ctx, 'GET', 'dashboard').then(function (resp) {
-        if (resp && resp.ok === true && !ocupado()) desenhar(resp);
+        if (!resp || resp.ok !== true || ocupado()) return null;
+        desenhar(resp);
+        return resp.version || '';
       });
     }
     h.api(ctx, 'GET', 'dashboard').then(function (resp) {
@@ -452,7 +553,8 @@
       if (!resp || resp.ok !== true) { h.fallback({ kind: 'server', path: 'sessions' }, function () { h.go('home'); }); return; }
       root.appendChild(lista);
       desenhar(resp);
-      h.poll(5000, carregar);
+      window.GK_SYNC.watch(ctx, h, { secao: 'home', versao: resp.version, recarregar: carregar, ocupado: ocupado,
+                                     antigo: function () { h.poll(5000, carregar); } });
     }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('home'); }); });
   };
 
@@ -464,9 +566,12 @@
       var colado = tela.scrollHeight - tela.scrollTop - tela.clientHeight < 40;
       tela.textContent = r.text || L.liveEmpty;
       if (colado) tela.scrollTop = tela.scrollHeight;
-      partes.rodape.textContent = L.liveUpdated + new Date().toLocaleTimeString(LOCALE);
+      liveClock(partes);
+      return r.version || '';
     });
   }
+
+  function liveClock(partes) { partes.rodape.textContent = L.liveUpdated + new Date().toLocaleTimeString(LOCALE); }
 
   // Live de UMA sessão (Rodada 10): aberto só pelo card de uma sessão com live ligado.
   S.live = function (ctx, root, h) {
@@ -481,14 +586,21 @@
     // Rodada 11: o polling nasce sempre (antes só se a 1ª chamada desse certo), não sobrepõe
     // chamadas, pausa com o app em segundo plano e recua depois de erro.
     partes.tela.textContent = L.liveEmpty;
-    h.poll(3000, function () {
+    function atualizar() {
       return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
         var st = httpStatus(erro);
         if (st === '409') partes.tela.textContent = L.liveOff;
         else partes.rodape.textContent = L.fail + st + L.failEnd;
         throw erro;
       });
-    }, { immediate: true });
+    }
+    var vigia = {};
+    var primeira = atualizar().then(function (versao) { vigia.versao = versao; }, function () { /* o aviso já está na tela */ });
+    primeira.then(function () {
+      window.GK_SYNC.watch(ctx, h, { secao: 'live', alvo: 'session=' + encodeURIComponent(sid), versao: vigia.versao,
+                                     recarregar: atualizar, igual: function () { liveClock(partes); },
+                                     antigo: function () { h.poll(3000, atualizar); } });
+    });
   };
 
   function sheetButtons(h, rotuloOk, aoOk, fechar) {

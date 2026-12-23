@@ -12,7 +12,7 @@
           shadowed: 'valor vindo do ambiente do processo; gravar não teria efeito', none: 'nenhum',
           undo: 'Desfazer última', restartQ: 'Reiniciar o daemon agora?',
           save: 'Salvar', cancel: 'Cancelar', emptyValue: '(vazio)',
-          activeSessions: 'Sessões ativas', edit: 'Editar',
+          edit: 'Editar',
           decrease: 'Diminuir', increase: 'Aumentar',
           invalidHour: 'Hora inválida -- use 0 a 23, ou deixe vazio pra desligar.',
           modelProbeFailed: 'Não deu pra confirmar a lista real de modelos (rede ou credencial). Digite o nome manualmente.',
@@ -27,7 +27,7 @@
           shadowed: 'value comes from the process environment; writing would have no effect', none: 'none',
           undo: 'Undo last', restartQ: 'Restart the daemon now?',
           save: 'Save', cancel: 'Cancel', emptyValue: '(empty)',
-          activeSessions: 'Active sessions', edit: 'Edit',
+          edit: 'Edit',
           decrease: 'Decrease', increase: 'Increase',
           invalidHour: 'Invalid hour -- use 0 to 23, or leave empty to disable.',
           modelProbeFailed: 'Could not confirm the real model list (network or credential). Type the name manually.',
@@ -60,7 +60,8 @@
     return String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
 
-  S.status = function (ctx, root, h) {
+  // Resumo de antes da tela Status nova (screens_status.js): só para PC sem a rota `overview`.
+  S.status_summary = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     h.api(ctx, 'GET', 'status').then(function (resp) {
       limpar();
@@ -87,23 +88,6 @@
         });
       }
       if (s.failures && s.failures.length) { root.appendChild(h.el('h2', null, t.failures)); root.appendChild(h.el('p', 'err', s.failures.join('; '))); }
-      // Fase 11 do redesign (Rodada 2): alem do resumo "desta" sessao acima, lista TODAS as
-      // sessoes ativas do gatekeeper -- dado novo (ManifestStore.open_runs() inteiro), busca
-      // independente, falha aqui nao invalida o card de status principal.
-      h.api(ctx, 'GET', 'sessions').then(function (respSessoes) {
-        var lista = (respSessoes && respSessoes.sessions) || [];
-        if (!lista.length) return;
-        root.appendChild(h.el('h2', null, t.activeSessions));
-        lista.forEach(function (sess) {
-          var c = h.el('div', 'card');
-          c.appendChild(row(h, t.session, sess.sessionId || '?'));
-          c.appendChild(row(h, t.state, sess.state || '?'));
-          if (sess.goal) c.appendChild(row(h, t.goal, sess.goal));
-          if (sess.currentPhase) c.appendChild(row(h, t.phase, sess.currentPhase));
-          if (sess.pendingInteraction) c.appendChild(row(h, t.waiting, sess.pendingInteraction));
-          root.appendChild(c);
-        });
-      }).catch(function () { /* lista de sessoes e so um extra; o status principal ja apareceu */ });
     }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('status'); }); });
   };
 
@@ -603,60 +587,94 @@
     }
   }
 
-  S.config = function (ctx, root, h, scrollY) {
-    var onDone = function () { S.config(ctx, root, h, window.scrollY); };
-    var limpar = h.skeleton(root);
-    h.api(ctx, 'GET', 'config').then(function (resp) {
-      limpar();
-      h.clear(root);
-      var t = T[resp.lang === 'pt' ? 'pt' : 'en'];
+  function configBusy() {
+    return !!document.querySelector('dialog') || Object.keys(cardEditState).some(function (k) { return cardEditState[k]; });
+  }
+
+  S.config = function (ctx, root, h) {
+    var vigia = null;
+    var area = h.el('div');
+    root.appendChild(area);
+    var onDone = function () { carregar(window.scrollY); };
+    function carregar(scrollY) {
+      var limpar = h.skeleton(root);
+      h.api(ctx, 'GET', 'config').then(function (resp) {
+        limpar();
+        h.clear(area);
+        desenharConfig(ctx, area, h, resp, onDone);
+        if (vigia) vigia.versao = resp.version || '';
+        else vigia = window.GK_SYNC.watch(ctx, h, { secao: 'config', versao: resp.version, ocupado: configBusy, recarregar: atualizar });
+        if (scrollY != null) window.scrollTo(0, scrollY);
+      }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('config'); }); });
+    }
+    function atualizar() {
+      return h.api(ctx, 'GET', 'config').then(function (resp) {
+        if (configBusy()) return null;
+        desenharConfig(ctx, area, h, resp, onDone);
+        return resp.version || '';
+      });
+    }
+    carregar();
+  };
+
+  function desenharConfig(ctx, root, h, resp, onDone) {
+    var t = T[resp.lang === 'pt' ? 'pt' : 'en'];
+    var blocos = [{ key: 'trava', data: resp.lang, build: function () {
       var pReadonly = h.iconLabel('p', 'lock', t.readonly);
       pReadonly.className = 'muted';
-      root.appendChild(pReadonly);
-      var porChave = {};
-      (resp.settings || []).forEach(function (s) { porChave[s.key] = s; });
-      // Essenciais primeiro (mesma curadoria do chat).
-      var ess = (resp.essentials || []).map(function (k) { return porChave[k]; }).filter(Boolean);
-      if (ess.length) { root.appendChild(h.iconLabel('h2', 'star', t.essentials)); root.appendChild(lista(ctx, ess, t, h, onDone, 'essentials')); }
-      // Depois por categoria › grupo, na ordem do registry.
-      // Fase 4 do redesign: `<details>`/`<summary>` — abre/fecha sozinho, sem JS de toggle,
-      // acessivel e funciona com toque. Nao precisa de CDN nem string de HTML: o navegador ja
-      // sabe renderizar o estado nativo do elemento. Fase 13 (Rodada 3): barra com titulo +
-      // seta a direita (marcador nativo removido, icone proprio no lugar -- CSS gira 180o quando
-      // aberto); conteudo mora dentro de uma caixa visual quando expandida; estado aberto/fechado
-      // persiste em `categoryOpenState` (evento nativo `toggle`), sobrevive ao reload de `onDone`.
-      (resp.categories || []).forEach(function (cat) {
-        var itens = (resp.settings || []).filter(function (s) { return s.category === cat; });
-        if (!itens.length) return;
-        var det = document.createElement('details');
-        det.className = 'cat-details';
-        det.open = !!categoryOpenState[cat];
-        det.addEventListener('toggle', function () { categoryOpenState[cat] = det.open; });
-        var sum = document.createElement('summary');
-        sum.appendChild(h.el('span', null, cat));
-        var chevron = h.icon('arrow-down');
-        chevron.classList.add('details-chevron');
-        sum.appendChild(chevron);
-        det.appendChild(sum);
-        var conteudo = document.createElement('div');
-        conteudo.className = 'cat-content';
-        var grupos = {};
-        var ordem = [];
-        itens.forEach(function (s) { var g = s.groupLabel || ''; if (!(g in grupos)) { grupos[g] = []; ordem.push(g); } grupos[g].push(s); });
-        ordem.forEach(function (g) { if (g) conteudo.appendChild(h.el('p', 'muted', g)); conteudo.appendChild(lista(ctx, grupos[g], t, h, onDone, cat + '/' + g)); });
-        det.appendChild(conteudo);
-        root.appendChild(det);
-      });
+      return pReadonly;
+    } }];
+    var porChave = {};
+    (resp.settings || []).forEach(function (s) { porChave[s.key] = s; });
+    // Essenciais primeiro (mesma curadoria do chat).
+    var ess = (resp.essentials || []).map(function (k) { return porChave[k]; }).filter(Boolean);
+    if (ess.length) {
+      blocos.push({ key: 'ess-titulo', data: resp.lang, build: function () { return h.iconLabel('h2', 'star', t.essentials); } });
+      blocos.push({ key: 'ess', data: ess, build: function () { return lista(ctx, ess, t, h, onDone, 'essentials'); } });
+    }
+    // Depois por categoria › grupo, na ordem do registry.
+    // Fase 4 do redesign: `<details>`/`<summary>` — abre/fecha sozinho, sem JS de toggle,
+    // acessivel e funciona com toque. Nao precisa de CDN nem string de HTML: o navegador ja
+    // sabe renderizar o estado nativo do elemento. Fase 13 (Rodada 3): barra com titulo +
+    // seta a direita (marcador nativo removido, icone proprio no lugar -- CSS gira 180o quando
+    // aberto); conteudo mora dentro de uma caixa visual quando expandida; estado aberto/fechado
+    // persiste em `categoryOpenState` (evento nativo `toggle`), sobrevive ao reload de `onDone`.
+    (resp.categories || []).forEach(function (cat) {
+      var itens = (resp.settings || []).filter(function (s) { return s.category === cat; });
+      if (!itens.length) return;
+      blocos.push({ key: 'cat-' + cat, data: itens, build: function () { return categoria(cat, itens); } });
+    });
+    function categoria(cat, itens) {
+      var det = document.createElement('details');
+      det.className = 'cat-details';
+      det.open = !!categoryOpenState[cat];
+      det.addEventListener('toggle', function () { categoryOpenState[cat] = det.open; });
+      var sum = document.createElement('summary');
+      sum.appendChild(h.el('span', null, cat));
+      var chevron = h.icon('arrow-down');
+      chevron.classList.add('details-chevron');
+      sum.appendChild(chevron);
+      det.appendChild(sum);
+      var conteudo = document.createElement('div');
+      conteudo.className = 'cat-content';
+      var grupos = {};
+      var ordem = [];
+      itens.forEach(function (s) { var g = s.groupLabel || ''; if (!(g in grupos)) { grupos[g] = []; ordem.push(g); } grupos[g].push(s); });
+      ordem.forEach(function (g) { if (g) conteudo.appendChild(h.el('p', 'muted', g)); conteudo.appendChild(lista(ctx, grupos[g], t, h, onDone, cat + '/' + g)); });
+      det.appendChild(conteudo);
+      return det;
+    }
+    blocos.push({ key: 'desfazer', data: resp.lang, build: function () {
       var undo = h.iconLabel('button', 'undo', t.undo);
       undo.onclick = function () {
         apiRaw(ctx, 'POST', 'config/undo', { index: 0 }).then(function (r) {
           handleWriteResult(ctx, r.status, r.json, onDone, h);
         });
       };
-      root.appendChild(undo);
-      if (scrollY != null) window.scrollTo(0, scrollY);
-    }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('config'); }); });
-  };
+      return undo;
+    } });
+    window.GK_SYNC.reconcile(root, blocos);
+  }
 
   function lista(ctx, itens, t, h, onDone, cardId) {
     var card = h.el('div', 'card');

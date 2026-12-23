@@ -288,6 +288,9 @@
       mostrarMain(vista.revisando || perguntas.length === 1);
     }
     desenhar();
+    return function () {
+      return estados.some(function (est) { return respondida(est) || est.otherOn || !!est.note.trim(); });
+    };
   }
 
   S.question = function (ctx, root, h) {
@@ -300,7 +303,8 @@
       var perguntas = (json.payload && json.payload.questions) || [];
       if (!perguntas.length) { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
       if (json.payload.context) root.appendChild(contexto(h, json.payload.context));
-      montar(ctx, h, root, cardId, perguntas);
+      var editando = montar(ctx, h, root, cardId, perguntas);
+      window.GK_SYNC.watchCard(ctx, h, json, editando);
     }).catch(function (erro) {
       limpar();
       if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
