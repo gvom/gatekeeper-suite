@@ -15,6 +15,7 @@ import sys
 import time
 from typing import Callable, Optional, Tuple
 
+from ..i18n import tr
 from ..locks import FileLease, pid_alive, pid_reused
 from ..no_window import run_kwargs
 from ..paths import atomic_write_json, load_json, suite_dir
@@ -185,7 +186,8 @@ def _tunel_zumbi(base, *, clock: Callable[[], float],
     if not url:
         ts = float(atual.get("ts") or 0.0)
         if ts and agora - ts > URL_ANNOUNCE_GRACE_S and not _em_recuo(atual, agora):
-            return f"cloudflared vivo ha {int(agora - ts)}s sem anunciar URL"
+            return tr("cloudflared vivo há {n}s sem anunciar URL",
+                      "cloudflared alive for {n}s without announcing a URL", n=int(agora - ts))
         return ""
     ultima = float(atual.get("probe_ts") or 0.0)
     salto = bool(ultima) and (agora - ultima) > SUSPEND_GAP_S
@@ -201,8 +203,10 @@ def _tunel_zumbi(base, *, clock: Callable[[], float],
     if ok:
         return ""
     if salto or (falhas >= PROBE_FAILS_TO_RESTART and not _em_recuo(atual, agora)):
-        causa = "apos retomada da suspensao" if salto else f"{falhas} sondas seguidas"
-        return f"url publica nao responde ({causa})"
+        causa = (tr("após retomada da suspensão", "after resuming from suspension") if salto
+                 else tr("{n} sondas seguidas", "{n} probes in a row", n=falhas))
+        return tr("url pública não responde ({causa})", "public url does not answer ({causa})",
+                  causa=causa)
     return ""
 
 
@@ -227,13 +231,14 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
     except Exception:
         modo = "none"
     if modo != "cloudflared":
-        return {"ok": True, "code": "external", "reason": "tunel gerido fora da suite (ou ausente)"}
+        return {"ok": True, "code": "external", "reason": tr("túnel gerido fora da suíte (ou ausente)",
+                             "tunnel managed outside the suite (or absent)")}
     pid = _pid_vivo_no_arquivo(base)
     reciclado = ""
     if pid:
         motivo = _tunel_zumbi(base, clock=clock, prober=prober or probe_public)
         if not motivo:
-            return {"ok": True, "code": "running", "reason": f"cloudflared vivo (pid {pid})"}
+            return {"ok": True, "code": "running", "reason": tr("cloudflared vivo (pid {pid})", "cloudflared alive (pid {pid})", pid=pid)}
         # Tunel zumbi: encerra e deixa o caminho normal de partida subir outro (URL nova; o
         # daemon reregistra o Menu Button quando `public_url()` muda).
         _log_tunel(base, f"reciclando cloudflared pid {pid}: {motivo}")
@@ -250,16 +255,20 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
     if not partida.acquire(timeout=START_TIMEOUT_S):
         pid = _pid_vivo_no_arquivo(base)
         if pid:
-            return {"ok": True, "code": "running", "reason": "cloudflared subiu pelo concorrente"}
+            return {"ok": True, "code": "running", "reason": tr("cloudflared subiu pelo concorrente",
+                                 "cloudflared was started by the concurrent process")}
         return {"ok": False, "code": "start_lease_busy",
-                "reason": "lease de partida do tunel ocupado e sem tunel vivo"}
+                "reason": tr("lease de partida do túnel ocupado e sem túnel vivo",
+                             "tunnel start lease is taken and no tunnel is alive")}
     try:
         pid = _pid_vivo_no_arquivo(base)  # double-check sob o lease
         if pid:
-            return {"ok": True, "code": "running", "reason": f"cloudflared vivo (pid {pid}, double-check)"}
+            return {"ok": True, "code": "running", "reason": tr("cloudflared vivo (pid {pid}, double-check)",
+                                 "cloudflared alive (pid {pid}, double-check)", pid=pid)}
         pid_novo = (starter or (lambda: start_cloudflared(port, base)))()
         if pid_novo is None:
-            return {"ok": False, "code": "spawn_failed", "reason": "cloudflared nao iniciou (instalado? no PATH?)"}
+            return {"ok": False, "code": "spawn_failed", "reason": tr("cloudflared não iniciou (instalado? no PATH?)",
+                                 "cloudflared did not start (installed? on PATH?)")}
         atual = _ler(base)
         # URL e sonda eram do tunel anterior; `recycles` fica, porque o recuo atravessa partidas.
         atual.update({"pid": pid_novo, "url": "", "probe_ts": 0.0, "probe_fails": 0})
@@ -267,7 +276,10 @@ def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[in
         atomic_write_json(base / TUNNEL_FILE, atual, mode=0o600)
         if reciclado:
             return {"ok": True, "code": "respawned",
-                    "reason": f"cloudflared recriado (pid {pid_novo}): {reciclado}"}
-        return {"ok": True, "code": "spawned", "reason": f"cloudflared iniciado (pid {pid_novo})"}
+                    "reason": tr("cloudflared recriado (pid {pid}): {motivo}",
+                                 "cloudflared recreated (pid {pid}): {motivo}",
+                                 pid=pid_novo, motivo=reciclado)}
+        return {"ok": True, "code": "spawned", "reason": tr("cloudflared iniciado (pid {pid})", "cloudflared started (pid {pid})",
+                             pid=pid_novo)}
     finally:
         partida.release()

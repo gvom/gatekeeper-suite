@@ -17,6 +17,7 @@ from typing import Any, Dict, Iterable, Optional
 
 from .backend_health import BackendCircuitStore
 from .constants import TELEGRAM_CHAT_ID_REGEX
+from .i18n import tr
 from .locks import pid_alive as _pid_alive
 from .manifest import ManifestStore
 from .paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
@@ -378,7 +379,8 @@ def _remote_mode_items(env) -> list:
         # um aviso que repetisse a chave do item ficaria invisivel por aquele acessor — assim como
         # num `{i.key: i for i in ...}`, que e como os testes leem o relatorio.
         itens.append(HealthItem("remote_mode_warning", "warning", aviso,
-                                "Revise a configuracao remota em `/config`."))
+                                tr("Revise a configuração remota em `/config`.",
+                                   "Review the remote settings in `/config`.")))
     if not polls_directly(env=ambiente):
         # ETAPA-B revisada: as pecas do hibrido sao o broker e o registro de modo do daemon —
         # channel/OTel/launcher foram aposentados pela politica da organizacao. Uma linha por
@@ -391,19 +393,27 @@ def _remote_mode_items(env) -> list:
                       "poll_lease_other_pid": None, "erro": type(erro).__name__}
         if estado.get("healthy"):
             itens.append(HealthItem("hybrid_broker", "ok",
-                                    f"broker saudavel (pid {estado.get('pid')})"))
+                                    tr("broker saudável (pid {pid})", "broker healthy (pid {pid})",
+                                       pid=estado.get("pid"))))
         elif estado.get("poll_lease_other_pid"):
             itens.append(HealthItem(
                 "hybrid_broker", "warning",
-                f"poller direto vivo (pid {estado['poll_lease_other_pid']}) detem o lease",
-                "Feche as sessoes legadas antes de usar o hibrido; o daemon sobe o broker "
-                "sozinho no ciclo seguinte."))
+                tr("poller direto vivo (pid {pid}) detém o lease",
+                   "a live direct poller (pid {pid}) holds the lease",
+                   pid=estado["poll_lease_other_pid"]),
+                tr("Feche as sessões legadas antes de usar o híbrido; o daemon sobe o broker "
+                   "sozinho no ciclo seguinte.",
+                   "Close the legacy sessions before using hybrid mode; the daemon starts the "
+                   "broker by itself on the next cycle.")))
         else:
             itens.append(HealthItem(
                 "hybrid_broker", "warning",
-                "broker fora do ar" + (" (anunciado)" if estado.get("announced") else ""),
-                "O daemon do governor inicia o broker a cada ciclo; confira o governor e o "
-                "broker.log."))
+                tr("broker fora do ar", "broker down")
+                + (tr(" (anunciado)", " (announced)") if estado.get("announced") else ""),
+                tr("O daemon do governor inicia o broker a cada ciclo; confira o governor e o "
+                   "broker.log.",
+                   "The governor daemon starts the broker on every cycle; check the governor and "
+                   "broker.log.")))
         # Modo do daemon x configurado: o modo e congelado por processo, e um daemon antigo
         # rodando legado depois da troca para hibrido e invisivel sem esta comparacao.
         # So vale com o pid VIVO: um arquivo velho de daemon morto produziria a divergencia para
@@ -419,13 +429,18 @@ def _remote_mode_items(env) -> list:
             if pid_daemon and not _pid_alive(pid_daemon):
                 itens.append(HealthItem(
                     "hybrid_daemon_mode", "warning",
-                    "o daemon do governor nao esta rodando",
-                    "Abra uma sessao nova (o SessionStart o sobe) ou rode o monitor."))
+                    tr("o daemon do governor não está rodando",
+                       "the governor daemon is not running"),
+                    tr("Abra uma sessão nova (o SessionStart o sobe) ou rode o monitor.",
+                       "Open a new session (SessionStart starts it) or run the monitor.")))
             elif modo_daemon and modo_daemon != modo_config:
                 itens.append(HealthItem(
                     "hybrid_daemon_mode", "warning",
-                    f"daemon subiu em '{modo_daemon}', configuracao pede '{modo_config}'",
-                    "Reinicie o daemon do governor para o modo novo valer."))
+                    tr("daemon subiu em '{daemon}', configuração pede '{config}'",
+                       "daemon started in '{daemon}', configuration asks for '{config}'",
+                       daemon=modo_daemon, config=modo_config),
+                    tr("Reinicie o daemon do governor para o modo novo valer.",
+                       "Restart the governor daemon for the new mode to take effect.")))
     return itens
 
 
@@ -440,35 +455,49 @@ def _miniapp_items(env) -> list:
     except Exception:
         return []
     if not flags.miniapp_enabled():
-        return [HealthItem("miniapp", "ok", "Mini App desligada (GATEKEEPER_MINIAPP_ENABLED=false)")]
+        return [HealthItem("miniapp", "ok", tr("Mini App desligada (GATEKEEPER_MINIAPP_ENABLED=false)",
+                                              "Mini App off (GATEKEEPER_MINIAPP_ENABLED=false)"))]
     itens = []
     if not flags.static_url():
         itens.append(HealthItem("miniapp_static_url", "warning",
-                                "GATEKEEPER_MINIAPP_STATIC_URL ausente ou sem https",
-                                "Grave a URL da pagina estatica pelo CLI: configure --set GATEKEEPER_MINIAPP_STATIC_URL=https://..."))
+                                tr("GATEKEEPER_MINIAPP_STATIC_URL ausente ou sem https",
+                                   "GATEKEEPER_MINIAPP_STATIC_URL missing or not https"),
+                                tr("Grave a URL da página estática pelo CLI: configure --set "
+                                   "GATEKEEPER_MINIAPP_STATIC_URL=https://...",
+                                   "Save the static page URL through the CLI: configure --set "
+                                   "GATEKEEPER_MINIAPP_STATIC_URL=https://...")))
     try:
         estado = miniapp_status()
     except Exception as erro:
         estado = {"healthy": False, "announced": False, "pid": None, "erro": type(erro).__name__}
     if estado.get("healthy"):
-        itens.append(HealthItem("miniapp_api", "ok", f"api saudavel (pid {estado.get('pid')}, porta {estado.get('port')})"))
+        itens.append(HealthItem("miniapp_api", "ok", tr("api saudável (pid {pid}, porta {porta})",
+                                                    "api healthy (pid {pid}, port {porta})",
+                                                    pid=estado.get("pid"), porta=estado.get("port"))))
     else:
         itens.append(HealthItem("miniapp_api", "warning",
-                                "api fora do ar" + (" (anunciada)" if estado.get("announced") else ""),
-                                "O daemon do governor sobe a API a cada ciclo; confira governor.log e miniapp.log."))
+                                tr("api fora do ar", "api down")
+                                + (tr(" (anunciada)", " (announced)") if estado.get("announced") else ""),
+                                tr("O daemon do governor sobe a API a cada ciclo; confira governor.log e miniapp.log.",
+                                   "The governor daemon starts the API on every cycle; check governor.log and miniapp.log.")))
     url = public_url()
     if url:
-        itens.append(HealthItem("miniapp_tunnel", "ok", f"url publica: {url}"))
+        itens.append(HealthItem("miniapp_tunnel", "ok", tr("url pública: {url}", "public url: {url}", url=url)))
     else:
-        itens.append(HealthItem("miniapp_tunnel", "warning", "sem url publica",
-                                "Grave GATEKEEPER_MINIAPP_API_URL (named tunnel) ou GATEKEEPER_MINIAPP_TUNNEL=cloudflared."))
+        itens.append(HealthItem("miniapp_tunnel", "warning", tr("sem url pública", "no public url"),
+                                tr("Grave GATEKEEPER_MINIAPP_API_URL (named tunnel) ou GATEKEEPER_MINIAPP_TUNNEL=cloudflared.",
+                                   "Set GATEKEEPER_MINIAPP_API_URL (named tunnel) or GATEKEEPER_MINIAPP_TUNNEL=cloudflared.")))
     if is_available():
-        itens.append(HealthItem("miniapp_probe", "ok", "heartbeat fresco: SURFACE=auto oferece a Mini App"))
+        itens.append(HealthItem("miniapp_probe", "ok", tr("heartbeat fresco: SURFACE=auto oferece a Mini App",
+                                                      "fresh heartbeat: SURFACE=auto offers the Mini App")))
     else:
         itens.append(HealthItem("miniapp_probe", "warning",
-                                "heartbeat ausente ou velho: SURFACE=auto cai para chat",
-                                "Normal por ate 90s apos subir a API. Persistindo, confira miniapp.log "
-                                "e a URL publica (GATEKEEPER_MINIAPP_API_URL / tunel)."))
+                                tr("heartbeat ausente ou velho: SURFACE=auto cai para chat",
+                                   "missing or old heartbeat: SURFACE=auto falls back to chat"),
+                                tr("Normal por até 90s após subir a API. Persistindo, confira miniapp.log "
+                                   "e a URL pública (GATEKEEPER_MINIAPP_API_URL / túnel).",
+                                   "Normal for up to 90s after the API starts. If it persists, check "
+                                   "miniapp.log and the public URL (GATEKEEPER_MINIAPP_API_URL / tunnel).")))
     return itens
 
 

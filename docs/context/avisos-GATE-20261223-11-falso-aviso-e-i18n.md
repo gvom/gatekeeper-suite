@@ -1,6 +1,6 @@
 # GATE-20261223-11 — Aviso falso "needs your permission" e i18n
 
-**Estado:** aberto. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -34,6 +34,9 @@ Calar um aviso real. Por isso não se suprime só por ser autônomo.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Parte 1 (aviso falso): commit `a4a2ac5`.
+- Parte 2: textos visíveis ao dono passam por `tr(pt, en)`, pelos catálogos de `i18n.py` ou pelo dicionário da tela. O mod lê `GATEKEEPER_UI_LANGUAGE`.
+- Trava: `tests/test_i18n_literais_r12.py`, com teto por arquivo; arquivo fora da lista tem teto zero.
+- Continuam em português, de propósito: prompts e textos lidos pelo modelo, log, telemetria e motivos de infraestrutura comparados por texto.
+- Os textos de ajuda e as descrições das configurações ganharam acentuação.
 - Gate ao vivo: pendente.

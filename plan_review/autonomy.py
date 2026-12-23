@@ -21,6 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from suite_core.i18n import tr
+
 # Pisos que permitem o painel aprovar sozinho: os dois que existem desde 2026-11-04
 # (GATE-20261104-03). O antigo `strict` vale como `balanced`; a chave que desliga a aprovação
 # automática é o próprio modo autônomo (Manual).
@@ -62,7 +64,8 @@ def read_floor(*, cwd: str = "") -> Tuple[str, str]:
         valor, origem = effective("GATEKEEPER_AUTO_FLOOR", cwd=cwd)
         return normalize_floor(valor), origem
     except Exception as erro:
-        return UNKNOWN_FLOOR, f"indisponivel ({type(erro).__name__})"
+        return UNKNOWN_FLOOR, tr("indisponível ({tipo})", "unavailable ({tipo})",
+                                 tipo=type(erro).__name__)
 
 
 def _guard_module():
@@ -90,7 +93,7 @@ def session_floor(session_id: str, *, cwd: str = "") -> Tuple[str, str]:
         try:
             modulo = _guard_module()
             if hasattr(modulo, "_auto_floor"):
-                return normalize_floor(modulo._auto_floor(session_id)), "sessao do guardiao"
+                return normalize_floor(modulo._auto_floor(session_id)), tr("sessão do guardião", "guard session")
         except Exception:
             pass
     return read_floor(cwd=cwd)
@@ -104,14 +107,15 @@ def autonomous_active(session_id: str) -> Tuple[bool, str]:
     segundos. Falha de leitura devolve **desligado**.
     """
     if not session_id:
-        return False, "sem session_id"
+        return False, tr("sem session_id", "no session_id")
     try:
         modulo = _guard_module()
         if not hasattr(modulo, "_is_autonomous"):
-            return False, "guardiao sem _is_autonomous"
-        return bool(modulo._is_autonomous(session_id)), "sessao do guardiao"
+            return False, tr("guardião sem _is_autonomous", "guard without _is_autonomous")
+        return bool(modulo._is_autonomous(session_id)), tr("sessão do guardião", "guard session")
     except Exception as erro:
-        return False, f"indisponivel ({type(erro).__name__})"
+        return False, tr("indisponível ({tipo})", "unavailable ({tipo})",
+                                 tipo=type(erro).__name__)
 
 
 def panel_authority(session_id: str, *, cwd: str = "",
@@ -124,23 +128,28 @@ def panel_authority(session_id: str, *, cwd: str = "",
     if floor is None:
         piso, origem_piso = session_floor(session_id, cwd=cwd)
     else:
-        piso, origem_piso = normalize_floor(floor), "injetado"
+        piso, origem_piso = normalize_floor(floor), tr("injetado", "injected")
     if autonomous is None:
         ligado, origem_auto = autonomous_active(session_id)
     else:
-        ligado, origem_auto = bool(autonomous), "injetado"
+        ligado, origem_auto = bool(autonomous), tr("injetado", "injected")
 
     if not ligado:
         # `gk auto` é o interruptor mestre de "pode decidir sem mim". Sem ele, o painel revisa e
         # relata; quem aprova é você.
         return Authority(may_auto_approve=False, floor=piso, autonomous=False,
-                         reason=f"modo autonomo desligado ({origem_auto}): painel consultivo")
+                         reason=tr("modo autônomo desligado ({origem}): painel consultivo",
+                                   "autonomous mode off ({origem}): advisory panel",
+                                   origem=origem_auto))
     if piso not in FLOORS_ALLOWING_APPROVAL:
         return Authority(may_auto_approve=False, floor=piso, autonomous=True,
-                         reason=f"piso '{piso}' ({origem_piso}) nao permite aprovacao automatica "
-                                "de plano: painel consultivo")
+                         reason=tr("piso '{piso}' ({origem}) não permite aprovação automática "
+                                   "de plano: painel consultivo",
+                                   "floor '{piso}' ({origem}) does not allow automatic plan "
+                                   "approval: advisory panel", piso=piso, origem=origem_piso))
     return Authority(may_auto_approve=True, floor=piso, autonomous=True,
-                     reason=f"piso '{piso}' com modo autonomo ativo")
+                     reason=tr("piso '{piso}' com modo autônomo ativo",
+                               "floor '{piso}' with autonomous mode on", piso=piso))
 
 
 # ── política de impasse ──────────────────────────────────────────────────────

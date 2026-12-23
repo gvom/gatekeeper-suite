@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from suite_core.i18n import tr
+
 from . import protocol, state_machine
 from .telegram import AUTO_REVIEW, EXECUTE, MODIFY, build_prompt
 
@@ -33,7 +35,8 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         # decidir. Transformar isto em `deny` travaria o trabalho por indisponibilidade de rede.
         return protocol.Decision(
             kind=protocol.DEFER,
-            reason="Canal remoto indisponivel; decisao pelo terminal.", **comum)
+            reason=tr("Canal remoto indisponível; decisão pelo terminal.",
+                      "Remote channel unavailable; decide in the terminal."), **comum)
 
     try:
         store.set_state(ciclo.cycle_id, state_machine.WAITING_USER)
@@ -41,7 +44,9 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         # O ciclo não está num estado onde perguntar faça sentido. Não invento transição.
         return protocol.Decision(
             kind=protocol.DENY,
-            reason=f"O ciclo esta em {ciclo.state} e nao aceita decisao agora.", **comum)
+            reason=tr("O ciclo está em {estado} e não aceita decisão agora.",
+                      "The cycle is in {estado} and does not accept a decision now.",
+                      estado=ciclo.state), **comum)
 
     prompt = build_prompt(goal_hint=goal_hint, plan=request.plan,
                           revision_hash=revisao.revision_hash, round_number=ciclo.round,
@@ -58,7 +63,8 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         # terminal decide agora. §9.4: não transformar silêncio em `allow`.
         return protocol.Decision(
             kind=protocol.DEFER,
-            reason="Sem resposta no prazo; decisao pelo terminal.", **comum)
+            reason=tr("Sem resposta no prazo; decisão pelo terminal.",
+                      "No answer in time; decide in the terminal."), **comum)
 
     if resposta.kind == EXECUTE:
         store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_EXECUTE",
@@ -66,17 +72,21 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
         store.record_approval(ciclo.cycle_id, revisao.revision_hash, kind="USER_EXECUTE",
                               actor=_actor(channel))
         store.authorize(ciclo.cycle_id, revisao.revision_hash)
-        return protocol.Decision(kind=protocol.ALLOW, reason="Plano aprovado por voce.", **comum)
+        return protocol.Decision(
+            kind=protocol.ALLOW,
+            reason=tr("Plano aprovado por você.", "Plan approved by you."), **comum)
 
     if resposta.kind == MODIFY:
         store.record_choice(ciclo.cycle_id, revisao.revision_hash, choice="USER_MODIFY",
                             feedback=resposta.feedback, actor=_actor(channel))
         store.set_state(ciclo.cycle_id, state_machine.CHANGES_REQUIRED)
-        contexto = resposta.feedback or (
-            "Você pediu modificações e não detalhou. Reveja o plano e apresente uma versão nova.")
+        contexto = resposta.feedback or tr(
+            "Você pediu modificações e não detalhou. Reveja o plano e apresente uma versão nova.",
+            "Changes were requested without details. Review the plan and present a new version.")
         return protocol.Decision(
             kind=protocol.DENY,
-            reason="O plano requer correcoes antes da execucao.",
+            reason=tr("O plano requer correções antes da execução.",
+                      "The plan needs corrections before it runs."),
             additional_context=contexto, **comum)
 
     if resposta.kind == AUTO_REVIEW:
@@ -88,13 +98,16 @@ def resolve_manual(request, ciclo, revisao, *, store, channel,
             # permanece bloqueada, que é o oposto de aprovar por ausência de revisor.
             return protocol.Decision(
                 kind=protocol.PENDING,
-                reason="Revisao automatica solicitada, mas o painel nao esta configurado.",
+                reason=tr("Revisão automática solicitada, mas o painel não está configurado.",
+                          "Automatic review requested, but the panel is not configured."),
                 **comum)
         return run_panel(request, ciclo, revisao)
 
     # Resposta que eu não sei ler não vira liberação.
     return protocol.Decision(
-        kind=protocol.DENY, reason=f"Resposta desconhecida: {resposta.kind!r}", **comum)
+        kind=protocol.DENY,
+        reason=tr("Resposta desconhecida: {tipo}", "Unknown answer: {tipo}",
+                  tipo=repr(resposta.kind)), **comum)
 
 
 def _actor(channel) -> str:
@@ -177,14 +190,17 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
                 desfecho = _replace(
                     desfecho, state=engine.CHANGES_REQUIRED,
                     reasons=desfecho.reasons + (
-                        "o plano mudou durante a revisao; o resultado nao vale para "
-                        "o texto atual",))
+                        tr("o plano mudou durante a revisão; o resultado não vale para "
+                           "o texto atual",
+                           "the plan changed during the review; the result does not apply to "
+                           "the current text"),))
 
         avisos = list(desfecho.warnings)
         if not intencao.available:
             # O árbitro decidiu sem a intenção original. Não invalida a revisão, mas não pode ser
             # apresentado como se ela tivesse sido completa.
-            avisos.append(f"intencao original indisponivel: {intencao.note}")
+            avisos.append(tr("intenção original indisponível: {nota}",
+                             "original intent unavailable: {nota}", nota=intencao.note))
         elif intencao.note:
             avisos.append(intencao.note)
 
@@ -196,13 +212,15 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
                 store.set_state(ciclo.cycle_id, state_machine.WAITING_USER)
             except state_machine.InvalidTransition:
                 pass
-            resumo = ["Painel nao encontrou achado bloqueante."]
-            resumo += [f"Ressalva: {a}" for a in avisos]
+            resumo = [tr("O painel não encontrou achado bloqueante.",
+                         "The panel found no blocking finding.")]
+            resumo += [tr("Ressalva: {aviso}", "Caveat: {aviso}", aviso=a) for a in avisos]
             resumo.append(poder.reason)
-            resumo.append("Use Executar para aprovar.")
+            resumo.append(tr("Use Executar para aprovar.", "Use Run to approve."))
             return protocol.Decision(
                 kind=protocol.DENY,
-                reason=f"Revisao consultiva concluida ({poder.reason}).",
+                reason=tr("Revisão consultiva concluída ({motivo}).",
+                          "Advisory review finished ({motivo}).", motivo=poder.reason),
                 additional_context="\n".join(resumo), **comum)
 
         if desfecho.state == engine.APPROVED:
@@ -211,8 +229,10 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
             store.authorize(ciclo.cycle_id, revisao.revision_hash)
             return protocol.Decision(
                 kind=protocol.ALLOW,
-                reason=f"Plano aprovado pelo painel automatico ({poder.reason})."
-                       + (f" Ressalvas: {'; '.join(avisos)}" if avisos else ""),
+                reason=tr("Plano aprovado pelo painel automático ({motivo}).",
+                          "Plan approved by the automatic panel ({motivo}).", motivo=poder.reason)
+                       + (tr(" Ressalvas: {avisos}", " Caveats: {avisos}",
+                             avisos="; ".join(avisos)) if avisos else ""),
                 **comum)
 
         if desfecho.state == engine.CHANGES_REQUIRED:
@@ -223,7 +243,9 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
             contexto = "\n".join(list(desfecho.corrections) or list(desfecho.reasons))
             return protocol.Decision(
                 kind=protocol.DENY,
-                reason="O painel automatico pediu correcoes: " + "; ".join(desfecho.reasons),
+                reason=tr("O painel automático pediu correções: ",
+                          "The automatic panel asked for corrections: ")
+                + "; ".join(desfecho.reasons),
                 additional_context=contexto, **comum)
 
         try:
@@ -232,7 +254,8 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
             pass
         return protocol.Decision(
             kind=protocol.DENY,
-            reason="A revisao automatica nao pode concluir: " + "; ".join(desfecho.reasons),
+            reason=tr("A revisão automática não pôde concluir: ",
+                      "The automatic review could not finish: ") + "; ".join(desfecho.reasons),
             **comum)
 
     return run_panel

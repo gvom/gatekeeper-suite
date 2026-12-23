@@ -42,8 +42,20 @@ try:
 except Exception:
     pass
 
-_FALHA_INFRA = ("O servico de revisao de planos nao pode decidir. A execucao permanece "
-                "bloqueada.")
+
+def _tr(pt: str, en: str, **formato) -> str:
+    """`i18n.tr` com import tardio: sem o pacote, o bloqueio ainda sai, em `pt`."""
+    try:
+        from suite_core.i18n import tr
+        return tr(pt, en, **formato)
+    except Exception:
+        return pt.format(**formato) if formato else pt
+
+
+def _falha_infra(detalhe: str = "") -> str:
+    texto = _tr("O serviço de revisão de planos não pôde decidir. A execução permanece bloqueada.",
+                "The plan review service could not decide. Execution stays blocked.")
+    return f"{texto} ({detalhe})" if detalhe else texto
 
 
 def _emit(envelope: dict) -> int:
@@ -78,7 +90,8 @@ def _deny_bruto(reason: str) -> int:
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": reason,
-    }, "systemMessage": "Gatekeeper Plan Review indisponivel."})
+    }, "systemMessage": _tr("Gatekeeper Plan Review indisponível.",
+                            "Gatekeeper Plan Review unavailable.")})
 
 
 def resolve(request, *, store, on_undecided: str = "defer", channel=None,
@@ -107,14 +120,14 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
                  cycle_id=ciclo.cycle_id, revision_id=atual)
 
     if store.authorizes(ciclo.cycle_id, atual):
-        return protocol.Decision(kind=protocol.ALLOW, reason="Plano aprovado.", **comum)
+        return protocol.Decision(kind=protocol.ALLOW, reason=_tr("Plano aprovado.", "Plan approved."), **comum)
 
     if store.has_approval(ciclo.cycle_id, atual):
         try:
             store.authorize(ciclo.cycle_id, atual)
         except StoreError as erro:
             return protocol.Decision(kind=protocol.DENY, reason=str(erro), **comum)
-        return protocol.Decision(kind=protocol.ALLOW, reason="Plano aprovado.", **comum)
+        return protocol.Decision(kind=protocol.ALLOW, reason=_tr("Plano aprovado.", "Plan approved."), **comum)
 
     # Ninguém decidiu ainda. Se existe canal remoto, a pergunta vai para você — e é lá que
     # `Executar`, `Modificar` e `Auto revisar` acontecem. Sem canal, ou sem resposta no prazo, o
@@ -127,12 +140,17 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
     if on_undecided == "deny":
         return protocol.Decision(
             kind=protocol.DENY,
-            reason="O plano ainda nao foi revisado. A execucao permanece bloqueada.",
-            additional_context=(
-                "Revisao de plano ativa em modo estrito: nenhum plano executa sem decisao "
-                "registrada para o hash atual."),
+            reason=_tr("O plano ainda não foi revisado. A execução permanece bloqueada.",
+                       "The plan has not been reviewed yet. Execution stays blocked."),
+            additional_context=_tr(
+                "Revisão de plano ativa em modo estrito: nenhum plano executa sem decisão "
+                "registrada para o hash atual.",
+                "Plan review is on in strict mode: no plan runs without a decision recorded "
+                "for the current hash."),
             **comum)
-    return protocol.Decision(kind=protocol.DEFER, reason="Plano aguardando decisao.", **comum)
+    return protocol.Decision(
+        kind=protocol.DEFER,
+        reason=_tr("Plano aguardando decisão.", "Plan awaiting a decision."), **comum)
 
 
 def record_native_approval(payload: dict, *, store) -> str:
@@ -200,9 +218,9 @@ def main(stdin_text=None) -> int:
     try:
         configuracao = load_config()
     except ConfigError as erro:
-        return _deny_bruto(f"{_FALHA_INFRA} ({erro})")
+        return _deny_bruto(_falha_infra(str(erro)))
     except Exception:
-        return _deny_bruto(_FALHA_INFRA)
+        return _deny_bruto(_falha_infra())
     if not configuracao.is_active():
         if configuracao.buttons_only():
             return _so_botoes(configuracao, stdin_text)
@@ -259,7 +277,7 @@ def main(stdin_text=None) -> int:
                                              hook_event_name=pedido.hook_event_name
                                              or "PreToolUse"))
     except BaseException as erro:  # noqa: BLE001 - escapar daqui seria liberar
-        return _deny_bruto(f"{_FALHA_INFRA} ({type(erro).__name__})")
+        return _deny_bruto(_falha_infra(type(erro).__name__))
     finally:
         if loja is not None:
             try:

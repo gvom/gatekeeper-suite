@@ -27,6 +27,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from suite_core.i18n import tr
+
 from . import arbiter as arb
 from . import findings as fd
 from .budget import Budget, BudgetExceeded, Cancelled
@@ -87,12 +89,13 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
 
     if panel.truncated:
         # O revisor viu uma fatia. Isso não impede a revisão, mas impede chamá-la de completa.
-        avisos.append("plano truncado para caber no limite de contexto")
+        avisos.append(tr("plano truncado para caber no limite de contexto",
+                         "plan truncated to fit the context limit"))
 
     try:
         orcamento.start_round()
     except (BudgetExceeded, Cancelled) as erro:
-        return _infra(orcamento, f"orcamento: {erro}")
+        return _infra(orcamento, tr("orçamento: {erro}", "budget: {erro}", erro=erro))
 
     resultados: List[fd.ReviewResult] = []
     for lente in lenses:
@@ -104,16 +107,17 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
                 fd.parse_review(lente, bruto, max_findings=orcamento.limits.max_findings),
                 lente))
         except (BudgetExceeded, Cancelled) as erro:
-            return _infra(orcamento, f"orcamento: {erro}")
+            return _infra(orcamento, tr("orçamento: {erro}", "budget: {erro}", erro=erro))
         except fd.FindingError as erro:
             # Resposta fora do schema é abstenção técnica: nem aprova nem inventa bloqueio.
-            abstencoes.append(f"{lente}: resposta invalida ({erro})")
+            abstencoes.append(tr("{lente}: resposta inválida ({erro})",
+                                 "{lente}: invalid answer ({erro})", lente=lente, erro=erro))
         except Exception as erro:
             # Backend fora do ar, timeout, o que for. §10: backend indisponível sem fallback
             # bem-sucedido proíbe aprovação automática.
             abstencoes.append(f"{lente}: {type(erro).__name__}: {erro}")
 
-    abstencoes.extend(f"{r.reviewer}: {r.reason or 'abstencao declarada'}"
+    abstencoes.extend(f"{r.reviewer}: {r.reason or tr('abstenção declarada', 'declared abstention')}"
                       for r in resultados if r.abstained())
 
     votos = fd.consolidate(resultados)
@@ -132,7 +136,8 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
                                    project_excerpts=panel.project_excerpts)
         decisao = _arbitrate(pedido, voto, run_arbiter, orcamento)
         if decisao is None:
-            return _infra(orcamento, "orcamento esgotado durante a arbitragem")
+            return _infra(orcamento, tr("orçamento esgotado durante a arbitragem",
+                                        "budget ran out during arbitration"))
         if not decisao.available:
             avisos.append(f"{voto.criterion_id}: {decisao.rationale}")
         (mantidos if decisao.upholds() else dissolvidos).append(voto.criterion_id)
@@ -144,39 +149,48 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
             orcamento.charge_call("validator")
             resposta = run_validator(panel, tuple(votos), orcamento.call_deadline())
             if not isinstance(resposta, dict) or not isinstance(resposta.get("approved"), bool):
-                raise ValueError("validador respondeu fora do schema")
+                raise ValueError(tr("validador respondeu fora do schema",
+                                    "validator answered outside the schema"))
             validado = bool(resposta["approved"])
             if not validado:
-                motivos.append(f"validador final recusou: "
-                               f"{str(resposta.get('reason') or 'sem motivo')}")
+                motivos.append(tr("validador final recusou: ", "final validator refused: ")
+                               + str(resposta.get("reason") or tr("sem motivo", "no reason")))
         except (BudgetExceeded, Cancelled) as erro:
-            return _infra(orcamento, f"orcamento: {erro}")
+            return _infra(orcamento, tr("orçamento: {erro}", "budget: {erro}", erro=erro))
         except Exception as erro:
             # Validador que não responde não aprova por omissão.
             validado = False
-            motivos.append(f"validador final indisponivel: {type(erro).__name__}: {erro}")
+            motivos.append(tr("validador final indisponível: {tipo}: {erro}",
+                              "final validator unavailable: {tipo}: {erro}",
+                              tipo=type(erro).__name__, erro=erro))
 
     # ── decisão ──────────────────────────────────────────────────────────────
     respondidos = {r.reviewer for r in resultados if r.status in (fd.PASS, fd.FAIL)}
     faltando = [l for l in lenses if l not in respondidos]
     if faltando:
-        motivos.append("revisores obrigatorios sem resposta valida: " + ", ".join(faltando))
+        motivos.append(tr("revisores obrigatórios sem resposta válida: ",
+                          "required reviewers without a valid answer: ") + ", ".join(faltando))
     if abstencoes:
-        motivos.append(f"{len(abstencoes)} abstencao(oes) pendente(s)")
+        motivos.append(tr("{n} abstenção(ões) pendente(s)", "{n} pending abstention(s)",
+                          n=len(abstencoes)))
     if mantidos:
-        motivos.append("achado(s) bloqueante(s) confirmado(s): " + ", ".join(sorted(mantidos)))
+        motivos.append(tr("achado(s) bloqueante(s) confirmado(s): ",
+                          "confirmed blocking finding(s): ") + ", ".join(sorted(mantidos)))
     if not validado:
         pass          # o motivo já foi acrescentado acima
     if current_hash is not None:
         try:
             atual = str(current_hash() or "")
         except Exception as erro:
-            return _infra(orcamento, f"nao foi possivel confirmar o hash atual: {erro}")
+            return _infra(orcamento, tr("não foi possível confirmar o hash atual: {erro}",
+                                        "could not confirm the current hash: {erro}", erro=erro))
         if atual != panel.revision_hash:
             # O plano mudou enquanto o painel rodava. Aprovar aqui autorizaria texto não revisado.
             return Outcome(state=CHANGES_REQUIRED,
-                           reasons=("o plano mudou durante a revisao; o resultado nao vale para "
-                                    "o texto atual",),
+                           reasons=(tr("o plano mudou durante a revisão; o resultado não vale para "
+                                       "o texto atual",
+                                       "the plan changed during the review; the result does not "
+                                       "apply to the current text"),),
                            votes=tuple(votos), warnings=tuple(avisos),
                            abstentions=tuple(abstencoes), budget=orcamento.snapshot())
 
@@ -189,14 +203,16 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
                        votes=tuple(votos), budget=orcamento.snapshot())
 
     return Outcome(state=APPROVED,
-                   reasons=("painel aprovou: nenhum achado bloqueante confirmado",),
+                   reasons=(tr("painel aprovou: nenhum achado bloqueante confirmado",
+                               "panel approved: no confirmed blocking finding"),),
                    warnings=tuple(avisos), dismissed=tuple(sorted(dissolvidos)),
                    votes=tuple(votos), budget=orcamento.snapshot())
 
 
 def _arbitrate(pedido, voto, run_arbiter, orcamento) -> Optional[arb.Arbitration]:
     if run_arbiter is None:
-        return arb.unavailable(voto.criterion_id, "nenhum arbitro configurado")
+        return arb.unavailable(voto.criterion_id, tr("nenhum árbitro configurado",
+                                                          "no arbiter configured"))
     try:
         orcamento.charge_call("arbiter")
     except (BudgetExceeded, Cancelled):
@@ -205,7 +221,8 @@ def _arbitrate(pedido, voto, run_arbiter, orcamento) -> Optional[arb.Arbitration
         bruto = run_arbiter(pedido, orcamento.call_deadline())
         return arb.parse_verdict(voto.criterion_id, bruto)
     except arb.ArbitrationError as erro:
-        return arb.unavailable(voto.criterion_id, f"veredito invalido ({erro})")
+        return arb.unavailable(voto.criterion_id, tr("veredito inválido ({erro})",
+                                                          "invalid verdict ({erro})", erro=erro))
     except Exception as erro:
         return arb.unavailable(voto.criterion_id, f"{type(erro).__name__}: {erro}")
 

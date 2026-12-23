@@ -20,6 +20,7 @@ import time
 import urllib.request
 from typing import Callable, Optional
 
+from ..i18n import tr
 from ..locks import FileLease, pid_alive, pid_reused
 from ..no_window import run_kwargs
 from ..paths import load_json, suite_dir
@@ -85,15 +86,19 @@ def ensure_miniapp(base_dir=None, *, starter: Callable[[], Optional[int]] = None
     if not flags.miniapp_enabled():
         return {"ok": False, "code": "disabled", "reason": "GATEKEEPER_MINIAPP_ENABLED=false"}
     if sonda():
-        return {"ok": True, "code": "adopted", "reason": "api da miniapp saudavel adotada"}
+        return {"ok": True, "code": "adopted", "reason": tr("api da Mini App saudável adotada",
+                                                            "healthy Mini App api adopted")}
     partida = FileLease(START_LEASE, directory=base, clock=clock, sleep=sleep)
     if not partida.acquire(timeout=START_TIMEOUT_S):
         if sonda():
-            return {"ok": True, "code": "adopted", "reason": "api subiu pelo concorrente"}
-        return {"ok": False, "code": "start_lease_busy", "reason": "lease de partida ocupado e sem health"}
+            return {"ok": True, "code": "adopted", "reason": tr("api subiu pelo concorrente",
+                                                                "api was started by the concurrent process")}
+        return {"ok": False, "code": "start_lease_busy", "reason": tr("lease de partida ocupado e sem health",
+                             "start lease is taken and there is no health answer")}
     try:
         if sonda():
-            return {"ok": True, "code": "adopted", "reason": "api saudavel adotada (double-check)"}
+            return {"ok": True, "code": "adopted", "reason": tr("api saudável adotada (double-check)",
+                                                                "healthy api adopted (double-check)")}
         anuncio = announced(base)
         if anuncio is not None:
             try:
@@ -104,24 +109,28 @@ def ensure_miniapp(base_dir=None, *, starter: Callable[[], Optional[int]] = None
                 prazo = clock() + START_TIMEOUT_S
                 while clock() < prazo:
                     if sonda():
-                        return {"ok": True, "code": "adopted", "reason": "api primou dentro do orcamento"}
+                        return {"ok": True, "code": "adopted", "reason": tr("api respondeu dentro do prazo",
+                                             "api answered in time")}
                     sleep(_HEALTH_STEP_S)
                 return {"ok": False, "code": "announced_unhealthy",
-                        "reason": f"api anunciada (pid {pid}) viva mas sem health OK"}
+                        "reason": tr("api anunciada (pid {pid}) viva mas sem health OK",
+                                     "announced api (pid {pid}) alive but without health OK", pid=pid)}
             try:
                 (base / PORT_FILE).unlink(missing_ok=True)
             except OSError:
                 pass
         pid_novo = (starter or (lambda: start_miniapp(base)))()
         if pid_novo is None:
-            return {"ok": False, "code": "spawn_failed", "reason": "start do processo falhou"}
+            return {"ok": False, "code": "spawn_failed", "reason": tr("start do processo falhou", "process start failed")}
         prazo = clock() + START_TIMEOUT_S
         while clock() < prazo:
             if sonda():
-                return {"ok": True, "code": "spawned", "reason": f"api iniciada (pid {pid_novo})"}
+                return {"ok": True, "code": "spawned", "reason": tr("api iniciada (pid {pid})", "api started (pid {pid})",
+                                     pid=pid_novo)}
             sleep(_HEALTH_STEP_S)
         return {"ok": False, "code": "spawn_unhealthy",
-                "reason": f"api iniciada (pid {pid_novo}) nao ficou saudavel no orcamento"}
+                "reason": tr("api iniciada (pid {pid}) não ficou saudável no prazo",
+                             "api started (pid {pid}) did not become healthy in time", pid=pid_novo)}
     finally:
         partida.release()
 

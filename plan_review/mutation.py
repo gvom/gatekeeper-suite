@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
+from suite_core.i18n import tr
+
 from . import state_machine
 
 # As seis de §15. `Agent` entra porque criar subagente durante revisão pendente é justamente o
@@ -62,5 +64,8 @@ def block_reason(payload: dict, *, store, config) -> Optional[str]:
     if not state_machine.is_live(ciclo.state):
         # `EXECUTION_AUTHORIZED`, `IDLE`, `CANCELLED` e `EXPIRED` não são revisão em andamento.
         return None
-    return (f"Revisao de plano pendente ({ciclo.state}, rodada {ciclo.round}). "
-            "Nenhuma alteracao pode ser feita antes da decisao sobre o plano.")
+    return tr("Revisão de plano pendente ({estado}, rodada {rodada}). "
+              "Nenhuma alteração pode ser feita antes da decisão sobre o plano.",
+              "Plan review pending ({estado}, round {rodada}). "
+              "No change can be made before the decision on the plan.",
+              estado=ciclo.state, rodada=ciclo.round)

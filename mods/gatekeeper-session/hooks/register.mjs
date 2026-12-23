@@ -17,6 +17,45 @@ export const POLL_MS = 2000
 const CONSUMED_KEY = 'consumed'
 const CONSUMED_KEEP_MS = 10 * 60 * 1000
 
+// Textos que o dono vê. O envelope do link e a descrição da ferramenta são lidos pelo modelo e
+// ficam fora daqui.
+const TEXTS = {
+  pt: {
+    playToast: 'Prompt recebido da Mini App',
+    linkToast: 'Mensagem da sessão vinculada',
+    badText: 'Nada enviado: texto vazio, com controle ou acima de {max} caracteres.',
+    noLink: 'Nenhum link ativo para esta sessão.',
+    manyLinks: 'Mais de um link ativo; informe "link": {ids}',
+    rateLimit: 'Limite de {max} mensagens por minuto neste link.',
+    sentLocal: 'Entregue à sessão vinculada.',
+    notSent: 'Não entregue: {reason}',
+    sentRemote: 'Entregue ao outro computador.',
+    notSentHttp: 'Não entregue (HTTP {status}).',
+    failed: 'Falhou: {err}',
+  },
+  en: {
+    playToast: 'Prompt received from the Mini App',
+    linkToast: 'Message from the linked session',
+    badText: 'Nothing sent: the text is empty, has control characters or is over {max} characters.',
+    noLink: 'No active link for this session.',
+    manyLinks: 'More than one active link; give "link": {ids}',
+    rateLimit: 'Limit of {max} messages per minute on this link.',
+    sentLocal: 'Delivered to the linked session.',
+    notSent: 'Not delivered: {reason}',
+    sentRemote: 'Delivered to the other computer.',
+    notSentHttp: 'Not delivered (HTTP {status}).',
+    failed: 'Failed: {err}',
+  },
+}
+
+// Mesma chave e mesmo padrão (`en`) do resto da suíte.
+async function translator($) {
+  let code = ''
+  try { code = String((await $.env.get('GATEKEEPER_UI_LANGUAGE')) || '') } catch (e) { code = '' }
+  const table = TEXTS[code.trim().toLowerCase().startsWith('pt') ? 'pt' : 'en']
+  return (key, values = {}) => table[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]))
+}
+
 export function configDir(env) {
   const override = env.CLAUDE_CONFIG_DIR
   if (override) return override.replace(/[\\/]+$/, '')
@@ -126,6 +165,7 @@ async function poll($) {
   if (!keyText) return
   const now = await $.clock.now()
   const consumed = await loadConsumed($, now)
+  const t = await translator($)
   for (const item of entries) {
     let raw
     try { raw = await $.fs.read(dir + '/' + item.name) } catch (e) { continue }
@@ -140,7 +180,7 @@ async function poll($) {
       : { text: linkEnvelope(entry), asUser: false }
     // Not awaited: submit resolves only when the turn starts, and that can be minutes away.
     $.prompt.submit(prompt).catch((err) => $.ui.log('gatekeeper: entrega falhou (' + err + ')'))
-    $.ui.toast(entry.kind === 'play' ? 'Prompt recebido da Mini App' : 'Mensagem da sessão vinculada')
+    $.ui.toast(t(entry.kind === 'play' ? 'playToast' : 'linkToast'))
   }
 }
 
@@ -195,8 +235,9 @@ async function allowSend($, linkId, now) {
 }
 
 export async function sendOnLink($, input) {
+  const t = await translator($)
   const text = cleanText(input && input.text)
-  if (!text) return 'Nada enviado: texto vazio, com controle ou acima de ' + MAX_TEXT + ' caracteres.'
+  if (!text) return t('badText', { max: MAX_TEXT })
   const sessionId = await $.session.id()
   const base = configDir({
     CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR'),
@@ -205,24 +246,24 @@ export async function sendOnLink($, input) {
   })
   let links = linksFor(await readLinks($, base), sessionId)
   if (input && input.link) links = links.filter((l) => l.id === input.link)
-  if (!links.length) return 'Nenhum link ativo para esta sessão.'
-  if (links.length > 1) return 'Mais de um link ativo; informe "link": ' + links.map((l) => l.id).join(', ')
+  if (!links.length) return t('noLink')
+  if (links.length > 1) return t('manyLinks', { ids: links.map((l) => l.id).join(', ') })
   const link = links[0]
   const now = await $.clock.now()
-  if (!(await allowSend($, link.id, now))) return 'Limite de ' + SEND_PER_MIN + ' mensagens por minuto neste link.'
+  if (!(await allowSend($, link.id, now))) return t('rateLimit', { max: SEND_PER_MIN })
   if (link.kind === 'local') {
     const other = link.a === sessionId ? link.b : link.a
     const cwd = String((await $.session.cwd()) || '').split(/[\\/]/).pop()
     const sent = await $.session.send({ to: { sessionId: other },
       text: linkEnvelope({ from: cwd + '|' + sessionId.slice(0, 8), link: link.id, text }) })
-    return sent.isDelivered ? 'Entregue à sessão vinculada.' : 'Não entregue: ' + sent.reason
+    return sent.isDelivered ? t('sentLocal') : t('notSent', { reason: sent.reason })
   }
   const nonce = randomHex(16)
   const mac = await hmacHex(link.secret, relayMacMessage(link.id, now, nonce, sessionId, text))
   const resp = await $.http.fetch(link.peer_url + '/v1/relay/message', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id: link.id, ts: now, nonce, from_sid: sessionId, text, mac }) })
-  return resp.ok ? 'Entregue ao outro computador.' : 'Não entregue (HTTP ' + resp.status + ').'
+  return resp.ok ? t('sentRemote') : t('notSentHttp', { status: resp.status })
 }
 
 // ─── uso da conta para o governor (GATE-20261013-01, C) ─────────────────────────
@@ -285,6 +326,8 @@ export function register(on) {
     return next(e)
   })
   on('tool.call', { tool: FULL_TOOL_NAME }, async ($, e) => {
-    try { return { result: await sendOnLink($, e) } } catch (err) { return { result: 'Falhou: ' + err } }
-  }).catch(() => ({ result: 'Falhou: erro interno do mod' }))
+    try { return { result: await sendOnLink($, e) } } catch (err) {
+      return { result: (await translator($))('failed', { err }) }
+    }
+  }).catch(() => ({ result: TEXTS.en.failed.replace('{err}', 'internal error in the mod') }))
 }

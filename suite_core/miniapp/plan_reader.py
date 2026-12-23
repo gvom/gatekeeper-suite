@@ -14,12 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from ..i18n import tr
+
 
 class PlanUnavailable(Exception):
     """`code` em: no_cycle, no_revision, no_file, hash_mismatch, unreadable."""
 
     def __init__(self, code: str) -> None:
-        super().__init__(f"plano indisponivel ({code})")
+        super().__init__(tr("plano indisponível ({code})", "plan unavailable ({code})", code=code))
         self.code = code
 
 

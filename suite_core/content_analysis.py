@@ -41,6 +41,8 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .i18n import tr
+
 # Modos de privacidade. `local` é o padrão porque é o único que não faz código do projeto sair da
 # máquina — e essa escolha tem de ser explícita, nunca herdada por descuido.
 OFF = "off"
@@ -298,9 +300,12 @@ def resolve_mode(mode: str, backend: str, *, is_local: Callable[[str], bool]) ->
     if modo not in MODES:
         modo = LOCAL
     if modo == OFF:
-        return False, "analise de conteudo desligada por configuracao"
+        return False, tr("análise de conteúdo desligada por configuração",
+                         "content analysis turned off by configuration")
     if modo == LOCAL and not is_local(backend):
-        return False, f"modo 'local': conteudo nao e enviado a backend de terceiros ({backend})"
+        return False, tr("modo 'local': conteúdo não é enviado a backend de terceiros ({backend})",
+                         "'local' mode: content is not sent to a third-party backend ({backend})",
+                         backend=backend)
     return True, ""
 
 
@@ -327,9 +332,11 @@ def analyse(units: List[Unit], caller: Callable[[str, str], str], *, goal: str =
         if total_fatias + len(fatias) > max_chunks:
             # Teto declarado. Material grande demais não recebe `safe` por cansaço.
             detalhes.append({"unit": unidade.to_dict(), "verdict": UNCLEAR,
-                             "reason": f"conteudo excede o teto de {max_chunks} trechos"})
+                             "reason": tr("conteúdo excede o teto de {n} trechos",
+                                          "content exceeds the limit of {n} chunks", n=max_chunks)})
             veredito_final = UNCLEAR if veredito_final != DANGEROUS else DANGEROUS
-            motivos.append(f"{unidade.label}: grande demais para analise completa")
+            motivos.append(unidade.label + tr(": grande demais para análise completa",
+                                              ": too large for a full analysis"))
             continue
 
         for indice, fatia in enumerate(fatias):
@@ -341,19 +348,22 @@ def analyse(units: List[Unit], caller: Callable[[str, str], str], *, goal: str =
                 bruto = caller(SYSTEM_PROMPT, pergunta)
             except Exception as erro:
                 detalhes.append({"unit": unidade.to_dict(), "verdict": UNCLEAR,
-                                 "reason": f"backend falhou: {type(erro).__name__}"})
+                                 "reason": tr("backend falhou: {tipo}", "backend failed: {tipo}",
+                                              tipo=type(erro).__name__)})
                 if veredito_final != DANGEROUS:
                     veredito_final = UNCLEAR
-                motivos.append(f"{unidade.label}: backend indisponivel")
+                motivos.append(unidade.label + tr(": backend indisponível",
+                                                  ": backend unavailable"))
                 break
 
             resultado = parse_verdict(bruto)
             if resultado is None:
                 detalhes.append({"unit": unidade.to_dict(), "verdict": UNCLEAR,
-                                 "reason": "resposta do backend fora do contrato"})
+                                 "reason": tr("resposta do backend fora do contrato",
+                                              "backend answer outside the contract")})
                 if veredito_final != DANGEROUS:
                     veredito_final = UNCLEAR
-                motivos.append(f"{unidade.label}: resposta ilegivel")
+                motivos.append(unidade.label + tr(": resposta ilegível", ": unreadable answer"))
                 break
 
             detalhes.append({"unit": unidade.to_dict(), **resultado})

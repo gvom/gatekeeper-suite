@@ -22,6 +22,7 @@ import sys
 import time
 from typing import Callable, Optional
 
+from ..i18n import tr
 from ..locks import FileLease, pid_alive, pid_reused
 from ..paths import atomic_write_json, load_json, suite_dir
 from .broker_client import BrokerClient
@@ -166,10 +167,12 @@ def ensure_broker(base_dir=None, *,
         except (TypeError, ValueError, OSError, OverflowError):
             ate = "?"
         return {"ok": False, "adopted": False, "code": "held",
-                "reason": f"broker pausado pelo dono ate {ate}"}
+                "reason": tr("broker pausado pelo dono até {hora}",
+                             "broker paused by the owner until {hora}", hora=ate)}
     if cli.health():
         # Orfao (ou o nosso de ciclos anteriores) saudavel: adotado, nunca morto.
-        return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado", "adopted": True}
+        return {"ok": True, "code": "adopted", "adopted": True,
+                "reason": tr("broker saudável adotado", "healthy broker adopted")}
     dono_poll = _poll_lease_de_outro(base)
     anunciado_agora = _porta_anunciada(base)
     pid_anunciado = int(anunciado_agora.get("pid") or 0) if anunciado_agora else 0
@@ -180,17 +183,22 @@ def ensure_broker(base_dir=None, *,
         # subiria um broker condenado (start falha no lease) e devolveria "nao ficou saudavel",
         # um diagnostico errado, uma vez por ciclo do daemon. Modo misto: recusa diagnosticada.
         return {"ok": False, "adopted": False, "code": "refused_legacy_poller",
-                "reason": f"poller direto vivo (pid {dono_poll}) detem o lease telegram-poll; "
-                          "feche as sessoes legadas antes de usar o hibrido"}
+                "reason": tr("poller direto vivo (pid {pid}) detém o lease telegram-poll; "
+                             "feche as sessões legadas antes de usar o híbrido",
+                             "a live direct poller (pid {pid}) holds the telegram-poll lease; "
+                             "close the legacy sessions before using hybrid mode", pid=dono_poll)}
     prazo_partida = hybrid_settings().broker_start_timeout
     partida = FileLease(START_LEASE, clock=clock, sleep=sleep)
     # Partida concorrente nao e degradacao: espera pelo menos o orcamento de partida na fila do
     # lease — o outro lado provavelmente esta subindo o broker que vamos adotar.
     if not partida.acquire(timeout=prazo_partida):
         if cli.health():
-            return {"ok": True, "code": "adopted", "reason": "broker subiu pelo concorrente", "adopted": True}
+            return {"ok": True, "code": "adopted", "adopted": True,
+                    "reason": tr("broker subiu pelo concorrente",
+                                 "broker was started by the concurrent process")}
         return {"ok": False, "adopted": False, "code": "start_lease_busy",
-                "reason": "lease de partida ocupado alem do orcamento e sem health"}
+                "reason": tr("lease de partida ocupado além do prazo e sem health",
+                             "start lease held past the deadline and there is no health answer")}
     try:
         # Re-check do HOLD dentro do lease (painel de concorrência, 2026-08-17): um
         # `stop_broker(hold_for_s=...)` que grava a pausa depois do check lá de cima, enquanto
@@ -199,11 +207,13 @@ def ensure_broker(base_dir=None, *,
         pausa = broker_hold_active(base, clock=clock)
         if pausa is not None:
             return {"ok": False, "adopted": False, "code": "held",
-                    "reason": "broker pausado pelo dono (visto dentro do lease de partida)"}
+                    "reason": tr("broker pausado pelo dono (visto dentro do lease de partida)",
+                                 "broker paused by the owner (seen inside the start lease)")}
         # Double-check DENTRO do lease: o concorrente pode ter concluido antes de soltarmos.
         if cli.health():
-            return {"ok": True, "code": "adopted", "reason": "broker saudavel adotado (double-check)",
-                    "adopted": True}
+            return {"ok": True, "code": "adopted", "adopted": True,
+                    "reason": tr("broker saudável adotado (double-check)",
+                                 "healthy broker adopted (double-check)")}
         anunciado = _porta_anunciada(base)
         if anunciado is not None:
             pid = int(anunciado.get("pid") or 0)
@@ -213,11 +223,14 @@ def ensure_broker(base_dir=None, *,
                 prazo = clock() + prazo_partida
                 while clock() < prazo:
                     if cli.health():
-                        return {"ok": True, "code": "adopted", "reason": "broker primou dentro do orcamento",
-                                "adopted": True}
+                        return {"ok": True, "code": "adopted", "adopted": True,
+                                "reason": tr("broker respondeu dentro do prazo",
+                                             "broker answered in time")}
                     sleep(_HEALTH_STEP_S)
                 return {"ok": False, "adopted": False, "code": "announced_unhealthy",
-                        "reason": f"broker anunciado (pid {pid}) vivo mas sem health OK"}
+                        "reason": tr("broker anunciado (pid {pid}) vivo mas sem health OK",
+                                     "announced broker (pid {pid}) alive but without health OK",
+                                     pid=pid)}
             # Anunciado e MORTO: residuo. Limpa e sobe um novo.
             try:
                 (base / PORT_FILE).unlink(missing_ok=True)
@@ -225,15 +238,18 @@ def ensure_broker(base_dir=None, *,
                 pass
         pid_novo = (starter or (lambda: start_broker(base)))()
         if pid_novo is None:
-            return {"ok": False, "adopted": False, "code": "spawn_failed", "reason": "start do processo falhou"}
+            return {"ok": False, "adopted": False, "code": "spawn_failed",
+                    "reason": tr("start do processo falhou", "process start failed")}
         prazo = clock() + prazo_partida
         while clock() < prazo:
             if cli.health():
-                return {"ok": True, "code": "spawned", "reason": f"broker iniciado (pid {pid_novo})",
-                        "adopted": False}
+                return {"ok": True, "code": "spawned", "adopted": False,
+                        "reason": tr("broker iniciado (pid {pid})", "broker started (pid {pid})",
+                                     pid=pid_novo)}
             sleep(_HEALTH_STEP_S)
         return {"ok": False, "adopted": False, "code": "spawn_unhealthy",
-                "reason": f"broker iniciado (pid {pid_novo}) nao ficou saudavel no orcamento"}
+                "reason": tr("broker iniciado (pid {pid}) não ficou saudável no prazo",
+                             "broker started (pid {pid}) did not become healthy in time", pid=pid_novo)}
     finally:
         partida.release()
 
