@@ -390,6 +390,6 @@
       }
       if (aberto) { interactivePlan(ctx, h, root, r.plan, r.card); return; }
       renderDocument(h, root, parseBlocks(r.plan.plan), null);
-    }).catch(function () { limpar(); h.fallback(undefined, function () { h.go('plan', { card: ctx.card }); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { h.go('plan', { card: ctx.card }); }); });
   };
 })();

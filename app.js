@@ -10,8 +10,16 @@
   var HOST_ALLOW = [/\.trycloudflare\.com$/i, /\.ngrok-free\.app$/i, /\.ngrok\.app$/i, /\.ts\.net$/i];
 
   var T = {
-    pt: { connecting: 'Conectando…', offline: 'Backend indisponível — responda pelo chat.',
-          close: 'Fechar', badApi: 'Endereço da API inválido.', notTelegram: 'Abra pelo Telegram.',
+    pt: { connecting: 'Conectando…',
+          errOffline: 'Seu celular está sem internet. A tela volta sozinha quando a conexão voltar.',
+          errUnreachable: 'Seu computador não respondeu: pode estar desligado, hibernando ou sem internet. Continuo tentando sozinho. Enquanto isso, só dá para responder no terminal.',
+          errOldLink: 'Este botão pode ser de um endereço antigo, ou o computador está desligado, hibernando ou sem internet. Continuo tentando. Se não abrir, use o menu do bot ou um botão mais novo.',
+          errLimit: 'Muitas consultas em pouco tempo. Aguarde alguns segundos: tento de novo sozinho.',
+          errServer: 'O computador respondeu, mas houve um erro interno no Gatekeeper. Continuo tentando.',
+          errAuth: 'O Gatekeeper não reconheceu este acesso ou o item não existe mais. Feche e abra pelo menu do bot.',
+          errInternal: 'Erro interno nesta tela. A conexão está normal; tente de novo ou responda pelo chat.',
+          planExecute: 'Executar', planModify: 'Modificar', planSent: 'Plano aprovado para execução.',
+          close: 'Fechar', badApi: 'Endereço do Gatekeeper inválido ou antigo. Abra pelo menu do bot.', notTelegram: 'Abra pelo Telegram.',
           home: 'Início', preparing: 'Tela em preparação — use o chat.',
           proto: 'Versão do app e do servidor não batem. Atualize.',
           status: 'Status', config: 'Configuração', plan: 'Plano', question: 'Pergunta', permission: 'Permissão',
@@ -36,8 +44,16 @@
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
           permNoteFor: 'Nota para ', send: 'Enviar', backToMenu: 'Voltar',
           moreOptions: 'Mais opções' },
-    en: { connecting: 'Connecting…', offline: 'Backend unavailable — answer in chat.',
-          close: 'Close', badApi: 'Invalid API address.', notTelegram: 'Open from Telegram.',
+    en: { connecting: 'Connecting…',
+          errOffline: 'Your phone is offline. This screen comes back on its own when the connection returns.',
+          errUnreachable: 'Your computer did not respond: it may be off, asleep or offline. I keep trying. Meanwhile, you can only answer in the terminal.',
+          errOldLink: 'This button may point to an old address, or the computer is off, asleep or offline. I keep trying. If it does not open, use the bot menu or a newer button.',
+          errLimit: 'Too many requests in a short time. Wait a few seconds: I will retry on my own.',
+          errServer: 'The computer responded, but Gatekeeper hit an internal error. I keep trying.',
+          errAuth: 'Gatekeeper did not recognize this access, or the item no longer exists. Close and open from the bot menu.',
+          errInternal: 'Internal error on this screen. The connection is fine; try again or answer in chat.',
+          planExecute: 'Execute', planModify: 'Modify', planSent: 'Plan approved for execution.',
+          close: 'Close', badApi: 'Invalid or outdated Gatekeeper address. Open from the bot menu.', notTelegram: 'Open from Telegram.',
           home: 'Home', preparing: 'Screen in preparation — use chat.',
           proto: 'App and server versions differ. Update.',
           status: 'Status', config: 'Settings', plan: 'Plan', question: 'Question', permission: 'Permission',
@@ -211,34 +227,124 @@
     return out;
   }
 
+  // Endereço fixo publicado junto da página (`api.json`, gravado por scripts/publish_miniapp.py).
+  // Com ele, só esse host vale, e um botão antigo do chat também abre.
+  var fixedApi = '';
+
+  // `https://host[:porta]` e nada mais: sem credencial, caminho, consulta ou fragmento.
+  function originOnly(api) {
+    if (typeof api !== 'string' || !/^https:\/\//i.test(api)) return '';
+    var u;
+    try { u = new URL(api); } catch (e) { return ''; }
+    if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) return '';
+    return u.origin;
+  }
+
+  // O initData vai no cabeçalho: sem endereço fixo, só para host de túnel conhecido.
   function apiOk(api) {
-    if (!/^https:\/\//i.test(api)) return false;
-    var host;
-    try { host = new URL(api).hostname; } catch (e) { return false; }
-    return HOST_ALLOW.some(function (re) { return re.test(host); }) || true;
-    // A allowlist e so um sinal (host de tunel conhecido). A barreira real e o backend: um
-    // initData assinado por este bot e inutil contra qualquer outro servidor. `whoami` cruza o host.
+    var origem = originOnly(api);
+    if (!origem) return false;
+    if (fixedApi) return origem === fixedApi;
+    var host = new URL(origem).hostname;
+    return HOST_ALLOW.some(function (re) { return re.test(host); });
+  }
+
+  function loadFixedApi() {
+    var ctl = new AbortController();
+    var prazo = setTimeout(function () { ctl.abort(); }, 5000);
+    // Sem resposta não é o mesmo que "não existe": usar o endereço do botão aqui poria o
+    // initData num host que o endereço fixo recusaria.
+    return fetch('api.json', { cache: 'no-store', signal: ctl.signal })
+      .catch(function () { throw apiError(navigator.onLine === false ? 'offline' : 'server', 'api.json', 'api.json'); })
+      .then(function (r) { return r.ok ? r.json().catch(function () { return null; }) : null; })
+      .then(function (j) { fixedApi = originOnly(j && j.api); })
+      .then(function () { clearTimeout(prazo); }, function (e) { clearTimeout(prazo); throw e; });
+  }
+
+  var GET_TIMEOUT_MS = 8000;
+  var POST_TIMEOUT_MS = 20000;
+
+  // `kind` diz a causa para a tela; `message` segue `http_NNN`, que as telas já leem.
+  function apiError(kind, message, path) {
+    var e = new Error(message);
+    e.kind = kind;
+    e.path = path;
+    return e;
+  }
+
+  function httpKind(status) {
+    if (status === 429) return 'limit';
+    if (status === 401 || status === 403 || status === 404) return expired() ? 'expired' : 'auth';
+    return 'server';
+  }
+
+  function networkKind(ctx) {
+    if (navigator.onLine === false) return 'offline';
+    return !fixedApi && /\.trycloudflare\.com$/i.test(new URL(ctx.api).hostname) ? 'oldLink' : 'unreachable';
   }
 
   function api(ctx, method, path, body) {
     var headers = { 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
-    var opts = { method: method, headers: headers, cache: 'no-store' };
+    var ctl = new AbortController();
+    var opts = { method: method, headers: headers, cache: 'no-store', signal: ctl.signal };
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    var prazo = setTimeout(function () { ctl.abort(); }, method === 'GET' ? GET_TIMEOUT_MS : POST_TIMEOUT_MS);
     return fetch(ctx.api.replace(/\/$/, '') + '/v1/miniapp/' + path, opts).then(function (r) {
-      if (!r.ok) throw new Error('http_' + r.status);
+      if (!r.ok) throw apiError(httpKind(r.status), 'http_' + r.status, path);
       return r.json();
+    }).then(function (json) {
+      clearTimeout(prazo);
+      if (retry.path === path) { retry.path = ''; retry.count = 0; }
+      return json;
+    }, function (erro) {
+      clearTimeout(prazo);
+      throw erro && erro.kind ? erro : apiError(networkKind(ctx), 'network', path);
     });
   }
 
-  // Fase 3 do redesign: `retry` opcional — quando a falha é plausivelmente temporária (rede,
-  // backend fora do ar), oferece tentar de novo sem precisar fechar/reabrir a Mini App.
-  function showFallback(msg, retry) {
+  // Falha passageira tenta de novo sozinha, com espera crescente; a volta da rede ou da tela
+  // antecipa. A contagem só zera quando a rota que falhou responde.
+  var RETRY_MS = [2000, 4000, 8000, 15000];
+  var RETRY_KINDS = { offline: 1, unreachable: 1, oldLink: 1, limit: 1, server: 1 };
+  var retry = { timer: null, run: null, count: 0, path: '' };
+
+  function cancelRetry() {
+    if (retry.timer) clearTimeout(retry.timer);
+    retry.timer = null;
+    retry.run = null;
+  }
+
+  function scheduleRetry(erro, tentar) {
+    if (retry.path !== erro.path) { retry.path = erro.path || ''; retry.count = 0; }
+    var espera = RETRY_MS[Math.min(retry.count, RETRY_MS.length - 1)];
+    retry.count += 1;
+    retry.run = tentar;
+    retry.timer = setTimeout(tentar, espera);
+  }
+
+  function retryNow() { if (retry.run && !document.hidden) retry.run(); }
+
+  var ERROR_TEXT = { offline: 'errOffline', unreachable: 'errUnreachable', oldLink: 'errOldLink', limit: 'errLimit',
+                     server: 'errServer', auth: 'errAuth', expired: 'sessionExpired' };
+
+  // `erro`: texto pronto, ou o erro que a tela recebeu. Erro sem `kind` não veio da rede: é
+  // defeito da própria tela, e dizer "sem conexão" mandaria o dono procurar no lugar errado.
+  function showFallback(erro, tentarDeNovo) {
+    cancelRetry();
     var s = screenNode(); clear(s);
-    s.appendChild(el('p', 'err', msg || L.offline));
-    if (typeof retry === 'function') {
-      var tentar = iconLabel('button', 'undo', L.retry);
-      tentar.onclick = retry;
-      s.appendChild(tentar);
+    var kind = (erro && erro.kind) || '';
+    s.appendChild(el('p', 'err', typeof erro === 'string' ? erro : L[ERROR_TEXT[kind] || 'errInternal']));
+    if (typeof tentarDeNovo === 'function' && kind !== 'expired') {
+      var tentar = function () {
+        cancelRetry();
+        clear(screenNode());
+        document.getElementById('foot').hidden = true;
+        tentarDeNovo();
+      };
+      var botao = iconLabel('button', 'undo', L.retry);
+      botao.onclick = tentar;
+      s.appendChild(botao);
+      if (RETRY_KINDS[kind]) scheduleRetry(erro, tentar);
     }
     var foot = document.getElementById('foot'); foot.hidden = false;
     var btn = document.getElementById('btn-close'); btn.textContent = L.close;
@@ -504,7 +610,7 @@
         stateBar.appendChild(autoBtn);
         root.appendChild(stateBar);
       }
-    }).catch(function () { limpar(); h.fallback(undefined, function () { renderScreen(ctx); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { renderScreen(ctx); }); });
   };
 
 
@@ -518,17 +624,48 @@
     plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' }
   };
 
+  // Aprova sem fechar o app: outros pedidos podem estar esperando na mesma aba.
+  function executePlan(ctx, card, botao) {
+    tg.showConfirm(L.planConfirm + ' ' + L.planExecute + '?', function (ok) {
+      if (!ok) return;
+      botao.disabled = true;
+      api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: 'execute', feedback: '' })
+        .then(function () { showToast(L.planSent, 'success'); })
+        .catch(function (erro) {
+          var status = String((erro && erro.message) || '').replace('http_', '');
+          showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
+        })
+        .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
+    });
+  }
+
+  function planActions(ctx, h, card) {
+    var abrir = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: 'plan', card: card.id }); };
+    var barra = h.el('div', 'action-buttons');
+    var executar = h.el('button', 'btn-primary', L.planExecute);
+    executar.onclick = function () { executePlan(ctx, card, executar); };
+    var modificar = h.el('button', 'btn-secondary', L.planModify);
+    modificar.onclick = abrir;
+    var ver = h.el('button', 'btn-secondary', L.openDecision);
+    ver.onclick = abrir;
+    [executar, modificar, ver].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
+    return barra;
+  }
+
   function actionCard(ctx, h, card) {
     var meta = KIND_META[card.kind] || { icon: 'alert-triangle', title: card.kind, sub: '' };
-    var box = h.el('button', 'action-card action-card-' + card.kind);
-    box.type = 'button';
+    var plano = card.kind === 'plan';
+    var box = h.el(plano ? 'section' : 'button', 'action-card action-card-' + card.kind);
+    if (!plano) box.type = 'button';
     var marca = h.el('span', 'action-icon');
     marca.appendChild(h.icon(meta.icon));
     box.appendChild(marca);
     var textos = h.el('span', 'action-texts');
     textos.appendChild(h.el('span', 'action-title', L[meta.title] || meta.title));
-    if (meta.sub) textos.appendChild(h.el('span', 'action-sub', L[meta.sub]));
+    var sub = card.label || (meta.sub ? L[meta.sub] : '');
+    if (sub) textos.appendChild(h.el('span', 'action-sub', sub));
     box.appendChild(textos);
+    if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
     box.appendChild(h.el('span', 'action-open', L.openDecision));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
     return box;
@@ -568,7 +705,7 @@
           porSessao[sessionId].forEach(function (card) { root.appendChild(actionCard(ctx, h, card)); });
         });
       });
-    }).catch(function () { limpar(); h.fallback(undefined, function () { SCREENS.actions(ctx, root, h); }); });
+    }).catch(function (erro) { limpar(); h.fallback(erro, function () { renderScreen(ctx); }); });
   };
 
   // Fase 1 do redesign (plano pos-Arco-C): shell de navegacao. `home`/`status`/`config` sao as
@@ -620,7 +757,10 @@
   }
 
   function helpers(ctx) {
-    return { el: el, clear: clear, api: api, L: L, fallback: showFallback, icon: icon,
+    var meu = screenToken;
+    // Erro que chega depois de o dono trocar de tela não toma a tela nova.
+    var fallback = function (erro, tentar) { if (meu === screenToken) showFallback(erro, tentar); };
+    return { el: el, clear: clear, api: api, L: L, fallback: fallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
              every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
              poll: poll,
@@ -650,11 +790,14 @@
   // proposito. Sem este aviso, live e home paravam de atualizar em silencio.
   var INITDATA_MAX_AGE_S = 3600;
   var avisoVencido = false;
-  function avisarSeVencido() {
+  function expired() {
     var auth = 0;
     try { auth = Number(new URLSearchParams((tg && tg.initData) || '').get('auth_date') || 0); }
     catch (e) { auth = 0; }
-    if (avisoVencido || !auth || (Date.now() / 1000 - auth) < INITDATA_MAX_AGE_S - 30) return;
+    return !!auth && (Date.now() / 1000 - auth) >= INITDATA_MAX_AGE_S - 30;
+  }
+  function avisarSeVencido() {
+    if (avisoVencido || !expired()) return;
     avisoVencido = true;
     showToast(L.sessionExpired, 'danger');
   }
@@ -684,6 +827,7 @@
 
   function renderScreen(ctx) {
     stopTimers();
+    cancelRetry();
     currentCtx = ctx;
     var s = screenNode();
     // Fase 3 do redesign: fade sutil ao trocar de tela — opacidade a 0, troca o conteudo, remove
@@ -706,11 +850,18 @@
     if (!tg || !tg.initData) { showFallback(L.notTelegram); return; }
     tg.ready();
     try { tg.expand(); } catch (e) { /* opcional */ }
-    document.getElementById('loading').textContent = L.connecting;
+    var aviso = document.getElementById('loading');
+    if (!aviso) { aviso = el('p'); aviso.id = 'loading'; screenNode().appendChild(aviso); }
+    aviso.textContent = L.connecting;
+    loadFixedApi().then(connect, function (erro) { showFallback(erro, boot); });
+  }
+
+  function connect() {
     var ctx = parseHash();
+    if (fixedApi) ctx.api = fixedApi;
     if (!apiOk(ctx.api)) { showFallback(L.badApi); return; }
     api(ctx, 'GET', 'whoami').then(function (who) {
-      if (!who || who.ok !== true) throw new Error('whoami');
+      if (!who || who.ok !== true) throw apiError('server', 'whoami', 'whoami');
       if (who.protocol_version !== PROTOCOL_VERSION) { showFallback(L.proto); return; }
       // Cruzamento: o servidor diz qual host publico acredita ser. Divergencia = aborta.
       if (who.api_url && who.api_url.replace(/\/$/, '') !== ctx.api.replace(/\/$/, '')) {
@@ -722,8 +873,10 @@
       if (!ctx.screen) ctx.screen = 'home';
       setBadge(L[ctx.screen] || '');
       renderScreen(ctx);
-    }).catch(function () { showFallback(L.offline, boot); });
+    }).catch(function (erro) { showFallback(erro, boot); });
   }
 
+  window.addEventListener('online', retryNow);
+  document.addEventListener('visibilitychange', retryNow);
   document.addEventListener('DOMContentLoaded', boot);
 })();
