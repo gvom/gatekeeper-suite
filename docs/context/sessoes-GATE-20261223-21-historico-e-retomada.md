@@ -1,0 +1,38 @@
+# GATE-20261223-21 — Histórico e retomada de sessões
+
+**Estado:** aberto. **Fase:** 9. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+
+## Pedido
+
+Ver o histórico de sessões, concluídas ou não, e retomar as não concluídas mesmo encerradas.
+
+## Causa
+
+- Não existe índice de sessões passadas; todas as rotas exigem sessão viva. `session_spawn.build_argv` não aceita `--resume`.
+- Varrer transcripts a cada consulta é inviável: 250 arquivos passaram de 100 s.
+- `GATEKEEPER_MINIAPP_SPAWN` está `false` nesta máquina; o dono autorizou ligar.
+
+## Mudança
+
+- `suite_core/session_history.py`: sid, pasta, título redigido, início, fim, resultado; 30 dias; sem prompts. Alimentado por SessionStart/Stop/SessionEnd.
+- `GET sessions-history` paginado; tela com filtro.
+- `POST sessions-reopen/<sid>`: `claude --resume` na pasta do índice, reusando `session_spawn` (lista de pastas, env filtrado, sem shell).
+- Recusa sessão viva, concluída, sem transcript ou em pasta não permitida. A pasta nunca vem do cliente.
+
+## Testes
+
+- Cada recusa; paginação; limpeza aos 30 dias; sessões `sdk-*` e `.claude-mem` fora.
+
+## Risco
+
+Médio: abre processo no PC por comando remoto. Limite de 3/min mantido.
+
+## Aceite
+
+- [ ] Não concluída e fechada reabre; concluída não oferece.
+
+## Execução
+
+- Baseline vermelha: pendente.
+- Commit: pendente.
+- Gate ao vivo: pendente.
