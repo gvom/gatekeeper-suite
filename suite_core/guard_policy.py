@@ -49,6 +49,13 @@ _CODE_WRITES = re.compile(
     r"|rmtree|shutil|subprocess|system|popen|exec|eval|getattr|__import__|importlib|truncate|append"
     r"File|copy|touch|sqlite", re.IGNORECASE)
 
+# Modulos da suite que mudam o regime ou respondem por quem decide: chamados de codigo embutido, valem
+# tanto quanto a CLI. Citar o nome so para ler o arquivo nao conta (`only_reads`).
+_STATE_MODULES = re.compile(
+    r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
+    r"decision_inbox|stopped_card|session_outcome|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
+    r"import\s+(?:un)?install)\b")
+
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.
 _CLI_READ = {
     "status": None, "decisions": None, "logs": None, "metrics": None, "explain": None,
@@ -60,8 +67,8 @@ _CLI_READ = {
 _CLI_MUTATING_FLAGS = ("--repair", "--set", "--unset", "--preset", "--apply", "--fix")
 _GK_READ = {"validate", "check", "config"}
 _SUITE_SCRIPTS = frozenset({"suite_cli.py", "gatekeeper.py", "install.py", "uninstall.py",
-                            "harden_gatekeeper.py"})
-_PHASE_FLAGS = frozenset({"--session", "--evidence", "--error"})
+                            "harden_gatekeeper.py", "manifest_bootstrap.py", "stop_verifier.py"})
+_PHASE_FLAGS = frozenset({"--session", "--evidence", "--error", "--reason"})
 
 
 def config_relative(value: str, config: str, cwd: str = "") -> Optional[str]:
@@ -131,6 +138,8 @@ def _cli_reads(script: str, args: Sequence[str]) -> bool:
         forma = [a.lower() for a in args]
         return (len(forma) == 1 and forma[0] in _GK_READ | {"floor", "autonomous", "auto"}
                 or forma in (["autonomous", "status"], ["auto", "status"]))
+    if nome in ("manifest_bootstrap.py", "stop_verifier.py"):
+        return False  # hooks: agem pelo que chega na entrada, sem argumento nenhum
     if any(a in ("-h", "--help") for a in args):
         return True
     if nome in ("install.py", "uninstall.py", "harden_gatekeeper.py"):
@@ -368,6 +377,10 @@ def _segment_hits(seg: Segment, pasta: str, config: str, is_state: Callable[[str
         return True
     interprete = _PYTHONS.match(seg.name) or seg.name in ("node", "perl", "ruby", "deno", "bun")
     embutido = interprete and re.match(r"-(?:c|e|p|-eval)$", seg.argv[1] if len(seg.argv) > 1 else "")
+    if _PYTHONS.match(seg.name) and "-c" in seg.argv[1:-1]:
+        trecho = seg.argv[seg.argv.index("-c") + 1]
+        if _STATE_MODULES.search(trecho) and not only_reads(trecho):
+            return True
     # Codigo na propria linha que so le: analisar estado e transcript e trabalho comum.
     if embutido:
         codigo = " ".join(seg.argv[2:])

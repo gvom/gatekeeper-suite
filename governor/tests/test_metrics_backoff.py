@@ -124,10 +124,12 @@ class BlindPolicyTests(GovernorTestCase):
         self.assertTrue(store.read().allows_execution())
 
     def test_an_existing_pause_is_never_released_by_going_blind(self):
-        from governor.tests.fakes import FakeProvider, base_dt
+        from datetime import datetime, timedelta, timezone
+        from governor.tests.fakes import FakeProvider
         provider = FakeProvider()
         monitor, store = self._monitor(provider)
-        provider.set(99.0, base_dt())
+        # Reset no futuro: com ele no passado a pausa sai pelo reset, nao pela cegueira.
+        provider.set(99.0, datetime.now(timezone.utc) + timedelta(hours=2))
         monitor.run_once()
         self.assertTrue(store.read().is_paused())
         provider.fail()

@@ -9,12 +9,14 @@ import sys
 import re
 import time
 from datetime import datetime, timezone
+from dataclasses import replace
 from typing import Dict, Optional
 
 from suite_core.locks import pid_alive as _pid_alive, pid_reused as _pid_reused
+from suite_core.i18n import tr
 from suite_core.support import rotate_log
 from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
-from .config import GovernorConfig, ensure_governor_dir, load_config
+from .config import GovernorConfig, ensure_governor_dir, governor_enabled, load_config
 from .decision import PauseDecisionEngine
 from .inflight import InflightTracker
 from .metrics import (MetricsUnavailable, UsageMetricsProvider, UsageSnapshot,
@@ -157,6 +159,10 @@ class SingleInstanceLock:
 
 
 RATE_LIMIT_MEMORY_S = 600.0
+# Uma tentativa pode levar isto: renovacao do token (120 s) mais a consulta.
+ATTEMPT_MAX_S = 180.0
+WAKE_RETRY_S = 10.0
+MIN_BLIND_FAILURES = 3
 
 
 class Monitor:
@@ -164,7 +170,11 @@ class Monitor:
         self._config = config or load_config()
         self._clock = clock
         self._last_heartbeat: Optional[float] = None
-        self._last_successful_metrics = self._clock()
+        # Cegueira medida em tempo acordado (GATE-20261223-18).
+        self._last_attempt = self._clock()
+        self._expected_wait_s = max(1.0, self._config.monitoring_interval_ms / 1000.0)
+        self._blind_s = 0.0
+        self._just_woke = self._login_notified = False
         self._pause_started_at: Optional[float] = None
         self._inflight = inflight or InflightTracker(self._config)
         self._provider = provider or UsageMetricsProvider(self._config)
@@ -249,7 +259,7 @@ class Monitor:
             return humanize(iso, lang=cls._ui_lang())
         except Exception:
             if not iso:
-                return "desconhecido"
+                return tr("desconhecido", "unknown")
             try:
                 return datetime.fromisoformat(str(iso)).astimezone().strftime("%d/%m %H:%M")
             except (TypeError, ValueError):
@@ -269,7 +279,7 @@ class Monitor:
         mapa mantem o nome cru: melhor que inventar rotulo.
         """
         if not window:
-            return "desconhecida"
+            return tr("desconhecida", "unknown")
         rotulos = cls._WINDOW_LABELS.get(str(window))
         if not rotulos:
             return str(window)
@@ -284,19 +294,25 @@ class Monitor:
         de um subagente. Isso é fato de instalação, não estimativa.
         """
         linhas = [
-            "⏸ Governor: pausa preventiva.",
-            f"Motivo: {reason or 'nao informado'}",
-            f"Recurso: janela {self._window_label(window)} em {utilization:.0f}%",
-            f"Reset previsto: {self._clock_text(reset_at)}",
-            "Abrangência: agente principal e subagentes — a barreira retém qualquer chamada "
-            "de ferramenta.",
-            "Estado preservado: a pausa, o motivo e o reset ficam no estado do governor, e cada "
-            "chamada retida ganha o próprio registro de recuperação.",
+            tr("⏸ Governor: pausa preventiva.", "⏸ Governor: preventive pause."),
+            tr("Motivo: {motivo}", "Reason: {motivo}",
+               motivo=reason or tr("não informado", "not given")),
+            tr("Recurso: janela {janela} em {uso:.0f}%", "Resource: {janela} window at {uso:.0f}%",
+               janela=self._window_label(window), uso=utilization),
+            tr("Reset previsto: {quando}", "Expected reset: {quando}", quando=self._clock_text(reset_at)),
+            tr("Abrangência: agente principal e subagentes — a barreira retém qualquer chamada "
+               "de ferramenta.",
+               "Scope: main agent and subagents — the barrier holds every tool call."),
+            tr("Estado preservado: a pausa, o motivo e o reset ficam no estado do governor, e cada "
+               "chamada retida ganha o próprio registro de recuperação.",
+               "Preserved state: the pause, its reason and the reset stay in the governor state, and "
+               "each held call gets its own recovery record."),
         ]
         tarefas = self._interrupted_tasks()
         if tarefas:
-            linhas.insert(1, f"Tarefa interrompida: {tarefas}")
-        linhas.append("Esta pausa não representa conclusão da tarefa.")
+            linhas.insert(1, tr("Tarefa interrompida: {t}", "Interrupted task: {t}", t=tarefas))
+        linhas.append(tr("Esta pausa não representa conclusão da tarefa.",
+                         "This pause does not mean the task is finished."))
         return "\n".join(linhas)
 
     def _resume_text(self, *, reset_detected: bool, window: Optional[str],
@@ -307,24 +323,26 @@ class Monitor:
         `released` conta chamadas retidas na barreira, não agentes: a suite não tem como contar
         subagentes, e dizer "N subagentes reativados" seria um número inventado.
         """
-        gatilho = ("reset da janela confirmado" if reset_detected
-                   else "teto de uso elevado na configuracao" if teto_subiu
-                   else "capacidade disponivel novamente")
+        gatilho = (tr("reset da janela confirmado", "window reset confirmed") if reset_detected
+                   else tr("teto de uso elevado na configuração", "usage ceiling raised in the settings")
+                   if teto_subiu else tr("capacidade disponível novamente", "capacity available again"))
         linhas = [
-            "▶ Governor: execução retomada.",
-            f"Condição satisfeita: {gatilho} (janela {self._window_label(window)}, "
-            f"uso {utilization:.0f}%)",
-            f"Chamadas retidas liberadas: {released}",
+            tr("▶ Governor: execução retomada.", "▶ Governor: execution resumed."),
+            tr("Condição satisfeita: {gatilho} (janela {janela}, uso {uso:.0f}%)",
+               "Condition met: {gatilho} ({janela} window, usage {uso:.0f}%)",
+               gatilho=gatilho, janela=self._window_label(window), uso=utilization),
+            tr("Chamadas retidas liberadas: {n}", "Held calls released: {n}", n=released),
         ]
         tarefas = self._interrupted_tasks()
         if tarefas:
-            linhas.append(f"Tarefa em continuação: {tarefas}")
+            linhas.append(tr("Tarefa em continuação: {t}", "Task continuing: {t}", t=tarefas))
         abandonadas = self._abandoned_count()
         if abandonadas:
-            linhas.append(f"Precisa replanejamento: {abandonadas} chamada(s) desistiram de "
-                          "esperar antes da retomada.")
+            linhas.append(tr(
+                "Precisa replanejamento: {n} chamada(s) desistiram de esperar antes da retomada.",
+                "Needs replanning: {n} call(s) gave up waiting before the resume.", n=abandonadas))
         if erro:
-            linhas.append(f"Erro durante a retomada: {erro}")
+            linhas.append(tr("Erro durante a retomada: {e}", "Error while resuming: {e}", e=erro))
         return "\n".join(linhas)
 
     @staticmethod
@@ -405,11 +423,47 @@ class Monitor:
             # endpoint voltava a recusar ~6 min depois. Por um tempo apos a recusa, metade do ritmo.
             ultima = getattr(self, "_last_rate_limited_at", None)
             if ultima is not None and self._clock() - ultima < RATE_LIMIT_MEMORY_S:
+                self._expected_wait_s = 2.0 * base
                 return 2.0 * base
+            self._expected_wait_s = base
             return base
+        if self._just_woke:
+            # A rede costuma voltar segundos depois do computador.
+            self._expected_wait_s = min(base, WAKE_RETRY_S)
+            return self._expected_wait_s
         retry_after = getattr(self._provider, "_retry_after", None)
-        return max(base, backoff_seconds(self._metrics_failures, base=base,
-                                         retry_after=retry_after))
+        self._expected_wait_s = max(base, backoff_seconds(self._metrics_failures, base=base,
+                                                          retry_after=retry_after))
+        return self._expected_wait_s
+
+    def _count_blind_time(self) -> None:
+        """Soma o tempo ACORDADO sem leitura. Um salto maior que o esperado entre duas tentativas e
+        o computador suspenso: dormir nao e ficar cego, e a contagem recomeca."""
+        agora = self._clock()
+        passou = agora - self._last_attempt
+        self._last_attempt = agora
+        self._just_woke = passou > 3.0 * self._expected_wait_s + ATTEMPT_MAX_S
+        if self._just_woke:
+            self._blind_s, self._metrics_failures = 0.0, 0
+        else:
+            self._blind_s += passou
+
+    def _saw_metrics(self) -> None:
+        self._last_attempt = self._clock()
+        self._blind_s = 0.0
+        self._just_woke = self._login_notified = False
+
+    def _stand_down(self) -> None:
+        """Governor desligado pelo dono: nao consulta uso e apaga a pausa que ficou gravada."""
+        if self._store.read().pause_recorded():
+            self._store.mark_running()
+            self._inflight.clear()
+            _log(self._config, "RESUME reason=governor_disabled")
+        self._store.touch_monitor(package_version(), pid=os.getpid())
+        self._saw_metrics()
+        self._metrics_failures = 0
+        self._last_seen_utilizations = {}
+        self._pause_started_at = None
 
     def blind_pause_after_s(self) -> float:
         """Quanto tempo sem leitura boa conta como cegueira de verdade.
@@ -420,7 +474,55 @@ class Monitor:
         """
         return max(90.0, 3.0 * self._config.monitoring_interval_ms / 1000.0)
 
+    def _known_utilizations(self, state) -> Dict[str, Optional[float]]:
+        """Ultima leitura de cada janela; monitor recem-iniciado usa a que ficou gravada."""
+        if self._last_seen_utilizations:
+            return self._last_seen_utilizations
+        gravadas = {n: j for n, j in (state.windows or {}).items() if isinstance(j, dict)}
+        return {n: j.get("utilization") for n, j in gravadas.items()
+                if isinstance(j.get("utilization"), (int, float))
+                and not self._reset_previsto_passou(replace(state, expected_reset_at=j.get("resetsAt")))}
+
+    def _release_blind(self, state) -> bool:
+        """Solta uma pausa sem conseguir medir: o reset previsto passou, ou a cegueira durou demais."""
+        pressao = state.pressure_window
+        outras = [n for n, u in self._known_utilizations(state).items()
+                  if n != pressao and u is not None and u >= self._engine.threshold_for(n)]
+        if self._reset_previsto_passou(state) and not outras:
+            self._store.mark_running()
+            motivo, texto = "reset_expected", tr(
+                "▶ Governor: execução retomada. O horário previsto do reset já passou; "
+                "o uso será conferido assim que a consulta voltar.",
+                "▶ Governor: execution resumed. The expected reset time has passed; "
+                "usage will be checked as soon as the reading is back.")
+        elif (self._config.metrics_failopen_after_ms and self._metrics_failures >= MIN_BLIND_FAILURES
+              and self._blind_s * 1000.0 >= self._config.metrics_failopen_after_ms):
+            self._store.mark_failed("metrics unavailable beyond explicit fail-open timeout")
+            motivo, texto = "metrics_timeout", tr(
+                "Governor: pausa liberada após {min} min sem métricas; o uso não pôde ser verificado.",
+                "Governor: pause released after {min} min without metrics; usage could not be verified.",
+                min=int(self._blind_s // 60))
+        else:
+            return False
+        # A leitura velha nao pode pausar de novo: era ela que fazia pausar e liberar em circulo.
+        self._last_seen_utilizations = {}
+        self._pause_started_at = None
+        _log(self._config, f"RESUME reason={motivo} window={pressao} cego_s={int(self._blind_s)}")
+        self._notify(texto, "recovery", critical=True)
+        return True
+
+    def _notify_login(self, error: Exception) -> None:
+        if self._login_notified or not str(error).startswith(("accessToken missing", "credentials unreadable")):
+            return
+        self._login_notified = True
+        self._notify(tr(
+            "Governor: não consigo ler o uso porque o Claude Code está sem login neste computador. "
+            "Rode /login no terminal.",
+            "Governor: I cannot read usage because Claude Code is logged out on this computer. "
+            "Run /login in the terminal."), "recovery", critical=True)
+
     def _metrics_failure(self, error: Exception) -> None:
+        self._count_blind_time()
         state = self._store.read()
         self._metrics_failures += 1
         self._last_rate_limited_at = self._clock()
@@ -429,8 +531,8 @@ class Monitor:
         except Exception:
             pass
         _log(self._config, f"metrics unavailable ({error}); preserving state")
-        cego_ha = self._clock() - self._last_successful_metrics
-        if not state.is_paused() and cego_ha >= self.blind_pause_after_s():
+        self._notify_login(error)
+        if not state.is_paused() and self._blind_s >= self.blind_pause_after_s():
             # Going blind is not permission. If the last thing seen was near a ceiling, hold:
             # 601 times in production the monitor lost the metric and carried on, and the
             # window where it could not see was exactly the window where it could not protect.
@@ -457,17 +559,13 @@ class Monitor:
                     "usagePercentage": round(last[worst], 2),
                 })
                 self._notify(
-                    f"Governor: metricas indisponiveis com {worst} em {last[worst]:.0f}%. "
-                    f"Pausando por precaucao ate poder verificar.", "pause")
+                    tr("Governor: não consigo ler o uso, e a última leitura de {w} era {p:.0f}%. "
+                       "Pausei por precaução até conseguir verificar.",
+                       "Governor: I cannot read the usage, and the last {w} reading was {p:.0f}%. "
+                       "Paused as a precaution until I can check it.", w=worst, p=last[worst]), "pause")
         if state.is_paused():
             self._store.mark_metrics_unavailable()
-            elapsed_ms = (self._clock() - self._last_successful_metrics) * 1000.0
-            if self._config.metrics_failopen_after_ms and elapsed_ms >= self._config.metrics_failopen_after_ms:
-                self._store.mark_failed("metrics unavailable beyond explicit fail-open timeout")
-                self._notify(
-                    "Governor: pausa liberada após o timeout de segurança sem métricas; o uso não pôde ser verificado.",
-                    "recovery", critical=True,
-                )
+            self._release_blind(state)
 
     # Sem health depois de uma tentativa de partida, o daemon espera isto antes de tentar DE
     # NOVO: sem o freio, um broker que morre antes de anunciar (credencial ausente no ambiente
@@ -684,9 +782,12 @@ class Monitor:
                 if not loja.claim_notification(manifesto.session_id, self._IDLE_NOTICE_KEY):
                     continue
                 feitas = sum(1 for f in manifesto.phases if f.status == "done")
-                texto = (f"⏳ Sessao {manifesto.session_id[:12]} inativa ha "
-                         f"{int(idade_s // 60)}min — fases {feitas}/{len(manifesto.phases)}, "
-                         f"ultimo estado: {manifesto.state}")
+                texto = tr("⏳ Sessão {sid} inativa há {min}min — fases {feitas}/{total}, "
+                           "último estado: {estado}",
+                           "⏳ Session {sid} idle for {min}min — phases {feitas}/{total}, "
+                           "last state: {estado}",
+                           sid=manifesto.session_id[:12], min=int(idade_s // 60), feitas=feitas,
+                           total=len(manifesto.phases), estado=manifesto.state)
                 enviado = False
                 try:
                     from .remote import miniapp_notify_row
@@ -718,9 +819,10 @@ class Monitor:
             nova = should_notify()
             if nova:
                 self._notify(
-                    f"⬆ Gatekeeper Suite {nova} disponivel.\n"
-                    "Aplicar continua sendo um comando seu: "
-                    "`gatekeeper-suite update --apply`.",
+                    tr("⬆ Gatekeeper Suite {v} disponível.\n"
+                       "Aplicar continua sendo um comando seu: `gatekeeper-suite update --apply`.",
+                       "⬆ Gatekeeper Suite {v} is available.\n"
+                       "Applying it stays your command: `gatekeeper-suite update --apply`.", v=nova),
                     "update")
                 mark_notified(nova)
         except Exception as erro:
@@ -734,12 +836,15 @@ class Monitor:
         self._sweep_abandoned_runs()
         self._notice_idle_runs()
         self._check_for_updates()
+        if not governor_enabled():
+            self._stand_down()
+            return
         try:
             snapshot = self._provider.fetch_usage()
         except MetricsUnavailable as error:
             self._metrics_failure(error)
             return
-        self._last_successful_metrics = self._clock()
+        self._saw_metrics()
         self._metrics_failures = 0
         try:
             self._provider.note_success()
@@ -885,11 +990,13 @@ class Monitor:
             # carimbo de maquina no meio de uma frase escrita para uma pessoa. Agora e a mesma
             # formatacao da notificacao de pausa, no fuso local e por extenso.
             _reset = self._reset_at_iso(window) or current.expected_reset_at
-            _uso = f"{window.utilization:.0f}%" if window else "indisponível"
+            _uso = f"{window.utilization:.0f}%" if window else tr("indisponível", "unavailable")
             self._notify(
-                f"⏳ Governor: ainda pausado.\n"
-                f"Recurso: janela {self._window_label(pressure)} em {_uso}\n"
-                f"Reset previsto: {self._clock_text(_reset)}",
+                tr("⏳ Governor: ainda pausado.\nRecurso: janela {janela} em {uso}\n"
+                   "Reset previsto: {quando}",
+                   "⏳ Governor: still paused.\nResource: {janela} window at {uso}\n"
+                   "Expected reset: {quando}",
+                   janela=self._window_label(pressure), uso=_uso, quando=self._clock_text(_reset)),
                 "heartbeat",
             )
 

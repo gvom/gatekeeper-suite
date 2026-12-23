@@ -77,7 +77,7 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     ("http", r"TIMEOUT$", "timeouts"),
     # ── limites de uso ──────────────────────────────────────────────────────
     ("governor", r"_(FILE_PATH|DIR_PATH|PATH)$", "arquivos"),
-    ("governor", r"^GOVERNOR_(MAXIMUM_USAGE_PERCENTAGE|MAX_USAGE_|USAGE_HYSTERESIS"
+    ("governor", r"^GOVERNOR_(ENABLED|MAXIMUM_USAGE_PERCENTAGE|MAX_USAGE_|USAGE_HYSTERESIS"
                  r"|MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME)", "limiares"),
     ("governor", r"^GOVERNOR_(SAFETY_MARGIN_MS|RESUME_HORIZON_FACTOR|BURN_RATE_WINDOW_MS"
                  r"|MINIMUM_SAMPLES_FOR_PREDICTION|MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST)$",

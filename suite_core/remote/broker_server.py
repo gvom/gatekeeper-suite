@@ -39,6 +39,7 @@ from .broker_protocol import (
     PROTOCOL_VERSION,
     BrokerProtocolError,
     CursorGap,
+    TelegramUnreachable,
     UpdatesReadRequest,
     UpdatesReadResponse,
     error_payload,
@@ -56,6 +57,13 @@ NO_SUCCESS_MAX_S = 300.0
 # Um tique a cada TICK_S; salto maior que SUSPEND_GAP_S entre dois deles e o computador suspenso.
 TICK_S = 5.0
 SUSPEND_GAP_S = 30.0
+# Fora de alcance (GATE-20261223-26): falhas de rede seguidas por este tempo, ou silencio maior que
+# um long-poll inteiro. Uma oscilacao de poucos segundos nao desvia ninguem para o terminal.
+REACH_FAIL_S = 5.0
+REACH_SILENCE_S = 45.0
+# Depois de uma falha, a pesca seguinte e curta: confirma a queda em segundos, nao em outro long-poll.
+CONFIRM_TIMEOUT_S = 5
+POLL_WAIT_HTTP_MAX_S = 35.0
 # Cadência do long-poll interno do /v1/updates/read enquanto espera update novo.
 READ_WAIT_STEP_S = 0.2
 # "Atividade recente" para o dreno do shutdown: leitura aberta agora, ou heartbeat neste prazo.
@@ -155,6 +163,11 @@ class BrokerServer:
         self._relogio_lock = threading.Lock()
         self._ultimo_ok = self._ultimo_tique = clock()
         self._suspenso_s = 0.0
+        # Ultima resposta de qualquer tipo, 409 e 429 inclusive: prova de rede, nao de fila lida.
+        self._ultimo_contato = self._ultimo_ok
+        self._suspenso_contato_s = 0.0
+        self._falhas_rede = 0
+        self._rede_fora_desde = 0.0
         self.port: Optional[int] = None
 
     # ── ciclo de vida ────────────────────────────────────────────────────────
@@ -259,13 +272,15 @@ class BrokerServer:
     def _tique(self) -> None:
         with self._relogio_lock:
             agora = self._clock()
-            self._suspenso_s += self._lacuna_s(agora)
+            lacuna = self._lacuna_s(agora)
+            self._suspenso_s += lacuna
+            self._suspenso_contato_s += lacuna
             self._ultimo_tique = agora
 
     def _marca_pesca_ok(self) -> None:
         with self._relogio_lock:
-            self._ultimo_ok = self._ultimo_tique = self._clock()
-            self._suspenso_s = 0.0
+            self._ultimo_ok = self._ultimo_tique = self._ultimo_contato = self._clock()
+            self._suspenso_s = self._suspenso_contato_s = 0.0
 
     def _sem_resposta_s(self) -> float:
         """Segundos acordado sem resposta do Telegram. Hibernar nao e poller travado: encerrar ali
@@ -273,6 +288,31 @@ class BrokerServer:
         with self._relogio_lock:
             agora = self._clock()
             return agora - self._ultimo_ok - self._suspenso_s - self._lacuna_s(agora)
+
+    def _registra_contato(self) -> None:
+        """O Telegram respondeu, ainda que com erro: ha rede."""
+        self._falhas_rede = 0
+        with self._relogio_lock:
+            agora = self._clock()
+            # Consome a lacuna antes de mexer no tique, senao hibernar viraria silencio.
+            self._suspenso_s += self._lacuna_s(agora)
+            self._ultimo_contato = self._ultimo_tique = agora
+            self._suspenso_contato_s = 0.0
+
+    def _silencio_s(self) -> float:
+        """Segundos acordado sem resposta nenhuma do Telegram."""
+        with self._relogio_lock:
+            agora = self._clock()
+            return agora - self._ultimo_contato - self._suspenso_contato_s - self._lacuna_s(agora)
+
+    def _prazo_sonda_s(self) -> float:
+        """Prazo da sonda durante a queda; cresce ate o normal, para uma rede lenta conseguir voltar."""
+        return min(CONFIRM_TIMEOUT_S * 2 ** max(0, self._falhas_rede - 1), POLL_WAIT_HTTP_MAX_S)
+
+    def telegram_unreachable(self) -> bool:
+        if self._falhas_rede >= 2 and self._clock() - self._rede_fora_desde >= REACH_FAIL_S:
+            return True
+        return self._silencio_s() > REACH_SILENCE_S
 
     # ── poller ───────────────────────────────────────────────────────────────
 
@@ -289,10 +329,11 @@ class BrokerServer:
                 # quente — 5-20 req/s na Bot API e uma reescrita do lock por iteracao, ate o
                 # dono mandar algo.
                 primado = bool(self._state.snapshot().get("primed"))
-                espera_ciclo = 0 if not primado else self._poll_wait
+                espera_ciclo = 0 if not primado or self._falhas_rede else self._poll_wait
+                prazo_http = self._prazo_sonda_s() if self._falhas_rede else espera_ciclo + 10
                 # Invariante 1: SEM allowed_updates — a união. O filtro é da leitura.
                 resposta = self._transport(
-                    "getUpdates", {"timeout": espera_ciclo, "offset": offset}, espera_ciclo + 10)
+                    "getUpdates", {"timeout": espera_ciclo, "offset": offset}, prazo_http)
                 ok = isinstance(resposta, dict) and resposta.get("ok") is True
                 if not ok:
                     # Resposta de ERRO nao e "fila verificada vazia": primar aqui reabriria o
@@ -300,6 +341,7 @@ class BrokerServer:
                     # que nao fala com o Telegram. Classifica, loga (o 409 no hibrido e o
                     # sintoma que a Etapa B existe para eliminar — nao pode ser invisivel) e
                     # espera o que o classificador mandar.
+                    self._registra_contato()
                     classe, espera = classify_telegram_response(resposta)
                     codigo = resposta.get("error_code") if isinstance(resposta, dict) else None
                     self._log(f"[BROKER] pesca recusada: {classe} (error_code={codigo})")
@@ -351,6 +393,9 @@ class BrokerServer:
         Sem isto o gate mediu ~1 linha/min por 48min da MESMA classe — ruído que esconde o
         sinal. Com isto: mudança de classe fecha a série anterior com o total ("xN"), e a série
         corrente reafirma presença na 10ª, na 100ª e a cada 1000 repetições."""
+        if not self._falhas_rede:
+            self._rede_fora_desde = self._clock()
+        self._falhas_rede += 1
         classe = _classifica_excecao(erro)
         if classe != self._falha_pesca_classe:
             if self._falhas_pesca_seguidas > 1:
@@ -369,6 +414,7 @@ class BrokerServer:
     def _registra_pesca_ok(self) -> None:
         """Fecha a série de falhas com o total — a recuperação precisa ser tão visível quanto a
         falha, senão o log termina numa linha de erro que já não é verdade."""
+        self._falhas_rede = 0
         if self._falhas_pesca_seguidas > 1:
             self._log(f"[BROKER] pesca normalizou apos {self._falhas_pesca_seguidas} "
                       f"falha(s) {self._falha_pesca_classe}")
@@ -451,6 +497,13 @@ class BrokerServer:
                 else:
                     self._json(404, {"ok": False})
 
+            def _fora_de_alcance(self) -> bool:
+                if not servidor.telegram_unreachable():
+                    return False
+                self._json(503, error_payload(TelegramUnreachable(
+                    "o computador nao consegue falar com o Telegram")))
+                return True
+
             def _bot_api(self) -> None:
                 corpo = self._corpo()
                 try:
@@ -468,6 +521,8 @@ class BrokerServer:
                         timeout = 20
                 except BrokerProtocolError as erro:
                     self._json(403, error_payload(erro))
+                    return
+                if self._fora_de_alcance():
                     return
                 try:
                     resposta = servidor._transport(metodo, params, timeout)
@@ -492,7 +547,8 @@ class BrokerServer:
                                 pedido.consumer, offset=pedido.offset,
                                 allowed_updates=pedido.allowed_updates or None,
                                 limit=pedido.limit)
-                            if updates or servidor._clock() >= prazo or servidor._parar.is_set():
+                            if updates or servidor._clock() >= prazo or servidor._parar.is_set() \
+                                    or servidor.telegram_unreachable():
                                 break
                             servidor._state.touch(pedido.consumer)
                             servidor._parar.wait(READ_WAIT_STEP_S)
@@ -507,6 +563,8 @@ class BrokerServer:
                     # status para um erro so e a divergencia que o broker_protocol existe
                     # para nao ter.
                     self._json(403, error_payload(erro))
+                    return
+                if not updates and self._fora_de_alcance():
                     return
                 self._json(200, UpdatesReadResponse(
                     updates=tuple(updates), next_offset=prox).to_dict())

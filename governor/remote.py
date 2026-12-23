@@ -10,12 +10,17 @@ from typing import Callable, Mapping, Optional, Sequence, Tuple
 
 from suite_core.notifications import NotificationPreferenceStore, NotificationPreferences
 from suite_core.locks import FileLease
-from suite_core import ask_registry, i18n
+from suite_core import ask_registry, i18n, stale_buttons
 from suite_core.remote import polls_directly, telegram_api, telegram_consumer
+from suite_core import remote as _remote_pkg
 from .config import GovernorConfig, load_config
+
+# So existe com o hibrido instalado; no pacote so-legado nada levanta este erro.
+RemoteTransportUnavailable = getattr(_remote_pkg, "RemoteTransportUnavailable", ())
 
 Transport = Callable[[str, dict, int], dict]
 TELEGRAM_LIMIT = 4096
+BROKER_RESTART_S = 30.0
 
 
 def _builtin_transport(method: str, params: dict, timeout: int) -> dict:
@@ -200,6 +205,7 @@ class RemoteInteractionBridge:
             except Exception:
                 return None
             self.last_ask_delivered = True
+            stale_buttons.sweep(lambda antiga: self._clear(transport, antiga), limit=1)
             deadline = time.time() + self._timeout
             ask_registry.opened(nonce, deadline)
             resposta = None
@@ -221,6 +227,7 @@ class RemoteInteractionBridge:
                 cap = poll_cap_s(25)
             except Exception:
                 cap = 25
+        fora_desde = None
         while time.time() < deadline:
             # Arco C (6c): resposta depositada pela Mini App vence a espera. Valor fora das
             # opcoes e descartado — a API valida, mas quem decide revalida.
@@ -237,6 +244,15 @@ class RemoteInteractionBridge:
             wait = int(min(cap, max(1, deadline - time.time())))
             try:
                 updates = transport("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["callback_query"]}, wait + 10)
+                fora_desde = None
+            except RemoteTransportUnavailable as erro:
+                # Queda confirmada pelo broker: o terminal assume ja. Broker fora do ar pode so estar
+                # reiniciando, e ganha um prazo para voltar.
+                updates = {}
+                fora_desde = time.monotonic() if fora_desde is None else fora_desde
+                if (type(erro.__cause__).__name__ == "TelegramUnreachable"
+                        or time.monotonic() - fora_desde >= BROKER_RESTART_S):
+                    return None
             except Exception:
                 updates = {}
             if not isinstance(updates, dict) or not updates.get("ok"):
@@ -262,12 +278,16 @@ class RemoteInteractionBridge:
         return None
 
     def _drop_buttons(self, transport: Transport, message_id: Optional[int]) -> None:
-        if not message_id:
-            return
+        if message_id and not self._clear(transport, message_id):
+            stale_buttons.later(message_id)
+
+    def _clear(self, transport: Transport, message_id: int) -> bool:
+        """False so quando a rede falhou: recusa do Telegram nao melhora tentando de novo."""
         try:
             transport("editMessageReplyMarkup", {"chat_id": self._chat_id, "message_id": message_id, "reply_markup": {"inline_keyboard": []}}, 10)
+            return True
         except Exception:
-            pass
+            return False
 
     def _expire_message(self, transport: Transport, message_id: Optional[int], prompt: str) -> None:
         """Prazo vencido: a mensagem diz onde responder e perde os botoes, que nao tem mais dono."""

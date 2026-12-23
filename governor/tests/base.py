@@ -19,7 +19,8 @@ _PATH_ENVS = (
 # herdavam o modo e exigiam um BROKER vivo — quatro testes de `test_remote.py` reprovavam na
 # máquina do dono e passavam no CI, o mesmo modo de falha documentado abaixo para GOVERNOR_*.
 _TUNING_ENVS = ("GATEKEEPER_REMOTE", "GATEKEEPER_REMOTE_MODE",
-                "GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE")
+                "GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE",
+                "GATEKEEPER_UI_LANGUAGE")
 # Rodada 11: o monitor sobe Ollama/OmniRoute de verdade quando ve sessao viva. Em teste, nunca.
 _SERVICOS_LOCAIS_DESLIGADOS = ("GATEKEEPER_OLLAMA_MANAGE", "GATEKEEPER_OMNIROUTE_MANAGE")
 
@@ -63,6 +64,8 @@ class GovernorTestCase(unittest.TestCase):
         # env acima não desfaz nada.
         for k in _SERVICOS_LOCAIS_DESLIGADOS:
             os.environ[k] = "false"
+        # Os textos conferidos aqui sao os em portugues; sem fixar, valia o idioma de quem roda.
+        os.environ["GATEKEEPER_UI_LANGUAGE"] = "pt"
         self._reset_remote_mode()
         self.cfg = load_config()
 

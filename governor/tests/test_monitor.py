@@ -143,7 +143,7 @@ class TestWatchdogDeInatividade(GovernorTestCase):
             self.ok = ok
             self.enviados = []
 
-        def notify(self, text, event="pause", critical=False):
+        def notify(self, text, event="pause", critical=False, reply_markup=None):
             self.enviados.append((text, event))
             return self.ok
 

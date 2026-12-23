@@ -15,6 +15,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -444,6 +445,9 @@ class EnsureBrokerTests(unittest.TestCase):
     """Unidade do ciclo de vida, com client e starter injetados — sem processo real."""
 
     def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         self.base = Path(tempfile.mkdtemp(prefix="gk-broker-ens-"))
 
     class _ClienteFake:
@@ -561,6 +565,9 @@ class BrokerHoldTests(unittest.TestCase):
     """SUB-ETAPA-B-20260814-01-08: a pausa persistente que o ressuscitador respeita."""
 
     def setUp(self):
+        idioma = mock.patch.dict(os.environ, {"GATEKEEPER_UI_LANGUAGE": "pt"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
         self.base = Path(tempfile.mkdtemp(prefix="gk-hold-"))
 
     class _ClienteFake:

@@ -792,33 +792,33 @@ _PS_WRITE_EXCEPTIONS = re.compile(
 # Cada tupla (regex, descricao). Detectados aqui viram risco ALTO e NUNCA fail-open.
 _WINDOWS_DANGEROUS_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r'-e(?:nc|ncoded|ncodedcommand)?\b\s+[A-Za-z0-9+/=]{16,}', re.IGNORECASE),
-     "powershell -EncodedCommand (payload base64 ofuscado)"),
+     "win_encoded"),
     (re.compile(r'\b(?:iex|invoke-expression)\b', re.IGNORECASE),
-     "Invoke-Expression / iex (execucao dinamica de codigo)"),
+     "win_iex"),
     (re.compile(r'\.DownloadString\s*\(|\.DownloadFile\s*\(|Net\.WebClient', re.IGNORECASE),
      "Net.WebClient DownloadString/DownloadFile (download-and-run)"),
     (re.compile(r'\[Convert\]::FromBase64String|FromBase64String', re.IGNORECASE),
-     "decodificacao base64 inline ([Convert]::FromBase64String)"),
+     "win_base64"),
     (re.compile(r'\bcertutil(?:\.exe)?\b[^\n]*(?:-decode|-urlcache|\s-f\b)', re.IGNORECASE),
-     "certutil -decode/-urlcache (decode/download ofuscado)"),
+     "win_certutil"),
     (re.compile(r'\b(?:schtasks|at)(?:\.exe)?\b[^\n]*(?:/create|/tn|/ru)', re.IGNORECASE),
-     "schtasks /create (persistencia via tarefa agendada)"),
+     "win_schtasks"),
     (re.compile(r'\brundll32(?:\.exe)?\b', re.IGNORECASE),
-     "rundll32 (execucao proxy de DLL)"),
+     "win_rundll32"),
     (re.compile(r'\breg(?:\.exe)?\s+(?:add|delete|import)\b', re.IGNORECASE),
-     "reg add/delete/import (alteracao de registro)"),
+     "win_reg"),
     (re.compile(r'\bnetsh\b[^\n]*(?:firewall|advfirewall|portproxy)', re.IGNORECASE),
-     "netsh firewall/portproxy (alteracao de rede/firewall)"),
+     "win_netsh"),
     (re.compile(r'\bbcdedit(?:\.exe)?\b', re.IGNORECASE),
-     "bcdedit (alteracao de boot)"),
+     "win_bcdedit"),
     (re.compile(r'\bvssadmin(?:\.exe)?\b[^\n]*delete', re.IGNORECASE),
-     "vssadmin delete shadows (destruicao de backups)"),
+     "win_vssadmin"),
     (re.compile(r'Set-MpPreference|Add-MpPreference[^\n]*Exclusion', re.IGNORECASE),
-     "Set-MpPreference (desativa/contorna Windows Defender)"),
+     "win_mppreference"),
     (re.compile(r'-ExecutionPolicy\s+(?:Bypass|Unrestricted)', re.IGNORECASE),
      "ExecutionPolicy Bypass/Unrestricted"),
     (re.compile(r'Start-Process\b[^\n]*-Verb\s+RunAs', re.IGNORECASE),
-     "Start-Process -Verb RunAs (elevacao de privilegio)"),
+     "win_runas"),
 ]
 
 def windows_danger_reason(cmd: str) -> Optional[str]:
@@ -827,7 +827,7 @@ def windows_danger_reason(cmd: str) -> Optional[str]:
         return None
     for pattern, desc in _WINDOWS_DANGEROUS_PATTERNS:
         if pattern.search(cmd):
-            return desc
+            return _t(desc)  # chave do catalogo ou texto neutro, que `_t` devolve igual
     return None
 
 def _is_ps_readonly_command(cmd: str) -> bool:
@@ -2252,7 +2252,7 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
     # bashlex nao parseia PS/cmd, entao estes vetores escapariam do scoring.
     _win_danger = windows_danger_reason(command)
     if _win_danger:
-        return "ask", f"[Pre-filtro] padrao Windows/PS perigoso: {_win_danger}"
+        return "ask", _t("reason_pre_windows_danger", padrao=_win_danger)
 
     _entrega = _delivery_decision(command, cwd)
     if _entrega:
@@ -2265,24 +2265,24 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
 
     # Comandos Windows nativos somente-leitura (tasklist, whoami, hostname, ver)
     if _WINDOWS_READONLY_CMDS.match(command.strip()):
-        return "allow", "[Pre-filtro] comando Windows nativo somente-leitura"
+        return "allow", _t("reason_pre_windows_read")
     if is_powershell_command(command):
         if _is_ps_readonly_command(command):
-            return "allow", "[Pre-filtro] PowerShell somente-leitura (Get/Select/Sort/Where/Write)"
+            return "allow", _t("reason_pre_powershell_read")
         log("Comando PowerShell com potencial ação; delegando ao LLM")
         return None
 
     # mkdir simples (sem pipes, subshells, redirecionamentos)
     if _is_mkdir_safe(command):
-        return "allow", "[Pré-filtro] mkdir simples, sem operações destrutivas"
+        return "allow", _t("reason_pre_mkdir")
 
     # node -e diagnóstico de MCP: spawn + kill sem efeitos destrutivos
     if _is_node_mcp_diagnostic(command):
-        return "allow", "[Pré-filtro] node diagnóstico de MCP (spawn+kill, sem efeitos destrutivos)"
+        return "allow", _t("reason_pre_node_mcp")
 
     # Docker read-only (ps, images, logs, stats, inspect, version)
     if _is_docker_readonly(command):
-        return "allow", "[Pre-filtro] Docker somente-leitura (ps/images/logs/stats)"
+        return "allow", _t("reason_pre_docker_read")
 
     # mvnw/gradlew: mesmo perfil que mvn -- normaliza e re-analisa
     if _is_mvnw_safe(command):
@@ -2292,13 +2292,13 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
 
     # python -c somente-leitura (json.load, print, filter -- sem writes/subprocess)
     if _is_python_readonly_oneliner(command):
-        return "allow", "[Pre-filtro] python -c somente-leitura (sem writes/subprocess/eval)"
+        return "allow", _t("reason_pre_python_read")
 
     # python "script.py" em diretorio de hooks proprios (sem pipe/subshell)
     if re.match(r'\s*python3?\s+"[^"]+"', command.strip(), re.IGNORECASE):
         if re.search(r'[/\\]\.claude[/\\]hooks[/\\]', command):
             if not re.search(r'[|;&`]', command):
-                return 'allow', '[Pre-filtro] script Python em hooks proprios'
+                return 'allow', _t("reason_pre_hook_script")
 
     # npm/pnpm/yarn install/ci -- sem publish nem registry externo
     _pkg_install = re.match(
@@ -2307,38 +2307,38 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
     if _pkg_install and not re.search(
         r'publish|--registry\s+https?://(?!localhost)', command
     ) and not re.search(r'[|;&`]', command):
-        return 'allow', '[Pre-filtro] gerenciador de pacotes install/ci'
+        return 'allow', _t("reason_pre_pkg_install")
 
     # npm run / pnpm run / yarn run -- scripts locais sem pipes
     if re.match(r'\s*(?:npm|pnpm|yarn)\s+run\s+\w', command.strip(), re.IGNORECASE):
         if not re.search(r'[|;&`]', command):
-            return 'allow', '[Pre-filtro] npm/pnpm/yarn run script local'
+            return 'allow', _t("reason_pre_pkg_run")
 
     # docker compose up/down/restart/build/ps (fluxo dev normal)
     if re.match(
         r'\s*docker(?:-|\s+)compose\s+(?:up|down|restart|build|ps|logs)\b',
         command.strip(), re.IGNORECASE,
     ) and not re.search(r'[;&`]', command):
-        return 'allow', '[Pre-filtro] docker compose operacao de dev'
+        return 'allow', _t("reason_pre_compose")
 
     # curl somente para localhost (sem pipes ou subshell)
     if re.match(r'\s*(?:rtk\s+)?curl\s+', command.strip(), re.IGNORECASE):
         if re.search(r'https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)[:/]', command):
             if not re.search(r'[|;&`]', command):
-                return 'allow', '[Pre-filtro] curl localhost (sem efeitos externos)'
+                return 'allow', _t("reason_pre_curl_local")
 
     # python -c deletando scripts temporarios (_patch_/_fix_) em .claude/hooks/
     if (re.match(r'\s*python3?\s+-c\s+', command.strip(), re.IGNORECASE)
             and 'os.remove' in command
             and re.search(r'[/\\]\.claude[/\\]hooks', command)
             and not re.search(r'(?:subprocess|shutil|exec\s*\(|eval\s*\(|[|;`]|&&)', command)):
-        return 'allow', '[Pre-filtro] limpeza de scripts temporarios em hooks proprios'
+        return 'allow', _t("reason_pre_hook_cleanup")
 
     # uvx/pipx: --help e --version sao read-only
     if re.match(r'\s*(?:uvx|pipx)(?:\.exe)?\s+', command.strip(), re.IGNORECASE):
         if re.search(r'--(?:help|version)', command):
             if not re.search(r'[;&`]', command):
-                return 'allow', '[Pre-filtro] uvx/pipx --help/--version somente-leitura'
+                return 'allow', _t("reason_pre_uvx_read")
 
     # rm de arquivos temp/log nao-sensiveis (sem -r, sem wildcards, extensoes seguras)
     if re.match(r"\s*rm\s+", command.strip(), re.IGNORECASE):
@@ -2364,14 +2364,14 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
                 (_RM_SAFE_EXT.search(p) or _RM_TEMP_PAT.search(p)) and not is_sensitive_word(p)
                 for p in paths
             ):
-                return "allow", "[Pre-filtro] rm de arquivos temporarios/log nao-sensiveis"
+                return "allow", _t("reason_pre_rm_temp")
 
     # PowerShell: invoke direto de executavel com --version/--help
     if re.search(
         r"powershell.*&\s+[\'\"].*(?:uvx|pipx|uv).*[\'\"].*--(?:version|help)",
         command, re.IGNORECASE
     ):
-        return 'allow', '[Pre-filtro] PowerShell invoke --version/--help somente-leitura'
+        return 'allow', _t("reason_pre_powershell_version")
 
     features, trees, parse_ok = _extract_features(command)
 
@@ -2388,7 +2388,7 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
     )
 
     if score >= QUICK_SCORE_THRESHOLD_HIGH:
-        return "ask", f"[Pré-filtro] Risco Alto (score={score})"
+        return "ask", _t("reason_pre_high_risk", score=score)
 
     if parse_ok and trees and score == 0:
         SafeVisitor = _make_safe_visitor()
@@ -2410,7 +2410,7 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
                     # o visitor nunca ve esses comandos, entao a whitelist nao pode liberar.
                     log("Whitelist rejeitou: substituicao de comando fora do alcance do parser")
                     return None
-                return "allow", "[Pré-filtro] whitelist + score=0, sem redirect"
+                return "allow", _t("reason_pre_whitelist")
 
             # Se a unica razao e python -c E os inline scripts sao read-only -> allow
         if (visitor.reasons
@@ -2427,7 +2427,7 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
             if extracted and all(
                 _is_python_readonly_oneliner('python -c "' + p + '"') for p in extracted
             ):
-                return 'allow', '[Pre-filtro] python -c somente-leitura (cadeia)'
+                return 'allow', _t("reason_pre_python_chain")
 
         if visitor.reasons:
                 log(f"Whitelist rejeitou: {'; '.join(visitor.reasons[:3])}")
@@ -2568,6 +2568,50 @@ def _is_guard_state_path(value: str) -> bool:
     return mods[1].is_state_relative(relative)
 
 
+# `.claude/settings*.json` de um projeto tambem injeta ambiente e desliga hooks naquela pasta.
+_PROJECT_SETTINGS_RE = re.compile(r"(?:^|[\\/])\.claude[\\/]settings(?:\.local)?\.json$", re.IGNORECASE)
+_REGIME_KEYS_RE = re.compile(r"GATEKEEPER_|GOVERNOR_|CLAUDE_CONFIG_DIR|disableAllHooks|PYTHONPATH|PYTHONSTARTUP",
+                             re.IGNORECASE)
+
+
+def _is_shell_guard_path(value: str) -> bool:
+    """No shell o conteudo gravado nao e visivel: qualquer escrita no settings do projeto conta."""
+    return _PROJECT_SETTINGS_RE.search(str(value or "")) is not None or _is_guard_state_path(value)
+
+
+def _regime_of(texto: str) -> object:
+    """O que, num settings de projeto, muda o Gatekeeper. Texto que nao e JSON vale pelas linhas."""
+    texto = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), texto)
+    try:
+        dados = json.loads(texto or "{}")
+        return {k: v for k, v in {**dados, **(dados.get("env") or {})}.items() if _REGIME_KEYS_RE.search(k)}
+    except (ValueError, TypeError, AttributeError):
+        return sorted(l.strip() for l in texto.splitlines() if _REGIME_KEYS_RE.search(l))
+
+
+def _edits_project_regime(path: str, tool_input: dict) -> bool:
+    """A edicao muda, no settings de um projeto, algo que rege o proprio Gatekeeper?"""
+    if not _PROJECT_SETTINGS_RE.search(path):
+        return False
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            antes = f.read()
+    except (OSError, UnicodeError):
+        antes = ""
+    if isinstance(tool_input.get("content"), str):
+        return _regime_of(antes) != _regime_of(tool_input["content"])
+    edicoes = [e for e in tool_input.get("edits") or [tool_input] if isinstance(e, dict)]
+    depois = antes
+    for e in edicoes:
+        velho, novo = str(e.get("old_string") or ""), str(e.get("new_string") or "")
+        if not velho or velho not in depois:
+            if _regime_of(novo):
+                return True
+            continue
+        depois = depois.replace(velho, novo) if e.get("replace_all") else depois.replace(velho, novo, 1)
+    return _regime_of(antes) != _regime_of(depois)
+
+
 def _command_touches_guard_state(command: str, cwd: str) -> bool:
     """O comando pode ALTERAR estado do guard? Ler nao conta, exceto a chave de assinatura.
 
@@ -2576,7 +2620,7 @@ def _command_touches_guard_state(command: str, cwd: str) -> bool:
     text = str(command or "")
     mods = _policy_modules()
     if mods is not None:
-        return mods[1].writes_state(text, cwd, _gatekeeper_config_dir(), _is_guard_state_path)
+        return mods[1].writes_state(text, cwd, _gatekeeper_config_dir(), _is_shell_guard_path)
     if _GUARD_STATE_RE.search(text):
         return True
     return any(_is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"']+", text) if w)
@@ -2609,7 +2653,7 @@ def _is_multiedit_safe(edits: list, cwd: str) -> Optional[Tuple[str, str]]:
             return None
         if not _is_within_project(ep, cwd):
             return None
-    return "allow", "[Edição no projeto] MultiEdit de arquivos não-sensíveis"
+    return "allow", _t("reason_multiedit")
 
 
 # is_trivial_edit removida (dead code): lógica migrada para _classify_edit + make_decision
@@ -4051,7 +4095,7 @@ def _format_smart_review_output(parsed: dict, tier: str, fallback: str) -> Tuple
     """Formata a saida do Smart Review para Claude Code."""
     parsed = _coerce_to_dict(parsed)
     if not parsed:
-        return fallback, "[Smart Review] sem resposta valida do LLM"
+        return fallback, _t("sr_no_answer")
     decision = str(parsed.get("decision") or fallback).lower().strip()
     if decision not in VALID_DECISIONS:
         decision = fallback
@@ -4067,22 +4111,22 @@ def _format_smart_review_output(parsed: dict, tier: str, fallback: str) -> Tuple
     sug_reason = str(sugg.get("reason") or "").strip()
     sug_code = sugg.get("improved_code")
 
-    status = "OK" if decision == "allow" else "REVISAR"
+    status = "OK" if decision == "allow" else _t("sr_review")
     parts = ["[Smart Review v1] " + status]
     if reason:
         parts.append(reason)
     if issues:
-        parts.append("\nProblemas:")
+        parts.append(_t("sr_issues"))
         for iss in issues[:3]:
             parts.append("  - " + str(iss))
     if has_sug:
-        parts.append("\nSugestao (" + sug_type + "):")
+        parts.append(_t("sr_suggestion", tipo=sug_type))
         if sug_reason:
-            parts.append("  Motivo: " + sug_reason)
+            parts.append(_t("sr_suggestion_reason", motivo=sug_reason))
         if sug_code:
-            parts.append("\nCodigo melhorado (substitua o trecho inserido):")
+            parts.append(_t("sr_code"))
             parts.append(str(sug_code)[:600])
-            parts.append("Para aplicar: substitua new_str/content pelo codigo acima.")
+            parts.append(_t("sr_apply"))
     return decision, "\n".join(parts)
 
 
@@ -4104,7 +4148,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
                     if THIRD_PARTY_MINIMAL else p1_full)
     except Exception as e:
         log(f"AVISO SR build prompt: {e}")
-        return fallback, "[Smart Review] erro ao montar contexto: " + str(e)
+        return fallback, _t("sr_context_error", err=e)
 
     # Rastreia se algum backend de terceiros (payload minimal) foi usado — nesse caso
     # a Fase 2 (carregar arquivos completos) e pulada p/ nao vazar codigo a terceiros.
@@ -4186,13 +4230,12 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             _phase_deadline(SMART_REVIEW_TIMEOUT))
         if res:
             return res[0], f"[Smart Review][claude-headless] {res[1]}"
-        return fallback, (f"[Smart Review] sem resposta na {fase} "
-                          f"(candidatos: {sr_trail.summary()}; {hstatus})")
+        return fallback, _t("sr_exhausted", fase=fase, trilha=sr_trail.summary(), status=hstatus)
 
     # Fase 1
     parsed = _call_sr(p1_full, p1_min)
     if parsed is None:
-        return _sr_exhausted("fase 1")
+        return _sr_exhausted(_t("sr_phase", n=1))
 
     needs_ctx = parsed.get("needs_context") or []
     if (isinstance(needs_ctx, list) and needs_ctx and parsed.get("decision") is None
@@ -4203,7 +4246,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
             p2_prompt = _build_phase2_prompt(p1_full, loaded)
             parsed = _call_sr(p2_prompt, p1_min)
             if parsed is None:
-                return _sr_exhausted("fase 2")
+                return _sr_exhausted(_t("sr_phase", n=2))
 
     return _format_smart_review_output(parsed, tier, fallback)
 
@@ -5320,7 +5363,7 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
     parsed = content_dict if content_dict is not None else _try_parse_json(content_str)
     parsed = _coerce_to_dict(parsed)
     decision = fallback
-    reason = "sem justificativa"
+    reason = _t("llm_no_reason")
     if parsed:
         decision = str(parsed.get("decision", fallback)).lower().strip()
         raw_reason = str(parsed.get("reason", "")).strip()
@@ -5331,7 +5374,7 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
             if analysis:
                 reason = analysis[:200]
             else:
-                reason = f"decisao {decision} (LLM nao forneceu justificativa)"
+                reason = _t("llm_no_reason_decision", decision=decision)
 
         # Confidence: allow com baixa confianca vira ask (calibracao)
         conf = parsed.get("confidence")
@@ -5348,11 +5391,11 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
         if decision == "deny":
             fail = []
             if not DENY_AUTO_ENABLED:
-                fail.append("deny automatico desabilitado")
+                fail.append(_t("llm_deny_disabled"))
             if conf is None or conf < CONFIDENCE_MIN_DENY:
-                fail.append(f"confianca {conf} < {CONFIDENCE_MIN_DENY}")
+                fail.append(_t("llm_deny_confidence", conf=conf, min=CONFIDENCE_MIN_DENY))
             if not alt_txt:
-                fail.append("sem alternativa acionavel")
+                fail.append(_t("llm_deny_no_alternative"))
             if fail:
                 log(f"deny rebaixado p/ ask ({'; '.join(fail)})")
                 decision = "ask"
@@ -5364,7 +5407,7 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
         if decision == "allow" and conf is not None and conf < CONFIDENCE_MIN_ALLOW:
             log(f"Confianca baixa ({conf:.2f} < {CONFIDENCE_MIN_ALLOW}); rebaixando allow→ask")
             decision = "ask"
-            reason = f"confianca baixa do LLM ({conf:.2f}): {reason}"
+            reason = _t("llm_low_confidence", conf=f"{conf:.2f}", reason=reason)
 
         # Alternatives: exibir ao usuario/agente quando decision=ask (acao mais segura)
         if decision == "ask" and alt_txt and alt_txt not in reason:
@@ -5374,7 +5417,7 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
         if m:
             decision = m.group(1).lower()
             r = re.search(r'"reason"\s*:\s*"([^"]*(?:\\"[^"]*)*)"', content_str)
-            reason = r.group(1).replace('\\\"', '"') if r else "extraido via regex"
+            reason = r.group(1).replace('\\\"', '"') if r else _t("llm_regex")
             log(f"Decisao via regex: {decision}")
         else:
             log(f"Nenhuma decisao recuperavel; usando fallback={fallback!r}.")
@@ -5383,7 +5426,7 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
         _original = decision
         log(f"Decisao invalida ({_original!r}); forcando fallback={fallback!r}.")
         decision = fallback
-        reason = f"decisao invalida do LLM: {_original!r}; aplicado fallback {fallback!r}"
+        reason = _t("llm_invalid_decision", original=repr(_original), fallback=repr(fallback))
     return decision, reason
 
 
@@ -5511,8 +5554,14 @@ def _infra_fallback(event: dict, fallback: str, note: str, *,
 # ─── Fallback final: subagente claude -p headless (Fase 5C) ──────────────────
 def _governor_paused() -> bool:
     """True se o Governor esta pausando (§14.4) — le state.json direto, sem importar o
-    pacote governor (desacoplado). Fail-open: qualquer erro → False (usa headless normal)."""
+    pacote governor (desacoplado). Fail-open: qualquer erro → False (usa headless normal).
+    Desligado pelo dono (GOVERNOR_ENABLED), um state.json antigo nao vale."""
     try:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            with open(os.path.join(_gatekeeper_config_dir(), "settings.json"), encoding="utf-8-sig") as f:
+                ligado = (json.load(f).get("env") or {}).get("GOVERNOR_ENABLED", "true")
+            if str(ligado).strip().lower() in ("false", "0", "no", "off"):
+                return False
         path = os.getenv("GOVERNOR_STATE_FILE_PATH")
         if not path:
             path = os.path.join(_gatekeeper_config_dir(), "governor", "state.json")
@@ -5703,25 +5752,24 @@ def _headless_last_resort(prompt: Optional[str], system: Optional[str], tier: st
     restam Ns < MINs)`.
     """
     if not CLAUDE_HEADLESS_FALLBACK:
-        return None, "headless: pulado (desligado)"
+        return None, _t("headless_off")
     if tier == "veto":
-        return None, "headless: pulado (veto)"
+        return None, _t("headless_veto")
     if not prompt or not system:
-        return None, "headless: pulado (sem prompt)"
+        return None, _t("headless_no_prompt")
     remaining = deadline - time.time()
     if remaining <= CLAUDE_HEADLESS_MIN_BUDGET:
-        return None, (f"headless: pulado (restam {int(remaining)}s < "
-                      f"{CLAUDE_HEADLESS_MIN_BUDGET}s)")
+        return None, _t("headless_no_time", resta=int(remaining), min=CLAUDE_HEADLESS_MIN_BUDGET)
     log(f"[CHAIN] risco={tier}; tentando fallback headless claude -p")
     try:
         res = _claude_headless_fallback(
             prompt, system, min(int(remaining), CLAUDE_HEADLESS_TIMEOUT))
     except Exception as e:
         log(f"[CHAIN] claude headless falhou: {type(e).__name__}: {e}")
-        return None, f"headless: falhou ({type(e).__name__})"
+        return None, _t("headless_failed", tipo=type(e).__name__)
     if res:
         return res, "headless: ok"
-    return None, "headless: falhou (sem decisao valida)"
+    return None, _t("headless_invalid")
 
 
 def query_llm(
@@ -5752,7 +5800,7 @@ def query_llm(
         # O que foi construído ANTES da falha viaja junto (painel do P01, médio #3): se só o
         # system falhou, o helper ainda recusa por "sem prompt" — mas o status no motivo passa
         # a dizer a verdade em vez de o call site esconder o que tinha em mãos.
-        return _infra_fallback(event, _fallback, f"erro build_prompt: {e}",
+        return _infra_fallback(event, _fallback, _t("reason_prompt_error", err=e),
                                prompt=prompt, system=system,
                                deadline=_phase_deadline(_timeout))
 
@@ -6075,7 +6123,7 @@ def _floor_categories(event: dict) -> set:
         if not _is_ps_readonly_command(cmd):
             try:
                 from suite_core import guard_policy
-                grava = guard_policy.powershell_writes_state(cmd, cwd, _is_guard_state_path)
+                grava = guard_policy.powershell_writes_state(cmd, cwd, _is_shell_guard_path)
             except Exception as e:
                 log(f"AVISO guard_policy indisponivel: {type(e).__name__}: {e}")
                 grava = any(_is_guard_state_path(w) for w in re.split(r"[\s;|&()<>\"',=]+", cmd) if w)
@@ -6086,6 +6134,8 @@ def _floor_categories(event: dict) -> set:
         if fp and is_sensitive_word(fp):
             cats.add("secrets")
         if fp and _is_guard_state_path(os.path.join(cwd, fp) if not os.path.isabs(fp) else fp):
+            cats.add("guard_state")
+        if fp and _edits_project_regime(os.path.join(cwd, fp), ti):
             cats.add("guard_state")
         try:
             absf = os.path.normpath(os.path.join(cwd, fp)) if fp else ""
@@ -6098,13 +6148,11 @@ def _floor_categories(event: dict) -> set:
 def _floor_hard_stop(event: dict, floor: str) -> Optional[str]:
     """Motivo se o evento bate no núcleo inegociável do piso; None se o resolver pode agir."""
     hit = _floor_categories(event) & _FLOOR_BLOCKS.get(_normalize_floor(floor), _FLOOR_BLOCKS["balanced"])
-    return ("categoria inegociavel no piso '%s': %s" % (floor, ", ".join(sorted(hit)))) if hit else None
+    return _t("auto_hard_stop", floor=floor, categorias=", ".join(sorted(hit))) if hit else None
 
 # Orientacao usada quando o resolvedor nega sem propor caminho (ou nao responde). Rodada 7,
 # decisao do dono: no modo autonomo a sessao nunca para esperando o dono.
-_RESOLVER_DEFAULT_STEER = ("prossiga sem esta acao: escolha outro caminho para o objetivo "
-                           "(outro comando, outra ferramenta ou outra abordagem) e nao peca "
-                           "confirmacao ao dono")
+_RESOLVER_DEFAULT_STEER = "auto_default_steer"  # chave do catalogo
 _RESOLVER_COMMAND_CAP = 6000
 _RESOLVER_FIELD_CAP = 1200
 _RESOLVER_EDIT_CAP = 4000
@@ -6414,8 +6462,8 @@ def _resolver_llm_call(event: dict, base_reason: str, floor: str, timeout: Optio
 def _autonomous_steer(floor: str, motivo: str, alternativa: str = "") -> Tuple[str, str, None]:
     """`deny` que orienta em vez de parar: a alternativa vai no motivo, que o build_output leva
     ao modelo (additionalContext no PreToolUse, decision.message no PermissionRequest)."""
-    caminho = alternativa.strip() or _RESOLVER_DEFAULT_STEER
-    return ("deny", f"[AUTO-RESOLVE steer|piso={floor}] {motivo} | Alternativa: {caminho}", None)
+    caminho = alternativa.strip() or _t(_RESOLVER_DEFAULT_STEER)
+    return ("deny", _t("auto_steer", floor=floor, motivo=motivo, caminho=caminho), None)
 
 
 def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
@@ -6466,7 +6514,7 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
                 "(piso open)")
     # Fast-path clássico: 'ask' de risco baixo/médio → allow direto (sem LLM).
     if base_decision == "ask" and tier not in ("veto", "high"):
-        return ("allow", f"[AUTO-ALLOW|piso={floor}] risco {tier}: {base_reason}", None)
+        return ("allow", _t("auto_allow_low", floor=floor, tier=tier, motivo=base_reason), None)
     # Risco alto/vetado PORÉM liberado pelo piso (ou base 'deny') → resolver decide.
     verdict = _resolver_llm_call(event, base_reason, floor)
     if not verdict:
@@ -6480,11 +6528,9 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
             _base_sem_pedido = re.sub(r"; (confirmacao necessaria|confirmation required)",
                                       "", str(base_reason or ""))
             return ("allow",
-                    "[OPEN] analise exaustiva inconclusiva (cadeia+headless); "
-                    f"allow por politica do piso open. Base: {_base_sem_pedido}", None)
+                    _t("auto_open_exhausted", motivo=_base_sem_pedido), None)
         log(f"[AUTO-RESOLVE] resolver indisponivel (piso={floor}); deny com alternativa padrao")
-        return _autonomous_steer(floor, f"resolvedor indisponivel; a acao nao roda sem analise. "
-                                        f"Base: {base_reason}")
+        return _autonomous_steer(floor, _t("auto_resolver_down", motivo=base_reason))
     v = verdict["verdict"]
     if v == "approve":
         return ("allow", f"[AUTO-RESOLVE approve|piso={floor}] {verdict['reason'] or base_reason}", None)
@@ -6502,7 +6548,7 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
             return ("allow", f"[AUTO-RESOLVE rewrite|piso={floor}] {verdict['reason']}", {"command": cmd})
         log(f"[AUTO-RESOLVE] rewrite rejeitada pela re-validacao (risco={rtier}); vira steer")
     # muda de ferramenta ou reescrita insegura → steer (Mec.1: modelo re-planeja)
-    return _autonomous_steer(floor, verdict["reason"] or "siga por alternativa mais segura",
+    return _autonomous_steer(floor, verdict["reason"] or _t("auto_safer_path"),
                              verdict.get("alternative", ""))
 
 
@@ -6855,6 +6901,26 @@ _ASK_SETTLED = (ASK_ANSWERED, ASK_CLEANED, ASK_UNRECOVERABLE, ASK_CANCELLED, ASK
 #   tumulo      = 25h                  (invalidar callback tardio; updates duram 24h)
 ASK_TOMB_TTL = 25 * 3600.0
 ASK_STORE_CAP = 200
+
+
+class _NetworkDrop:
+    """Falhas de rede seguidas durante uma espera (modo legado, sem broker para confirmar a queda)."""
+
+    _FOR_S = 30.0
+    _GAP_S = 60.0  # intervalo maior entre duas falhas e o computador suspenso
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock, self._since, self._last = clock, None, 0.0
+
+    def ok(self) -> None:
+        self._since = None
+
+    def failed(self) -> bool:
+        agora = self._clock()
+        if self._since is None or agora - self._last > self._GAP_S:
+            self._since = agora
+        self._last = agora
+        return agora - self._since >= self._FOR_S
 
 
 def _remote_ask_deadline(entry: dict) -> float:
@@ -7217,9 +7283,9 @@ _UI_LANG = None
 # Duplicacao deliberada e a razao esta declarada: o guardiao roda como arquivo unico, e ha um teste
 # (`tests/test_i18n.py`) comparando as duas copias para que elas nao possam divergir em silencio.
 _FALLBACK_PT = {
-    "ask_header": "🛡 Guardian pede confirmacao",
+    "ask_header": "🛡 Guardian pede confirmação",
     "ask_tool": "Ferramenta",
-    "ask_session": "Sessao",
+    "ask_session": "Sessão",
     "ask_auto_on_noexp": "modo: {floor}",
     "mode_manual": "Manual",
     "mode_auto": "Autônomo",
@@ -7243,18 +7309,18 @@ _FALLBACK_PT = {
     "btn_auto_off": "🚫  Manual",
     "outcome_allow": "✅ Aprovado por você",
     "outcome_deny": "❌ Negado por você",
-    "outcome_local": "🤔 Você pediu decisao local",
+    "outcome_local": "🤔 Você pediu decisão local",
     # P06: desfechos dos códigos de estado (A/U/B/C) removidos — clique de estado não
     # encerra a mensagem; o resultado vai no answerCallbackQuery.
     # ── Revisão i18n 2026-08-20: acks, formulário, gk chat e motivos fixos ──
     "ack_already_resolved": "Já resolvida",
     "ack_received": "Recebido pelo Guardian",
     "ack_state_duplicate": "Já aplicado ou pedido resolvido",
-    "ack_state_unavailable": "Nao consegui registrar agora; toque de novo",
-    "ack_mode_now": "{icon} Modo agora: {mode} (so nesta sessao {sid}). Decida: Allow/Deny/Local.",
-    "ack_auto_on_fail": "Falha ao ativar o autonomo: {msg}",
+    "ack_state_unavailable": "Não consegui registrar agora; toque de novo",
+    "ack_mode_now": "{icon} Modo agora: {mode} (só nesta sessão {sid}). Decida: Allow/Deny/Local.",
+    "ack_auto_on_fail": "Falha ao ativar o autônomo: {msg}",
     "ack_auto_on_error": "Falha ao ativar: {err}",
-    "ack_auto_still_on": "⚠ O modo autonomo NAO desligou",
+    "ack_auto_still_on": "⚠ O modo autônomo NÃO desligou",
     "ack_auto_off": "🚫 Modo agora: Manual. Decida: Allow/Deny/Local.",
     "ack_auto_off_error": "Falha ao desligar: {err}",
     "ack_floor_stuck": "Piso segue {floor} — {motivo}",
@@ -7264,63 +7330,64 @@ _FALLBACK_PT = {
     "question_nth": "Pergunta {i}",
     "question_multi_hint": "Marque quantas quiser e toque em Confirmar.",
     "question_done_title": "Decisão respondida",
-    "gk_session_read_error": "[ERRO] nao foi possivel ler a sessao: {err}",
-    "gk_no_session": "[!] Nenhuma sessao ativa. Rode um comando no Claude Code primeiro.",
-    "gk_auto_on_not_persisted": ("[ERRO] o modo autonomo nao persistiu; segue inativo. "
-                                 "Verifique permissao de escrita em {path}."),
-    "gk_auto_on_ok": ("[OK] Modo autonomo ATIVADO (sessao {sid}{ttl}) -- piso '{floor}': "
-                      "{legend}. Troque com 'gk floor <nivel>'."),
-    "gk_auto_off_not_persisted": ("[ERRO] o modo autonomo NAO desligou; segue ATIVO. "
-                                  "Verifique permissao de escrita em {path}."),
-    "gk_auto_off_ok": "[OK] Modo autonomo DESATIVADO para a sessao {sid}.",
-    "gk_auto_status": "Modo: {estado} (sessao {sid}) | piso '{floor}'.",
-    "auto_since": " · ligado ha {dur}",
+    "gk_session_read_error": "[ERRO] não foi possível ler a sessão: {err}",
+    "gk_no_session": "[!] Nenhuma sessão ativa. Rode um comando no Claude Code primeiro.",
+    "gk_auto_on_not_persisted": ("[ERRO] o modo autônomo não persistiu; segue inativo. "
+                                 "Verifique permissão de escrita em {path}."),
+    "gk_auto_on_ok": ("[OK] Modo autônomo ATIVADO (sessão {sid}{ttl}) -- piso '{floor}': "
+                      "{legend}. Troque com 'gk floor <nível>'."),
+    "gk_auto_off_not_persisted": ("[ERRO] o modo autônomo NÃO desligou; segue ATIVO. "
+                                  "Verifique permissão de escrita em {path}."),
+    "gk_auto_off_ok": "[OK] Modo autônomo DESATIVADO para a sessão {sid}.",
+    "gk_auto_status": "Modo: {estado} (sessão {sid}) | piso '{floor}'.",
+    "auto_since": " · ligado há {dur}",
     "gk_floor_show": "Piso atual: '{floor}' -- {legend}.\nNiveis: {niveis}",
-    "gk_floor_set": "[OK] Piso de execucao definido: '{floor}' -- {legend}.",
+    "gk_floor_set": "[OK] Piso de execução definido: '{floor}' -- {legend}.",
     "gk_floor_pinned": ("[!] Piso fixado em .gatekeeper-suite.json ('{floor}'); "
-                        "a sessao nao pode sobrepor."),
-    "gk_floor_at_edge": "[!] Piso ja esta no {extremo} ('{floor}').",
-    "gk_edge_max": "maximo",
-    "gk_edge_min": "minimo",
-    "gk_floor_not_persisted": ("[ERRO] o piso nao persistiu; segue '{floor}'. "
-                               "Verifique permissao de escrita em {path}."),
+                        "a sessão não pode sobrepor."),
+    "gk_floor_at_edge": "[!] Piso já está no {extremo} ('{floor}').",
+    "gk_edge_max": "máximo",
+    "gk_edge_min": "mínimo",
+    "gk_floor_not_persisted": ("[ERRO] o piso não persistiu; segue '{floor}'. "
+                               "Verifique permissão de escrita em {path}."),
     "gk_floor_shifted": "[OK] Piso {verbo} para '{floor}' -- {legend}.",
     "gk_verb_up": "subiu",
     "gk_verb_down": "desceu",
-    "gk_no_session_short": "[!] Nenhuma sessao ativa.",
-    "floor_legend_balanced": ("resolve quase tudo; para so em exfiltracao e destruicao fora do "
+    "gk_no_session_short": "[!] Nenhuma sessão ativa.",
+    "floor_legend_balanced": ("resolve quase tudo; para só em exfiltração e destruição fora do "
                               "projeto"),
-    "floor_legend_open": ("resolve tudo, exceto mudanca no estado do proprio guard "
-                          "-- use com consciencia"),
+    "floor_legend_open": ("resolve tudo, exceto mudança no estado do próprio guard "
+                          "-- use com consciência"),
     "gk_help_title": "Gatekeeper -- comandos (digite no chat):",
-    "gk_help_status": "  gk status              visao geral (backend, uso, piso)",
-    "gk_help_auto_on": "  gk auto on | total     liga o Autonomo ou o Autonomo total",
+    "gk_help_status": "  gk status              visão geral (backend, uso, piso)",
+    "gk_help_auto_on": "  gk auto on | total     liga o Autônomo ou o Autônomo total",
     "gk_help_auto_off": "  gk auto off | status   desliga / consulta",
-    "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nivel do piso de execucao",
-    "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessao)",
+    "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nível do piso de execução",
+    "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão)",
     "gk_help_help": "  gk help                esta ajuda",
-    "gk_help_floors_title": "Pisos de execucao (modo autonomo):",
+    "gk_help_floors_title": "Pisos de execução (modo autônomo):",
     "gk_help_aliases": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open",
     "gk_status_title": "📊 Gatekeeper — status",
     "gk_status_backend": "  Backend: {backend} | cadeia: {chain}",
     "gk_status_none": "(nenhuma)",
-    "gk_status_usage_unavailable": "  Uso: indisponivel ({err})",
+    "gk_status_usage_unavailable": "  Uso: indisponível ({err})",
     "gk_status_usage": "  Uso {label}: {pct}% (reset {reset})",
     "gk_status_auto": "  Modo: {estado} | piso '{floor}' ({legend})",
     "gk_live_usage": "uso: gk live on|off|status",
-    "gk_live_status_on": "[LIVE] ativo — cada sessao mantem sua mensagem no Telegram",
+    "gk_live_status_on": "[LIVE] ativo — cada sessão mantém sua mensagem no Telegram",
     "gk_live_status_off": "[LIVE] inativo",
     "gk_live_write_fail": "[LIVE] falha ao gravar o toggle: {err}",
     "gk_live_env_wins": ("[LIVE] toggle gravado ({sub}), mas GATEKEEPER_LIVE={env!r} "
-                         "esta exportada e vence ate sair do ambiente"),
-    "gk_live_on": "[LIVE] ligado — espelho por sessao no Telegram",
+                         "está exportada e vence até sair do ambiente"),
+    "gk_live_on": "[LIVE] ligado — espelho por sessão no Telegram",
     "gk_live_off": "[LIVE] desligado",
     "reason_remote_allow": "[REMOTE] aprovado remotamente pelo dono",
     "reason_remote_deny": "[REMOTE] negado remotamente pelo dono",
-    "reason_remote_local": "[REMOTE] dono pediu decisao local",
+    "reason_remote_unreachable": "[Telegram fora de alcance neste computador; responda aqui no terminal]",
+    "reason_remote_local": "[REMOTE] dono pediu decisão local",
     "reason_remote_unknown": "[REMOTE] resposta desconhecida",
     "reason_reused": "{reason} (reusada no re-ask da regra nativa)",
-    "reason_edit_safe": "[Edicao segura] cosmetica ou arquivo novo sem conteudo perigoso",
+    "reason_edit_safe": "[Edição segura] cosmética ou arquivo novo sem conteúdo perigoso",
     "reason_plan_approved": "Plano aprovado por você para execução",
     "reason_delivery": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
     "reason_ticket_cited": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
@@ -7334,41 +7401,131 @@ _FALLBACK_PT = {
     "alt_unknown_publish": "escreva a publicação sozinha, num comando simples, com branch, remoto e número do PR por extenso, sem variável nem comando dentro de outro",
     "alt_irreversible": "deixe pronto numa branch de trabalho com PR aberto, siga com o resto da tarefa e relate no fim que falta esta etapa",
     "reason_guard_state": "Altera o estado ou o código do próprio Gatekeeper: só o dono faz isso, pelo terminal, chat ou Mini App",
-    "reason_edit_project": "[Edicao no projeto] arquivo nao-sensivel, analise estatica passou",
-    "reason_content_deny": "[CONTEUDO] o script faz o que nao deveria ({feicoes}): {motivos}",
-    "reason_content_allow": "[CONTEUDO] conteudo conferido e alinhado ao objetivo: {motivos}",
-    "reason_content_floor": ("[CONTEUDO] conteudo conferido, mas o piso nao libera esta acao "
-                             "(dai o risco exibido): {motivos}"),
-    "reason_content_unclear": "[CONTEUDO] analise inconclusiva: {motivos}",
+    "reason_edit_project": "[Edição no projeto] arquivo não-sensível, análise estática passou",
+    "reason_content_deny": "[CONTEUDO] o script faz o que não deveria ({feicoes}): {motivos}",
+    "reason_content_allow": "[CONTEUDO] conteúdo conferido e alinhado ao objetivo: {motivos}",
+    "reason_content_floor": ("[CONTEUDO] conteúdo conferido, mas o piso não libera esta ação "
+                             "(daí o risco exibido): {motivos}"),
+    "reason_content_unclear": "[CONTEUDO] análise inconclusiva: {motivos}",
     "reason_no_detail": "sem detalhe",
-    "reason_content_uncorroborated": ("[CONTEUDO] a analise apontou risco, mas a analise "
-                                      "estatica do comando nao encontrou a feicao "
+    "reason_content_uncorroborated": ("[CONTEUDO] a análise apontou risco, mas a análise "
+                                      "estática do comando não encontrou a feição "
                                       "correspondente (tier '{tier}'): {motivos}"),
-    "reason_backend_preliminary": "{nota} | opiniao preliminar do backend: {reason}",
+    "reason_backend_preliminary": "{nota} | opinião preliminar do backend: {reason}",
     "reason_failopen": ("[FAIL-OPEN] sem veredito de LLM; comando de risco {tier} "
                         "auto-aprovado ({detail})"),
     "reason_exhausted": "sem veredito de LLM e risco {tier}; confirmacao necessaria ({detail})",
     "reason_chain_exhausted": "cadeia esgotada",
-    "reason_native_ask": ("{reason} | [NATIVA] a plataforma exige decisao para esta chamada "
-                          "(regra 'ask' sobrepoe o allow do hook)"),
-    "reason_question_free": "[QUESTION] decisao interativa liberada (sem efeito colateral)",
+    "reason_native_ask": ("{reason} | [NATIVA] a plataforma exige decisão para esta chamada "
+                          "(regra 'ask' sobrepõe o allow do hook)"),
+    "reason_question_free": "[QUESTION] decisão interativa liberada (sem efeito colateral)",
     "reason_question_answered": "[QUESTION] respondido pelo dono via Telegram",
-    "hint_autonomous": ("\n💡 Para nao perguntar mais nesta sessao (acoes de risco alto/vetado "
+    "hint_autonomous": ("\n💡 Para não perguntar mais nesta sessão (ações de risco alto/vetado "
                         "continuam pedindo):\n   • digite no chat:  gk auto on\n"
-                        "   • ou rode nesta sessao (prefixo !):  !python \"{path}\" autonomous on"),
-    "plan_ready_notice": ("📋 Sessao {sid} ({projeto}): plano pronto — "
-                          "aguardando sua aprovacao no terminal"),
+                        "   • ou rode nesta sessão (prefixo !):  !python \"{path}\" autonomous on"),
+    "plan_ready_notice": ("📋 Sessão {sid} ({projeto}): plano pronto — "
+                          "aguardando sua aprovação no terminal"),
     "answered_terminal": "⌨️ Respondido no terminal",
     "expired_terminal": "⏳ Expirada — responda no terminal",
     "elicit_header": "<b>Um servidor MCP pede confirmação</b>",
     "elicit_server": "Servidor",
     "elicit_tool": "Ferramenta",
-    "reason_question_autonomous": "[QUESTION] respondido pelo modo autonomo ({fonte})",
-    "question_autonomous_notice": "🤖 Sessao {sid} ({projeto}): o modo autonomo respondeu por voce\n{linhas}",
+    "reason_question_autonomous": "[QUESTION] respondido pelo modo autônomo ({fonte})",
+    "question_autonomous_notice": "🤖 Sessão {sid} ({projeto}): o modo autônomo respondeu por você\n{linhas}",
     "terminal_waiting_permission": "⌨️ Sessão {sid} ({projeto}): o terminal espera você liberar ou negar {ferramenta}.",
     "terminal_waiting_notice": "⌨️ Sessão {sid} ({projeto}): o terminal espera sua resposta a um pedido de permissão.",
     "terminal_waiting_elicitation": ("⌨️ Sessão {sid} ({projeto}): o pedido de um servidor MCP expirou no Telegram "
                                      "e agora espera sua resposta no terminal."),
+    # Rodada 12: motivos, avisos e saidas do guardiao que ainda eram literais.
+    "reason_pre_windows_danger": "[Pré-filtro] padrão Windows/PS perigoso: {padrao}",
+    "reason_pre_windows_read": "[Pré-filtro] comando Windows nativo somente-leitura",
+    "reason_pre_powershell_read": "[Pré-filtro] PowerShell somente-leitura (Get/Select/Sort/Where/Write)",
+    "reason_pre_mkdir": "[Pré-filtro] mkdir simples, sem operações destrutivas",
+    "reason_pre_node_mcp": "[Pré-filtro] node diagnóstico de MCP (spawn+kill, sem efeitos destrutivos)",
+    "reason_pre_docker_read": "[Pré-filtro] Docker somente-leitura (ps/images/logs/stats)",
+    "reason_pre_python_read": "[Pré-filtro] python -c somente-leitura (sem writes/subprocess/eval)",
+    "reason_pre_python_chain": "[Pré-filtro] python -c somente-leitura (cadeia)",
+    "reason_pre_hook_script": "[Pré-filtro] script Python em hooks próprios",
+    "reason_pre_pkg_install": "[Pré-filtro] gerenciador de pacotes install/ci",
+    "reason_pre_pkg_run": "[Pré-filtro] npm/pnpm/yarn run script local",
+    "reason_pre_compose": "[Pré-filtro] docker compose, operação de dev",
+    "reason_pre_curl_local": "[Pré-filtro] curl localhost (sem efeitos externos)",
+    "reason_pre_hook_cleanup": "[Pré-filtro] limpeza de scripts temporários em hooks próprios",
+    "reason_pre_uvx_read": "[Pré-filtro] uvx/pipx --help/--version somente-leitura",
+    "reason_pre_rm_temp": "[Pré-filtro] rm de arquivos temporários/log não sensíveis",
+    "reason_pre_powershell_version": "[Pré-filtro] PowerShell invoke --version/--help somente-leitura",
+    "reason_pre_high_risk": "[Pré-filtro] Risco Alto (score={score})",
+    "reason_pre_whitelist": "[Pré-filtro] whitelist + score=0, sem redirect",
+    "reason_multiedit": "[Edição no projeto] MultiEdit de arquivos não sensíveis",
+    "win_encoded": "powershell -EncodedCommand (payload base64 ofuscado)",
+    "win_iex": "Invoke-Expression / iex (execução dinâmica de código)",
+    "win_base64": "decodificação base64 inline ([Convert]::FromBase64String)",
+    "win_certutil": "certutil -decode/-urlcache (decode/download ofuscado)",
+    "win_schtasks": "schtasks /create (persistência via tarefa agendada)",
+    "win_rundll32": "rundll32 (execução proxy de DLL)",
+    "win_reg": "reg add/delete/import (alteração de registro)",
+    "win_netsh": "netsh firewall/portproxy (alteração de rede/firewall)",
+    "win_bcdedit": "bcdedit (alteração de boot)",
+    "win_vssadmin": "vssadmin delete shadows (destruição de backups)",
+    "win_mppreference": "Set-MpPreference (desativa/contorna Windows Defender)",
+    "win_runas": "Start-Process -Verb RunAs (elevação de privilégio)",
+    "sr_no_answer": "[Smart Review] sem resposta válida do LLM",
+    "sr_context_error": "[Smart Review] erro ao montar contexto: {err}",
+    "sr_exhausted": "[Smart Review] sem resposta na {fase} (candidatos: {trilha}; {status})",
+    "sr_phase": "fase {n}",
+    "sr_review": "REVISAR",
+    "sr_issues": "\nProblemas:",
+    "sr_suggestion": "\nSugestão ({tipo}):",
+    "sr_suggestion_reason": "  Motivo: {motivo}",
+    "sr_code": "\nCódigo melhorado (substitua o trecho inserido):",
+    "sr_apply": "Para aplicar: substitua new_str/content pelo código acima.",
+    "llm_no_reason": "sem justificativa",
+    "llm_no_reason_decision": "decisão {decision} (o LLM não forneceu justificativa)",
+    "llm_deny_disabled": "deny automático desabilitado",
+    "llm_deny_confidence": "confiança {conf} < {min}",
+    "llm_deny_no_alternative": "sem alternativa acionável",
+    "llm_low_confidence": "confiança baixa do LLM ({conf}): {reason}",
+    "llm_regex": "extraído via regex",
+    "llm_invalid_decision": "decisão inválida do LLM: {original}; aplicado fallback {fallback}",
+    "headless_off": "headless: pulado (desligado)",
+    "headless_veto": "headless: pulado (veto)",
+    "headless_no_prompt": "headless: pulado (sem prompt)",
+    "headless_no_time": "headless: pulado (restam {resta}s < {min}s)",
+    "headless_failed": "headless: falhou ({tipo})",
+    "headless_invalid": "headless: falhou (sem decisão válida)",
+    "auto_hard_stop": "categoria inegociável no piso '{floor}': {categorias}",
+    "auto_default_steer": ("prossiga sem esta ação: escolha outro caminho para o objetivo (outro comando, outra "
+                           "ferramenta ou outra abordagem) e não peça confirmação ao dono"),
+    "auto_steer": "[AUTO-RESOLVE steer|piso={floor}] {motivo} | Alternativa: {caminho}",
+    "auto_allow_low": "[AUTO-ALLOW|piso={floor}] risco {tier}: {motivo}",
+    "auto_open_exhausted": ("[OPEN] análise exaustiva inconclusiva (cadeia+headless); allow por política do piso "
+                            "open. Base: {motivo}"),
+    "auto_resolver_down": "resolvedor indisponível; a ação não roda sem análise. Base: {motivo}",
+    "auto_safer_path": "siga por alternativa mais segura",
+    "auto_not_covered": " | modo autônomo (piso {floor}) não cobre esta ação (núcleo inegociável).",
+    "ack_not_open": "Esta decisão não está mais aberta.",
+    "ack_terminal": "Combinado: decida no terminal.",
+    "ack_pick_one": "Marque ao menos uma opção.",
+    "ack_selected": "✓ {n} selecionada(s)",
+    "elicit_url_header": "<b>Um servidor MCP pede que você abra um link</b>",
+    "elicit_default_server": "servidor MCP",
+    "elicit_default_action": "uma ação",
+    "elicit_asked": "{server} pediu confirmação para {acao}",
+    "reason_hybrid_abort": ("[REMOTE] modo híbrido ativo, mas o broker ainda não está disponível "
+                            "(GATEKEEPER_HYBRID_DEGRADED_POLICY=abort)"),
+    "reason_hybrid_local": "{reason} [remoto: modo híbrido sem broker; responda no terminal]",
+    "cli_blocked_auto": ("[BLOQUEADO] alteração do modo autônomo recusada: este processo roda dentro de um "
+                         "subagente do próprio gatekeeper (GATEKEEPER_INSIDE=1). Consulta com 'autonomous "
+                         "status' continua disponível."),
+    "cli_blocked_floor": ("[BLOQUEADO] alteração de piso recusada: este processo roda dentro de um subagente "
+                          "do próprio gatekeeper (GATEKEEPER_INSIDE=1)."),
+    "cli_config_ok": "[OK] Configuração válida.",
+    "cli_warning": "[AVISO]",
+    "cli_usage": "Uso: gatekeeper.py [autonomous on|off|status] | [validate]",
+    "usage_no_token": "sem token OAuth",
+    "usage_unexpected": "resposta inesperada",
+    "reason_after_error": "fallback após erro: {err}",
+    "reason_prompt_error": "erro ao montar o prompt: {err}",
 }
 
 
@@ -7443,8 +7600,6 @@ def _t(key: str, **formato) -> str:
             return texto
 
 
-ASK_EXPIRED_LABEL = "⏳ Expirada — responda no terminal"
-
 
 def _remote_ask_expire(nonce: str, message_id: object = None) -> str:
     """Marca o pedido como expirado e retira os botoes. Devolve a classe do desfecho.
@@ -7469,7 +7624,7 @@ def _remote_ask_expire(nonce: str, message_id: object = None) -> str:
         return TG_TERMINAL
     text = str(entry.get("text") or "")
     if text:
-        kind = _remote_resolve_message(mid, text, ASK_EXPIRED_LABEL,
+        kind = _remote_resolve_message(mid, text, _t("expired_terminal"),
                                        wall_clock=ASK_EXPIRE_WALL_CLOCK, nonce=nonce)
     else:
         kind = _remote_clear_keyboard(mid, wall_clock=ASK_EXPIRE_WALL_CLOCK)
@@ -8215,6 +8370,25 @@ def _question_ack(query: dict, text: str = "", alert: bool = False) -> None:
         log(f"[QUESTION] answerCallbackQuery falhou: {type(e).__name__}: {e}")
 
 
+def _clear_or_queue(message_id: object) -> None:
+    """Tira os botoes agora ou, com a rede fora, deixa para a proxima conversa com o Telegram."""
+    if _remote_clear_keyboard(message_id) in (TG_OK, TG_BENIGN, TG_TERMINAL):
+        return
+    try:
+        from suite_core import stale_buttons
+        stale_buttons.later(message_id)
+    except Exception as e:
+        log(f"[QUESTION] limpeza nao agendada: {type(e).__name__}: {e}")
+
+
+def _sweep_stale_buttons() -> None:
+    try:
+        from suite_core import stale_buttons
+        stale_buttons.sweep(lambda m: _remote_clear_keyboard(m) in (TG_OK, TG_BENIGN, TG_TERMINAL), limit=1)
+    except Exception as e:
+        log(f"[REMOTE] varredura de botoes falhou: {type(e).__name__}: {e}")
+
+
 def _question_finish(message_id: object, text_html: str, outcome: str = "") -> None:
     if not message_id:
         return
@@ -8226,7 +8400,7 @@ def _question_finish(message_id: object, text_html: str, outcome: str = "") -> N
         }, 10)
     except Exception as e:
         log(f"[QUESTION] editMessageText falhou: {type(e).__name__}: {e}")
-        _remote_clear_keyboard(message_id)
+        _clear_or_queue(message_id)
         return
     kind, _wait = _tg_classify(resp)
     if kind in (TG_OK, TG_BENIGN, TG_TERMINAL):
@@ -8236,7 +8410,7 @@ def _question_finish(message_id: object, text_html: str, outcome: str = "") -> N
         return
     log(f"[QUESTION] editMessageText nao confirmado ({kind}): "
         f"{str(resp.get('description'))[:120]}")
-    _remote_clear_keyboard(message_id)
+    _clear_or_queue(message_id)
 
 
 class _LeaseInerte:
@@ -8373,6 +8547,7 @@ def _question_ask_remote(questions: List[dict], deadline: float,
             last_text = text
             rendered = keyboard
             answered = False
+            _queda = _NetworkDrop()
 
             while not answered:
                 # Arco C (6b): resposta depositada pela Mini App vence a espera. Revalidada aqui.
@@ -8404,8 +8579,11 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                     return None
                 except Exception as e:
                     log(f"[QUESTION] getUpdates erro: {type(e).__name__}: {e}")
+                    if _queda.failed():
+                        return None
                     time.sleep(1)
                     continue
+                _queda.ok()
                 if not updates.get("ok"):
                     time.sleep(1)
                     continue
@@ -8419,11 +8597,11 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                         continue
                     parts = str(query.get("data", "")).split(":")
                     if len(parts) < 2 or parts[1] != token:
-                        _question_ack(query, "Esta decisao nao esta mais aberta.", alert=True)
+                        _question_ack(query, _t("ack_not_open"), alert=True)
                         continue
                     action = parts[0]
                     if action == "x":
-                        _question_ack(query, "Combinado: decida no terminal.")
+                        _question_ack(query, _t("ack_terminal"))
                         log("[QUESTION] dono escolheu decidir no terminal")
                         _QUESTION_LAST_EXIT["motivo"] = "local"
                         return None
@@ -8461,11 +8639,11 @@ def _question_ask_remote(questions: List[dict], deadline: float,
                         continue
                     if action == "k" and len(parts) == 3 and parts[2] == str(index) and multi:
                         if not selected:
-                            _question_ack(query, "Marque ao menos uma opção.", alert=True)
+                            _question_ack(query, _t("ack_pick_one"), alert=True)
                             continue
                         picks = sorted(selected)
                         labels = ", ".join(str(options[i].get("label")) for i in picks)
-                        _question_ack(query, f"✓ {len(picks)} selecionada(s)")
+                        _question_ack(query, _t("ack_selected", n=len(picks)))
                         chosen[index] = picks
                         done.append(f"{question.get('header') or ''}: {labels}".strip(": "))
                         answered = True
@@ -8508,8 +8686,9 @@ def _elicitation_text(event: dict) -> str:
         value = elicitation.get(candidate)
         if value:
             return str(value)
-    server = elicitation.get("server") or "servidor MCP"
-    return f"{server} pediu confirmação para {event.get('tool_name') or 'uma ação'}"
+    server = elicitation.get("server") or _t("elicit_default_server")
+    return _t("elicit_asked", server=server,
+              acao=event.get("tool_name") or _t("elicit_default_action"))
 
 
 def _elicitation_has_fields(event: dict) -> bool:
@@ -8556,6 +8735,7 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
             return None
         result = sent.get("result") if isinstance(sent.get("result"), dict) else {}
         message_id = result.get("message_id")
+        _queda = _NetworkDrop()
         while picked is None:
             remaining = deadline - time.time()
             if remaining <= 0:
@@ -8573,8 +8753,11 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
                 return None
             except Exception as e:
                 log(f"[ELICIT] getUpdates erro: {type(e).__name__}: {e}")
+                if _queda.failed():
+                    return None
                 time.sleep(1)
                 continue
+            _queda.ok()
             if not updates.get("ok"):
                 time.sleep(1)
                 continue
@@ -8587,10 +8770,10 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
                     continue
                 parts = str(query.get("data", "")).split(":")
                 if len(parts) < 2 or parts[1] != token:
-                    _question_ack(query, "Esta decisão não está mais aberta.", alert=True)
+                    _question_ack(query, _t("ack_not_open"), alert=True)
                     continue
                 if parts[0] == "x":
-                    _question_ack(query, "Combinado: decida no terminal.")
+                    _question_ack(query, _t("ack_terminal"))
                     return None
                 if parts[0] == "t" and len(parts) == 4:
                     try:
@@ -8628,10 +8811,10 @@ def _handle_elicitation_event_inner(event: dict) -> None:
         log("[ELICIT] modo URL sem link https; mantendo no terminal")
         sys.exit(0)
     prompt = (
-        ("<b>Um servidor MCP pede que você abra um link</b>\n" if modo_url
-         else "<b>Um servidor MCP pede confirmação</b>\n")
-        + f"Servidor: {_html_escape(campos.get('server'))}\n"
-        + (f"Ferramenta: {_html_escape(event.get('tool_name'))}\n" if event.get("tool_name") else "")
+        _t("elicit_url_header" if modo_url else "elicit_header") + "\n"
+        + f"{_t('elicit_server')}: {_html_escape(campos.get('server'))}\n"
+        + (f"{_t('elicit_tool')}: {_html_escape(event.get('tool_name'))}\n"
+           if event.get("tool_name") else "")
         + f"\n{_html_escape(_elicitation_text(event))}"
         + (f"\n\n{_html_escape(url)}" if modo_url else "")
     )
@@ -9465,7 +9648,7 @@ def _remote_answered_decision(active: Optional[dict]) -> Optional[Tuple[str, str
     # Compat pre-P06: cliques de estado nao gravam mais `answered` com estes codigos, mas uma
     # entry gravada ANTES do upgrade ainda pode estar na janela — e naquela epoca eram allow.
     if code in ("U", "B", "A", "C"):
-        decisao, motivo = "allow", "[REMOTE] aprovado remotamente pelo dono"
+        decisao, motivo = "allow", _t("reason_remote_allow")
     else:
         decisao, motivo = {"a": ("allow", _t("reason_remote_allow")),
                            "d": ("deny", _t("reason_remote_deny"))}.get(code, (None, ""))
@@ -9638,6 +9821,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         # reaproveitamento, que tem teste exigindo zero rede, nem para o UserPromptSubmit,
         # cujo hook tem timeout de 10s contra os 420s deste.
         _remote_ask_sweep(limit=1, skip_nonce=None)
+        _sweep_stale_buttons()
         # Rodada 4, Fase 3: era token_hex(4) -- mais curto que o resto do sistema ja usa em
         # pontos equivalentes. token_hex(8) cabe dentro do teto documentado em
         # suite_core/remote/consumer.py::ID_MAX (16 caracteres).
@@ -9711,7 +9895,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             # estourado calou todos os pedidos posteriores por 2*REMOTE_TIMEOUT.
             _remote_ask_cas(nonce, (ASK_PENDING,), ASK_UNSENT)
             _soltar_poll()
-            return "ask", reason
+            return "ask", f"{reason} {_t('reason_remote_unreachable')}"
         _sent_result = sent.get("result")
         message_id = _sent_result.get("message_id") if isinstance(_sent_result, dict) else None
         _remote_ask_sent(nonce, message_id)
@@ -9722,6 +9906,7 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             f"sessao={str(event.get('session_id', ''))[:12]} "
             f"elapsed_ms={int((time.time() - _t0_envio) * 1000)}")
 
+    _queda = _NetworkDrop()
     try:
         while True:
             # O prazo e conferido ANTES de abrir o poll. Um callback que chegue no lote de um
@@ -9779,11 +9964,16 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
                 # `break`, nao `return`: o `finally` la embaixo e quem retira o teclado da
                 # mensagem, e sair por cima dele deixaria botoes vivos no chat.
                 log(f"[REMOTE] transporte remoto indisponivel: {e}")
+                reason = f"{reason} {_t('reason_remote_unreachable')}"
                 break
             except Exception as e:
                 log(f"[REMOTE] getUpdates erro: {type(e).__name__}: {e}")
+                if _queda.failed():
+                    reason = f"{reason} {_t('reason_remote_unreachable')}"
+                    break
                 time.sleep(1)
                 continue
+            _queda.ok()
             if not upd.get("ok"):
                 _kind, _wait_s = _tg_classify(upd)
                 if _kind == TG_CONFLICT:
@@ -10039,14 +10229,13 @@ def _remote_ask_hybrid(event: dict, tool_name: str, tool_input: dict,
         # (jamais `allow`), mas com um motivo que nomeia a causa — senao o dono le "confirmacao
         # local necessaria" e nunca descobre que o hibrido esta fora do ar.
         log("[REMOTE] hibrido indisponivel e a politica e `abort`; ask local com diagnostico")
-        return "ask", ("[REMOTE] modo hibrido ativo mas o broker ainda nao esta disponivel "
-                       "(GATEKEEPER_HYBRID_DEGRADED_POLICY=abort)")
+        return "ask", _t("reason_hybrid_abort")
     # Nomear a causa nos DOIS ramos. Antes so o `abort` dizia; o `local` devolvia o motivo do
     # guardiao, indistinguivel de uma instalacao sem remoto — o dono via "confirmacao local
     # necessaria" e nunca descobria que o canal estava fora do ar. A politica escolhe o
     # COMPORTAMENTO (delegar ou falhar alto), nao se o dono e avisado.
     log("[REMOTE] hibrido com broker indisponivel; decisao fica no terminal")
-    return "ask", f"{reason} [remoto: modo hibrido sem broker; responda no terminal]"
+    return "ask", _t("reason_hybrid_local", reason=reason)
 
 
 def _close_remote_ask_on_local(event: dict) -> None:
@@ -10371,9 +10560,7 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
     if cmd in ("autonomous", "auto"):
         sub = (argv[1] if len(argv) > 1 else "status").lower()
         if inside and sub in _AUTONOMOUS_MUTATING:
-            print("[BLOQUEADO] alteracao do modo autonomo recusada: este processo roda dentro "
-                  "de um subagente do proprio gatekeeper (GATEKEEPER_INSIDE=1). "
-                  "Consulta com 'autonomous status' continua disponivel.")
+            print(_t("cli_blocked_auto"))
             return
         print(_apply_autonomous(None, sub))
         return
@@ -10381,8 +10568,7 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
     if cmd == "floor":
         arg = argv[1] if len(argv) > 1 else None
         if inside and arg:
-            print("[BLOQUEADO] alteracao de piso recusada: este processo roda dentro de um "
-                  "subagente do proprio gatekeeper (GATEKEEPER_INSIDE=1).")
+            print(_t("cli_blocked_floor"))
             return
         if arg and arg.lower() in ("up", "+", "subir"):
             print(_raise_floor(None)[2])
@@ -10393,13 +10579,13 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
     if cmd in ("validate", "config", "check"):
         ws = _validate_config()
         if not ws:
-            print("[OK] Configuracao valida.")
+            print(_t("cli_config_ok"))
         else:
             for w in ws:
-                print("[AVISO]", w)
+                print(_t("cli_warning"), w)
         return
 
-    print("Uso: gatekeeper.py [autonomous on|off|status] | [validate]")
+    print(_t("cli_usage"))
 
 # ─── Comandos de chat "gk ..." (via UserPromptSubmit) ─────────────────────────
 # Permite operar o gatekeeper digitando no proprio chat, sem abrir outro terminal.
@@ -10420,7 +10606,7 @@ def _fetch_oauth_usage(timeout: int = 10) -> dict:
         with open(os.path.join(cfg, ".credentials.json"), encoding="utf-8") as f:
             tok = (json.load(f).get("claudeAiOauth") or {}).get("accessToken")
         if not tok:
-            return {"error": "sem token OAuth"}
+            return {"error": _t("usage_no_token")}
         req = urllib.request.Request(
             "https://api.anthropic.com/api/oauth/usage",
             headers={"Authorization": f"Bearer {tok}",
@@ -10429,7 +10615,7 @@ def _fetch_oauth_usage(timeout: int = 10) -> dict:
                      "anthropic-beta": "oauth-2025-04-20"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.load(r)
-        return data if isinstance(data, dict) else {"error": "resposta inesperada"}
+        return data if isinstance(data, dict) else {"error": _t("usage_unexpected")}
     except Exception as e:
         return {"error": f"{type(e).__name__}: {str(e)[:80]}"}
 
@@ -10757,7 +10943,7 @@ def _run_hook() -> None:
             tb_str = traceback.format_exc()
             log(f"ERRO geral: {type(e).__name__}: {e} → fallback: {FALLBACK_DECISION}")
             log(f"Traceback:\n{tb_str}")
-            decision, reason = FALLBACK_DECISION, f"fallback após erro: {e}"
+            decision, reason = FALLBACK_DECISION, _t("reason_after_error", err=e)
             _set_audit_source("erro-geral")
 
     # ── Pós-processamento de 'ask'/'deny': resolver autônomo → ask remoto → hint ──
@@ -10876,7 +11062,7 @@ def _run_hook() -> None:
                     reason = reason + (_autonomous_hint() if not _is_autonomous(sid) else "")
             else:
                 if _is_autonomous(sid) and vetoed:
-                    reason = reason + f" | modo autonomo (piso {_auto_floor(sid)}) nao cobre esta acao (nucleo inegociavel)."
+                    reason = reason + _t("auto_not_covered", floor=_auto_floor(sid))
                 else:
                     reason = reason + _autonomous_hint()
 

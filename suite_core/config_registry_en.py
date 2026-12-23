@@ -147,6 +147,7 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GOVERNOR_HOOK_WAIT_TIMEOUT_MS": "Ceiling the barrier waits before giving up.",
     "GOVERNOR_INFLIGHT_DIR_PATH": "Directory of in-flight call markers.",
     "GOVERNOR_INFLIGHT_TTL_MS": "Lifetime of an in-flight call marker.",
+    "GOVERNOR_ENABLED": "Turns on the automatic pause at the usage limit. Applies right away.",
     "GOVERNOR_LOCK_FILE_PATH": "Single-instance lock of the daemon.",
     "GOVERNOR_LOG_FILE_PATH": "Governor log.",
     "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "Overall usage ceiling, for windows without their own.",

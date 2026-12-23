@@ -63,10 +63,10 @@ def write_checkpoint(config, data: dict, tool_name: str) -> None:
     _create_recovery(data, tool_name, config=config)
 
 
-def _record_start(config) -> None:
+def _record_start(config, session_id=None) -> None:
     try:
         from governor.inflight import InflightTracker
-        InflightTracker(config).record_start()
+        InflightTracker(config).record_start(str(session_id or ""))
     except Exception:
         pass
 
@@ -123,7 +123,7 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
     # word "limit" appears there.
     try:
         from governor.limit_detector import enforce_observed_limit
-        if enforce_observed_limit(data.get("transcript_path"), store=store, config=config):
+        if state.enforced and enforce_observed_limit(data.get("transcript_path"), store=store, config=config):
             state = store.read()
     except Exception:
         pass
@@ -140,7 +140,7 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
             return False
 
     if state.allows_execution() and not _session_paused_now():
-        _record_start(config)
+        _record_start(config, session_id)
         return 0
     record = None
     if recovery is not None:
@@ -189,12 +189,16 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
             recovery.mark_resumed()
     except Exception:
         pass
-    _record_start(config)
+    _record_start(config, session_id)
     return 0
 
 
-PAUSED_BY_OWNER_REASON = ("Sessao pausada pelo dono pela Mini App. O turno foi encerrado para "
-                          "nada rodar enquanto a pausa durar; retome pela Mini App.")
+def _paused_by_owner_reason() -> str:
+    from suite_core.i18n import tr
+    return tr("Sessão pausada pelo dono pela Mini App. O turno foi encerrado para nada rodar "
+              "enquanto a pausa durar; retome pela Mini App.",
+              "Session paused by the owner in the Mini App. The turn was ended so nothing runs "
+              "while the pause lasts; resume it in the Mini App.")
 
 
 def _stop_turn_paused_by_owner(session_id) -> int:
@@ -209,13 +213,14 @@ def _stop_turn_paused_by_owner(session_id) -> int:
         mark_stopped(session_id)
     except Exception:
         pass
+    motivo = _paused_by_owner_reason()
     print(json.dumps({
         "continue": False,
-        "stopReason": PAUSED_BY_OWNER_REASON,
+        "stopReason": motivo,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": PAUSED_BY_OWNER_REASON,
+            "permissionDecisionReason": motivo,
         },
     }, ensure_ascii=False))
     return 0
@@ -230,7 +235,8 @@ def main() -> int:
     except Exception:
         pass
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        from suite_core.hook_input import read_stdin
+        payload = json.loads(read_stdin() or "{}")
     except Exception:
         return 0
     return run(payload if isinstance(payload, dict) else {})

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Optional
 
+from suite_core.i18n import tr
 from suite_core.recovery_journal import RecoveryJournal, RecoveryRecord
 from .config import GovernorConfig, load_config
 
@@ -74,28 +75,33 @@ class SessionRecoveryManager:
         return f"claude --resume {session_id}" if session_id else None
 
     def build_notice(self, checkpoint: dict) -> str:
-        command = self.resume_command(checkpoint) or "claude --resume <session-id-unavailable>"
+        command = self.resume_command(checkpoint) or "claude --resume <session-id>"
         repository = checkpoint.get("repository") or {}
-        return (
+        return tr(
+            "Governor: o limite de uso foi renovado, mas uma chamada pausada não pôde ser retomada "
+            "automaticamente.\nRetome o contexto com: {comando}\nBranch do repositório: {branch}. "
+            "O comando recupera a conversa, não a chamada de ferramenta que estava pendente.",
             "Governor: the usage limit reset, but a paused call could not be resumed automatically.\n"
-            f"Resume its context with: {command}\n"
-            f"Repository branch: {repository.get('branch') or 'unknown'}. "
-            "The command restores conversation history, not the exact pending tool invocation."
-        )
+            "Resume its context with: {comando}\nRepository branch: {branch}. "
+            "The command restores conversation history, not the exact pending tool invocation.",
+            comando=command, branch=repository.get("branch") or tr("desconhecida", "unknown"))
 
     def build_grouped_notice(self, checkpoints: list) -> str:
         """Uma mensagem para varias sessoes: um comando por sessao, sem repetir."""
         if len(checkpoints) == 1:
             return self.build_notice(checkpoints[0])
-        linhas = [
+        linhas = [tr(
+            "Governor: o limite de uso foi renovado, mas chamadas pausadas nestas sessões não puderam "
+            "ser retomadas automaticamente. Retome o contexto com:",
             "Governor: the usage limit reset, but paused calls in these sessions could not be "
-            "resumed automatically. Resume their context with:"]
+            "resumed automatically. Resume their context with:")]
         for checkpoint in checkpoints:
-            command = self.resume_command(checkpoint) or "claude --resume <session-id-unavailable>"
-            branch = (checkpoint.get("repository") or {}).get("branch") or "unknown"
+            command = self.resume_command(checkpoint) or "claude --resume <session-id>"
+            branch = (checkpoint.get("repository") or {}).get("branch") or tr("desconhecida", "unknown")
             linhas.append(f"- {command} (branch {branch})")
-        linhas.append("The command restores conversation history, not the exact pending tool "
-                      "invocation.")
+        linhas.append(tr(
+            "O comando recupera a conversa, não a chamada de ferramenta que estava pendente.",
+            "The command restores conversation history, not the exact pending tool invocation."))
         return "\n".join(linhas)
 
     def check_and_notify(self, reset_happened: bool) -> Optional[str]:

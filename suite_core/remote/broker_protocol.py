@@ -94,6 +94,12 @@ class MethodNotAllowed(BrokerProtocolError):
     code = "method_not_allowed"
 
 
+class TelegramUnreachable(BrokerProtocolError):
+    """O broker esta de pe, mas o computador nao fala com o Telegram: responda no terminal."""
+
+    code = "telegram_unreachable"
+
+
 class ProtocolVersionMismatch(BrokerProtocolError):
     """Cliente e servidor discordam de PROTOCOL_VERSION. Falhar alto é o objetivo."""
 
@@ -103,7 +109,7 @@ class ProtocolVersionMismatch(BrokerProtocolError):
 _ERRORS_BY_CODE = {
     cls.code: cls
     for cls in (BrokerProtocolError, ConsumerRejected, CursorGap,
-                MethodNotAllowed, ProtocolVersionMismatch)
+                MethodNotAllowed, TelegramUnreachable, ProtocolVersionMismatch)
 }
 
 

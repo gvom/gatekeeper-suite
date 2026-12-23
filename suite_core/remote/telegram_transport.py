@@ -91,6 +91,7 @@ def telegram_api(method: str, params: dict, timeout: int, *,
 
     try:
         from .broker_client import BrokerClient, BrokerUnavailable
+        from .broker_protocol import TelegramUnreachable
     except ImportError as e:
         # So o modulo do broker AUSENTE vira "nao instalado". Um `ImportError` de dentro dele —
         # dependencia faltando, arquivo corrompido — e outra coisa, e a politica de degradacao
@@ -107,6 +108,8 @@ def telegram_api(method: str, params: dict, timeout: int, *,
         payload["_consumer"] = current_consumer()
     try:
         return BrokerClient().bot_api(method, payload, timeout, wall_clock=wall_clock)
+    except TelegramUnreachable as e:
+        raise RemoteTransportUnavailable("o computador não consegue falar com o Telegram") from e
     except BrokerUnavailable as e:
         # Broker instalado mas fora do ar e a MESMA situacao para o chamador que broker nao
         # instalado: o modo pede broker e nao ha broker. A mensagem vem do client (metadado,

@@ -21,6 +21,19 @@ def _governor_dir() -> str:
     return os.path.join(config_base_dir(), "governor")
 
 
+def governor_enabled() -> bool:
+    """`GOVERNOR_ENABLED` do settings.json do dono, lida a cada chamada. O ambiente nao conta: ele e
+    uma copia do inicio da sessao, e um settings de projeto pode injeta-lo. Na duvida, ligado."""
+    try:
+        from suite_core.paths import load_json, settings_path
+        dados = load_json(settings_path(), {})
+        bloco = dados.get("env") if isinstance(dados, dict) else None
+        valor = bloco.get("GOVERNOR_ENABLED") if isinstance(bloco, dict) else None
+    except Exception:
+        valor = None
+    return str("true" if valor is None else valor).strip().lower() not in ("false", "0", "no", "off")
+
+
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or not str(raw).strip():

@@ -81,10 +81,11 @@ class SchemaTests(unittest.TestCase):
         # allowlist -- nunca texto livre, entao nao ha typo silencioso pra reverter.
         # `BACKEND_DISABLED` (Rodada 6) tem a MESMA guarda de validate() -- csv contra a mesma
         # allowlist, nenhum valor invalido chega a ser gravado em nenhuma superficie.
+        # `GOVERNOR_ENABLED` e um liga/desliga: o mesmo toque desfaz.
         criticas = [s.key for s in reg.SETTINGS.values()
                     if s.sensitivity == "critical" and s.remote_editable]
         self.assertEqual(criticas, ["GATEKEEPER_AUTO_FLOOR", "GATEKEEPER_BACKEND_CHAIN",
-                                    "GATEKEEPER_BACKEND_DISABLED"])
+                                    "GATEKEEPER_BACKEND_DISABLED", "GOVERNOR_ENABLED"])
 
     def test_most_of_the_inventory_is_now_editable(self):
         # Fase 5: de 9 para a maioria, sem tocar em segredo, chave critica nem caminho.
@@ -190,7 +191,7 @@ class MaskTests(unittest.TestCase):
         self.assertNotIn("abcd", reg.mask("GATEKEEPER_GEMINI_API_KEY", "abcd"))
 
     def test_an_absent_secret_says_so_instead_of_pretending(self):
-        self.assertEqual(reg.mask("GATEKEEPER_GEMINI_API_KEY", ""), "(nao definido)")
+        self.assertEqual(reg.mask("GATEKEEPER_GEMINI_API_KEY", ""), "(não definido)")
 
     def test_a_normal_value_is_not_masked(self):
         self.assertEqual(reg.mask("GATEKEEPER_TIMEOUT", "240"), "240")

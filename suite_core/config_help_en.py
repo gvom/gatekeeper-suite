@@ -527,6 +527,10 @@ HELP_EN: Dict[str, str] = {
     "GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION":
         "Minimum samples before projecting consumption. Few samples produce a jumpy "
         "forecast; many delay the first useful one.",
+    "GOVERNOR_ENABLED":
+        "On, the suite pauses sessions before the usage limit is hit and resumes at the reset. "
+        "Off, nothing pauses because of usage and Claude Code may stop in the middle of a task; "
+        "the pause you set per session, Telegram and the Mini App keep working. Applies right away.",
     "GOVERNOR_MONITORING_INTERVAL_MS":
         "Interval between usage readings. Lower detects the approach to the limit "
         "earlier and queries more; the daemon must restart for the new value to "

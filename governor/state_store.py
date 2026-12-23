@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from suite_core.paths import atomic_write_json
-from .config import GovernorConfig, load_config
+from .config import governor_enabled, GovernorConfig, load_config
 
 RUNNING = "RUNNING"
 PAUSE_REQUESTED = "PAUSE_REQUESTED"
@@ -66,6 +66,8 @@ class GovernorState:
     # Teto da janela no momento da pausa. Retomar com um teto maior e o caso "o dono liberou
     # mais limite", que merece aviso; retomar com o mesmo teto nao.
     pause_ceiling: Optional[float] = None
+    # Governor ligado? Preenchido na leitura, nunca gravado. Desligado, a pausa por uso nao vale.
+    enforced: bool = True
 
     def override_active(self, now: Optional[datetime] = None) -> bool:
         """Whether a manual override is currently suspending enforcement.
@@ -85,9 +87,13 @@ class GovernorState:
         return until > (now or datetime.now(timezone.utc))
 
     def allows_execution(self) -> bool:
-        return self.synthetic_fail_open or self.state in _ALLOWED or self.override_active()
+        return not self.enforced or self.synthetic_fail_open or self.state in _ALLOWED or self.override_active()
 
     def is_paused(self) -> bool:
+        return self.enforced and self.pause_recorded()
+
+    def pause_recorded(self) -> bool:
+        """Ha pausa gravada, mesmo com o governor desligado."""
         return not self.synthetic_fail_open and self.state in _PAUSED
 
     def to_dict(self) -> dict:
@@ -171,7 +177,9 @@ class GlobalPauseStateStore:
             return _fail_open()
         except (OSError, ValueError):
             return _fail_open()
-        return GovernorState.from_dict(data) if isinstance(data, dict) else _fail_open()
+        if not isinstance(data, dict):
+            return _fail_open()
+        return replace(GovernorState.from_dict(data), enforced=governor_enabled())
 
     def _write_atomic(self, state: GovernorState) -> GovernorState:
         stamped = replace(state, updated_at=_now())

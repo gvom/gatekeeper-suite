@@ -1,6 +1,6 @@
 # GATE-20261223-13 — Configuração para ligar e desligar o governor
 
-**Estado:** aberto. **Fase:** 4. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 4. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -32,6 +32,11 @@ Sem proteção de cota enquanto desligado.
 
 ## Execução
 
-- Baseline vermelha: pendente.
-- Commit: pendente.
+- Baseline vermelha: 3 testes de `LigaDesligaTests` em `governor/tests/test_liga_desliga_r12.py`.
+- O valor do `settings.json` vence o do ambiente: barreira e monitor guardam uma cópia do início da sessão, e desligar precisa valer na hora.
+- `GovernorState.enforced` é preenchido na leitura e nunca gravado; todo leitor que usa `is_paused()` já vê "não pausado".
+- Desligado, a home troca as barras de uso pelo aviso, porque o último número gravado seria velho.
+- Pela CLI: `gatekeeper-suite governor on|off`. Uma ferramenta do agente não pode desligar (`guard_state`, Fase 1).
+- Testes: `test_liga_desliga_r12.py`, `test_cli_governor_r12.py`, `test_miniapp_routes.py`, `miniapp_shell.test.mjs`.
 - Gate ao vivo: pendente.
+- Revisão de segurança: a chave só vale no `settings.json` do dono (o ambiente podia ser injetado por um projeto); código embutido (`python -c`) que chama os módulos de estado conta como mudança de estado; o backend headless ignora `state.json` antigo com o governor desligado.

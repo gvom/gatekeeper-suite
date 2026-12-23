@@ -51,3 +51,4 @@ Alto: é o caminho de permissão. MCP hoje só chega por `PermissionRequest`; o 
 - Terceira revisão: 12 testes vermelhos em `tests/test_publicacao_r12b.py`, hoje verdes.
 - Prazo do LLM: o OpenRouter mandava sinais de vida e a decisão levava 208 a 256 s com orçamento de 130 s. Agora o prazo é de parede.
 - Gate ao vivo: pendente, após a Reinstalação 1.
+- Revisão da Fase 4: `.claude/settings*.json` de um projeto não pode receber chaves do Gatekeeper, do governor ou `disableAllHooks` por ferramenta; escrita nele por shell também é recusada.

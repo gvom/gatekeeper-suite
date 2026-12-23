@@ -1422,7 +1422,7 @@ chk("callback A -> autonomo ATIVADO", "ok" if qg._is_autonomous(_FULL) else "fai
 chk("callback A -> no Autonomo, nao no total", qg._auto_floor(_FULL), "balanced")
 chk("callback A -> allow apos estado", _d, "allow")
 chk("callback A -> ack informa escopo (sessao)",
-    "ok" if any("sessao" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
+    "ok" if any("sessão" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
 chk("callback A -> ack lembra de decidir",
     "ok" if any("Decida" in str(a.get("text", "")) for a in _answers) else "fail", "ok")
 
@@ -2082,14 +2082,14 @@ for _pol in ("local", "abort"):
 # descobre que o hibrido esta fora do ar.
 (_dec_a, _mot_a), _ = _hibrido("abort")
 chk("politica `abort` nomeia a causa no motivo",
-    "ok" if "hibrido" in _mot_a and "broker" in _mot_a else f"fail ({_mot_a})", "ok")
+    "ok" if "híbrido" in _mot_a and "broker" in _mot_a else f"fail ({_mot_a})", "ok")
 # Os DOIS ramos tem de nomear a causa. Ate a fase 4 o `local` devolvia o motivo do guardiao intacto
 # — indistinguivel de uma instalacao sem remoto, e o dono nunca descobria que o canal estava fora do
 # ar. A politica escolhe o comportamento, nao se o dono e avisado.
 (_dec_l, _mot_l), _ = _hibrido("local")
 chk("politica `local` preserva o motivo do guardiao", "ok" if "motivo original" in _mot_l else "fail", "ok")
 chk("politica `local` tambem nomeia a causa",
-    "ok" if "hibrido" in _mot_l and "broker" in _mot_l else f"fail ({_mot_l})", "ok")
+    "ok" if "híbrido" in _mot_l and "broker" in _mot_l else f"fail ({_mot_l})", "ok")
 # A garantia que nao pode cair nunca.
 for _pol in ("local", "abort", "valor-invalido"):
     (_d2, _), _ = _hibrido(_pol)
@@ -3790,7 +3790,7 @@ chk("status mostra backend", "ok" if "Backend:" in _rep else "fail", "ok")
 chk("status mostra o modo", "ok" if "Modo:" in _rep else "fail", "ok")
 # fail-safe: usage com erro nao quebra
 _rep_err = qg._status_report({"session_id": _FULL}, usage={"error": "sem token OAuth"})
-chk("status fail-safe com erro", "ok" if "indisponivel" in _rep_err else "fail", "ok")
+chk("status fail-safe com erro", "ok" if "indisponível" in _rep_err else "fail", "ok")
 # _fmt_reset formata ISO
 chk("fmt_reset formata ISO", "ok" if qg._fmt_reset("2026-07-22T16:09:59+00:00") != "?" else "fail", "ok")
 chk("fmt_reset vazio -> ?", qg._fmt_reset(""), "?")
@@ -3866,7 +3866,7 @@ try:
     qg._resolver_llm_call = lambda *a, **k: None
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
     chk("resolver indisponivel -> deny com alternativa padrao",
-        "ok" if _r and _r[0] == "deny" and qg._RESOLVER_DEFAULT_STEER in _r[1] else "fail", "ok")
+        "ok" if _r and _r[0] == "deny" and qg._t(qg._RESOLVER_DEFAULT_STEER) in _r[1] else "fail", "ok")
 
     # Rodada 7: steer com alternativa do resolvedor -> deny que carrega a alternativa.
     qg._resolver_llm_call = lambda *a, **k: {"verdict": "steer", "tool": "other", "command": "",
@@ -3880,7 +3880,7 @@ try:
                                              "alternative": "", "reason": "sem caminho"}
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
     chk("steer sem alternativa -> orientacao padrao",
-        "ok" if qg._RESOLVER_DEFAULT_STEER in (_r or ("", ""))[1] else "fail", "ok")
+        "ok" if qg._t(qg._RESOLVER_DEFAULT_STEER) in (_r or ("", ""))[1] else "fail", "ok")
 finally:
     qg._resolver_llm_call = _orig_resolver
 
@@ -3902,7 +3902,7 @@ try:
     _r = qg._autonomous_resolve(dict(_ev_rm_out, session_id=_FULL), "ask", "r")
     chk("open + resolver exausto -> allow", (_r or (None,))[0], "allow")
     chk("motivo [OPEN] analise exaustiva",
-        "ok" if "[OPEN] analise exaustiva inconclusiva" in ((_r or (None, ""))[1] or "") else "fail", "ok")
+        "ok" if "[OPEN] análise exaustiva inconclusiva" in ((_r or (None, ""))[1] or "") else "fail", "ok")
     qg._auto_floor = lambda *a, **k: "balanced"
     _r = qg._autonomous_resolve(dict(_ev_rm_in, session_id=_FULL), "ask", "r")
     chk("balanced + resolver exausto -> deny com alternativa (nunca ask)",
@@ -4471,7 +4471,7 @@ _comp = qg._compose_content_reason(_razao, None, _nota)
 chk("piso barrou: nota lidera o motivo",
     "ok" if _comp.startswith(_nota) else _comp, "ok")
 chk("piso barrou: backend vira opiniao preliminar",
-    "ok" if "opiniao preliminar do backend" in _comp else _comp, "ok")
+    "ok" if "opinião preliminar do backend" in _comp else _comp, "ok")
 chk("conteudo decidiu allow: ordem classica preservada",
     qg._compose_content_reason(_razao, "allow", _nota), f"{_razao} | {_nota}")
 chk("sem nota: motivo do backend intacto",

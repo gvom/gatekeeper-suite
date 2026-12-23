@@ -18,315 +18,319 @@ from typing import Dict, Optional
 # ── guardião ────────────────────────────────────────────────────────────────
 _GUARDIAO = {
     "GATEKEEPER_TIMEOUT":
-        "Tempo total que o guardiao pode gastar decidindo uma chamada. Estourado, cai no fallback. "
-        "Aumentar da mais chance de a cadeia de backends responder; diminuir devolve o controle "
-        "mais rapido, com mais decisoes vindas do fallback.",
+        "Tempo total que o guardião pode gastar decidindo uma chamada. Estourado, cai no fallback. "
+        "Aumentar dá mais chance de a cadeia de backends responder; diminuir devolve o controle "
+        "mais rápido, com mais decisões vindas do fallback.",
     "GATEKEEPER_AUTO_FLOOR":
-        "Quanto o guardiao resolve sozinho no modo autonomo. `balanced` (Autonomo) para em "
-        "exfiltracao e destruicao fora do projeto e nega quando a analise falha; `open` (Autonomo "
-        "total) resolve quase tudo menos mexer no proprio guardiao e libera quando a analise se "
-        "esgota. `strict` e legado e vale como `balanced`.",
+        "Quanto o guardião resolve sozinho no modo autônomo. `balanced` (Autônomo) para em "
+        "exfiltração e destruição fora do projeto e nega quando a análise falha; `open` (Autônomo "
+        "total) resolve quase tudo menos mexer no próprio guardião e libera quando a análise se "
+        "esgota. `strict` é legado e vale como `balanced`.",
     "GATEKEEPER_FALLBACK":
-        "Decisao de ultimo recurso quando nada mais decide. `ask` pergunta, `deny` bloqueia. "
-        "`deny` e mais seguro e trava mais trabalho legitimo quando os backends estao fora.",
+        "Decisão de último recurso quando nada mais decide. `ask` pergunta, `deny` bloqueia. "
+        "`deny` é mais seguro e trava mais trabalho legítimo quando os backends estão fora.",
     "GATEKEEPER_FALLBACK_ENABLED":
         "Liga o backend de reserva no fim da cadeia. Ligado, uma cadeia inteira fora do ar ainda "
-        "produz decisao real em vez de cair no fallback fixo.",
+        "produz decisão real em vez de cair no fallback fixo.",
     "GATEKEEPER_FAILOPEN_MAX_RISK":
-        "Risco maximo que pode ser auto-aprovado quando a infraestrutura falha. Acima disso, falha "
-        "de backend nunca libera. Subir troca seguranca por continuidade.",
+        "Risco máximo que pode ser auto-aprovado quando a infraestrutura falha. Acima disso, falha "
+        "de backend nunca libera. Subir troca segurança por continuidade.",
     "GATEKEEPER_FAILOPEN_ALARM":
-        "Quantos fail-opens acumulados disparam alarme. Nao muda decisao nenhuma: muda quando voce "
-        "e avisado de que o guardiao vem liberando por falha em vez de por analise.",
+        "Quantos fail-opens acumulados disparam alarme. Não muda decisão nenhuma: muda quando você "
+        "é avisado de que o guardião vem liberando por falha em vez de por análise.",
     "GATEKEEPER_DENY_AUTO":
-        "Permite negar automaticamente quando existe alternativa acionavel a oferecer. Desligado, "
-        "esses casos viram pergunta — mais interrupcao, menos bloqueio automatico.",
+        "Permite negar automaticamente quando existe alternativa acionável a oferecer. Desligado, "
+        "esses casos viram pergunta — mais interrupção, menos bloqueio automático.",
     "GATEKEEPER_PARANOID":
-        "Eleva o rigor da classificacao: o que seria medio vira alto. Mais perguntas, menos "
-        "auto-aprovacao. Util em maquina com dado sensivel.",
+        "Eleva o rigor da classificação: o que seria médio vira alto. Mais perguntas, menos "
+        "auto-aprovação. Útil em máquina com dado sensível.",
     "GATEKEEPER_DEEP_INSPECTION":
-        "Analisa o conteudo de uma edicao, nao so o caminho do arquivo. Desligar acelera a decisao "
-        "e deixa passar padrao perigoso escrito dentro do arquivo.",
+        "Analisa o conteúdo de uma edição, não só o caminho do arquivo. Desligar acelera a decisão "
+        "e deixa passar padrão perigoso escrito dentro do arquivo.",
     "GATEKEEPER_SMART_REVIEW":
-        "Revisao extra por LLM para edicoes suspeitas. Ligar custa uma chamada a mais por edicao "
-        "suspeita e melhora a distincao entre refatoracao e sabotagem.",
+        "Revisão extra por LLM para edições suspeitas. Ligar custa uma chamada a mais por edição "
+        "suspeita e melhora a distinção entre refatoração e sabotagem.",
     "GATEKEEPER_SMART_REVIEW_TIERS":
-        "Quais niveis de risco acionam o Smart Review. Incluir niveis mais baixos cobre mais casos "
-        "e multiplica chamadas de LLM em edicoes rotineiras.",
+        "Quais níveis de risco acionam o Smart Review. Incluir níveis mais baixos cobre mais casos "
+        "e multiplica chamadas de LLM em edições rotineiras.",
     "GATEKEEPER_SMART_REVIEW_TIMEOUT":
-        "Prazo do Smart Review. Estourado, a edicao segue pelo caminho normal. Baixo demais faz a "
-        "revisao extra nunca concluir e virar custo sem beneficio.",
+        "Prazo do Smart Review. Estourado, a edição segue pelo caminho normal. Baixo demais faz a "
+        "revisão extra nunca concluir e virar custo sem benefício.",
     "GATEKEEPER_SMART_REVIEW_MAX_FILES":
-        "Quantos arquivos o Smart Review le por decisao. Mais arquivos dao mais contexto e mais "
-        "tokens; o teto existe para uma edicao ampla nao virar leitura do projeto inteiro.",
+        "Quantos arquivos o Smart Review lê por decisão. Mais arquivos dão mais contexto e mais "
+        "tokens; o teto existe para uma edição ampla não virar leitura do projeto inteiro.",
     "GATEKEEPER_SMART_REVIEW_FILE_CHARS":
-        "Caracteres lidos de cada arquivo no Smart Review. Baixo demais mostra so o comeco e a "
-        "revisao opina sobre trecho; alto demais estoura a janela do modelo.",
+        "Caracteres lidos de cada arquivo no Smart Review. Baixo demais mostra só o começo e a "
+        "revisão opina sobre trecho; alto demais estoura a janela do modelo.",
     "GATEKEEPER_CONFIDENCE_MIN":
-        "Confianca minima para aceitar a decisao do LLM. Abaixo dela a resposta e descartada e o "
-        "fluxo continua. Subir gera mais perguntas e menos decisao automatica duvidosa.",
+        "Confiança mínima para aceitar a decisão do LLM. Abaixo dela a resposta é descartada e o "
+        "fluxo continua. Subir gera mais perguntas e menos decisão automática duvidosa.",
     "GATEKEEPER_CONFIDENCE_MIN_DENY":
-        "Confianca minima para um `deny` automatico — mais alta que a de aprovar, de proposito: "
+        "Confiança mínima para um `deny` automático — mais alta que a de aprovar, de propósito: "
         "negar por engano custa o trabalho. Baixar aumenta bloqueio indevido.",
     "GATEKEEPER_QUICK_SCORE_HIGH":
-        "Score do pre-filtro a partir do qual o risco e alto, antes de qualquer LLM. Baixar faz "
-        "mais comandos serem tratados como alto risco sem custo de inferencia.",
+        "Score do pre-filtro a partir do qual o risco é alto, antes de qualquer LLM. Baixar faz "
+        "mais comandos serem tratados como alto risco sem custo de inferência.",
     "GATEKEEPER_THIRD_PARTY_MINIMAL":
-        "Envia apenas metadados a backends de terceiros, nunca corpo de codigo. Desligar melhora a "
-        "analise e faz o seu codigo sair da maquina. Mude com consciencia.",
+        "Envia apenas metadados a backends de terceiros, nunca corpo de código. Desligar melhora a "
+        "análise e faz o seu código sair da máquina. Mude com consciência.",
     "GATEKEEPER_CONTENT_ANALYSIS":
-        "Analisa o conteudo de scripts inline e arquivos do projeto para julgar o que o codigo FAZ. "
-        "`off` desliga; `local` (padrao) usa so backend local; `all` usa qualquer backend, redigindo "
-        "antes. `all` faz codigo do projeto sair da maquina.",
+        "Analisa o conteúdo de scripts inline e arquivos do projeto para julgar o que o código FAZ. "
+        "`off` desliga; `local` (padrão) usa só backend local; `all` usa qualquer backend, redigindo "
+        "antes. `all` faz código do projeto sair da máquina.",
     "GATEKEEPER_CONTENT_TIMEOUT":
-        "Prazo por chamada de analise de conteudo. Conteudo grande e fatiado em varias chamadas, "
-        "entao o custo total e este valor multiplicado pelo numero de fatias.",
+        "Prazo por chamada de análise de conteúdo. Conteúdo grande é fatiado em várias chamadas, "
+        "então o custo total é este valor multiplicado pelo número de fatias.",
     "GATEKEEPER_EXTRACT_CONTEXT":
-        "Linhas mostradas ao redor de um trecho de risco quando o guardiao extrai a evidencia. Mais "
+        "Linhas mostradas ao redor de um trecho de risco quando o guardião extrai a evidência. Mais "
         "linhas ajudam a entender, e aumentam o que viaja para o backend.",
     "GATEKEEPER_EXTRACT_HEAD_TAIL":
-        "Linhas do inicio e do fim do arquivo incluidas na extracao. E o que da ao modelo a nocao do "
+        "Linhas do início e do fim do arquivo incluídas na extração. E o que da ao modelo a noção do "
         "arquivo como um todo sem enviar o arquivo inteiro.",
     "GATEKEEPER_EDIT_TIMEOUT":
-        "Prazo para decidir uma edicao dentro do projeto. Separado do prazo geral porque edicao de "
-        "projeto e o caso mais comum e merece resposta rapida.",
+        "Prazo para decidir uma edição dentro do projeto. Separado do prazo geral porque edição de "
+        "projeto é o caso mais comum e merece resposta rápida.",
     "GATEKEEPER_SUSPICIOUS_TIMEOUT":
-        "Prazo para decidir uma edicao classificada como suspeita. Maior que o de edicao normal, "
+        "Prazo para decidir uma edição classificada como suspeita. Maior que o de edição normal, "
         "porque aqui vale gastar mais tempo antes de decidir.",
     "GATEKEEPER_CACHE_TTL":
-        "Validade do cache de decisoes. O mesmo comando no mesmo diretorio reusa a decisao por este "
-        "periodo. Aumentar economiza inferencia e demora mais a refletir mudanca de configuracao.",
+        "Validade do cache de decisões. O mesmo comando no mesmo diretório reusa a decisão por este "
+        "período. Aumentar economiza inferência e demora mais a refletir mudança de configuração.",
     "GATEKEEPER_SESSION_HISTORY":
-        "Quantas decisoes ficam no historico da sessao, usado como contexto. Mais historico da mais "
+        "Quantas decisões ficam no histórico da sessão, usado como contexto. Mais histórico dá mais "
         "contexto ao backend e aumenta o prompt.",
     "GATEKEEPER_ASYNC_MAX_QUIET_S":
-        "Ate quando uma tarefa em segundo plano sem sinal de vida ainda impede o aviso de conclusao "
-        "e a retomada automatica. O Claude Code as vezes deixa na lista uma tarefa que ja terminou, e "
-        "sem este teto ela cala o verificador para sempre: nesta maquina uma tarefa morta calou 24 "
-        "encerramentos seguidos ao longo de dois dias. Tarefa que continua escrevendo na saida nunca "
-        "e descartada, por mais que demore. Aumentar tolera tarefas longas e silenciosas; diminuir "
+        "Até quando uma tarefa em segundo plano sem sinal de vida ainda impede o aviso de conclusão "
+        "e a retomada automática. O Claude Code às vezes deixa na lista uma tarefa que já terminou, e "
+        "sem este teto ela cala o verificador para sempre: nesta máquina uma tarefa morta calou 24 "
+        "encerramentos seguidos ao longo de dois dias. Tarefa que continua escrevendo na saída nunca "
+        "é descartada, por mais que demore. Aumentar tolera tarefas longas e silenciosas; diminuir "
         "recupera o aviso mais cedo.",
     "GATEKEEPER_HOOK_BUDGET":
-        "Orcamento total da invocacao do hook, incluindo rede e espera remota. E o teto que impede o "
+        "Orçamento total da invocação do hook, incluindo rede e espera remota. E o teto que impede o "
         "Claude Code de matar o processo no meio — e processo morto libera a ferramenta.",
     "GATEKEEPER_LOG_ENABLED":
-        "Grava o log do guardiao. Desligar economiza disco e remove a unica trilha para diagnosticar "
-        "por que uma decisao saiu como saiu.",
+        "Grava o log do guardião. Desligar economiza disco e remove a única trilha para diagnosticar "
+        "por que uma decisão saiu como saiu.",
     "GATEKEEPER_JSON_FORMAT":
         "Pede resposta estruturada em JSON ao backend. Desligar aceita texto livre, o que aumenta "
-        "resposta ilegivel e decisao descartada.",
+        "resposta ilegível e decisão descartada.",
     "GATEKEEPER_INSIDE":
-        "Marcador interno: vale 1 quando o processo roda dentro do proprio guardiao. E a guarda "
-        "anti-recursao. Nao edite.",
+        "Marcador interno: vale 1 quando o processo roda dentro do próprio guardião. E a guarda "
+        "anti-recursão. Não edite.",
     "GATEKEEPER_PROJECT_CWD":
-        "Diretorio do projeto, injetado a cada evento pelo hardener. E o que permite a politica por "
-        "projeto ser lida do lugar certo. Nao edite a mao.",
+        "Diretório do projeto, injetado a cada evento pelo hardener. E o que permite a política por "
+        "projeto ser lida do lugar certo. Não edite a mao.",
     "GATEKEEPER_SUITE_LAUNCHED_BY":
-        "Como a suite foi iniciada (python, npm). Usado em diagnostico e telemetria. Nao muda "
-        "comportamento de decisao.",
+        "Como a suíte foi iniciada (python, npm). Usado em diagnóstico e telemetria. Não muda "
+        "comportamento de decisão.",
 }
 
 # ── modelos / backends ──────────────────────────────────────────────────────
 _BACKENDS = {
     "GATEKEEPER_BACKEND":
-        "Backend primario, usado quando nao ha cadeia configurada. Trocar muda quem decide, e com "
-        "isso custo, latencia e qualidade da analise.",
+        "Backend primário, usado quando não ha cadeia configurada. Trocar muda quem decide, e com "
+        "isso custo, latência e qualidade da análise.",
     "GATEKEEPER_BACKEND_CHAIN":
-        "Cadeia ordenada de backends, separada por virgula. A ordem e tentada de cima para baixo — "
-        "ponha o mais barato e rapido primeiro. Um nome invalido derruba toda decisao para `ask`.",
+        "Cadeia ordenada de backends, separada por vírgula. A ordem é tentada de cima para baixo — "
+        "ponha o mais barato e rápido primeiro. Um nome inválido derruba toda decisão para `ask`.",
     "GATEKEEPER_FALLBACK_BACKEND":
-        "Backend tentado quando nao existe cadeia e o primario falha. Sem isto, falha do primario "
+        "Backend tentado quando não existe cadeia e o primário falha. Sem isto, falha do primário "
         "vai direto ao fallback fixo.",
     "GATEKEEPER_BACKEND_DISABLED":
-        "Backends desativados, separados por virgula. Um backend aqui e pulado em qualquer "
-        "decisao, mesmo que apareca na cadeia ou seja pedido explicitamente.",
+        "Backends desativados, separados por vírgula. Um backend aqui é pulado em qualquer "
+        "decisão, mesmo que apareca na cadeia ou seja pedido explicitamente.",
     "GATEKEEPER_MODEL":
         "Modelo do Ollama local. Modelo maior decide melhor e demora mais em CPU; o pequeno responde "
-        "em segundos e erra mais em comando ambiguo.",
+        "em segundos e erra mais em comando ambíguo.",
     "GATEKEEPER_OLLAMA_URL":
-        "Endereco do Ollama. Aponte para outra maquina para tirar a inferencia do seu computador — a "
-        "latencia de rede entra no orcamento da decisao.",
+        "Endereço do Ollama. Aponte para outra máquina para tirar a inferência do seu computador — a "
+        "latência de rede entra no orçamento da decisão.",
     "GATEKEEPER_OLLAMA_NUM_CTX":
-        "Janela de contexto do Ollama. Baixo demais faz o servidor TRUNCAR o prompt em silencio, e a "
-        "decisao sai de um prompt mutilado. Subir consome memoria.",
+        "Janela de contexto do Ollama. Baixo demais faz o servidor TRUNCAR o prompt em silêncio, e a "
+        "decisão sai de um prompt mutilado. Subir consome memória.",
     "GATEKEEPER_OLLAMA_NUM_PREDICT":
-        "Maximo de tokens gerados. A decisao cabe em poucas dezenas; valor alto so faz o modelo "
-        "gastar tempo escrevendo depois de ja ter decidido.",
+        "Máximo de tokens gerados. A decisão cabe em poucas dezenas; valor alto só faz o modelo "
+        "gastar tempo escrevendo depois de já ter decidido.",
     "GATEKEEPER_OLLAMA_COMPACT_PROMPT":
-        "Usa a versao compacta das regras no modelo local, que tem janela pequena. Medido: reduz o "
+        "Usa a versão compacta das regras no modelo local, que tem janela pequena. Medido: reduz o "
         "prompt de ~4.000 para ~970 tokens. Desligar da regras completas e arrisca truncamento.",
     "GATEKEEPER_OLLAMA_HEALTH_TTL":
-        "Por quanto tempo um health check do Ollama e considerado valido. Maior evita sondar a cada "
-        "decisao; menor descobre mais rapido que o servidor caiu.",
+        "Por quanto tempo um health check do Ollama é considerado válido. Maior evita sondar a cada "
+        "decisão; menor descobre mais rápido que o servidor caiu.",
     "GATEKEEPER_OLLAMA_STREAM_READ_TIMEOUT":
-        "Teto de leitura do stream do Ollama. Protege contra um modelo que comeca a responder e "
+        "Teto de leitura do stream do Ollama. Protege contra um modelo que começa a responder e "
         "trava no meio. Baixo demais corta resposta de modelo lento em CPU.",
     "GATEKEEPER_GEMINI_API_KEY":
-        "Credencial do Gemini. Guardada no cofre, nunca transmitida e nunca editavel pelo Telegram.",
+        "Credencial do Gemini. Guardada no cofre, nunca transmitida e nunca editável pelo Telegram.",
     "GATEKEEPER_GEMINI_MODEL":
-        "Modelo do Gemini. Trocar muda custo por chamada e qualidade — modelo `flash` e barato e "
-        "rapido; o maior analisa melhor comando ambiguo.",
+        "Modelo do Gemini. Trocar muda custo por chamada e qualidade — modelo `flash` é barato e "
+        "rápido; o maior analisa melhor comando ambíguo.",
     "GATEKEEPER_GEMINI_URL":
-        "Endpoint compativel com OpenAI do Gemini. Altere apenas para proxy ou regiao especifica.",
+        "Endpoint compatível com OpenAI do Gemini. Altere apenas para proxy ou região específica.",
     "GATEKEEPER_CEREBRAS_API_KEY":
-        "Credencial da Cerebras. Guardada no cofre, nunca transmitida e nunca editavel pelo Telegram.",
+        "Credencial da Cerebras. Guardada no cofre, nunca transmitida e nunca editável pelo Telegram.",
     "GATEKEEPER_CEREBRAS_MODEL":
-        "Modelo da Cerebras. A plataforma e rapida; o modelo determina o quanto ela entende de "
+        "Modelo da Cerebras. A plataforma é rápida; o modelo determina o quanto ela entende de "
         "comando de shell complexo.",
     "GATEKEEPER_CEREBRAS_URL":
         "Endpoint da Cerebras. Altere apenas para proxy.",
     "GATEKEEPER_CUSTOM_API_KEY":
-        "Credencial do backend self-hosted. Guardada no cofre e nunca editavel pelo Telegram.",
+        "Credencial do backend self-hosted. Guardada no cofre e nunca editável pelo Telegram.",
     "GATEKEEPER_CUSTOM_URL":
-        "Endpoint do backend self-hosted, compativel com a API da OpenAI. E o caminho para usar um "
-        "modelo proprio sem o codigo sair da sua rede.",
+        "Endpoint do backend self-hosted, compatível com a API da OpenAI. E o caminho para usar um "
+        "modelo próprio sem o código sair da sua rede.",
     "GATEKEEPER_CUSTOM_MODEL":
         "Nome do modelo no backend self-hosted, como ele mesmo o publica.",
     "GATEKEEPER_OLLAMA_MANAGE":
-        "Com o Ollama na cadeia, o monitor do governor o inicia quando ha sessao rodando e o para "
-        "quando nao ha mais (ou todas pausadas/esperando limite). So para o que ele mesmo iniciou.",
+        "Com o Ollama na cadeia, o monitor do governor o inicia quando há sessão rodando e o para "
+        "quando não ha mais (ou todas pausadas/esperando limite). Só para o que ele mesmo iniciou.",
     "GATEKEEPER_OMNIROUTE_MANAGE":
-        "Com o OmniRoute na cadeia, o monitor do governor o inicia quando ha sessao rodando e o "
-        "para quando nao ha mais. Um OmniRoute iniciado por outro programa nunca e parado.",
+        "Com o OmniRoute na cadeia, o monitor do governor o inicia quando há sessão rodando e o "
+        "para quando não ha mais. Um OmniRoute iniciado por outro programa nunca é parado.",
     "GATEKEEPER_LOCAL_SERVICE_IDLE_S":
-        "Quanto tempo sem sessao rodando antes de parar Ollama/OmniRoute iniciados pela suite. "
+        "Quanto tempo sem sessão rodando antes de parar Ollama/OmniRoute iniciados pela suíte. "
         "Evita derrubar e subir de novo entre uma pausa curta e outra.",
     "GATEKEEPER_OMNIROUTE_URL":
-        "Endpoint do OmniRoute local (`omniroute serve`). O padrao aponta para a porta 20128 da "
-        "propria maquina; o monitor do governor sobe e desce o servico conforme as sessoes.",
+        "Endpoint do OmniRoute local (`omniroute serve`). O padrão aponta para a porta 20128 da "
+        "própria máquina; o monitor do governor sobe e desce o serviço conforme as sessões.",
     "GATEKEEPER_OMNIROUTE_API_KEY":
-        "Chave do OmniRoute (OMNIROUTE_API_KEY do ~/.omniroute/.env). Necessaria quando o "
+        "Chave do OmniRoute (OMNIROUTE_API_KEY do ~/.omniroute/.env). Necessária quando o "
         "OmniRoute exige chave; sem ela as chamadas voltam 401.",
     "GATEKEEPER_OMNIROUTE_MODEL":
-        "Modelo pedido ao OmniRoute. `auto` deixa o proprio OmniRoute escolher e trocar de "
+        "Modelo pedido ao OmniRoute. `auto` deixa o próprio OmniRoute escolher e trocar de "
         "provedor quando um falha.",
     "GATEKEEPER_OPENAI_BASE_URL":
-        "Endpoint da OpenAI. Altere para proxy ou para um servico compativel.",
+        "Endpoint da OpenAI. Altere para proxy ou para um serviço compatível.",
     "GATEKEEPER_OPENAI_MODEL":
-        "Modelo da OpenAI. Muda custo por decisao e qualidade da analise.",
+        "Modelo da OpenAI. Muda custo por decisão e qualidade da análise.",
     "OPENROUTER_API_KEY":
-        "Credencial do OpenRouter. Guardada no cofre, nunca transmitida e nunca editavel pelo Telegram.",
+        "Credencial do OpenRouter. Guardada no cofre, nunca transmitida e nunca editável pelo Telegram.",
     "GATEKEEPER_OPENROUTER_MODEL":
         "Modelo no OpenRouter, no formato `provedor/modelo`. E a via para testar modelos diferentes "
         "sem criar conta em cada provedor.",
     "GATEKEEPER_HF_URL":
-        "Endpoint de inferencia do HuggingFace. Vazio desabilita este backend.",
+        "Endpoint de inferência do HuggingFace. Vazio desabilita este backend.",
     "GATEKEEPER_CLAUDE_MODEL":
-        "Modelo da API Anthropic usado como backend. Muda custo e profundidade da analise.",
+        "Modelo da API Anthropic usado como backend. Muda custo e profundidade da análise.",
     "GATEKEEPER_CLAUDE_CLI":
-        "Binario do Claude Code usado no fallback headless. Altere se ele nao estiver no PATH.",
+        "Binário do Claude Code usado no fallback headless. Altere se ele não estiver no PATH.",
     "GATEKEEPER_CLAUDE_HEADLESS":
-        "Usa `claude -p` como ultima tentativa de decisao real, antes do fallback fixo. E a opcao "
+        "Usa `claude -p` como última tentativa de decisão real, antes do fallback fixo. E a opção "
         "mais caras da cadeia; desligar deixa a falha total cair direto no fallback.",
     "GATEKEEPER_CLAUDE_HEADLESS_MODEL":
-        "Modelo do fallback headless. `haiku` e o barato; modelo maior decide melhor e custa mais "
-        "num caminho que so roda quando todo o resto falhou.",
+        "Modelo do fallback headless. `haiku` é o barato; modelo maior decide melhor e custa mais "
+        "num caminho que só roda quando todo o resto falhou.",
     "GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT":
-        "Prazo do fallback headless. Precisa caber no que sobrou do orcamento do hook, senao a "
-        "tentativa comeca sem chance de terminar.",
+        "Prazo do fallback headless. Precisa caber no que sobrou do orçamento do hook, senão a "
+        "tentativa começa sem chance de terminar.",
     "GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET":
-        "Orcamento minimo restante para valer a pena tentar o headless. Abaixo disso ele e pulado — "
-        "comecar uma chamada caras que vai ser cortada e gastar sem decidir.",
+        "Orçamento mínimo restante para valer a pena tentar o headless. Abaixo disso ele é pulado — "
+        "começar uma chamada caras que vai ser cortada e gastar sem decidir.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT":
-        "Teto de cada backend da cadeia. Baixar faz backend lento ser pulado e a decisao passar ao "
-        "proximo; subir pode consumir o orcamento total antes de a cadeia acabar.",
+        "Teto de cada backend da cadeia. Baixar faz backend lento ser pulado e a decisão passar ao "
+        "próximo; subir pode consumir o orçamento total antes de a cadeia acabar.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA":
-        "Teto proprio do Ollama, que roda por ultimo com prazo fora do orcamento da cadeia. "
-        "Alto demais segura o hook esperando um modelo local que nao vai responder.",
+        "Teto próprio do Ollama, que roda por último com prazo fora do orçamento da cadeia. "
+        "Alto demais segura o hook esperando um modelo local que não vai responder.",
     "GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE":
-        "Teto proprio do OmniRoute. Ele ja troca de provedor internamente; um teto curto evita "
-        "esperar o roteador inteiro quando todos os provedores dele estao lentos.",
+        "Teto próprio do OmniRoute. Ele já troca de provedor internamente; um teto curto evita "
+        "esperar o roteador inteiro quando todos os provedores dele estão lentos.",
     "GATEKEEPER_CHAIN_MIN_ATTEMPT":
-        "Tempo minimo restante para valer tentar mais um backend. Evita iniciar uma chamada que vai "
-        "morrer no prazo — tentativa cortada custa e nao decide.",
+        "Tempo mínimo restante para valer tentar mais um backend. Evita iniciar uma chamada que vai "
+        "morrer no prazo — tentativa cortada custa e não decide.",
     "GATEKEEPER_CB_THRESHOLD":
-        "Falhas consecutivas que abrem o circuito de um backend. Baixar isola um backend instavel "
-        "mais rapido; subir insiste mais nele antes de desistir.",
+        "Falhas consecutivas que abrem o circuito de um backend. Baixar isola um backend instável "
+        "mais rápido; subir insiste mais nele antes de desistir.",
     "GATEKEEPER_CB_RESET":
-        "Quanto tempo um backend fica de fora depois de o circuito abrir. Maior protege o orcamento "
-        "das decisoes seguintes; menor volta a tentar antes.",
+        "Quanto tempo um backend fica de fora depois de o circuito abrir. Maior protege o orçamento "
+        "das decisões seguintes; menor volta a tentar antes.",
     "GATEKEEPER_CB_PERMANENT_COOLDOWN":
-        "Cooldown para erro permanente, como cota estourada ou credencial invalida. Longo de "
-        "proposito: reintentar credencial errada gasta prazo para chegar ao mesmo lugar.",
+        "Cooldown para erro permanente, como cota estourada ou credencial inválida. Longo de "
+        "propósito: reintentar credencial errada gasta prazo para chegar ao mesmo lugar.",
 }
 
 # ── rede ────────────────────────────────────────────────────────────────────
 _HTTP = {
     "GATEKEEPER_USE_HTTPX":
-        "Usa `httpx` quando disponivel, que suporta HTTP/2 e pool de conexoes. Desligar volta ao "
-        "cliente da biblioteca padrao — funciona, com mais latencia por chamada.",
+        "Usa `httpx` quando disponível, que suporta HTTP/2 e pool de conexões. Desligar volta ao "
+        "cliente da biblioteca padrão — funciona, com mais latência por chamada.",
     "GATEKEEPER_HTTP_STREAMING":
         "Consome a resposta em stream em vez de esperar o corpo inteiro. Desligar simplifica o "
-        "diagnostico e aumenta o tempo ate a primeira palavra da decisao.",
+        "diagnóstico e aumenta o tempo até a primeira palavra da decisão.",
     "GATEKEEPER_HTTP_MAX_RETRIES":
-        "Tentativas extras por requisicao. Mais tentativas contornam instabilidade e consomem o "
-        "orcamento da decisao; o circuito ainda vale por cima disto.",
+        "Tentativas extras por requisição. Mais tentativas contornam instabilidade e consomem o "
+        "orçamento da decisão; o circuito ainda vale por cima disto.",
     "GATEKEEPER_HTTP_CONNECT_TIMEOUT":
-        "Teto para abrir a conexao. Baixo descarta backend inalcancavel depressa; alto demais gasta "
-        "o prazo esperando servidor que nao vai responder.",
+        "Teto para abrir a conexão. Baixo descarta backend inalcançável depressa; alto demais gasta "
+        "o prazo esperando servidor que não vai responder.",
     "GATEKEEPER_HTTP_READ_TIMEOUT":
         "Teto para ler a resposta. E o que precisa ser generoso com modelo local em CPU, que demora "
         "para gerar.",
     "GATEKEEPER_HTTP_WRITE_TIMEOUT":
-        "Teto para enviar a requisicao. So importa com prompt grande em rede lenta.",
+        "Teto para enviar a requisição. Só importa com prompt grande em rede lenta.",
     "GATEKEEPER_HTTP_POOL_TIMEOUT":
-        "Teto de espera por uma conexao livre do pool. Estourar aqui indica chamadas concorrentes "
+        "Teto de espera por uma conexão livre do pool. Estourar aqui indica chamadas concorrentes "
         "acima do que o pool suporta.",
     "GATEKEEPER_CONNECT_TIMEOUT":
-        "Teto de conexao do caminho sem `httpx`. Vale quando `GATEKEEPER_USE_HTTPX` esta desligado "
-        "ou a biblioteca nao esta instalada.",
+        "Teto de conexão do caminho sem `httpx`. Vale quando `GATEKEEPER_USE_HTTPX` está desligado "
+        "ou a biblioteca não está instalada.",
     "GATEKEEPER_HTTP_BACKOFF_BASE":
-        "Base da espera entre tentativas, que cresce a cada falha. Maior alivia o servico do outro "
-        "lado e consome mais do prazo da decisao.",
+        "Base da espera entre tentativas, que cresce a cada falha. Maior alivia o serviço do outro "
+        "lado e consome mais do prazo da decisão.",
     "GATEKEEPER_HTTP_BACKOFF_JITTER":
-        "Aleatoriedade somada ao backoff. Existe para varias sessoes nao reintentarem no mesmo "
+        "Aleatoriedade somada ao backoff. Existe para várias sessões não reintentarem no mesmo "
         "instante e derrubarem o backend juntas.",
 }
 
 # ── limites de uso ──────────────────────────────────────────────────────────
 _GOVERNOR = {
+    "GOVERNOR_ENABLED":
+        "Ligado, a suíte pausa as sessões antes de o limite de uso estourar e retoma no reset. "
+        "Desligado, nada pausa por uso e o Claude Code pode parar no meio de uma tarefa; a pausa que "
+        "você faz por sessão, o Telegram e a Mini App continuam funcionando. Vale na hora.",
     "GOVERNOR_MONITORING_INTERVAL_MS":
-        "Intervalo entre leituras de uso. Menor detecta a aproximacao do limite mais cedo e consulta "
+        "Intervalo entre leituras de uso. Menor detecta a aproximação do limite mais cedo e consulta "
         "mais; o daemon precisa reiniciar para o novo valor valer.",
     "GOVERNOR_SAFETY_MARGIN_MS":
-        "Piso da margem de seguranca antes do limite. E o que transforma 'vai estourar' em pausa "
-        "antes do estouro. Maior pausa mais cedo e desperdica capacidade.",
+        "Piso da margem de segurança antes do limite. E o que transforma 'vai estourar' em pausa "
+        "antes do estouro. Maior pausa mais cedo e desperdiça capacidade.",
     "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE":
-        "Teto geral de uso para janelas sem teto proprio. Chegar nele pausa a execucao. Subir usa "
+        "Teto geral de uso para janelas sem teto próprio. Chegar nele pausa a execução. Subir usa "
         "mais da cota e reduz a folga para o consumo em voo.",
     "GOVERNOR_MAX_USAGE_FIVE_HOUR":
         "Teto da janela de 5 horas — a que produz o 'session limit'. E o limite que mais aparece no "
-        "dia a dia; mais baixo pausa antes e protege a sessao.",
+        "dia a dia; mais baixo pausa antes e protege a sessão.",
     "GOVERNOR_MAX_USAGE_SEVEN_DAY":
         "Teto da janela semanal, que custa DIAS para resetar. Deixe conservador: estourar aqui para "
         "o trabalho por muito mais tempo que a janela de 5h.",
     "GOVERNOR_USAGE_HYSTERESIS":
-        "Quanto o uso precisa cair abaixo do teto para retomar. Existe para nao ficar pausando e "
+        "Quanto o uso precisa cair abaixo do teto para retomar. Existe para não ficar pausando e "
         "retomando em volta do limite. Maior espera mais para voltar.",
     "GOVERNOR_RESUME_HORIZON_FACTOR":
-        "Multiplo da margem exigido para soltar uma pausa PREDITIVA. Maior exige folga mais clara "
+        "Múltiplo da margem exigido para soltar uma pausa PREDITIVA. Maior exige folga mais clara "
         "antes de voltar; menor retoma mais cedo e arrisca pausar de novo.",
     "GOVERNOR_PAUSE_MIN_DWELL_MS":
-        "Tempo minimo que uma pausa segura, mesmo que o uso caia — exceto em reset confirmado. Evita "
+        "Tempo mínimo que uma pausa segura, mesmo que o uso caia — exceto em reset confirmado. Evita "
         "que uma leitura oscilante libere a pausa no instante seguinte.",
     "GOVERNOR_RESET_MIN_ADVANCE_MS":
-        "Quanto `resets_at` precisa avancar para contar como reset de verdade. Abaixo disso a "
-        "mudanca e tratada como ruido da API, nao como janela nova.",
+        "Quanto `resets_at` precisa avançar para contar como reset de verdade. Abaixo disso a "
+        "mudança é tratada como ruído da API, não como janela nova.",
     "GOVERNOR_RESET_MIN_UTILIZATION_DROP":
-        "Queda de uso que caracteriza um reset. Junto com o avanco do horario, e o que distingue "
-        "reset real de flutuacao de leitura.",
+        "Queda de uso que caracteriza um reset. Junto com o avanço do horário, é o que distingue "
+        "reset real de flutuação de leitura.",
     "GOVERNOR_BURN_RATE_WINDOW_MS":
-        "Janela deslizante da tendencia de consumo. Curta reage rapido a rajada; longa e mais estavel "
-        "e demora a perceber aceleracao.",
+        "Janela deslizante da tendência de consumo. Curta reage rápido a rajada; longa e mais estável "
+        "e demora a perceber aceleração.",
     "GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION":
-        "Amostras minimas antes de projetar consumo. Poucas amostras produzem previsao nervosa; "
-        "muitas atrasam a primeira previsao util.",
+        "Amostras mínimas antes de projetar consumo. Poucas amostras produzem previsão nervosa; "
+        "muitas atrasam a primeira previsão útil.",
     "GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST":
         "Piso do custo estimado de cada chamada em voo. E o que impede a conta de ignorar trabalho "
-        "que ja saiu e ainda nao apareceu na metrica.",
+        "que já saiu e ainda não apareceu na métrica.",
     "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME":
-        "Capacidade livre considerada suficiente para retomar. Maior exige folga confortavel e "
-        "mantem a pausa por mais tempo.",
+        "Capacidade livre considerada suficiente para retomar. Maior exige folga confortável e "
+        "mantém a pausa por mais tempo.",
     "GOVERNOR_HEARTBEAT_INTERVAL_MS":
         "Intervalo do aviso de 'ainda pausado'. Menor lembra mais; maior evita encher o Telegram "
         "durante uma pausa longa.",
@@ -334,208 +338,208 @@ _GOVERNOR = {
         "Quanto a barreira espera antes de desistir e liberar a chamada. Este e o teto que decide "
         "entre 'esperar o reset' e 'liberar por tempo'.",
     "GOVERNOR_RESET_CHECK_INTERVAL_MS":
-        "Frequencia com que a barreira reconsulta o estado enquanto espera. Menor retoma mais rapido "
-        "depois do reset e le o disco mais vezes.",
+        "Frequência com que a barreira reconsulta o estado enquanto espera. Menor retoma mais rápido "
+        "depois do reset e lê o disco mais vezes.",
     "GOVERNOR_INFLIGHT_TTL_MS":
-        "Validade de um marcador de chamada em voo. E a limpeza para processo morto nao deixar "
+        "Validade de um marcador de chamada em voo. E a limpeza para processo morto não deixar "
         "marcador eterno inflando a estimativa de consumo.",
     "GOVERNOR_METRICS_CACHE_TTL_MS":
-        "Validade do cache da leitura de uso. Maior reduz consultas a API; menor toma decisao com "
-        "numero mais fresco.",
+        "Validade do cache da leitura de uso. Maior reduz consultas a API; menor toma decisão com "
+        "número mais fresco.",
     "GOVERNOR_METRICS_HTTP_TIMEOUT_MS":
-        "Teto da sonda de uso. Estourar repetidamente conta como metrica indisponivel.",
+        "Teto da sonda de uso. Estourar repetidamente conta como métrica indisponível.",
     "GOVERNOR_METRICS_FAILOPEN_AFTER_MS":
-        "Tempo sem metricas apos o qual uma pausa e liberada. Sem isto, API de uso fora do ar "
-        "manteria a suite pausada indefinidamente. Menor libera mais rapido, com menos protecao.",
+        "Tempo sem métricas após o qual uma pausa é liberada. Sem isto, API de uso fora do ar "
+        "manteria a suíte pausada indefinidamente. Menor libera mais rápido, com menos proteção.",
     "GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE":
-        "Como mudancas de estado sao propagadas para a barreira. `polling` e o modo verificado; "
+        "Como mudanças de estado são propagadas para a barreira. `polling` e o modo verificado; "
         "altere apenas com motivo.",
     "GOVERNOR_STATE_FILE_PATH":
-        "Arquivo onde o estado do governor e gravado. Mover exige que a barreira e o daemon "
-        "concordem no caminho, senao um pausa e o outro nao ve.",
+        "Arquivo onde o estado do governor é gravado. Mover exige que a barreira e o daemon "
+        "concordem no caminho, senão um pausa e o outro não ve.",
     "GOVERNOR_CHECKPOINT_PATH":
-        "Checkpoint da sessao pausada. E o que permite dizer o que foi interrompido depois de uma "
+        "Checkpoint da sessão pausada. E o que permite dizer o que foi interrompido depois de uma "
         "pausa longa.",
     "GOVERNOR_LOCK_FILE_PATH":
-        "Lock de instancia unica do daemon. Impede dois monitores concorrendo pela mesma leitura.",
+        "Lock de instância única do daemon. Impede dois monitores concorrendo pela mesma leitura.",
     "GOVERNOR_LOG_FILE_PATH":
-        "Log do governor. E onde ficam as decisoes de pausa e retomada com o motivo de cada uma.",
+        "Log do governor. E onde ficam as decisões de pausa e retomada com o motivo de cada uma.",
     "GOVERNOR_INFLIGHT_DIR_PATH":
-        "Diretorio dos marcadores de chamada em voo, usados para estimar consumo ainda nao medido.",
+        "Diretório dos marcadores de chamada em voo, usados para estimar consumo ainda não medido.",
     "GOVERNOR_RECOVERY_DIR_PATH":
-        "Diretorio do journal de recuperacao. Cada chamada retida pela barreira ganha um registro "
-        "aqui, e e por ele que a sessao interrompida pode ser retomada.",
+        "Diretório do journal de recuperação. Cada chamada retida pela barreira ganha um registro "
+        "aqui, e é por ele que a sessão interrompida pode ser retomada.",
 }
 
 # ── notificações, remoto, interface ─────────────────────────────────────────
 _OUTROS = {
     "GATEKEEPER_NOTIFY_PAUSE":
         "Avisa no Telegram quando o governor pausa. Desligar deixa a pausa silenciosa — o trabalho "
-        "para e voce descobre depois.",
+        "para e você descobre depois.",
     "GATEKEEPER_NOTIFY_RESUME":
-        "Avisa quando a execucao e retomada. E o par do aviso de pausa: sem ele, voce sabe que parou "
-        "e nao sabe que voltou.",
+        "Avisa quando a execução é retomada. E o par do aviso de pausa: sem ele, você sabe que parou "
+        "e não sabe que voltou.",
     "GATEKEEPER_NOTIFY_RECOVERY":
-        "Avisa quando uma sessao interrompida pode ser retomada. Desligar nao perde o registro de "
-        "recuperacao, so o lembrete.",
+        "Avisa quando uma sessão interrompida pode ser retomada. Desligar não perde o registro de "
+        "recuperação, só o lembrete.",
     "GATEKEEPER_NOTIFY_HEARTBEAT":
         "Avisa periodicamente que a pausa continua ativa. Desligar reduz mensagem durante pausa "
-        "longa e remove o sinal de que ela nao foi esquecida.",
+        "longa e remove o sinal de que ela não foi esquecida.",
     "GATEKEEPER_LIVE":
-        "Espelho do terminal no Telegram: cada sessao mantem UMA mensagem com o texto "
-        "mais recente (tool calls colapsados), editada in-place e criada em silencio "
-        "(sem som/vibracao). Tambem liga/desliga pelo chat com `gk live on|off`. "
-        "ESCOPO GLOBAL: ligado, TODO projeto/sessao deste usuario emite para o mesmo "
-        "chat — inclusive projetos sensiveis abertos em paralelo.",
+        "Espelho do terminal no Telegram: cada sessão mantém UMA mensagem com o texto "
+        "mais recente (tool calls colapsados), editada in-place e criada em silêncio "
+        "(sem som/vibração). Também liga/desliga pelo chat com `gk live on|off`. "
+        "ESCOPO GLOBAL: ligado, TODO projeto/sessao deste usuário emite para o mesmo "
+        "chat — inclusive projetos sensíveis abertos em paralelo.",
     "GATEKEEPER_LIVE_THROTTLE":
-        "Intervalo minimo entre edicoes da mensagem live de uma mesma sessao. Menor = "
-        "espelho mais fresco e mais chamadas a Bot API; o rate do Telegram e "
-        "compartilhado com as permissoes remotas.",
+        "Intervalo mínimo entre edições da mensagem live de uma mesma sessão. Menor = "
+        "espelho mais fresco e mais chamadas a Bot API; o rate do Telegram é "
+        "compartilhado com as permissões remotas.",
     "GATEKEEPER_SUITE_DISABLED":
-        "Interruptor mestre da suite: com true, TODOS os hooks (guardiao, governor, "
-        "gates de plano, verificador) devolvem passthrough imediato — nada e analisado, "
-        "nada e bloqueado. So editavel pelo CLI local (suite_cli disable/enable); nunca "
-        "pelo Telegram, para o canal protegido nao poder desligar o protetor.",
+        "Interruptor mestre da suíte: com true, TODOS os hooks (guardião, governor, "
+        "gates de plano, verificador) devolvem passthrough imediato — nada é analisado, "
+        "nada é bloqueado. Só editável pelo CLI local (suite_cli disable/enable); nunca "
+        "pelo Telegram, para o canal protegido não poder desligar o protetor.",
     "GATEKEEPER_NOTIFY_QUIET_START":
-        "Hora (0-23) em que comeca a janela de silencio: notificacoes do governor deixam "
-        "de ser enviadas ate a hora de fim. Vazio desliga a janela.",
+        "Hora (0-23) em que começa a janela de silêncio: notificações do governor deixam "
+        "de ser enviadas até a hora de fim. Vazio desliga a janela.",
     "GATEKEEPER_NOTIFY_QUIET_END":
-        "Hora (0-23) em que termina a janela de silencio das notificacoes. Vazio desliga "
+        "Hora (0-23) em que termina a janela de silêncio das notificações. Vazio desliga "
         "a janela.",
     "GATEKEEPER_CONTENT_CHUNKING":
-        "Conteudo maior que o orcamento do backend e analisado em partes (chunk semantico "
-        "com overlap + pior parte manda) em vez de devolver 'analise inconclusiva' sem "
+        "Conteúdo maior que o orçamento do backend é analisado em partes (chunk semântico "
+        "com overlap + pior parte manda) em vez de devolver 'análise inconclusiva' sem "
         "nenhuma chamada. Desligar restaura o teto antigo de 6 fatias.",
     "GATEKEEPER_CONTENT_CHUNK_BUDGET":
-        "Orcamento de tokens por parte na analise de conteudo grande, para o backend "
+        "Orçamento de tokens por parte na análise de conteúdo grande, para o backend "
         "local (backends remotos usam 4x). Maior = menos chamadas e mais contexto por "
         "parte; menor = mais chamadas dentro do mesmo teto de tempo.",
     "GATEKEEPER_CONTENT_OVERLAP_LINES":
-        "Quantas linhas do fim de uma parte se repetem no comeco da seguinte. E o que "
+        "Quantas linhas do fim de uma parte se repetem no começo da seguinte. E o que "
         "garante que um heredoc ou string atravessando a fronteira apareca inteiro em "
         "pelo menos uma janela de leitura.",
     "GATEKEEPER_NOTIFY_PLAN_READY":
-        "Avisa no Telegram quando um plano fica pronto aguardando aprovacao no terminal "
-        "(ExitPlanMode). Desligar deixa o plano parado em silencio — voce so descobre "
-        "voltando ao terminal. Skill que apenas escreve o arquivo de plano nao emite o "
+        "Avisa no Telegram quando um plano fica pronto aguardando aprovação no terminal "
+        "(ExitPlanMode). Desligar deixa o plano parado em silêncio — você só descobre "
+        "voltando ao terminal. Skill que apenas escreve o arquivo de plano não emite o "
         "evento: use /plan para garantir o aviso.",
     "GATEKEEPER_QUESTION_CONTEXT_CHARS":
-        "Quantos caracteres do texto que PRECEDE uma pergunta de multipla escolha vao "
-        "junto dela ao Telegram (citacao expansivel). 0 desliga; a pergunta e as opcoes "
-        "nunca sao cortadas por causa do contexto.",
+        "Quantos caracteres do texto que PRECEDE uma pergunta de múltipla escolha vão "
+        "junto dela ao Telegram (citação expansível). 0 desliga; a pergunta e as opções "
+        "nunca são cortadas por causa do contexto.",
     "GATEKEEPER_NOTIFY_COMPLETION":
-        "Avisa quando o verificador confirma que o trabalho terminou. Preferencia propria, separada "
-        "do aviso de recuperacao: desligar 'sessao pode ser retomada' nao deveria calar a conclusao.",
+        "Avisa quando o verificador confirma que o trabalho terminou. Preferência própria, separada "
+        "do aviso de recuperação: desligar 'sessão pode ser retomada' não deveria calar a conclusão.",
     "GATEKEEPER_REMOTE":
-        "Canal de aprovacao remota. Com `telegram`, as decisoes vao para o seu celular; vazio deixa "
+        "Canal de aprovação remota. Com `telegram`, as decisões vão para o seu celular; vazio deixa "
         "tudo no terminal.",
     "GATEKEEPER_REMOTE_CHAT_ID":
-        "Unico chat autorizado a decidir. Alterar aqui trancaria voce fora do canal, por isso a "
-        "edicao remota e bloqueada.",
+        "Único chat autorizado a decidir. Alterar aqui trancaria você fora do canal, por isso a "
+        "edição remota é bloqueada.",
     "GATEKEEPER_REMOTE_TOKEN":
-        "Token do bot. Guardado no cofre, nunca transmitido e nunca editavel pelo Telegram.",
+        "Token do bot. Guardado no cofre, nunca transmitido e nunca editável pelo Telegram.",
     "GATEKEEPER_REMOTE_TIMEOUT":
-        "Quanto esperar a sua resposta antes de devolver a decisao ao terminal. Maior da mais tempo "
-        "para voce responder e prende a ferramenta esperando. Vale para permissao, pergunta e "
-        "elicitacao, nos dois modos.",
+        "Quanto esperar a sua resposta antes de devolver a decisão ao terminal. Maior dá mais tempo "
+        "para você responder e prende a ferramenta esperando. Vale para permissão, pergunta e "
+        "elicitação, nos dois modos.",
     "GATEKEEPER_CLOSE_ON_LOCAL":
-        "So no modo legado (o hibrido ja faz isso por padrao): quando voce decide no terminal e a "
-        "ferramenta roda, a mensagem que ficou no Telegram e encerrada na hora, em vez de esperar "
-        "o prazo expirar com botoes que ja nao destravam nada. Desligado por padrao para o legado "
+        "Só no modo legado (o híbrido já faz isso por padrão): quando você decide no terminal e a "
+        "ferramenta roda, a mensagem que ficou no Telegram é encerrada na hora, em vez de esperar "
+        "o prazo expirar com botões que já não destravam nada. Desligado por padrão para o legado "
         "continuar exatamente como sempre foi.",
     "GATEKEEPER_REMOTE_MODE":
-        "Fluxo da permissao remota. `legacy` e o comportamento de sempre: a suite envia os botoes e "
-        "fica esperando a sua resposta antes de liberar o terminal. `hybrid` abre o dialogo do "
+        "Fluxo da permissão remota. `legacy` é o comportamento de sempre: a suíte envia os botões e "
+        "fica esperando a sua resposta antes de liberar o terminal. `hybrid` abre o diálogo do "
         "terminal na hora e deixa o Telegram responder em paralelo, valendo o primeiro que chegar; "
-        "exige broker, channel e uma versao recente do Claude Code, e ainda e experimental. A troca "
-        "vale a partir da proxima chamada de ferramenta; um processo ja em curso mantem o modo com "
-        "que comecou, para nao trocar de canal no meio de uma operacao. Trocar nao apaga a "
-        "configuracao do outro modo.",
+        "exige broker, channel e uma versão recente do Claude Code, e ainda é experimental. A troca "
+        "vale a partir da próxima chamada de ferramenta; um processo já em curso mantém o modo com "
+        "que começou, para não trocar de canal no meio de uma operação. Trocar não apaga a "
+        "configuração do outro modo.",
     "GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION":
-        "Versao minima do Claude Code aceita pelo preflight do hibrido. Abaixo dela a semantica de "
-        "decisao interrompida e diferente e o dialogo perdedor nao fecha direito. Baixar este valor "
-        "nao conserta o problema, so esconde o aviso.",
+        "Versão mínima do Claude Code aceita pelo preflight do híbrido. Abaixo dela a semântica de "
+        "decisão interrompida é diferente e o diálogo perdedor não fecha direito. Baixar este valor "
+        "não conserta o problema, só esconde o aviso.",
     "GATEKEEPER_HYBRID_BROKER_START_TIMEOUT":
-        "Quanto esperar o broker subir antes de declarar o hibrido degradado. Maior tolera maquina "
+        "Quanto esperar o broker subir antes de declarar o híbrido degradado. Maior tolera máquina "
         "lenta e atrasa o primeiro pedido; menor devolve o controle ao terminal mais cedo.",
     "GATEKEEPER_HYBRID_CONTEXT_TTL":
-        "Por quanto tempo o contexto que o hook registrou continua elegivel para ser ligado a um "
-        "pedido do relay. Curto demais faz a permissao chegar sem o motivo do guardiao; longo "
+        "Por quanto tempo o contexto que o hook registrou continua elegível para ser ligado a um "
+        "pedido do relay. Curto demais faz a permissão chegar sem o motivo do guardião; longo "
         "demais aumenta a chance de ligar o contexto de outra ferramenta.",
     "GATEKEEPER_HYBRID_UPDATE_RETENTION":
-        "Por quanto tempo o broker guarda um update do Telegram para os consumidores que ainda nao o "
-        "leram. Curto demais faz um fluxo lento perder o proprio callback; longo demais so ocupa "
-        "memoria, porque o Telegram ja descarta em 24h.",
+        "Por quanto tempo o broker guarda um update do Telegram para os consumidores que ainda não o "
+        "leram. Curto demais faz um fluxo lento perder o próprio callback; longo demais só ocupa "
+        "memória, porque o Telegram já descarta em 24h.",
     "GATEKEEPER_HYBRID_DEGRADED_POLICY":
-        "O que fazer quando o hibrido esta ativo e o broker nao responde. `local` registra o aviso e "
-        "deixa a decisao com o terminal; `abort` falha alto. Nao existe cair para o legado: isso "
-        "comecaria a pescar o Telegram enquanto o broker ainda pode deter o token, e os dois "
-        "brigariam por 409. Aprovar nunca e opcao.",
+        "O que fazer quando o híbrido está ativo e o broker não responde. `local` registra o aviso e "
+        "deixa a decisão com o terminal; `abort` falha alto. Não existe cair para o legado: isso "
+        "começaria a pescar o Telegram enquanto o broker ainda pode deter o token, e os dois "
+        "brigariam por 409. Aprovar nunca é opção.",
     "GATEKEEPER_UI_LANGUAGE":
-        "Idioma da interface: a tela de configuracao, os pedidos de permissao, os avisos do governor "
-        "e o relatorio de status. Vale imediatamente.",
+        "Idioma da interface: a tela de configuração, os pedidos de permissão, os avisos do governor "
+        "e o relatório de status. Vale imediatamente.",
     "GATEKEEPER_MINIAPP_ENABLED":
-        "Liga a Mini App do Telegram como SEGUNDA forma de usar a suite. Nao remove nada do chat: "
-        "os botoes, comandos e mensagens continuam iguais, e a Mini App so acrescenta um botao "
-        "'Abrir na Mini App' onde a superficie preferida for miniapp. Sem GATEKEEPER_MINIAPP_STATIC_URL "
-        "gravada, ligar aqui nao muda nada. Exige reiniciar o daemon do governor.",
+        "Liga a Mini App do Telegram como SEGUNDA forma de usar a suíte. Não remove nada do chat: "
+        "os botões, comandos e mensagens continuam iguais, e a Mini App só acrescenta um botão "
+        "'Abrir na Mini App' onde a superfície preferida for miniapp. Sem GATEKEEPER_MINIAPP_STATIC_URL "
+        "gravada, ligar aqui não muda nada. Exige reiniciar o daemon do governor.",
     "GATEKEEPER_MINIAPP_STATIC_URL":
-        "Endereco HTTPS da pagina da Mini App (hospedagem estatica). E o destino de todo botao "
-        "web_app; por isso so pode ser gravada pelo CLI local — trocar pelo celular seria o vetor "
+        "Endereço HTTPS da página da Mini App (hospedagem estática). E o destino de todo botão "
+        "web_app; por isso só pode ser gravada pelo CLI local — trocar pelo celular seria o vetor "
         "mais barato de phishing. Vazia, a Mini App fica desligada mesmo com o interruptor ligado.",
     "GATEKEEPER_MINIAPP_SURFACE":
-        "Preferencia global de superficie. `chat` e o de hoje; `miniapp` acrescenta o botao web_app "
-        "nas mensagens dos fluxos habilitados; `auto` usa miniapp so enquanto a API da Mini App esta "
-        "batendo (heartbeat de ate 90s) e cai para chat sozinho quando o tunel morre. Nenhum valor "
-        "tira botao do chat.",
+        "Preferência global de superfície. `chat` é o de hoje; `miniapp` acrescenta o botão web_app "
+        "nas mensagens dos fluxos habilitados; `auto` usa miniapp só enquanto a API da Mini App está "
+        "batendo (heartbeat de até 90s) e cai para chat sozinho quando o túnel morre. Nenhum valor "
+        "tira botão do chat.",
     "GATEKEEPER_MINIAPP_FLOW_NOTIFY":
-        "Superficie das notificacoes do governor (pausa, retomada, heartbeat, conclusao) e do aviso "
-        "de plano pronto. `inherit` segue GATEKEEPER_MINIAPP_SURFACE; os outros valores sobrepoem "
-        "so para este fluxo. O texto da notificacao nao muda; muda se ha um botao web_app abaixo.",
+        "Superfície das notificações do governor (pausa, retomada, heartbeat, conclusão) e do aviso "
+        "de plano pronto. `inherit` segue GATEKEEPER_MINIAPP_SURFACE; os outros valores sobrepõem "
+        "só para este fluxo. O texto da notificação não muda; muda se ha um botão web_app abaixo.",
     "GATEKEEPER_MINIAPP_FLOW_STATUS":
-        "Superficie do /status. Com miniapp, a resposta do chat ganha um botao para abrir a tela "
+        "Superfície do /status. Com miniapp, a resposta do chat ganha um botão para abrir a tela "
         "de status na Mini App; o texto do chat continua completo. `inherit` segue a global.",
     "GATEKEEPER_MINIAPP_FLOW_CONFIG":
-        "Superficie do /config. Com miniapp, a tela paginada do chat continua e ganha um botao "
-        "'Abrir no app'; a Mini App mostra as mesmas chaves editaveis. `inherit` segue a global.",
+        "Superfície do /config. Com miniapp, a tela paginada do chat continua e ganha um botão "
+        "'Abrir no app'; a Mini App mostra as mesmas chaves editáveis. `inherit` segue a global.",
     "GATEKEEPER_MINIAPP_FLOW_PLAN":
-        "Superficie do plano: leitura integral (o chat corta em 3000 caracteres) e, a partir da "
-        "Fase 6 do arco, decisao. Os botoes Executar/Modificar do chat continuam; quem responder "
+        "Superfície do plano: leitura integral (o chat corta em 3000 caracteres) e, a partir da "
+        "Fase 6 do arco, decisão. Os botões Executar/Modificar do chat continuam; quem responder "
         "primeiro vence. `inherit` segue a global.",
     "GATEKEEPER_MINIAPP_FLOW_QUESTION":
-        "Superficie do formulario de pergunta (AskUserQuestion). Com miniapp, a primeira pergunta "
-        "ganha um botao para abrir o formulario completo; responder pelo chat continua possivel. "
+        "Superfície do formulário de pergunta (AskUserQuestion). Com miniapp, a primeira pergunta "
+        "ganha um botão para abrir o formulário completo; responder pelo chat continua possível. "
         "`inherit` segue a global.",
     "GATEKEEPER_MINIAPP_FLOW_PERMISSION":
-        "Superficie do pedido de permissao remota. Com miniapp, a mensagem ganha um botao para ver "
-        "detalhes e decidir no app; Allow/Deny/Local do chat continuam e a primeira decisao vence. "
+        "Superfície do pedido de permissão remota. Com miniapp, a mensagem ganha um botão para ver "
+        "detalhes e decidir no app; Allow/Deny/Local do chat continuam e a primeira decisão vence. "
         "Timeout continua caindo no terminal, nunca em negar. `inherit` segue a global.",
     "GATEKEEPER_MINIAPP_API_PORT":
-        "Porta em 127.0.0.1 onde a API da Mini App escuta. Fixa porque o cliente de tunel precisa "
-        "de um destino estavel. Mudar exige reiniciar o daemon do governor e reconfigurar o tunel.",
+        "Porta em 127.0.0.1 onde a API da Mini App escuta. Fixa porque o cliente de túnel precisa "
+        "de um destino estável. Mudar exige reiniciar o daemon do governor e reconfigurar o túnel.",
     "GATEKEEPER_MINIAPP_API_URL":
-        "Endereco publico da API quando o tunel tem hostname estavel (cloudflared named tunnel). "
-        "Vazia, o daemon usa a URL que o cliente de tunel anunciar — que muda a cada subida em "
-        "quick tunnel e mata botoes de mensagens antigas.",
+        "Endereço público da API quando o túnel tem hostname estável (cloudflared named tunnel). "
+        "Vazia, o daemon usa a URL que o cliente de túnel anunciar — que muda a cada subida em "
+        "quick tunnel e mata botões de mensagens antigas.",
     "GATEKEEPER_MINIAPP_TUNNEL":
-        "Qual cliente de tunel o daemon do governor sobe junto com a API. `none` significa que voce "
-        "gerencia o tunel por fora (ou usa named tunnel como servico). Reinicio do daemon.",
+        "Qual cliente de túnel o daemon do governor sobe junto com a API. `none` significa que você "
+        "gerencia o túnel por fora (ou usa named tunnel como serviço). Reinício do daemon.",
     "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE":
         "Por quanto tempo um initData assinado pelo Telegram continua aceito. Curto obriga a reabrir "
-        "o app com mais frequencia; longo alarga a janela de replay de um initData vazado. So CLI.",
+        "o app com mais frequência; longo alarga a janela de replay de um initData vazado. Só CLI.",
     "GATEKEEPER_MINIAPP_SPAWN":
-        "Liga o botao + da Mini App, que abre uma janela do Windows Terminal com uma sessao nova do "
-        "Claude Code executando o pedido digitado. E execucao de comando a partir do celular, por "
-        "isso so muda pela CLI. A sessao nova nasce em modo manual.",
+        "Liga o botão + da Mini App, que abre uma janela do Windows Terminal com uma sessão nova do "
+        "Claude Code executando o pedido digitado. E execução de comando a partir do celular, por "
+        "isso só muda pela CLI. A sessão nova nasce em modo manual.",
     "GATEKEEPER_MINIAPP_SPAWN_DIRS":
-        "Pastas, separadas por ponto e virgula, que o botao + aceita alem das pastas de sessoes que "
-        "ja estiveram abertas nesta maquina. Pasta fora da lista e recusada. So CLI.",
+        "Pastas, separadas por ponto e vírgula, que o botão + aceita além das pastas de sessões que "
+        "já estiveram abertas nesta máquina. Pasta fora da lista é recusada. Só CLI.",
     "GATEKEEPER_MINIAPP_HIDE_CWD":
-        "Sessoes cuja pasta contem um destes trechos (separados por ponto e virgula) ficam fora da "
-        "Mini App. O padrao esconde as sessoes de observacao do claude-mem.",
+        "Sessões cuja pasta contém um destes trechos (separados por ponto e vírgula) ficam fora da "
+        "Mini App. O padrão esconde as sessões de observação do claude-mem.",
     "GATEKEEPER_MINIAPP_POLL_CAP_S":
         "Enquanto existe um card da Mini App aguardando resposta, o laco do hook consulta o Telegram "
-        "neste intervalo (em vez de ~25s) para honrar a decisao vinda do app mais rapido. Menor = "
+        "neste intervalo (em vez de ~25s) para honrar a decisão vinda do app mais rápido. Menor = "
         "mais responsivo e mais chamadas a Bot API durante a espera.",
 }
 
