@@ -4915,8 +4915,12 @@ def _http_post_json_httpx(
 
                 if not use_stream:
                     req_data = json.dumps(payload).encode("utf-8") if payload is not None else None
-                    resp = client.request(method, url, content=req_data, headers=headers)
-                    body = resp.content.decode("utf-8", errors="replace")
+                    # Le aos pedacos por causa do prazo: o OpenRouter manda sinais de vida enquanto
+                    # o modelo pensa, o `read` nunca estoura, e uma decisao com orcamento de 130s
+                    # levou 256s — o hook vencia e bloqueava o comando.
+                    with client.stream(method, url, content=req_data, headers=headers) as resp:
+                        body = b"".join(_stream_with_deadline(
+                            resp.iter_bytes(), start + total_timeout)).decode("utf-8", errors="replace")
                     if resp.status_code >= 400:
                         if _http_status_is_retryable(
                             resp.status_code, body, resp.headers.get("retry-after")

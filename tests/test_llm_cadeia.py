@@ -101,6 +101,41 @@ class StreamPrazoTests(unittest.TestCase):
         linhas = list(self.qg._stream_with_deadline(iter(["a", "b", "c"]), time.time() + 5))
         self.assertEqual(linhas, ["a", "b", "c"])
 
+    def test_resposta_sem_stream_respeita_o_prazo_com_sinais_de_vida(self):
+        # OpenRouter: espacos enquanto o modelo pensa. Medido: 256s com orcamento de 130s.
+        import http.server
+        import threading
+
+        class Servidor(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    for _ in range(40):
+                        self.wfile.write(b" ")
+                        self.wfile.flush()
+                        time.sleep(0.2)
+                    self.wfile.write(b"{}")
+                except OSError:
+                    pass  # o cliente desistiu, que e o esperado
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Servidor)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        inicio = time.time()
+        try:
+            with self.assertRaises(Exception):
+                self.qg._http_post_json_httpx(
+                    f"http://127.0.0.1:{srv.server_address[1]}/", {"a": 1}, {}, 2,
+                    ("openai_compat", "x"), False, None)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertLess(time.time() - inicio, 5)
+
     def test_ollama_stream_nunca_fica_sem_teto_de_leitura(self):
         capturado = []
 
