@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import List, Optional, Sequence
+from typing import List, Sequence
 
 from . import gh_policy, production_args
 from .delivery_policy import _RUNNER, git_only_reads, irreversible, mcp_kind
@@ -413,7 +413,3 @@ def writes_powershell(command: str) -> str:
         if seg.writes or not _PS_READ.match(nome) or any(a.startswith("$(") for a in seg.argv):
             return nome
     return ""
-
-
-def is_unc(path: Optional[str]) -> bool:
-    return str(path or "").replace("/", "\\").startswith("\\\\")

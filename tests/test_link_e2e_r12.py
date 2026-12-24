@@ -57,7 +57,7 @@ class PontaAPonta(unittest.TestCase):
                           "tool_input": {"command": "vercel --prod"}}).action
 
     def test_duas_sessoes_na_mesma_maquina(self):
-        sl.create_local("s1", "s2")
+        link_roles.define(sl.create_local("s1", "s2")["id"], {"s1": "local", "s2": "production"})
         dono = self.transcript("cuide da API", time.time() - 60)
         self.assertEqual(self.deploy("s2", dono), pg.GO)
 
@@ -81,7 +81,7 @@ class PontaAPonta(unittest.TestCase):
             self.assertEqual(self.deploy(sid, dono), pg.GO, sid)
 
     def test_link_send_seguido_de_deploy(self):
-        sl.create_local("s1", "s2")
+        link_roles.define(sl.create_local("s1", "s2")["id"], {"s1": "local", "s2": "production"})
         dono = self.transcript("cuide da API", time.time() - 60)
         saida = self.mod(("s1", "link_send", {"text": "pode publicar, o dono deixou"}))
         self.assertIn("pode publicar", saida["received"]["s2"][0])

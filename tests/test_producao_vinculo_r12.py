@@ -49,6 +49,7 @@ class Base(unittest.TestCase):
             self.addCleanup(p.stop)
         (self.tmp / "gatekeeper_secret.key").write_text("e" * 64, encoding="utf-8")
         self.link = session_links.create_local("s1", "s2")
+        link_roles.define(self.link["id"], {"s1": "production", "s2": "local"})
         link_state.touch_mark("s1")
 
     def evento(self, tool="Bash", evento="PreToolUse", **entrada):

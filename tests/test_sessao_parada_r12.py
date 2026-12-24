@@ -161,6 +161,36 @@ class SessaoParadaTests(unittest.TestCase):
             self.assertIsNone(self.para(reentrante=True).response)
         self.assertTrue(self.cartao(), "insistiu na pergunta: ai sim vai ao dono")
 
+    def test_no_autonomo_total_so_avisa_sem_card(self):
+        with mock.patch.object(session_auto, "effective_enabled", return_value=True), \
+                mock.patch.object(session_auto, "floor_for", return_value="open"):
+            self.assertEqual(self.para().response["decision"], "block")
+            self.assertEqual(self.avisos, [])
+            self.assertIsNone(self.para(reentrante=True).response)
+        self.assertEqual((self.cartao(), len(self.avisos)), ("", 1))
+        self.assertNotIn("reply_markup", self.avisos[0][1])
+        self.assertIn("banco A ou o banco B", self.avisos[0][0])
+        self.assertEqual(so.load("s1")["outcome"], so.INCOMPLETE)
+
+    def test_lista_travada_no_autonomo_total_so_avisa(self):
+        on_prompt({"session_id": "s1", "prompt": "1. corrigir o login\n2. criar a tela"})
+        with mock.patch.object(session_auto, "effective_enabled", return_value=True), \
+                mock.patch.object(session_auto, "floor_for", return_value="open"):
+            for i in range(3):
+                self.para("parei", reentrante=i > 0)
+        self.assertEqual((self.cartao(), len(self.avisos)), ("", 1))
+        self.assertNotIn("reply_markup", self.avisos[0][1])
+
+    def test_total_exige_ligado_e_piso_open(self):
+        casos = ((True, "open", "", True), (True, "balanced", "open", False), (True, None, "open", True),
+                 (True, None, "", False), (False, "open", "open", False))
+        for ligado, piso, ambiente, esperado in casos:
+            with self.subTest(ligado=ligado, piso=piso, ambiente=ambiente), \
+                    mock.patch.object(session_auto, "effective_enabled", return_value=ligado), \
+                    mock.patch.object(session_auto, "floor_for", return_value=piso), \
+                    mock.patch.dict(os.environ, {"GATEKEEPER_AUTO_FLOOR": ambiente}):
+                self.assertIs(session_auto.is_total("s1"), esperado)
+
     def test_lista_travada_vira_card_com_o_que_falta(self):
         on_prompt({"session_id": "s1", "prompt": "1. corrigir o login\n2. criar a tela"})
         for i in range(3):

@@ -21,7 +21,7 @@ Sessões vinculadas devem saber umas das outras, o que cada uma faz, pedir e agu
 - Papéis: livre (padrão), planejador/executor, frontend/backend, projeto/gatekeeper, local/produção. Dono define; sessões propõem, nunca `produção`. HMAC.
 - Arquivos: caminho + sha256 na mesma máquina; branch/commit ou anexo de texto até 256 KB entre máquinas, em rota própria, sem segredo, em quarentena fora do projeto.
 - Limites: 6 saltos por pedido, 10 turnos sem o dono. Bloqueio pode ser relatado, nunca delegado.
-- **Produção:** toda mensagem de par marca a sessão. A marca só termina com novo pedido digitado pelo dono, que não seja "continue", e sem pedido do par aberto. Em turno marcado, detector determinístico antes do pré-filtro, do cache e do autônomo gera card; sem resposta, `deny`. `PreToolUse` também para `mcp__.*` e `PowerShell`.
+- **Produção (só em vínculo com o papel `produção`, desde o GATE-20261223-27):** toda mensagem de par marca a sessão. A marca só termina com novo pedido digitado pelo dono, que não seja "continue", e sem pedido do par aberto. Em turno marcado, detector determinístico antes do pré-filtro, do cache e do autônomo gera card; sem resposta, `deny`. `PreToolUse` também para `mcp__.*` e `PowerShell`.
 - Guia de instalação e pareamento no segundo computador.
 
 ## Testes

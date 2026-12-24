@@ -406,6 +406,15 @@ def _owner_choice(payload: dict, session_id: str) -> str:
         return pergunta
 
 
+def _total(session_id: str) -> bool:
+    """Autonomo total: o dono recebe aviso, nunca botoes. Modo ilegivel conta como nao."""
+    try:
+        from suite_core import session_auto
+        return session_auto.is_total(session_id)
+    except Exception:
+        return False
+
+
 def _ask_owner(payload: dict, session_id: str, motivo: str, notifier, verdict=None) -> HookResult:
     """Leva a pergunta ao dono; no autonomo, manda decidir e seguir, uma vez por encadeamento."""
     from suite_core import session_auto, stopped_card
@@ -420,6 +429,11 @@ def _ask_owner(payload: dict, session_id: str, motivo: str, notifier, verdict=No
             "o motivo e siga. O que não puder ser desfeito fica de fora: deixe pronto e relate no final.",
             "Autonomous mode: the owner is not watching. Pick the safest reversible option yourself, write down "
             "why, and go on. Leave out anything that cannot be undone: get it ready and report it at the end.")})
+    if _total(session_id):
+        _record_outcome(session_id, "incomplete", reason=motivo)
+        _close_card(session_id)
+        stopped_card.tell(motivo, cwd=str(payload.get("cwd") or ""), notifier=notifier)
+        return HookResult(verdict=verdict)
     _record_outcome(session_id, "needs_user", reason=motivo)
     try:
         stopped_card.publish(session_id, motivo, cwd=str(payload.get("cwd") or ""), notifier=notifier)
@@ -564,7 +578,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
         chave = PENDING_AFTER_RESUME if pos_retomada else _notification_key(veredito, evidencia)
         if store.claim_notification(session_id, chave):
             enviar = notifier or _default_notifier
-            if pos_retomada or veredito.state in CRITICAL:
+            if (pos_retomada or veredito.state in CRITICAL) and not _total(session_id):
                 enviar = _with_card(enviar, session_id, str(payload.get("cwd") or ""), veredito)
             try:
                 notificado = bool(enviar(

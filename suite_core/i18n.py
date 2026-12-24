@@ -404,6 +404,12 @@ GATEKEEPER = {
     # Rodada 7: resposta autonoma ao AskUserQuestion e aviso de terminal esperando.
     "reason_question_autonomous": {"pt": "[QUESTION] respondido pelo modo autônomo ({fonte})",
                                    "en": "[QUESTION] answered by autonomous mode ({fonte})"},
+    "total_decided": {"pt": "decidido no Autônomo total", "en": "decided in Full autonomous"},
+    "total_plan": {"pt": "Plano pronto: execução iniciada", "en": "Plan ready: execution started"},
+    "total_elicit": {"pt": "Pedido do servidor MCP {servidor}: recusado",
+                     "en": "Request from MCP server {servidor}: declined"},
+    "reason_plan_total": {"pt": "Autônomo total: plano liberado sem esperar o dono",
+                          "en": "Full autonomous: plan released without waiting for the owner"},
     "question_autonomous_notice": {
         "pt": "🤖 Sessão {sid} ({projeto}): o modo autônomo respondeu por você\n{linhas}",
         "en": "🤖 Session {sid} ({projeto}): autonomous mode answered for you\n{linhas}"},

@@ -7540,6 +7540,10 @@ _FALLBACK_PT = {
     "elicit_server": "Servidor",
     "elicit_tool": "Ferramenta",
     "reason_question_autonomous": "[QUESTION] respondido pelo modo autônomo ({fonte})",
+    "total_decided": "decidido no Autônomo total",
+    "total_plan": "Plano pronto: execução iniciada",
+    "total_elicit": "Pedido do servidor MCP {servidor}: recusado",
+    "reason_plan_total": "Autônomo total: plano liberado sem esperar o dono",
     "question_autonomous_notice": "🤖 Sessão {sid} ({projeto}): o modo autônomo respondeu por você\n{linhas}",
     "terminal_waiting_permission": "⌨️ Sessão {sid} ({projeto}): o terminal espera você liberar ou negar {ferramenta}.",
     "terminal_waiting_notice": "⌨️ Sessão {sid} ({projeto}): o terminal espera sua resposta a um pedido de permissão.",
@@ -8886,6 +8890,13 @@ def _remote_choice(prompt_html: str, labels: List[str], deadline: float) -> Opti
 def _handle_elicitation_event_inner(event: dict) -> None:
     """Elicitação de servidor MCP. Sem output = diálogo normal no terminal."""
     campos = _elicitation_fields(event)
+    if _is_total(str(event.get("session_id") or "")):
+        # Aceitar confirmaria ou enviaria dados em nome do dono; recusar deixa o agente seguir.
+        log("[ELICIT] autonomo total: recusado sem perguntar")
+        _note_interaction_outcome("RESOLVED_DENY", "autonomo total")
+        _total_notice(event, _t("total_elicit", servidor=str(campos.get("server") or "?")))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "decline"}}))
+        sys.exit(0)
     if _elicitation_has_fields(event):
         # Preencher campos arbitrários pelo Telegram exigiria conhecer o schema.
         log("[ELICIT] elicitação com campos; mantendo no terminal")
@@ -8983,6 +8994,45 @@ def _approved_plan_output(event: dict) -> Optional[dict]:
     # O dono aprovou o texto, nao as permissoes que o plano pede junto: essas ficam de fora.
     entrada = {k: v for k, v in entrada.items() if k != "allowedPrompts"}
     return build_output("PermissionRequest", "allow", _t("reason_plan_approved"), updated_input=entrada)
+
+
+def _is_total(session_id: str) -> bool:
+    """Autonomo total: ligado e com piso `open`."""
+    return _is_autonomous(session_id) and _auto_floor(session_id) == "open"
+
+
+def _total_notice(event: dict, linha: str) -> None:
+    """Aviso sem botoes do que o Autonomo total decidiu sozinho. Nunca bloqueia."""
+    try:
+        _question_autonomous_notice(event, {linha: _t("total_decided")}, "open")
+    except Exception as e:
+        log(f"[TOTAL] aviso falhou: {type(e).__name__}: {e}")
+
+
+def _plan_waits_for_nobody(event: dict) -> bool:
+    """Autonomo total com a revisao de plano desligada. Ligada (ou ilegivel), ela decide."""
+    if not _is_total(str(event.get("session_id") or "")):
+        return False
+    try:
+        from plan_review.config import load_config
+        return not load_config().is_active()
+    except Exception as e:
+        log(f"[PLAN-READY] configuracao da revisao ilegivel: {type(e).__name__}: {e}")
+        return False
+
+
+def _total_plan_output(event: dict) -> Optional[dict]:
+    """Allow do dialogo do plano no Autonomo total (GATE-20261223-27); None nos outros casos.
+
+    Libera o texto do plano, nao as permissoes que ele pede junto: cada comando segue pelo guardiao.
+    """
+    entrada = event.get("tool_input")
+    if (event.get("hook_event_name") != "PermissionRequest" or not isinstance(entrada, dict)
+            or not entrada or not _plan_waits_for_nobody(event)):
+        return None
+    _total_notice(event, _t("total_plan"))
+    entrada = {k: v for k, v in entrada.items() if k != "allowedPrompts"}
+    return build_output("PermissionRequest", "allow", _t("reason_plan_total"), updated_input=entrada)
 
 
 def _plan_card_goes_with_dialog(event: dict) -> bool:
@@ -11157,6 +11207,13 @@ def _run_hook() -> None:
             log("[PLAN-READY] plano ja autorizado pelo dono; execucao liberada")
             print(json.dumps(liberado, ensure_ascii=False))
             sys.exit(0)
+        liberado = _total_plan_output(event)
+        if liberado is not None:
+            log("[PLAN-READY] autonomo total: plano liberado sem esperar o dono")
+            print(json.dumps(liberado, ensure_ascii=False))
+            sys.exit(0)
+        if _plan_waits_for_nobody(event):
+            sys.exit(0)  # PreToolUse: o dialogo e liberado no PermissionRequest
         if _plan_card_goes_with_dialog(event):
             log("[PLAN-READY] o card com botoes sai junto do dialogo; sem aviso solto")
             sys.exit(0)

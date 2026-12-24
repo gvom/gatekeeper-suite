@@ -132,6 +132,12 @@ def floor_for(session_id: str) -> Optional[str]:
     return normalize_floor((registro or {}).get("floor"))
 
 
+def is_total(session_id: str) -> bool:
+    """Autônomo total: ligado e com piso `open`. Nele nada espera resposta do dono."""
+    return effective_enabled(session_id) and (
+        floor_for(session_id) or normalize_floor(os.getenv("GATEKEEPER_AUTO_FLOOR"))) == "open"
+
+
 def _lease():
     from .locks import FileLease
     from pathlib import Path

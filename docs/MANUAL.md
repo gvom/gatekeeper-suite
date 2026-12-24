@@ -27,7 +27,10 @@ Cada sessão tem um modo. Sessão nova começa em **Manual**.
 | Mudança no próprio guardião | nega ou pergunta | nega | nega |
 | Merge, force-push, deploy que você não pediu | pergunta a você | nega | nega |
 | Pergunta do agente (`AskUserQuestion`) | vai a você | respondida sozinha | respondida sozinha |
-| Produção, a pedido de uma sessão vinculada | pergunta a você | **pergunta a você** | **pergunta a você** |
+| Plano pronto | vai a você | vai a você | executa e avisa; com a revisão de plano ligada, ela decide |
+| Servidor MCP pede confirmação ou dados | vai a você | vai a você | recusa e avisa |
+| Sessão terminou com pergunta | cartão com botões | segue sozinha; se insistir, cartão com botões | segue sozinha; se insistir, só aviso |
+| Produção, em vínculo que você marcou como de produção | pergunta a você | **pergunta a você** | **pergunta a você** |
 
 Como trocar:
 
@@ -110,7 +113,7 @@ gatekeeper-suite link add <id-a> <id-b>
 gatekeeper-suite link roles <vinculo> frontend backend --goal "tela de pagamento"
 ```
 
-Pares de papéis: `planner`/`executor`, `frontend`/`backend`, `project`/`gatekeeper`, `local`/`production`, ou `free`/`free` (padrão). O papel orienta, não dá permissão. Com `production`, toda escrita pedida pela outra sessão depende de você. Entre dois computadores: `link invite` em um, `link accept <código>` no outro.
+Pares de papéis: `planner`/`executor`, `frontend`/`backend`, `project`/`gatekeeper`, `local`/`production`, ou `free`/`free` (padrão). O papel orienta, não dá permissão. Só o vínculo com `production` conta como de produção: nele, toda escrita pedida pela outra sessão depende de você. Uma sessão nunca se marca como produção; quem marca é você. Entre dois computadores: `link invite` em um, `link accept <código>` no outro.
 
 ## Presets
 
@@ -191,7 +194,7 @@ gatekeeper-suite explain "o comando"
 | Publicação negada no autônomo | Merge, force-push ou deploy que você não pediu com todas as letras | Peça citando o alvo: "faça o merge do PR 12" |
 | Commit, push de branch, PR ou ticket citado pediram confirmação | O pedido não ficou claro para a análise | Cite o ticket ou o PR no pedido |
 | Tudo virou pergunta | Nenhum modelo respondeu | `gatekeeper-suite providers check` |
-| Cartão de produção, mesmo no Autônomo total | Uma sessão vinculada influenciou este turno | Aprove, ou faça um pedido novo digitado por você |
+| Cartão de produção, mesmo no Autônomo total | O vínculo está marcado como de produção e a outra sessão influenciou este turno | Aprove, faça um pedido novo digitado por você, ou troque os papéis do vínculo |
 
 ## Problemas comuns
 

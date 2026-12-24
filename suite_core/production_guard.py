@@ -1,8 +1,9 @@
 """Ação em produção num turno influenciado por par é sempre do dono (GATE-20261223-24).
 
-Vale em qualquer modo, inclusive no autônomo total: roda antes do pré-filtro, do cache e do
-resolvedor. Mensagem de par marca a sessão; a marca só termina com pedido novo digitado pelo dono e
-sem pedido do par aberto. Sem resposta do dono, a ação é negada.
+Só vale em vínculo que o dono marcou como de produção; nos outros, o fluxo normal decide. Nele, vale
+em qualquer modo, inclusive no autônomo total: roda antes do pré-filtro, do cache e do resolvedor.
+Mensagem de par marca a sessão; a marca só termina com pedido novo digitado pelo dono e sem pedido do
+par aberto. Sem resposta do dono, a ação é negada.
 """
 from __future__ import annotations
 
@@ -12,8 +13,7 @@ from typing import Optional
 
 from . import link_protocol, link_roles, link_state, session_links
 from .i18n import tr
-from .production_detect import (is_unc, production_bash, production_mcp, production_powershell, writes_bash,
-                                writes_powershell)
+from .production_detect import production_bash, production_mcp, production_powershell, writes_bash, writes_powershell
 
 ASK, GO = "ask", "go"
 _EDITS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
@@ -51,13 +51,13 @@ def _has_peers(session_id: str) -> bool:
         session_id in session_links.sessions_of(l) for l in session_links.all_links())
 
 
-def _what(tool: str, entrada: dict, cwd: str, producao: bool) -> str:
-    """O que na chamada conta como produção; '' se nada conta."""
+def _what(tool: str, entrada: dict, cwd: str) -> str:
+    """O que na chamada conta como produção; '' se nada conta. No vínculo de produção, toda escrita conta."""
     comando = str(entrada.get("command") or "")
     if tool == "Bash":
-        return production_bash(comando, cwd) or (writes_bash(comando) if producao else "")
+        return production_bash(comando, cwd) or writes_bash(comando)
     if tool == "PowerShell":
-        return production_powershell(comando, cwd) or (writes_powershell(comando) if producao else "")
+        return production_powershell(comando, cwd) or writes_powershell(comando)
     if tool.startswith("mcp__"):
         return production_mcp(tool)
     if tool in _LATER:
@@ -67,8 +67,7 @@ def _what(tool: str, entrada: dict, cwd: str, producao: bool) -> str:
     if tool in _REMOTE_WORK:
         return tool if entrada.get("isolation") == "remote" else ""
     if tool in _EDITS:
-        alvo = str(entrada.get("file_path") or entrada.get("notebook_path") or "")
-        return (alvo or tool) if producao or is_unc(alvo) else ""
+        return str(entrada.get("file_path") or entrada.get("notebook_path") or "") or tool
     return ""
 
 
@@ -85,7 +84,9 @@ def decide(event: dict, *, now: Optional[float] = None) -> Verdict:
     try:
         if not session_links._valid_id(sid) or not _has_peers(sid):
             return Verdict(GO)
-        alvo = _what(tool, entrada, str(event.get("cwd") or ""), link_roles.is_production_session(sid))
+        if not link_roles.is_production_session(sid):
+            return Verdict(GO)
+        alvo = _what(tool, entrada, str(event.get("cwd") or ""))
         if not alvo or not is_influenced(sid, str(event.get("transcript_path") or ""),
                                          now=time.time() if now is None else now):
             return Verdict(GO)

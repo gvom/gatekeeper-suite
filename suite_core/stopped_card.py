@@ -146,6 +146,20 @@ def publish(session_id: str, reason: str, *, cwd: str = "", text: str = "", pend
     return card.id
 
 
+def tell(reason: str, *, cwd: str = "", notifier: Optional[Callable] = None) -> None:
+    """Autonomo total: conta que a sessao terminou com pergunta em aberto, sem card nem botoes."""
+    from .redaction import redact_value
+    projeto = os.path.basename(str(cwd).rstrip("/\\"))
+    try:
+        (notifier or _default_notifier)(
+            tr("ℹ️ Sessão terminou com uma pergunta em aberto{projeto}. No Autônomo total ela não espera você.\n\n{motivo}",
+               "ℹ️ Session ended with an open question{projeto}. In Full autonomous it does not wait for you.\n\n{motivo}",
+               projeto=f" · {projeto}" if projeto else "", motivo=redact_value(str(reason))[:600]),
+            event="completion", critical=False)
+    except Exception:
+        pass  # aviso perdido nao segura o encerramento
+
+
 def _default_notifier(text: str, **opcoes) -> bool:
     from governor.remote import RemoteInteractionBridge
     return RemoteInteractionBridge().notify(text, **opcoes)

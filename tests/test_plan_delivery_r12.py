@@ -257,6 +257,98 @@ class ExecutarTests(IsoladoTestCase):
         self.assertFalse(st.default_path().exists())
 
 
+class NoTotalTestCase(IsoladoTestCase):
+    """Sessão em Autônomo total, com os avisos guardados em `self.avisos`."""
+
+    def setUp(self):
+        super().setUp()
+        import gatekeeper as gk
+        from plan_review.config import PlanReviewConfig
+        self.gk, self.modo, self.avisos = gk, (True, "open"), []
+        self.config = mock.Mock(return_value=PlanReviewConfig())
+        for p in (mock.patch.object(gk, "_is_autonomous", lambda *_a, **_k: self.modo[0]),
+                  mock.patch.object(gk, "_auto_floor", lambda *_a, **_k: self.modo[1]),
+                  mock.patch.object(gk, "REMOTE_ENABLED", True), mock.patch.object(gk, "REMOTE_TOKEN", "t"),
+                  mock.patch.object(gk, "REMOTE_CHAT_ID", "1"), mock.patch.object(gk, "log", lambda *_a: None),
+                  mock.patch.object(gk, "_tg_api", lambda _m, p, _t: self.avisos.append(p) or {"ok": True}),
+                  mock.patch("plan_review.config.load_config", self.config)):
+            p.start()
+            self.addCleanup(p.stop)
+
+
+class AutonomoTotalTests(NoTotalTestCase):
+    """No Autônomo total o plano segue sem o dono (GATE-20261223-27)."""
+
+    def _saida(self, **kw):
+        return self.gk._total_plan_output(_evento(**{"hook_event_name": "PermissionRequest", **kw}))
+
+    def test_libera_e_avisa_sem_as_permissoes_pedidas_junto(self):
+        com = {**_evento()["tool_input"], "allowedPrompts": [{"tool": "Bash", "prompt": "delete anything"}]}
+        d = self._saida(tool_input=com)["hookSpecificOutput"]["decision"]
+        self.assertEqual((d["behavior"], d["updatedInput"]), ("allow", _evento()["tool_input"]))
+        self.assertEqual(len(self.avisos), 1)
+        self.assertNotIn("reply_markup", self.avisos[0])
+
+    def test_aviso_que_falha_nao_segura_o_plano(self):
+        with mock.patch.object(self.gk, "_tg_api", side_effect=OSError):
+            self.assertIsNotNone(self._saida())
+
+    def test_outros_modos_e_outros_eventos_nao_liberam(self):
+        for self.modo in ((False, "open"), (True, "balanced")):
+            self.assertIsNone(self._saida(), self.modo)
+        self.modo = (True, "open")
+        self.assertIsNone(self._saida(hook_event_name="PreToolUse"))
+        self.assertIsNone(self._saida(tool_input={}))
+
+    def test_revisao_ligada_ou_ilegivel_continua_decidindo(self):
+        from plan_review.config import ConfigError, PlanReviewConfig
+        self.config.return_value = PlanReviewConfig(present=True, enabled=True)
+        self.assertIsNone(self._saida())
+        self.config.side_effect = ConfigError("x")
+        self.assertIsNone(self._saida())
+
+    def test_card_com_botoes_so_sai_nos_outros_modos(self):
+        import plan_gate
+        from plan_review import autonomy
+        from plan_review.config import PlanReviewConfig
+        for ligado, piso, envia in ((True, "open", False), (True, "balanced", True), (False, "open", True)):
+            poder = autonomy.Authority(may_auto_approve=False, floor=piso, autonomous=ligado)
+            with self.subTest(ligado=ligado, piso=piso), \
+                    mock.patch("plan_review.autonomy.panel_authority", return_value=poder), \
+                    mock.patch("plan_review.manual.build_channel", return_value=None) as canal:
+                self.assertEqual(plan_gate._so_botoes(PlanReviewConfig(), json.dumps(_evento())), 0)
+                self.assertEqual(canal.called, envia)
+
+
+class ServidorMcpNoTotalTests(NoTotalTestCase):
+    """Confirmação pedida por servidor MCP: recusada, sem esperar."""
+
+    def _responde(self, **campos):
+        saida, perguntas = io.StringIO(), []
+        ev = {"hook_event_name": "Elicitation", "session_id": "s1", "mcp_server_name": "srv", **campos}
+        with mock.patch.object(self.gk, "_remote_choice", lambda *a, **k: perguntas.append(a)), \
+                redirect_stdout(saida), self.assertRaises(SystemExit):
+            self.gk._handle_elicitation_event_inner(ev)
+        texto = saida.getvalue().strip()
+        return (json.loads(texto)["hookSpecificOutput"] if texto else {}), len(perguntas)
+
+    def test_recusa_sem_perguntar_e_avisa(self):
+        campo = {"type": "object", "properties": {"u": {"type": "string"}}}
+        for campos in ({"message": "Confirmar?"}, {"message": "Usuário?", "requested_schema": campo},
+                       {"message": "Entre", "mode": "url", "url": "https://x.example"},
+                       {"message": "Entre", "mode": "url", "url": "ftp://x"}):
+            with self.subTest(campos=campos):
+                self.avisos.clear()
+                self.assertEqual(self._responde(**campos),
+                                 ({"hookEventName": "Elicitation", "action": "decline"}, 0))
+                self.assertEqual(len(self.avisos), 1)
+                self.assertIn("srv", self.avisos[0]["text"])
+
+    def test_outros_modos_perguntam(self):
+        for self.modo in ((False, "open"), (True, "balanced")):
+            self.assertEqual(self._responde(message="Confirmar?"), ({}, 1), self.modo)
+
+
 class CardNaMiniAppTests(IsoladoTestCase):
     def test_card_vencido_nao_aceita_resposta(self):
         from suite_core.miniapp import decision_inbox as inbox

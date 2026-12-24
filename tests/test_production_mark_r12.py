@@ -42,7 +42,32 @@ class Base(unittest.TestCase):
                           "tool_input": entrada or {"command": comando}}, now=self.agora)
 
 
+class VinculoComumTests(Base):
+    def test_so_o_vinculo_marcado_como_producao_pergunta(self):
+        self.marca(self.agora - 30)
+        for papeis in (None, {"s1": "free", "s2": "free"}, {"s1": "frontend", "s2": "backend"}):
+            if papeis:
+                link_roles.define(self.link["id"], papeis)
+            with self.subTest(papeis=papeis):
+                self.assertEqual(self.decide().action, pg.GO)
+                self.assertEqual(self.decide("python x.py").action, pg.GO)
+        for papeis in ({"s1": "production", "s2": "local"}, {"s1": "local", "s2": "production"}):
+            link_roles.define(self.link["id"], papeis)
+            with self.subTest(papeis=papeis):
+                self.assertEqual(self.decide().action, pg.ASK)
+
+    def test_papel_adulterado_conta_como_producao(self):
+        self.marca(self.agora - 30)
+        link_roles.define(self.link["id"], {"s1": "free", "s2": "free"})
+        link_state.doc_path("role", self.link["id"]).write_text("{}", encoding="utf-8")
+        self.assertEqual(self.decide().action, pg.ASK)
+
+
 class MarcaTests(Base):
+    def setUp(self):
+        super().setUp()
+        link_roles.define(self.link["id"], {"s1": "production", "s2": "local"})
+
     def pedido(self, estado, fechado, prazo):
         def ms(s):
             return int(s * 1000)
@@ -175,7 +200,7 @@ class MarcaTests(Base):
         self.assertEqual(self.decide(tool="mcp__github__merge_pull_request", pull_number=1).action, pg.ASK)
         self.assertEqual(self.decide(tool="mcp__github__get_issue", n=1).action, pg.GO)
         self.assertEqual(self.decide(tool="Write", file_path="\\\\srv\\c$\\x", content="").action, pg.ASK)
-        self.assertEqual(self.decide(tool="Write", file_path="a.txt", content="").action, pg.GO)
+        self.assertEqual(self.decide(tool="Write", file_path="a.txt", content="").action, pg.ASK)
 
     def test_sem_resposta_e_deny(self):
         self.assertEqual([pg.outcome(r) for r in ("allow", "deny", "", None, "timeout", True)],

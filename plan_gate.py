@@ -366,6 +366,10 @@ def _so_botoes(configuracao, stdin_text: Optional[str]) -> int:
         papel = _dual_role(payload)
         if papel == "off":
             return 0
+        from plan_review.autonomy import panel_authority
+        poder = panel_authority(str(payload.get("session_id") or ""), cwd=str(payload.get("cwd") or ""))
+        if poder.autonomous and poder.floor == "open":
+            return 0  # autonomo total: o gatekeeper libera o dialogo; nao ha o que perguntar
         canal = build_channel(configuracao)
         if canal is None or not canal.available():
             return 0
