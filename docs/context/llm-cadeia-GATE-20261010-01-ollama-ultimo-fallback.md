@@ -20,7 +20,7 @@ remotos falham, e o prazo curto da cadeia não o impede de terminar.
 
 ## Agora
 
-- **Ordem:** remotos → headless (só risco alto, como antes) → **Ollama** → fail-open/ask por risco. Mudou em 24/12 para o risco baixo: ver a revisão no fim.
+- **Ordem:** remotos → headless (só risco alto, como antes) → **Ollama** → fail-open/ask por risco.
 - **Funções novas:**
   - `_split_local_tail(chain)` separa a cauda local (`_LOCAL_TAIL_BACKENDS = ("ollama",)`). O
     `custom` (self-hosted) continua entre os remotos.
@@ -75,16 +75,3 @@ Os dois ficam com o dono:
   `CONTENT_ANALYSIS_TIMEOUT`.
 - O default de produto do teto do Ollama continua sendo o global (20s), quando
   `GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA` não está definido.
-
-## Revisão em 24/12: headless também no risco baixo
-
-- **Medido entre 21/12 e 24/12:** 127 comandos de risco baixo foram liberados sem análise, porque os remotos e o Ollama falharam e o `claude -p` só era tentado em risco suspeito ou alto.
-- **Agora:** no risco baixo, a ordem é remotos, Ollama, `claude -p`. Se nenhum decidir, o comando continua liberado, como antes.
-- O `claude -p` tem prazo próprio nesse caso, limitado pelo que resta do hook: o Ollama gasta a reserva da cadeia.
-- Custo: até 60 s a mais nesses comandos e uma chamada ao modelo de `GATEKEEPER_CLAUDE_HEADLESS_MODEL`.
-- Para desligar o `claude -p` em todos os riscos: `GATEKEEPER_CLAUDE_HEADLESS=false`.
-- Testes: `tests/test_llm_cadeia.py`, `test_risco_baixo_*`.
-- **Pausa:** depois de `GATEKEEPER_CB_THRESHOLD` falhas seguidas (3), o `claude -p` fica fora do risco baixo por `GATEKEEPER_CB_PERMANENT_COOLDOWN` (30 min), para não atrasar cada comando. O risco alto ignora essa pausa.
-- O motivo da liberação diz o que aconteceu com o `claude -p`.
-- Sem nenhum provedor configurado, o risco baixo continua liberado sem chamar o `claude -p`.
-- Gate ao vivo: pendente de reinstalação.
