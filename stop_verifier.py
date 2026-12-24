@@ -394,6 +394,18 @@ def _untracked(payload: dict, session_id: str, notifier) -> HookResult:
     return _ask_owner(payload, session_id, pergunta, notifier)
 
 
+def _owner_choice(payload: dict, session_id: str) -> str:
+    """A pergunta que precisa mesmo do dono, ou vazio. No autonomo quem decide e o agente."""
+    from suite_core import session_auto, stopped_card
+    pergunta = stopped_card.final_question(stopped_card.last_message(payload))
+    if not pergunta or stopped_card.asks_to_go_on(pergunta):
+        return ""
+    try:
+        return "" if session_auto.effective_enabled(session_id) else pergunta
+    except Exception:
+        return pergunta
+
+
 def _ask_owner(payload: dict, session_id: str, motivo: str, notifier, verdict=None) -> HookResult:
     """Leva a pergunta ao dono; no autonomo, manda decidir e seguir, uma vez por encadeamento."""
     from suite_core import session_auto, stopped_card
@@ -507,6 +519,12 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
             devolver = store.note_progress(session_id, marca) < MAX_STALLED
         except Exception:
             devolver = False
+    # Escolha que so o dono faz, no meio do trabalho: devolver faria o agente decidir por ele.
+    pergunta = _owner_choice(payload, session_id) if devolver else ""
+    if pergunta:
+        _audit(veredito, session_id=session_id, notified=False, reason=pergunta,
+               cycles=manifesto.verify_cycles, reentrant=reentrante)
+        return _ask_owner(payload, session_id, pergunta, notifier, veredito)
     if devolver:
         # Gravar ANTES de bloquear, e só bloquear se a gravação confirmou. Um teto que não
         # persiste não é teto: a execução voltaria para o mesmo ponto para sempre.

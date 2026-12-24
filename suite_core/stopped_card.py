@@ -5,32 +5,75 @@ resolve o card uma vez, e a resposta chega a sessao pelo inbox assinado, como um
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from typing import Callable, Optional, Tuple
 
 from .i18n import tr
 from .miniapp import decision_inbox
+from .transcript_tail import last_assistant_text
 
 KIND = "session_stopped"
 OPTIONS = ("continue", "stop")
 TTL_S = 24 * 3600.0
 MAX_TEXT = 4000
-TAIL_BYTES = 262144
 CALLBACK = re.compile(r"z:([cs]):([A-Za-z0-9_-]{16,40})")
 # Encerramento de cortesia: nao segura trabalho nenhum.
 _CORTESIA = re.compile(r"pr[oó]xim[oa]s? passos?|posso considerar|algo mais|mais alguma coisa|anything else|"
                        r"next steps?", re.IGNORECASE)
 
 
+# "Posso continuar com a proxima fase?": com trabalho aprovado pela frente, a resposta ja e sim.
+_SEGUIR = re.compile(
+    r"(?:^|[.!:;,]\s+)(?:(?:(?:posso|devo|podemos|(?:quer|deseja|gostaria) que eu|should i|shall i|may i|can i|"
+    r"(?:(?:do|would) you )?(?:want|like) me to)\s+)?"
+    r"(?:continu\w+|segu(?:ir|imos)|sig[ao]|prossig\w+|prossegu\w+|come[cç]\w+|inici\w+|proceed|go on|go ahead|"
+    r"move on|keep going|start|begin)"
+    r"(?:\s+(?:com|para|pra|with|to|on|agora|now|a|o|à|ao|as|os|the|em|frente|de|do|da|of|próxim\w+|proxim\w+|next|"
+    r"seguintes?|fases?|phases?|passos?|steps?|etapas?|itens?|item|items?|tasks?|tarefas?|restantes?|resto|rest|"
+    r"remaining|trabalho|work|plano|plan|aprovad[oa]|approved|implementa[cç][aã]o|implementation|execu[cç][aã]o|"
+    r"assim|mesmo|\d+))*|ficou claro|faz sentido|(?:does (?:that|this|it) )?make sense|is (?:that|this) clear)\s*\?$",
+    re.IGNORECASE)
+_ITEM = re.compile(r"^(?:[-•|]|\(?(?:(?:op[cç][aã]o|option)\s+)?[a-z0-9]{1,2}(?:[.):]| [-–—]))\s*\S", re.IGNORECASE)
+# Pergunta que o proprio agente responde em seguida.
+_RETORICA = re.compile(r"^(?:o que (?:mudou|foi|fiz|falta|há)|por ?qu[eê]|como (?:funciona|testar|usar|foi)|why|"
+                       r"what (?:changed|was|did|is)|how (?:it|does|to|did))\b", re.IGNORECASE)
+_ESPERA = re.compile(r"^\(|\b(?:recomend|suger|sugir|prefir|aguard|me (?:diga|avise)|respond|recommend|suggest|"
+                     r"waiting|let me know)", re.IGNORECASE)
+_PERGUNTA = re.compile(r"\?(?=[\s*_\")]|$)")
+
+
+def asks_to_go_on(question: str) -> bool:
+    """Pede so licenca para seguir, sem escolha nenhuma."""
+    return question.count("?") == 1 and _SEGUIR.search(question.strip()) is not None
+
+
+def _is_option(linha: str) -> bool:
+    return bool(re.match(r"\s{2,}\S|\s*[*]\s", linha) or _ITEM.match(re.sub(r"[*_`]", "", linha).strip()))
+
+
 def final_question(text: object) -> str:
-    """A pergunta que encerra a mensagem do agente, ou vazio."""
-    linhas = [l.strip(" *_`>#\t") for l in str(text or "").strip().splitlines() if l.strip()]
-    ultima = linhas[-1] if linhas else ""
-    if not ultima.endswith("?") or _CORTESIA.search(ultima):
+    """A pergunta que encerra a mensagem, com as opcoes que vierem depois dela, ou vazio.
+
+    Depois da pergunta so cabem opcoes e uma frase curta de recomendacao ou espera. Uma pergunta que o
+    agente mesmo responde ("O que mudou?" e uma lista) introduz texto, nao espera resposta."""
+    cruas = [l.rstrip() for l in str(text or "").strip().splitlines() if l.strip()]
+    i = next((n for n in range(len(cruas) - 1, -1, -1) if _PERGUNTA.search(cruas[n])), -1)
+    if i < 0:
         return ""
-    return ultima[-600:]
+    linha = cruas[i].strip(" *_`>#\t")
+    fim = [m.end() for m in _PERGUNTA.finditer(linha + " ")][-1]
+    pergunta, resto = linha[:fim], linha[fim:].strip(" *_`\t")
+    depois = cruas[i + 1:]
+    soltas = [l for l in ([resto] if resto else []) + depois if not _is_option(l)]
+    if _CORTESIA.search(pergunta) or len(depois) > 12 or len(soltas) > 1 or \
+            any(len(l) > 200 or not _ESPERA.search(l.strip(" *_`")) for l in soltas):
+        return ""
+    if (depois or resto) and (cruas[i].startswith("#") or _RETORICA.match(pergunta)):
+        return ""
+    # Duas perguntas seguidas: a de cima costuma ser a que importa.
+    antes = [l.strip(" *_`>#\t") for l in cruas[max(0, i - 2):i] if l.rstrip(" *_`").endswith("?")]
+    return "\n".join([*antes, linha[-600:], *(l.strip() for l in depois)])[:600]
 
 
 def last_message(payload: dict) -> str:
@@ -39,25 +82,9 @@ def last_message(payload: dict) -> str:
     if isinstance(direto, str) and direto.strip():
         return direto
     try:
-        with open(str(payload.get("transcript_path") or ""), "rb") as leitor:
-            leitor.seek(0, os.SEEK_END)
-            leitor.seek(max(0, leitor.tell() - TAIL_BYTES))
-            linhas = leitor.read().decode("utf-8", "replace").splitlines()
+        return last_assistant_text(str(payload.get("transcript_path") or ""))
     except OSError:
         return ""
-    for linha in reversed(linhas):
-        try:
-            dados = json.loads(linha)
-        except ValueError:
-            continue  # primeira linha cortada pelo recuo
-        if not isinstance(dados, dict) or dados.get("type") != "assistant":
-            continue
-        blocos = (dados.get("message") or {}).get("content")
-        texto = "\n".join(str(b.get("text") or "") for b in blocos or [] if isinstance(b, dict)
-                          and b.get("type") == "text")
-        if texto.strip():
-            return texto
-    return ""
 
 
 def _keyboard(card_id: str) -> dict:
@@ -136,6 +163,12 @@ def resolve(card_id: str, value: str, *, text: str = "", actor: str = "") -> Tup
         return False, "not_open"
     decision_inbox.take(card_id)
     if value == "stop":
+        from . import session_outcome
+        try:
+            session_outcome.record(sessao, session_outcome.INCOMPLETE, reason=tr("parada por você", "stopped by you"),
+                                   pending=(dados.get("payload") or {}).get("pending") or ())
+        except OSError:
+            pass  # a sessao fica parada do mesmo jeito
         return True, "stopped"
     try:
         from .manifest_bootstrap import resume

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import List
 
 from . import link_protocol, link_roles, link_state, session_links
@@ -113,9 +112,3 @@ def view(link: dict) -> dict:
             "open": sum(1 for sid in session_links.sessions_of(link)
                         for p in link_protocol.open_incoming(sid) + link_protocol.waiting_on_peer(sid)
                         if p.get("link") == link["id"])}
-
-
-def as_hook_output(event: str, text: str) -> str:
-    """Saída do gancho, pronta para o stdout; '' quando não há o que dizer."""
-    return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
-                      ensure_ascii=False) if text else ""

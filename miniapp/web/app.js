@@ -19,6 +19,7 @@
           errAuth: 'O Gatekeeper não reconheceu este acesso ou o item não existe mais. Feche e abra pelo menu do bot.',
           errInternal: 'Erro interno nesta tela. A conexão está normal; tente de novo ou responda pelo chat.',
           planExecute: 'Executar', planModify: 'Modificar', planSent: 'Plano aprovado para execução.',
+          planHasDraft: 'Você tem edições ou notas não enviadas neste plano. Revise e execute por aqui.',
           close: 'Fechar', badApi: 'Endereço do Gatekeeper inválido ou antigo. Abra pelo menu do bot.', notTelegram: 'Abra pelo Telegram.',
           home: 'Início', preparing: 'Tela em preparação — use o chat.',
           proto: 'Versão do app e do servidor não batem. Atualize.',
@@ -58,6 +59,7 @@
           errAuth: 'Gatekeeper did not recognize this access, or the item no longer exists. Close and open from the bot menu.',
           errInternal: 'Internal error on this screen. The connection is fine; try again or answer in chat.',
           planExecute: 'Execute', planModify: 'Modify', planSent: 'Plan approved for execution.',
+          planHasDraft: 'You have unsent edits or notes on this plan. Review and execute from here.',
           close: 'Close', badApi: 'Invalid or outdated Gatekeeper address. Open from the bot menu.', notTelegram: 'Open from Telegram.',
           home: 'Home', preparing: 'Screen in preparation — use chat.',
           proto: 'App and server versions differ. Update.',
@@ -696,25 +698,32 @@
   };
 
   // Aprova sem fechar o app: outros pedidos podem estar esperando na mesma aba.
-  function executePlan(ctx, card, botao) {
-    tg.showConfirm(L.planConfirm + ' ' + L.planExecute + '?', function (ok) {
-      if (!ok) return;
-      botao.disabled = true;
-      api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: 'execute', feedback: '' })
-        .then(function () { showToast(L.planSent, 'success'); })
-        .catch(function (erro) {
-          var status = String((erro && erro.message) || '').replace('http_', '');
-          showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
-        })
-        .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
-    });
+  function executePlan(ctx, card, botao, abrir) {
+    function avisaFalha(erro) {
+      var status = String((erro && erro.message) || '').replace('http_', '');
+      showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
+    }
+    botao.disabled = true;
+    return api(ctx, 'GET', 'cards/' + encodeURIComponent(card.id)).then(function (dados) {
+      botao.disabled = false;
+      // Edição ou nota guardada neste aparelho: executar daqui rodaria o plano sem ela.
+      if (window.GK_UI.planDraftExists(dados.payload && dados.payload.hash)) { showToast(L.planHasDraft, 'warning'); abrir(); return; }
+      tg.showConfirm(L.planConfirm + ' ' + L.planExecute + '?', function (ok) {
+        if (!ok) return;
+        botao.disabled = true;
+        api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: 'execute', feedback: '' })
+          .then(function () { showToast(L.planSent, 'success'); })
+          .catch(avisaFalha)
+          .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
+      });
+    }).catch(function (erro) { botao.disabled = false; avisaFalha(erro); });
   }
 
   function planActions(ctx, h, card) {
     var abrir = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: 'plan', card: card.id }); };
     var barra = h.el('div', 'action-buttons');
     var executar = h.el('button', 'btn-primary', L.planExecute);
-    executar.onclick = function () { executePlan(ctx, card, executar); };
+    executar.onclick = function () { return executePlan(ctx, card, executar, abrir); };
     var modificar = h.el('button', 'btn-secondary', L.planModify);
     modificar.onclick = abrir;
     var ver = h.el('button', 'btn-secondary', L.openDecision);

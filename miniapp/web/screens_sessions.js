@@ -18,6 +18,7 @@
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
           completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
           unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
+          sendNow: 'Enviar pedido', playHintBusy: 'A sessão está trabalhando: o texto entra no trabalho em andamento.',
           history: 'Histórico de sessões', play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
           modeManual: 'Manual — você decide cada pedido',
@@ -63,6 +64,7 @@
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
           completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
           unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
+          sendNow: 'Send request', playHintBusy: 'The session is working: the text joins the work in progress.',
           history: 'Session history', play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
           modeManual: 'Manual — you decide each request',
@@ -368,6 +370,9 @@
       barra.appendChild(actionButton(h, 'play', feita ? L.newRequest : L.play, feita ? '' : 'btn-chip-primary',
         function () { openPlaySheet(ctx, h, s); }));
     }
+    if (s.activity === 'busy' && s.status !== 'paused' && s.status !== 'waiting_reset') {
+      barra.appendChild(actionButton(h, 'play', L.sendNow, '', function () { openPlaySheet(ctx, h, s); }));
+    }
     if (!parada && s.status !== 'waiting_reset') barra.appendChild(pauseToggle(ctx, h, s, refresh));
     if (s.live) {
       barra.appendChild(actionButton(h, 'eye', L.openLive, '', function () {
@@ -625,9 +630,9 @@
   // e o mod dentro do Claude Code, e nada aqui vira HTML.
   function openPlaySheet(ctx, h, s) {
     openSheet(h, L.playTitle + ' · ' + sessionTitle(s), function (corpo, fechar) {
-      corpo.appendChild(h.el('p', 'muted small', L.playHint));
+      corpo.appendChild(h.el('p', 'muted small', s.activity === 'busy' ? L.playHintBusy : L.playHint));
       var texto = document.createElement('textarea');
-      texto.value = s.outcome === 'completed' ? '' : 'continue';
+      texto.value = s.outcome === 'completed' || s.activity === 'busy' ? '' : 'continue';
       texto.maxLength = 4000;
       texto.rows = 3;
       corpo.appendChild(texto);

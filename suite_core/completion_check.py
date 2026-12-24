@@ -339,11 +339,25 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
 _COMMIT_ID = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])")
 
 
+def _is_run_commit(ident: str, work, cwd: str, since: float) -> bool:
+    """Commit desta execucao: o git o informou ao criar, ou o repositorio o tem com data posterior."""
+    if any(feito.startswith(ident) or ident.startswith(feito) for feito in work.commit_ids):
+        return True
+    import subprocess
+    from .no_window import run_kwargs
+    try:
+        saida = subprocess.run(["git", "show", "-s", "--format=%ct", ident + "^{commit}"], cwd=cwd or None,
+                               capture_output=True, text=True, timeout=5, **run_kwargs())
+        return saida.returncode == 0 and int(saida.stdout.strip() or 0) >= int(since)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def _proves(item: str, work, *, cwd: str, since: float, reads: bool) -> bool:
     """A evidencia declarada aponta para algo que aconteceu depois da abertura da execucao?"""
     if work.touched(item) or work.ran(item) or (reads and work.saw(item)):
         return True
-    if work.commits and _COMMIT_ID.search(item):
+    if work.commits and any(_is_run_commit(i, work, cwd, since) for i in _COMMIT_ID.findall(item)):
         return True
     try:
         # Gerado por script ou por comando: nao passa por ferramenta de edicao.

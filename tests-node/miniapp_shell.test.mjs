@@ -181,7 +181,7 @@ test('dois planos na mesma sessão têm nomes diferentes em Ações', async () =
 
 test('os botões de cada sessão seguem o estado dela', async () => {
   const casos = [
-    [{ activity: 'busy', status: 'running' }, ['Pausar'], ['Continuar', 'Retomar', 'Novo pedido'], /Executando/],
+    [{ activity: 'busy', status: 'running' }, ['Pausar', 'Enviar pedido'], ['Continuar', 'Retomar', 'Novo pedido'], /Executando/],
     [{ activity: 'idle', status: 'running', outcome: 'completed' }, ['Novo pedido'], ['Continuar', 'Pausar'], /Concluída/],
     [{ activity: 'idle', status: 'running', outcome: 'incomplete', outcomePending: ['criar a tela'] }, ['Continuar'], ['Pausar', 'Novo pedido'], /criar a tela/],
     [{ activity: 'idle', status: 'running', outcome: 'needs_user', outcomeReason: 'Qual banco usar?' }, ['Continuar'], ['Pausar'], /Qual banco usar\?/],
@@ -243,4 +243,13 @@ test('governor desligado aparece na home no lugar do uso', async () => {
   const on = abrirMiniApp({ rota: backend(dash(true)), hash: hash('home') })
   await on.iniciar()
   assert.doesNotMatch(on.texto(), /Governor desligado/)
+})
+
+test('Executar em Ações não ignora edição guardada: abre o plano', async () => {
+  const app = abrirMiniApp({ rota: backend(), hash: hash('actions') })
+  app.win.localStorage.setItem('gk-plan-draft:h1', JSON.stringify({ anns: [], general: 'trocar o banco' }))
+  await app.iniciar()
+  await app.botao(/Executar/).onclick(); await app.esperar()
+  assert.equal(app.chamadas.some((c) => c.method === 'POST'), false)
+  assert.ok(app.tela().querySelector('.plan-doc'))
 })

@@ -60,7 +60,7 @@ class NoWindowTests(unittest.TestCase):
     def test_revisor_headless_sem_janela(self):
         from plan_review import reviewers
         with mock.patch("subprocess.run") as run:
-            run.return_value.stdout = b""
+            run.return_value.stdout, run.return_value.returncode = b"", 0
             reviewers._run_subprocess(["claude", "-p"], b"", 1.0)
         self.assertTrue(run.call_args.kwargs["creationflags"] & no_window.CREATE_NO_WINDOW)
 

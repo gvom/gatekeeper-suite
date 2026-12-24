@@ -3973,6 +3973,30 @@ Se decision nao for null, needs_context DEVE ser [].
 """
 
 
+_EDIT_TEXT_CAP = 4000
+
+
+def _marked_cut(texto: str, limite: int = _EDIT_TEXT_CAP) -> str:
+    """Comeco e fim, dizendo quanto ficou de fora: a analise nao julga um trecho como se fosse o todo."""
+    if len(texto) <= limite:
+        return texto
+    fim = limite // 3
+    return f"{texto[:limite - fim]}\n[... {len(texto) - limite} caracteres omitidos]\n{texto[-fim:]}"
+
+
+def _edit_diff(velho: str, novo: str) -> str:
+    """O que a edicao muda, com segredos mascarados antes da comparacao."""
+    import difflib
+    linhas = list(difflib.unified_diff(redact(velho).splitlines(), redact(novo).splitlines(), lineterm="", n=2))[2:]
+    texto = "\n".join(linhas)
+    if len(texto) > _EDIT_TEXT_CAP - 200:
+        # Numa reescrita o diff lista tudo que sai antes do que entra: um corte so esconderia o codigo novo.
+        entra = "\n".join(l for l in linhas if l.startswith("+"))
+        sai = "\n".join(l for l in linhas if l.startswith("-"))
+        texto = f"ENTRA:\n{_marked_cut(entra, 2700)}\nSAI:\n{_marked_cut(sai, 900)}"
+    return texto or "(nenhuma diferenca visivel depois de mascarar segredos)"
+
+
 def _build_phase1_prompt(
     event: dict,
     patterns: str,
@@ -3990,8 +4014,6 @@ def _build_phase1_prompt(
     # Sem `new_source`, o Smart Review de um notebook analisaria conteudo vazio e poderia
     # devolver allow — que nao passa pelo pos-processamento de risco.
     _new_full = _edit_new_content(tool_input)
-    old_str = _old_full[:600]
-    new_str = _new_full[:800]
     _, ext = os.path.splitext(file_path) if file_path else ("", "")
 
     deep_ctx = ""
@@ -4031,13 +4053,17 @@ def _build_phase1_prompt(
             parts.append(_summarize_code_body(_old_full, "trecho substituido"))
         parts.append(_summarize_code_body(_new_full, "trecho novo / conteudo"))
     else:
-        if old_str:
-            parts.append("  TRECHO ATUAL:")
-            parts.append(old_str)
+        if _old_full and (len(_old_full) > 600 or len(_new_full) > 800):
+            parts.append("  DIFF (- sai, + entra):")
+            parts.append(_edit_diff(_old_full, _new_full))
         else:
-            parts.append("  (arquivo novo ou sobrescrita completa)")
-        parts.append("  TRECHO NOVO / CONTEUDO:")
-        parts.append(new_str)
+            if _old_full:
+                parts.append("  TRECHO ATUAL:")
+                parts.append(redact(_old_full))
+            else:
+                parts.append("  (arquivo novo ou sobrescrita completa)")
+            parts.append("  TRECHO NOVO / CONTEUDO:")
+            parts.append(_marked_cut(redact(_new_full)))
         if deep_ctx:
             parts.append("")
             parts.append("CONTEXTO DO ARQUIVO (vizinhanca):")
@@ -6209,14 +6235,22 @@ def _resolver_edit_excerpt(tool_input: dict) -> str:
                       if len(texto) > len(corte) else "")
             partes.append(f"[{nome}]\n{corte}{sufixo}")
 
-    for nome in ("old_string", "new_string", "content", "new_source"):
+    def _troca(prefixo: str, dados: dict) -> None:
+        velho, novo = str(dados.get("old_string") or ""), str(dados.get("new_string") or "")
+        if velho and max(len(velho), len(novo)) > _RESOLVER_FIELD_CAP:
+            partes.append(f"[{prefixo}diff]\n{_edit_diff(velho, novo)}")
+            return
+        _campo(prefixo + "old_string", velho)
+        _campo(prefixo + "new_string", novo)
+
+    _troca("", tool_input)
+    for nome in ("content", "new_source"):
         _campo(nome, tool_input.get(nome))
     edits = tool_input.get("edits")
     if isinstance(edits, list):
         for i, edit in enumerate(edits):
             if isinstance(edit, dict):
-                _campo(f"edits[{i}].old_string", edit.get("old_string"))
-                _campo(f"edits[{i}].new_string", edit.get("new_string"))
+                _troca(f"edits[{i}].", edit)
     texto = "\n".join(partes)
     if len(texto) > _RESOLVER_EDIT_CAP:
         return texto[:_RESOLVER_EDIT_CAP] + "\n[... conteudo truncado]"
@@ -8072,40 +8106,12 @@ def _question_transcript_context(event: dict) -> str:
         log("[QUESTION] transcript_path sem sufixo .jsonl; ignorando contexto")
         return ""
     try:
-        # Cauda do arquivo, nao o arquivo inteiro: transcripts crescem por sessao e o
-        # texto que interessa e o do ULTIMO turno.
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            tamanho = f.tell()
-            f.seek(max(0, tamanho - 262_144))
-            bruto = f.read().decode("utf-8", errors="replace")
-    except OSError as e:
+        from suite_core.transcript_tail import last_assistant_text
+        texto = last_assistant_text(path)
+    except (ImportError, OSError) as e:
         log(f"[QUESTION] transcript ilegivel ({type(e).__name__}); pergunta segue sem contexto")
         return ""
-    for linha in reversed(bruto.splitlines()):
-        linha = linha.strip()
-        if not linha:
-            continue
-        try:
-            entrada = json.loads(linha)
-        except ValueError:
-            continue
-        if not isinstance(entrada, dict) or entrada.get("type") != "assistant":
-            continue
-        conteudo = (entrada.get("message") or {}).get("content")
-        textos: List[str] = []
-        if isinstance(conteudo, str):
-            textos = [conteudo]
-        elif isinstance(conteudo, list):
-            textos = [str(b.get("text") or "") for b in conteudo
-                      if isinstance(b, dict) and b.get("type") == "text"]
-        texto = "\n".join(t for t in textos if t.strip()).strip()
-        if not texto:
-            # Turno so com tool_use (o proprio AskUserQuestion): o texto esta num
-            # turno anterior — continua subindo.
-            continue
-        return redact(texto)[-QUESTION_CONTEXT_CHARS:]
-    return ""
+    return redact(texto)[-QUESTION_CONTEXT_CHARS:] if texto else ""
 
 
 def _html_escape(value: object) -> str:

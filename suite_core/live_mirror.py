@@ -23,6 +23,7 @@ import time
 from typing import Callable, List, Optional
 
 from .paths import config_base_dir
+from .transcript_tail import START, search_tail
 
 BUDGET_CHARS = 3500          # margem sob os 4096 do Telegram (prefixo incluso)
 STATE_TTL_S = 24 * 3600.0    # estado de sessão morta some na próxima escrita
@@ -183,15 +184,11 @@ def _tool_result_line(bloco: dict) -> str:
     return ""
 
 
-def _read_tail(caminho: str, limite: int = 262_144) -> str:
+def _tail_parts(caminho: str, *, activity: bool, start: int = START) -> List[str]:
     try:
-        with open(caminho, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            tamanho = f.tell()
-            f.seek(max(0, tamanho - limite))
-            return f.read().decode("utf-8", errors="replace")
+        return search_tail(caminho, lambda bruto: _parts(bruto, activity=activity), start=start)
     except OSError:
-        return ""
+        return []
 
 
 def _subagent_lines(transcript_path: str, *, now: Optional[float] = None,
@@ -214,7 +211,7 @@ def _subagent_lines(transcript_path: str, *, now: Optional[float] = None,
             recentes.append((mtime, caminho))
     linhas: List[str] = []
     for _mtime, caminho in sorted(recentes)[-3:]:
-        ferramentas = [l for l in _parts(_read_tail(caminho, 65_536), activity=False)
+        ferramentas = [l for l in _tail_parts(caminho, activity=False, start=65_536)
                        if l.startswith("● ")][-per_agent:]
         linhas.extend("  ↳ subagente " + l for l in ferramentas)
     return linhas
@@ -266,7 +263,7 @@ def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
            redact: Optional[Callable[[str], str]] = None, activity: bool = False) -> str:
     """Texto do exemplo do dono: assistant integral + `● Tool(alvo)`; sem resultados.
 
-    Lê só a CAUDA do transcript (256KB) e devolve os ÚLTIMOS `budget` chars após o
+    Lê só a CAUDA do transcript e devolve os ÚLTIMOS `budget` chars após o
     redact — o transcript pode conter QUALQUER coisa; redigir ANTES do corte é a
     mesma regra do P09.
 
@@ -276,10 +273,7 @@ def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
     """
     if not transcript_path or not str(transcript_path).lower().endswith(".jsonl"):
         return ""
-    bruto = _read_tail(transcript_path)
-    if not bruto:
-        return ""
-    partes = _parts(bruto, activity=activity)
+    partes = _tail_parts(transcript_path, activity=activity)
     if activity:
         partes.extend(_subagent_lines(transcript_path))
     texto = "\n".join(partes).strip()

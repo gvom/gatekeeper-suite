@@ -58,11 +58,11 @@ class RotaTests(_Base):
         self.assertEqual((entrada["kind"], entrada["text"], entrada["sid"]), ("play", "continue", "s1"))
         self.assertEqual(entrada["mac"], session_inbox.sign(CHAVE, entrada))
 
-    def test_sessao_trabalhando_409_e_fechada_404(self):
+    def test_sessao_trabalhando_recebe_e_fechada_404(self):
         registra_viva(self.tmp, "ocupada", "busy")
-        self.assertEqual(routes_sessions.sessions_prompt(VERIFIED, {"text": "x"}, "ocupada")[0], 409)
+        self.assertEqual(routes_sessions.sessions_prompt(VERIFIED, {"text": "x"}, "ocupada")[0], 200)
         self.assertEqual(routes_sessions.sessions_prompt(VERIFIED, {"text": "x"}, "fechada")[0], 404)
-        self.assertEqual(self.entradas("ocupada"), [])
+        self.assertEqual([e["text"] for e in self.entradas("ocupada")], ["x"])
 
     def test_texto_invalido(self):
         registra_viva(self.tmp, "s1")

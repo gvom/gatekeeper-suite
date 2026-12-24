@@ -37,6 +37,7 @@ _QUEBROU = re.compile(r"\b[1-9]\d* (?:failed|failing|failures?|errors?)\b|\b(?:F
                       r"BUILD FAIL|^Traceback|ℹ fail [1-9]|^# fail [1-9]|test result: FAILED|npm ERR!", re.MULTILINE)
 _PASSOU = re.compile(r"\b[1-9]\d* (?:passed|passing)\b|^OK(?: \(|$)|BUILD SUCCESS|ℹ pass [1-9]|^# pass [1-9]|"
                      r"test result: ok|Tests run: [1-9]", re.MULTILINE)
+_COMMIT_FEITO = re.compile(r"^\[[^\]\n]*\b([0-9a-f]{7,40})\]", re.MULTILINE)  # "[master a4a2ac5] texto"
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class ShellWork:
     evidence: str = ""                    # texto que pode provar um item; vazio quando nada foi feito
     checks: bool = False                  # rodou a verificacao do projeto
     commits: int = 0
+    commit_ids: Tuple[str, ...] = ()
     code_edits: Tuple[str, ...] = ()
     changes: bool = False                 # fez algo alem de olhar
 
@@ -123,4 +125,5 @@ def read_shell(comando: str, saida: str = "") -> ShellWork:
     return ShellWork(evidence="\n".join([" ".join(comando.split()) if len(fala) == len(segs) else ""]
                                         + [" ".join(s.argv) for s in fala])[:4000] if fala else "",
                      checks=roda and not falhou, commits=commits,
+                     commit_ids=tuple(_COMMIT_FEITO.findall(saida)) if commits else (),
                      code_edits=tuple(e for s in segs for e in _editados(s)), changes=bool(age))

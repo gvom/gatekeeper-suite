@@ -14,10 +14,10 @@ Ver o histórico de sessões, concluídas ou não, e retomar as não concluídas
 
 ## Mudança
 
-- `suite_core/session_history.py`: sid, pasta, título redigido, início, fim, resultado; 30 dias; sem prompts. Alimentado por SessionStart/Stop/SessionEnd.
+- `suite_core/session_history.py`: sid, pasta, título redigido, início, fim, resultado; 30 dias; sem prompts. Alimentado por SessionStart e Stop.
 - `GET sessions-history` paginado; tela com filtro.
 - `POST sessions-reopen/<sid>`: `claude --resume` na pasta do índice, reusando `session_spawn` (lista de pastas, env filtrado, sem shell).
-- Recusa sessão viva, concluída, sem transcript ou em pasta não permitida. A pasta nunca vem do cliente.
+- Recusa sessão viva, concluída, sem transcript ou cuja pasta não existe mais. A pasta vem do índice, nunca do cliente.
 
 ## Testes
 
@@ -35,7 +35,7 @@ Médio: abre processo no PC por comando remoto. Limite de 3/min mantido.
 
 - `suite_core/session_history.py`: índice local de 30 dias, sem o texto dos pedidos e com o título mascarado. Começa vazio: sessões anteriores à instalação não aparecem.
 - Mini App: tela Histórico com filtro; só a sessão fechada e não concluída oferece Retomar. `session_spawn.reopen` abre `claude --resume` na pasta do índice, nunca na que veio no pedido.
-- Recusa sessão viva, concluída, sem transcript ou em pasta não permitida; um segundo toque é recusado.
+- Recusa sessão viva, concluída, sem transcript ou cuja pasta não existe mais. Não há lista de pastas permitidas aqui: só reabre onde a sessão já rodou. Um segundo toque é recusado.
 - Baseline vermelha: não registrada. Achados da revisão corrigidos com teste.
 - Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.
 - Falta: ligar `GATEKEEPER_MINIAPP_SPAWN` depois da Reinstalação 3 (autorizado pelo dono).

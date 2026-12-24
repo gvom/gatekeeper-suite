@@ -318,7 +318,7 @@ def apply_plan_review(components, *, enabled: Optional[bool], security_mode: str
         panel_enabled=atual.panel_enabled, max_cost_usd=atual.max_cost_usd,
         mutable_mcp_tools=atual.mutable_mcp_tools,
         backends=_parse_review_backends(backends, atual.backends),
-        remote_buttons=atual.remote_buttons)
+        remote_buttons=atual.remote_buttons, model=atual.model)
     caminho = write_config(alvo)
     escolha = ("todos os saudaveis" if alvo.backends is None
                else (", ".join(alvo.backends) if alvo.backends else "nenhum (so headless)"))

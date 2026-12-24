@@ -50,7 +50,7 @@ class ConclusaoTests(unittest.TestCase):
             hook.main(json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": texto}))
         return saida.getvalue()
 
-    def usa(self, nome, **entrada):
+    def usa(self, nome, saida="", **entrada):
         self.n += 1
         if entrada.get("file_path"):
             # Data antiga de proposito: quem prova a edicao aqui e o transcript, nao o disco.
@@ -59,7 +59,7 @@ class ConclusaoTests(unittest.TestCase):
         quando = datetime.fromtimestamp(time.time() + self.n, timezone.utc).isoformat()
         with open(self.t, "a", encoding="utf-8") as f:
             for b in ({"type": "tool_use", "id": f"t{self.n}", "name": nome, "input": entrada},
-                      {"type": "tool_result", "tool_use_id": f"t{self.n}"}):
+                      {"type": "tool_result", "tool_use_id": f"t{self.n}", "content": saida}):
                 f.write(json.dumps({"timestamp": quando, "message": {"content": [b]}}) + "\n")
 
     def feito(self, fase, *prova):
@@ -126,7 +126,7 @@ class ConclusaoTests(unittest.TestCase):
 
     def test_comando_commit_e_chamada_externa_servem_de_prova(self):
         self.pede(LISTA)
-        self.usa("Bash", command="git commit -m x")
+        self.usa("Bash", saida="[feat/a a4a2ac5] x", command="git commit -m x")
         self.usa("mcp__atlassian__jira_transition_issue", issue_key="LGO-368")
         self.feito("item-1", "a4a2ac5")
         self.feito("item-2", "LGO-368")

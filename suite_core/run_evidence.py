@@ -30,6 +30,7 @@ class RunEvidence:
     seen: Tuple[str, ...] = ()          # arquivos so lidos: prova de pedido de analise
     commits: int = 0
     actions: int = 0
+    commit_ids: Tuple[str, ...] = ()    # os que o git informou ao criar
 
     def unverified_edit(self) -> bool:
         """Codigo mudou e nada foi verificado depois."""
@@ -110,7 +111,7 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
     abertas: Dict[str, dict] = {}
     editados, comandos, lidos = [], [], []
     edicao = verificacao = 0.0
-    commits = 0
+    commits, criados = 0, []
     feitos = set()      # acoes distintas: repetir o mesmo comando nao e progresso
     fundo: Dict[str, str] = {}
     try:
@@ -154,6 +155,7 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
                         editados.extend(normal(e) for e in trabalho.code_edits)
                         edicao = max(edicao, quando)
                     commits += trabalho.commits
+                    criados.extend(trabalho.commit_ids)
                     if entrada.get("run_in_background"):
                         fundo[str(uso.get("id"))] = comando
                     elif trabalho.checks:
@@ -161,4 +163,4 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
     except OSError:
         return RunEvidence()
     return RunEvidence(True, tuple(dict.fromkeys(editados)), edicao, verificacao, tuple(comandos),
-                       tuple(dict.fromkeys(lidos)), commits, len(feitos))
+                       tuple(dict.fromkeys(lidos)), commits, len(feitos), tuple(criados))

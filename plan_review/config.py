@@ -14,11 +14,13 @@ diferentes, então precisam de representações diferentes.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
 CONFIG_NAME = "plan_review.json"
+_MODEL = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99})?")
 
 # O que fazer quando ninguém decidiu ainda. `defer` devolve o caso ao prompt nativo — abstenção,
 # medida no laço de hooks. `deny` mantém o plano preso até existir decisão registrada.
@@ -57,6 +59,7 @@ class PlanReviewConfig:
     # Rodada 11: com a revisao desligada, o plano pronto ainda vai ao Telegram com botoes
     # (Executar / Pedir mudancas). Sem resposta, o terminal decide; nunca bloqueia.
     remote_buttons: bool = True
+    model: str = ""  # vazio: o modelo padrao do Claude Code
 
     def is_active(self) -> bool:
         return self.present and self.enabled
@@ -118,11 +121,14 @@ def load_config(path: Optional[Path] = None) -> PlanReviewConfig:
     botoes = bloco.get("remoteButtons", True)
     if not isinstance(botoes, bool):
         raise ConfigError("remoteButtons deve ser booleano")
+    modelo = bloco.get("model", "")
+    if not isinstance(modelo, str) or not _MODEL.fullmatch(modelo):
+        raise ConfigError("model deve ser um nome de modelo ou vazio")
     return PlanReviewConfig(present=True, enabled=habilitado, on_undecided=str(indeciso),
                             decision_timeout_s=prazo, panel_enabled=painel,
                             max_cost_usd=float(custo),
                             mutable_mcp_tools=tuple(ferramentas),
-                            backends=escolhidos, remote_buttons=botoes)
+                            backends=escolhidos, remote_buttons=botoes, model=modelo)
 
 
 def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
@@ -138,6 +144,7 @@ def write_config(config: PlanReviewConfig, path: Optional[Path] = None) -> Path:
         "maxCostUsd": config.max_cost_usd,
         "mutableMcpTools": list(config.mutable_mcp_tools),
         "remoteButtons": bool(config.remote_buttons),
+        "model": config.model,
         # Omitida quando `None`: gravar `[]` para quem nunca escolheu transformaria "nao configurei"
         # em "nao quero nenhum", e a revisao perderia os backends sem ninguem ter pedido.
         **({} if config.backends is None else {"backends": list(config.backends)}),

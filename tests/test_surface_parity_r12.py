@@ -58,6 +58,7 @@ class ComandosTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         vivas = [SimpleNamespace(session_id=s, cwd=str(self.tmp / n), name=n, status="idle") for s, n in ((A, "api"), (B, "web"))]
         for p in (mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp), "GATEKEEPER_UI_LANGUAGE": "pt"}),
+                  mock.patch.object(gk, "_UI_LANG", None),  # guarda o idioma lido por um teste anterior
                   mock.patch.object(session_registry, "live_sessions", lambda **_k: vivas),
                   mock.patch.object(session_registry, "find", lambda s, **_k: next((v for v in vivas if v.session_id == s), None))):
             p.start()

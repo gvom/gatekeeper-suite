@@ -188,7 +188,7 @@ def build_arbiter_prompt(request, *, limits) -> Tuple[str, bool]:
 
 
 def headless_command(prompt_unused: str, schema: dict, *, deadline_s: float,
-                     max_cost_usd: float, executable: str = "claude") -> List[str]:
+                     max_cost_usd: float, executable: str = "claude", model: str = "") -> List[str]:
     """Comando do fallback headless.
 
     **Sem `--bare`**: medido, ele responde "Not logged in" porque não carrega credencial. E o plano
@@ -201,25 +201,31 @@ def headless_command(prompt_unused: str, schema: dict, *, deadline_s: float,
         "--max-turns", "1",
         "--max-budget-usd", f"{max(0.01, float(max_cost_usd)):.2f}",
         "--no-session-persistence",
+        *(["--model", model] if model else []),
     ]
 
 
 def call_headless(prompt: str, schema: dict, *, deadline_s: float, max_cost_usd: float,
-                  executable: str = "claude",
+                  executable: str = "claude", model: str = "",
                   runner: Optional[Callable] = None) -> CallResult:
     """Uma chamada headless. `runner` é injetável para teste sem gastar quota."""
     comando = headless_command(prompt, schema, deadline_s=deadline_s,
-                              max_cost_usd=max_cost_usd, executable=executable)
+                              max_cost_usd=max_cost_usd, executable=executable, model=model)
     executor = runner or _run_subprocess
     bruto = executor(comando, prompt.encode("utf-8"), max(1.0, float(deadline_s)))
     return _parse_headless(bruto)
 
 
 def _run_subprocess(comando: List[str], entrada: bytes, timeout: float) -> str:
+    from suite_core.i18n import tr
     from suite_core.no_window import run_kwargs
     concluido = subprocess.run(comando, input=entrada, capture_output=True, timeout=timeout,
                                **run_kwargs())
-    return concluido.stdout.decode("utf-8", "replace")
+    saida = concluido.stdout.decode("utf-8", "replace")
+    if concluido.returncode:
+        _parse_headless(saida)  # o envelope de erro diz a causa melhor que o codigo
+        raise BackendUnavailable(tr("a revisão saiu com código {c}", "the review exited with code {c}", c=concluido.returncode))
+    return saida
 
 
 def _parse_headless(bruto: str) -> CallResult:
@@ -263,9 +269,10 @@ class Panel:
     """
 
     def __init__(self, budget: Budget, *, callers: Sequence[Callable] = (),
-                 executable: str = "claude", append_headless: bool = False):
+                 executable: str = "claude", append_headless: bool = False, model: str = ""):
         self._budget = budget
         self._executable = executable
+        self._model = model
         # `callers` explícito significa exatamente esses. `append_headless` acrescenta o headless
         # ao FIM — nunca implicitamente, porque um teste que passa dois callers falhos precisa
         # falhar de verdade em vez de cair na rede.
@@ -283,7 +290,7 @@ class Panel:
         return call_headless(prompt, schema, deadline_s=deadline_s,
                             max_cost_usd=max(0.01, self._budget.limits.max_cost_usd
                                              - self._budget.cost_usd),
-                            executable=self._executable)
+                            executable=self._executable, model=self._model)
 
     def _call(self, reviewer: str, prompt: str, schema: dict, deadline_s: float) -> dict:
         erros = []

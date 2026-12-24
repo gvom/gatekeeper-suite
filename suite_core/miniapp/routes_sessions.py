@@ -155,16 +155,14 @@ ROUTE_SESSIONS_PROMPT_PREFIX = ROUTE_PREFIX + "sessions-prompt/"
 
 
 def sessions_prompt(verified, body: dict, session_id: str) -> Tuple[int, dict]:
-    """Play (Rodada 10, Fase 6): manda o texto do dono como proximo prompt de uma sessao ociosa.
+    """Play (Rodada 10, Fase 6): manda o texto do dono como proximo prompt da sessao.
 
-    So para sessao `idle`: numa sessao trabalhando o texto entraria no meio do turno. A entrega
+    Numa sessao trabalhando o texto entra no turno em andamento; parada, abre um turno. A entrega
     e do mod `gatekeeper-session` dentro do Claude Code; a API so grava a entrada assinada."""
     from .. import session_inbox
     viva = _viva(session_id)
     if viva is None:
         return 404, {"ok": False, "code": "no_session"}
-    if viva.status != "idle":
-        return 409, {"ok": False, "code": "not_idle", "status": viva.status}
     texto = body.get("text") if isinstance(body, dict) else None
     if isinstance(texto, str) and len(texto) > 4096:
         return 400, {"ok": False, "code": "text_too_long"}

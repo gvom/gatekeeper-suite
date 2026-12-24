@@ -41,3 +41,4 @@ Falso positivo na detecção de pergunta. Depende do ticket 19: a resposta chega
 - Continuar com a sessão fechada explica a causa e mantém o card.
 - Gate ao vivo: pendente.
 - Revisão: o card some quando a sessão segue sem a resposta; outro motivo troca o card; falha na entrega mantém o pedido aberto.
+- Conferência final: pergunta de escolha no meio de um plano vira cartão (pedir só licença para seguir continua devolvendo); vale também com opções ou frase curta depois da pergunta; Parar deixa de mostrar "Precisa de você". No autônomo, o agente decide e segue.

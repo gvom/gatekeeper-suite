@@ -64,7 +64,8 @@ hooks `command` não mudaram.
 ## Execução
 
 - Baseline vermelha: `tests/test_doctor_git_bash_r12.py` falhava (função ausente). Os dois testes do inbox em `tests-node/mod_session.test.mjs` foram escritos depois do código.
-- Entregue na Fase 11: `$.fs.remove` na inbox; play com o turno em andamento usa `wait:false`; `session.state` diz se há turno; `engines["claude-code"] >= 2.1.333`; `doctor` confere o Git Bash. O arquivo `governor_inflight_end.py` ausente já era apontado pelo `doctor`.
+- Entregue na Fase 11: `$.fs.remove` na inbox; play com o turno em andamento usa `wait:false`; `session.state` diz se há turno; `engines["claude-code"] >= 2.1.333`; `doctor` confere o Git Bash. O arquivo `governor_inflight_end.py` ausente já era apontado pelo `doctor`. A Mini App ganhou "Enviar pedido" na sessão que está trabalhando.
+- Conferência final: a revisão de plano aceita `planReview.model` e recusa saída com código de erro; a leitura do fim do transcript cresce até achar a fala (o limite fixo de 256 KB escondia o texto antes de um resultado grande).
 - Commit: `a0ea47d`.
 - Gate ao vivo: pendente.
 

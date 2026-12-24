@@ -327,6 +327,9 @@ Selection filters the chain; it does not reorder it. The order reflects cost and
 to the Gatekeeper. A selected backend whose circuit is open simply does not enter, and if none of the
 selected ones is available the review falls back to headless — the same as choosing none.
 
+`planReview.model` sets the model of the Claude Code headless review, for example `"opus"`. Empty, the
+default, uses the Claude Code default model, which can change with a new version and so can the cost.
+
 ## Known limitations
 
 - Gatekeeper session state is shared across Claude Code windows under the same config directory.
