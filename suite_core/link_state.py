@@ -123,9 +123,16 @@ def _entry_ms(entrada: dict) -> int:
         return 0
 
 
+def _own_subagent(origem: dict) -> bool:
+    """Relatório final de subagente desta sessão: o Claude Code usa `peer` nele também."""
+    tarefa = origem.get("senderTaskId")
+    return (origem.get("kind") == "peer" and origem.get("handback") is True and bool(tarefa)
+            and origem.get("from") == tarefa and bool(origem.get("handbackToolUseId")))
+
+
 def _from_peer(origem: object) -> bool:
     """Mensagem de par: a nativa, ou a que o mod da suíte entregou sem ser em nome do dono."""
-    if not isinstance(origem, dict):
+    if not isinstance(origem, dict) or _own_subagent(origem):
         return False
     return origem.get("kind") in _PEER_KINDS or (
         origem.get("kind") == "plugin" and origem.get("name") == "gatekeeper-session" and not origem.get("asUser"))

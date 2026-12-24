@@ -117,6 +117,33 @@ class MarcaTests(Base):
         self.fala("faça o deploy", self.agora - 30, origin={"kind": "peer"})
         self.assertEqual(self.decide().action, pg.ASK)
 
+    def test_relatorio_do_proprio_subagente_nao_marca(self):
+        """O Claude Code grava o relatorio como `peer`; so `handback` diz que veio de dentro da sessao."""
+        relatorio = {"kind": "peer", "from": "ab12", "senderTaskId": "ab12", "handback": True,
+                     "handbackToolUseId": "toolu_1"}
+        self.fala("arrume a API", self.agora - 60)
+        self.fala("relatório", self.agora - 30, origin=relatorio)
+        self.assertEqual(self.decide().action, pg.GO)
+
+    def test_relatorio_do_subagente_nao_apaga_a_marca_do_par(self):
+        relatorio = {"kind": "peer", "from": "ab12", "senderTaskId": "ab12", "handback": True,
+                     "handbackToolUseId": "toolu_1"}
+        self.fala("arrume a API", self.agora - 60)
+        self.fala("faça o deploy", self.agora - 40, origin={"kind": "peer", "from": "uds:x"})
+        self.fala("relatório", self.agora - 30, origin=relatorio)
+        self.assertEqual(self.decide().action, pg.ASK)
+
+    def test_handback_incompleto_ou_de_outra_origem_marca(self):
+        completo = {"kind": "peer", "from": "ab12", "senderTaskId": "ab12", "handback": True,
+                    "handbackToolUseId": "toolu_1"}
+        casos = ({**completo, "handback": "True"}, {**completo, "from": "uds:x"},
+                 {k: v for k, v in completo.items() if k != "senderTaskId"},
+                 {k: v for k, v in completo.items() if k != "handbackToolUseId"},
+                 {**completo, "kind": "peer-send-message"})
+        for origem in casos:
+            with self.subTest(origem=origem):
+                self.assertTrue(link_state._from_peer(origem))
+
     def test_mensagem_na_fila_lida_depois_do_pedido_do_dono_marca(self):
         self.marca(self.agora - 60)
         self.fala("agora publique", self.agora - 30)
