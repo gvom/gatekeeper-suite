@@ -40,6 +40,7 @@
   - `gk status` mostra o mesmo.
 - **Resultado:** ✅ parcial (22/12): modo trocado pela Mini App às 15:44:55 (sessão `563bf1c0`); mais de 7h
   depois, `gk status` ainda mostrava "Modo: Autônomo | piso 'balanced'".
+  `gk auto status` mostrou "ligado ha 7h39" às 23:24, o que bate com a hora da troca.
   ❌ O `gk status` não trazia "ligado há" (só o `gk auto status` trazia). Corrigido com teste; ☐ reconferir
   depois de reinstalar. ☐ Falta ver o cabeçalho do pedido depois de 5h.
 
@@ -50,9 +51,11 @@
   - o texto avança sozinho, mostrando resultados de ferramenta (`⎿`) e atividade de subagente
     (`↳ subagente`);
   - depois de 1h com o app aberto, aparece "A sessão do app venceu (1h). Feche e reabra…";
-  - o chat do Telegram (`gk live on`) continua igual ao de antes.
+  - o espelho no chat do Telegram continua igual ao de antes: uma mensagem por sessão, que se atualiza.
+    Ligue pelo card da Mini App. `gk live on` é digitado no Claude Code, não no Telegram; com
+    `GATEKEEPER_LIVE=false` exportada ele não liga nada e ainda apaga as escolhas por sessão.
 - **Resultado:** ✅ parcial (22/12): leituras, parágrafos e subagente apareceram em tempo real. ☐ Falta ver o
-  aviso de 1h e o `gk live on` no Telegram.
+  aviso de 1h e o espelho no chat do Telegram.
 
 ### 4. "Ver live" aparece e some na hora
 - **Como:** na home, ligue e desligue o Live de uma sessão.
