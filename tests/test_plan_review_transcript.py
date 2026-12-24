@@ -166,9 +166,18 @@ class RealTranscriptTests(unittest.TestCase):
         base = Path(os.path.expanduser("~/.claude/projects"))
         if not base.is_dir():
             return None
-        candidatos = sorted(base.glob("*/*.jsonl"), key=lambda p: p.stat().st_size,
-                            reverse=True)
-        return candidatos[0] if candidatos else None
+        candidatos = sorted((p for p in base.glob("*/*.jsonl") if p.stat().st_size <= 64 << 20),
+                            key=lambda p: p.stat().st_size, reverse=True)
+        return next((p for p in candidatos if self._de_terminal(p)), None)
+
+    @staticmethod
+    def _de_terminal(caminho):
+        """Sessao de SDK (observadores, `claude -p`) so tem texto automatico: nao serve de amostra."""
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            for linha in f:
+                if '"type":"user"' in linha and '"promptSource":"typed"' in linha:
+                    return '"entrypoint":"sdk' not in linha
+        return False
 
     def test_the_real_transcript_yields_human_messages(self):
         alvo = self._real()
