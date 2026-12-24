@@ -51,7 +51,7 @@ Se o terminal não reconhecer `gatekeeper-suite` (instalação pelo repositório
 Fique no modo Manual. Nada a configurar. Para ser mais rígido quando a análise falha:
 
 ```bash
-gatekeeper-suite configure --set GATEKEEPER_FAILOPEN_MAX_RISK=low
+gatekeeper-suite configure --advanced --set GATEKEEPER_FAILOPEN_MAX_RISK=low
 ```
 
 ### Quero que ele trabalhe sozinho
@@ -61,7 +61,7 @@ Use `gk auto on` na sessão. Escolha `gk auto total` só em projeto com cópia n
 ### Quero decidir pelo celular
 
 ```bash
-gatekeeper-suite configure --set GATEKEEPER_REMOTE=telegram --set GATEKEEPER_REMOTE_MODE=hybrid
+gatekeeper-suite configure --advanced --set GATEKEEPER_REMOTE=telegram --set GATEKEEPER_REMOTE_MODE=hybrid
 gatekeeper-suite configure --set GATEKEEPER_MINIAPP_ENABLED=true --set GATEKEEPER_MINIAPP_SURFACE=auto
 gatekeeper-suite remote check
 ```
@@ -79,7 +79,7 @@ A pergunta abre no terminal e no Telegram ao mesmo tempo, e vale a primeira resp
 ### Quero abrir e retomar sessões pelo celular
 
 ```bash
-gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true
+gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true
 ```
 
 Liga o botão **+** e o **Retomar** do Histórico. É execução de comando a partir do celular, por isso só muda no computador.

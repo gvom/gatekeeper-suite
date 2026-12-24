@@ -53,6 +53,12 @@ class ManualTests(unittest.TestCase):
         self.assertGreater(len(citados), 8)
         self.assertEqual(citados - set(verbos), set())
 
+    def test_exemplo_de_chave_so_do_computador_traz_advanced(self):
+        for linha in re.findall(r"^gatekeeper-suite configure .*--set .*$", MANUAL, re.M):
+            chaves = re.findall(r"--set (\w+)=", linha)
+            if not all(SETTINGS[c].remote_editable for c in chaves):
+                self.assertIn("--advanced", linha)
+
     def test_documentos_nao_oferecem_o_piso_removido(self):
         for nome in ("MANUAL.md", "INSTALL.md", "OPERATIONS.md"):
             self.assertNotRegex((ROOT / "docs" / nome).read_text("utf-8"), r"--floor strict|[Ss]trict (?:execution )?floor", nome)
