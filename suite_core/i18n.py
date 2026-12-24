@@ -589,6 +589,9 @@ GATEKEEPER = {
     "headless_invalid": {
         "pt": "headless: falhou (sem decisão válida)",
         "en": "headless: failed (no valid decision)"},
+    "headless_cooldown": {
+        "pt": "headless: em pausa após falhas seguidas",
+        "en": "headless: paused after repeated failures"},
     "auto_hard_stop": {
         "pt": "categoria inegociável no piso '{floor}': {categorias}",
         "en": "non-negotiable category on floor '{floor}': {categorias}"},

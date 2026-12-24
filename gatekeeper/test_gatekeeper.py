@@ -552,7 +552,7 @@ chk("has_valid_decision falha", "ok" if not qg._has_valid_decision("nada aqui") 
 # ═══════════════════════════════════════════════════════════════════════════
 print("\n── v8.1: headless na cadeia (query_llm cauda) ──")
 
-def _run_chain(cmd):
+def _run_chain(cmd, headless=True):
     """Simula cadeia esgotada e conta se o headless foi alcançado."""
     # O trio agregado (_circuit_is_open/_failure/_success) saiu com o contador global; o
     # cooldown que a cadeia consulta agora e o por backend.
@@ -572,7 +572,7 @@ def _run_chain(cmd):
     qg._backend_circuit_failure = lambda backend, **k: None
     qg._backend_circuit_success = lambda backend: None
     qg._claude_headless_fallback = fake_headless
-    qg.CLAUDE_HEADLESS_FALLBACK = True
+    qg.CLAUDE_HEADLESS_FALLBACK = headless
     try:
         ev = {"tool_name": "Bash", "tool_input": {"command": cmd}}
         dec, _ = qg.query_llm(ev, timeout=120)
@@ -587,9 +587,12 @@ _d, _h = _run_chain("rm file.txt")       # high não-veto → headless
 chk("high alcança headless", "ok" if _h == 1 else "fail", "ok")
 _d, _h = _run_chain("rm -rf /data")      # veto → nunca headless
 chk("veto nao alcança headless", "ok" if _h == 0 else "fail", "ok")
-_d, _h = _run_chain("echo hi")           # low → fail-open, sem headless
-chk("low fail-open sem headless", _d, "allow")
-chk("low nao alcança headless", "ok" if _h == 0 else "fail", "ok")
+_d, _h = _run_chain("echo hi")           # low → headless por ultimo, antes do fail-open
+chk("low alcança headless e o veredito vale", _d, "ask")
+chk("low chama headless uma vez", "ok" if _h == 1 else "fail", "ok")
+_d, _h = _run_chain("echo hi", headless=False)
+chk("low sem headless: fail-open", _d, "allow")
+chk("low com headless desligado nao chama", "ok" if _h == 0 else "fail", "ok")
 
 # ── P01 (tópico 1): headless nos caminhos PRÉ-cadeia + status no motivo ──
 # Antes, cadeia sem candidatos (todas as credenciais ausentes) devolvia "LLM indisponivel"

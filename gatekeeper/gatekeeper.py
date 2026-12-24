@@ -44,7 +44,7 @@ Variáveis de ambiente (todas com prefixo GATEKEEPER_):
   FAILOPEN_MAX_RISK     risco máx. auto-aprovado se LLM cair: off|zero|low|medium (default medium)
   PER_BACKEND_TIMEOUT   timeout por backend na cadeia, seg (default 20)
   PER_BACKEND_TIMEOUT_<BACKEND>  teto proprio de um backend (ex.: _OLLAMA=240)
-  CLAUDE_HEADLESS       "true" habilita fallback `claude -p` p/ risco alto (default true)
+  CLAUDE_HEADLESS       "true" habilita `claude -p` quando nenhum backend decide (default true)
   CLAUDE_HEADLESS_MODEL modelo do headless (default haiku)
   CLAUDE_HEADLESS_TIMEOUT  timeout do headless, seg
   REMOTE_ENABLED        "true" habilita ask remoto via Telegram
@@ -5560,7 +5560,8 @@ def _infra_fallback(event: dict, fallback: str, note: str, *,
     P01 (tópico 1): antes de pedir confirmacao para risco alto, este caminho passa a tentar o
     headless `claude -p` — os call sites PRE-cadeia (build_prompt erro, cadeia sem candidatos)
     devolviam "LLM indisponivel" sem nunca tentar o ultimo fallback, e o motivo nao dizia. O
-    fail-open de risco baixo/medio fica intacto: rapido e sem custo, como sempre foi.
+    fail-open de risco baixo/medio fica intacto AQUI (sem cadeia configurada): rapido e sem
+    custo. Com cadeia, `query_llm` tenta o headless antes dele.
     """
     tier = _risk_tier(event)
     if _failopen_allows(tier):
@@ -5798,6 +5799,28 @@ def _headless_last_resort(prompt: Optional[str], system: Optional[str], tier: st
     return None, _t("headless_invalid")
 
 
+_HEADLESS_CIRCUIT = "claude-headless"
+
+
+def _headless_low_risk(prompt: Optional[str], system: Optional[str],
+                       tier: str) -> Tuple[Optional[Tuple[str, str]], str]:
+    """Headless do risco baixo: prazo proprio e pausa depois de falhas seguidas.
+
+    Aqui a falha termina em allow; sem a pausa, um `claude -p` travado seguraria cada comando
+    de risco baixo pelo prazo inteiro. Risco alto ignora a pausa: la a falha vira pergunta.
+    """
+    if _backend_circuit_is_open(_HEADLESS_CIRCUIT):
+        return None, _t("headless_cooldown")
+    prazo = _phase_deadline(max(CLAUDE_HEADLESS_TIMEOUT, CLAUDE_HEADLESS_MIN_BUDGET + 5))
+    tentou = CLAUDE_HEADLESS_FALLBACK and prazo - time.time() > CLAUDE_HEADLESS_MIN_BUDGET
+    res, hstatus = _headless_last_resort(prompt, system, tier, prazo)
+    if res:
+        _backend_circuit_success(_HEADLESS_CIRCUIT)
+    elif tentou:
+        _backend_circuit_failure(_HEADLESS_CIRCUIT, reset_seconds=CB_PERMANENT_COOLDOWN)
+    return res, hstatus
+
+
 def query_llm(
     event: dict,
     fallback: Optional[str] = None,
@@ -5995,13 +6018,20 @@ def query_llm(
     # ── Todos os backends falharam. Estrategia por risco: ──────────
     log(f"[CHAIN] candidatos considerados: {trail.summary(limit=10_000)}")
 
-    # Risco baixo/medio sob a politica: fail-open (rapido, sem custo).
+    # Risco baixo/medio sob a politica: o headless vem DEPOIS do local, so quando ninguem
+    # decidiu, e com prazo proprio (o local ja gastou a reserva da cadeia). Sem veredito,
+    # fail-open como antes.
     if _failopen_allows(tier):
+        res, hstatus = _headless_low_risk(prompt, system, tier)
+        if res:
+            _set_audit_source("headless")
+            return res[0], f"[claude-headless] {res[1]}"
+        log(f"[CHAIN] risco={tier}; {hstatus}")
         _failopen_count_inc()
         log(f"[FAIL-OPEN] cadeia esgotada; risco={tier}; auto-allow")
         _set_audit_source("fail-open")
         return "allow", _t("reason_failopen", tier=tier,
-                           detail=_t("reason_chain_exhausted"))
+                           detail=f"{_t('reason_chain_exhausted')}; {hstatus}")
 
     # Sem decisao confiavel para risco alto/vetado → pedir confirmacao (ou remoto).
     log(f"[FAIL-OPEN] recusado; risco={tier}; ask ({hstatus})")
@@ -7602,6 +7632,7 @@ _FALLBACK_PT = {
     "headless_no_time": "headless: pulado (restam {resta}s < {min}s)",
     "headless_failed": "headless: falhou ({tipo})",
     "headless_invalid": "headless: falhou (sem decisão válida)",
+    "headless_cooldown": "headless: em pausa após falhas seguidas",
     "auto_hard_stop": "categoria inegociável no piso '{floor}': {categorias}",
     "auto_default_steer": ("prossiga sem esta ação: escolha outro caminho para o objetivo (outro comando, outra "
                            "ferramenta ou outra abordagem) e não peça confirmação ao dono"),

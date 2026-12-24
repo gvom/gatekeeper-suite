@@ -310,6 +310,84 @@ class OllamaUltimoFallbackTests(unittest.TestCase):
         self.assertEqual(self._ordem(), ["openrouter", "headless", "ollama"])
         self.assertEqual(decisao, "allow")
 
+    def _headless_responde(self, resposta):
+        def headless(prompt, system, timeout):
+            self.chamadas.append(("headless", timeout))
+            return resposta
+        self.qg._claude_headless_fallback = headless
+
+    def test_risco_baixo_tenta_headless_depois_do_ollama(self):
+        """127 comandos de risco baixo passaram sem analise em 4 dias, com o headless funcionando."""
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self._headless_responde(("ask", "melhor confirmar"))
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=60)
+        self.assertEqual(self._ordem(), ["openrouter", "ollama", "headless"])
+        self.assertEqual(decisao, "ask")
+        self.assertIn("[claude-headless]", motivo)
+
+    def test_risco_baixo_headless_tem_prazo_proprio(self):
+        """O Ollama gasta a reserva da cadeia; sem prazo proprio o headless seria sempre pulado."""
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self._headless_responde(("allow", "ok"))
+        self.qg.query_llm(self._ev(), timeout=20)
+        prazo = dict(self.chamadas).get("headless")
+        self.assertIsNotNone(prazo)
+        self.assertGreaterEqual(prazo, self.qg.CLAUDE_HEADLESS_TIMEOUT - 5)
+
+    def test_risco_baixo_segue_passando_quando_o_headless_tambem_falha(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        decisao, _ = self.qg.query_llm(self._ev(), timeout=60)
+        self.assertEqual(self._ordem(), ["openrouter", "ollama", "headless"])
+        self.assertEqual(decisao, "allow")
+
+    def _circuito(self, fechado=True):
+        eventos = []
+        self.qg._backend_circuit_is_open = lambda b: b == "claude-headless" and not fechado
+        self.qg._backend_circuit_failure = lambda b, **k: eventos.append(("falha", b, k))
+        self.qg._backend_circuit_success = lambda b: eventos.append(("ok", b))
+        return eventos
+
+    def test_risco_baixo_headless_em_pausa_nao_segura_o_comando(self):
+        """Headless travado custaria o prazo inteiro em cada comando de risco baixo."""
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self._circuito(fechado=False)
+        decisao, motivo = self.qg.query_llm(self._ev(), timeout=60)
+        self.assertNotIn("headless", self._ordem())
+        self.assertEqual(decisao, "allow")
+        self.assertIn(self.qg._t("headless_cooldown"), motivo)
+
+    def test_risco_baixo_falha_e_sucesso_do_headless_contam_para_a_pausa(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        eventos = self._circuito()
+        _, motivo = self.qg.query_llm(self._ev(), timeout=60)
+        falhas = [e for e in eventos if e[:2] == ("falha", "claude-headless")]
+        self.assertEqual(len(falhas), 1)
+        self.assertEqual(falhas[0][2]["reset_seconds"], self.qg.CB_PERMANENT_COOLDOWN)
+        self.assertIn(self.qg._t("headless_invalid"), motivo)
+        self._headless_responde(("allow", "ok"))
+        self.qg.query_llm(self._ev(), timeout=60)
+        self.assertIn(("ok", "claude-headless"), eventos)
+
+    def test_risco_alto_ignora_a_pausa_do_headless(self):
+        self.qg._risk_tier = lambda ev: "high"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self._circuito(fechado=False)
+        self.qg.query_llm(self._ev("rm build.txt"), timeout=240)
+        self.assertIn("headless", self._ordem())
+
+    def test_risco_baixo_sem_tempo_no_hook_nao_chama_headless(self):
+        self.qg._risk_tier = lambda ev: "low"
+        self.qg.CLAUDE_HEADLESS_FALLBACK = True
+        self.qg._hook_remaining = lambda: 20.0
+        decisao, _ = self.qg.query_llm(self._ev(), timeout=20)
+        self.assertNotIn("headless", self._ordem())
+        self.assertEqual(decisao, "allow")
+
     def test_ollama_inalcancavel_nao_espera(self):
         self.qg._risk_tier = lambda ev: "low"
         self.qg.CLAUDE_HEADLESS_FALLBACK = False
