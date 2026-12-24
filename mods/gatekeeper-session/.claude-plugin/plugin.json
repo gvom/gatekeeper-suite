@@ -1,6 +1,6 @@
 {
   "name": "gatekeeper-session",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Gatekeeper inside Claude Code: side panel, pending decisions above the prompt, Mini App prompts and messages between linked sessions.",
   "author": {
     "name": "Gabriel Meneses"

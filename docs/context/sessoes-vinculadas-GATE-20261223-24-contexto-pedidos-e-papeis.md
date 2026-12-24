@@ -63,3 +63,4 @@ Os relógios precisam bater: mensagem com mais de 60 s de diferença é recusada
 - Commit: `d21ffde`.
 - Gate ao vivo: pendente.
 - Gate ao vivo, 24/12: com o Autônomo total ligado no par, a ação em master esperou a aprovação do dono; sem resposta em 200 s, foi negada. `link_file` recusava qualquer pasta chamada `gatekeeper-suite`, inclusive o repositório; agora recusa só a pasta de instalação.
+- O Claude Code guarda o mod por versão: a correção do `link_file` só chegou às sessões depois de subir `plugin.json` para 1.2.1. Mudou o mod, suba a versão.
