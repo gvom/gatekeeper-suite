@@ -1,6 +1,6 @@
 # GATE-20261223-02 — Manual de utilização e configuração
 
-**Estado:** aberto. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** concluído. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -28,7 +28,7 @@ Baixo. Escrever só depois das mudanças de comportamento.
 
 ## Aceite
 
-- [ ] Toda chave tem padrão, valores e efeito; há guia por objetivo e por preset.
+- [x] Toda chave tem padrão, valores e efeito; há guia por objetivo e por preset.
 
 ## Execução
 

@@ -39,5 +39,5 @@ Tirar o freio do HMAC: mitigado pelo teto global.
 - Página: `miniapp/web/live_sync.js`. Só o nó que mudou é trocado, com foco devolvido. Em edição aparece um aviso. PC sem a rota volta ao intervalo antigo.
 - Tokens da Início são amostrados a cada 15 s, para o card não ser trocado a cada linha do transcript.
 - Medido no navegador com a API real em localhost: mudança na tela em 1,8 s (Status) e 3,1 s (Início). Pelo túnel não foi medido.
-- Commit: pendente.
+- Commit: `3b51e05`.
 - Gate ao vivo: pendente (publicar a página `?v=38`, reiniciar a API da Mini App e abrir no celular).

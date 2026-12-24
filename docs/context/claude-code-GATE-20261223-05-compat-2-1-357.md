@@ -65,7 +65,7 @@ hooks `command` não mudaram.
 
 - Baseline vermelha: `tests/test_doctor_git_bash_r12.py` falhava (função ausente). Os dois testes do inbox em `tests-node/mod_session.test.mjs` foram escritos depois do código.
 - Entregue na Fase 11: `$.fs.remove` na inbox; play com o turno em andamento usa `wait:false`; `session.state` diz se há turno; `engines["claude-code"] >= 2.1.333`; `doctor` confere o Git Bash. O arquivo `governor_inflight_end.py` ausente já era apontado pelo `doctor`.
-- Commit: pendente.
+- Commit: `a0ea47d`.
 - Gate ao vivo: pendente.
 
 ### Adotar, sem entrega, com motivo

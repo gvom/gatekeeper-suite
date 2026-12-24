@@ -1,6 +1,6 @@
 # GATE-20261223-07 — Plano: erro ao abrir, botões, execução e edição
 
-**Estado:** Fase 2 implementada, Fase 8 aberta. **Fase:** 2 e 8. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 2 e 8. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

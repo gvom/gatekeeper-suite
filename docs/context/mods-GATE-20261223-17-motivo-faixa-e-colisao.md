@@ -44,5 +44,5 @@ Ruído. Um aviso por arquivo e par de sessões.
 - **Colisão** ficou no gancho `PostToolUse` que já roda em segundo plano, e não no mod: tem o canal do Telegram e não depende da API. No terminal, quem mostra é a faixa: a saída de gancho assíncrono vai para o modelo, não para o dono (achado da revisão). Só avisa depois da edição; não bloqueia.
 - **Motivo**: vem do card de permissão aberto com a mesma ferramenta e a mesma entrada. Sem card (pedido só no terminal), o próprio Claude Code já mostra o motivo do gancho; repetir seria ruído.
 - **Faixa**: some sem a API, durante uma pesquisa do Claude Code e com `/gatekeeper faixa`.
-- Commit: pendente.
+- Commit: `a0ea47d`.
 - Gate ao vivo: pendente. Falta ver a faixa, o motivo e o aviso de colisão num terminal de verdade.

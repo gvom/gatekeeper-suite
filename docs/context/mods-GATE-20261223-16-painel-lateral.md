@@ -40,5 +40,5 @@ Médio: outro mod instalado pode ler os mesmos arquivos.
 - O painel depende da API da Mini App; com ela parada, diz isso.
 - Testes: `claude plugin test mods/gatekeeper-session` e cliente JS contra o servidor Python de verdade.
 - Revisão de segurança: passou, com 2 médios e 6 baixos, corrigidos. Limite aceito: um programa local sem a chave consegue ocupar as 16 conexões e deixar o painel fora do ar; nada é liberado.
-- Commit: pendente.
+- Commit: `a0ea47d`.
 - Gate ao vivo: pendente. Falta ver o painel num terminal de verdade, largo e estreito.

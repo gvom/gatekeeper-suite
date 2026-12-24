@@ -6,7 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Side panel in Claude Code (`/gatekeeper`).** Home and Settings, native elements, minimized to one line above
+  the prompt. It talks to a local API on its own port, signed with the suite key, and changes only notification,
+  language and mirroring settings. The reason for a permission also shows above the terminal prompt.
+- **Warning when two sessions edit the same file** within 30 minutes, in the terminal and on Telegram.
+- **Linked sessions work together:** peers, roles, requests with a deadline, replies and files. A production action
+  influenced by a peer always needs the owner, in every mode.
+- **Session history** for 30 days, and reopening of unfinished sessions from the Mini App.
+- **Plan editing** in the Mini App: edit, annotate, approve with notes and compare versions.
+- **Answer in the terminal or in the Gatekeeper, whichever comes first** (`GATEKEEPER_DUAL_SURFACE`, off by default).
+- **A card when a session stops and needs the owner:** Continue, Stop, or free text in the Mini App.
+- **Governor on/off** (`GOVERNOR_ENABLED`), and `sessions`, `link` and `/mode` outside the Mini App.
+- **User manual** and a generated configuration reference. `doctor` checks for Git Bash on Windows.
+
 ### Changed
+- **Commits, feature branch pushes, pull requests and tickets the owner cited no longer ask.** Merge, force-push,
+  protected branches and deploy now always count as publishing: they ask in manual mode and are denied with an
+  alternative in autonomous mode, unless the owner named the target.
+- **A session is "completed" only with proof** of the work and a check after the last edit; otherwise it is sent back.
+- **The Mini App updates by itself** every few seconds, and Status shows the verdict, connections, usage and decisions.
+- **Requests go straight to the terminal when Telegram cannot be reached.**
+- The session mod needs Claude Code 2.1.333 or newer.
 - **Three modes instead of an on/off switch plus three floors: Manual, Autonomous (`balanced`) and
   Full autonomous (`open`).** The `strict` floor was designed to stop and ask on sensitive actions,
   but autonomous mode no longer asks the owner, so its hard stops had become plain denials with a
@@ -20,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **The session mod failed with `crypto.subtle.importKey is not a function`,** so prompts from the Mini App were lost.
+- **Plan screen without buttons, dead chat buttons, and Execute that did not start the work.**
+- **"Backend unavailable" after sleep or a network drop.** The Mini App reconnects and says the cause.
+- **"Governor: pause released … no metrics" after waking the computer.** Only awake time counts now.
+- **False "terminal is waiting for you" in autonomous mode,** and mixed languages in owner-facing text.
+- **Phase registration and conflict resolution were denied as risky.**
 - **`gk status` did not say how long autonomous mode has been on.** Only `gk auto status` and the request
   header did.
 - **Answers to a question whose options carry a `preview` were lost.** Claude Code 2.1.355 refuses the

@@ -1,6 +1,6 @@
 # GATE-20261223-21 — Histórico e retomada de sessões
 
-**Estado:** aberto. **Fase:** 9. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 9. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

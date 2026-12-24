@@ -1,6 +1,6 @@
 # GATE-20261223-00 — Rodada 12: plano, decisões e tickets
 
-**Estado:** em execução. **Origem:** 26 tópicos relatados pelo dono em 23/12/2026.
+**Estado:** implementado; gate ao vivo pendente. **Origem:** 26 tópicos relatados pelo dono em 23/12/2026.
 
 Página-mãe dos tickets 01 a 26. Cada ticket traz causa, mudança, testes, aceite e gate.
 
@@ -71,3 +71,29 @@ Precisa do dono, em sessão isolada, sem tocar na instalação. Resultado regist
 2. O diálogo fica aberto enquanto o `PermissionRequest` espera? E se o terminal responder primeiro?
 3. Timeout de 96 h é aceito?
 4. `PostToolUse` traz exit code?
+
+## Gate ao vivo
+
+Fazer depois de reinstalar e abrir sessões novas. Nada aqui foi visto funcionando fora dos testes.
+
+| # | O que fazer | O que deve acontecer | Tickets |
+|---|---|---|---|
+| 1 | Abrir a Mini App pelo menu do bot e por um botão antigo do chat | Abre nos dois casos | 04 |
+| 2 | Pedir um plano e responder só pelo celular: abrir, editar, Executar | Aparece em Ações, os botões respondem e a implementação começa sem tocar no terminal | 01, 07 |
+| 3 | Mandar um pedido pela Mini App a uma sessão parada e a outra trabalhando | Chega nas duas, sem o erro `importKey` | 19, 05 |
+| 4 | Hibernar o computador, acordar e olhar a Mini App e o chat | Reconecta sozinha; nenhum aviso de "pausa liberada" | 09, 18 |
+| 5 | Pedir correção de um PR e um ticket citado | Commit, push da branch, PR e ticket passam sem confirmação; merge pergunta | 06, 25 |
+| 6 | Registrar uma fase com `manifest phase` | Não é negado | 20 |
+| 7 | Trabalhar no autônomo por um tempo | Nenhum "terminal esperando" para o que se resolveu sozinho; textos num idioma só | 11 |
+| 8 | Desligar e ligar o governor com uma pausa por uso ativa | A pausa some em até 15 s; pausa manual fica | 13 |
+| 9 | Desligar o Wi-Fi com um pedido aberto | Vai ao terminal em até 50 s | 26 |
+| 10 | Pedido com três itens, deixando um de fora | A sessão é devolvida; o selo de concluída só vem no fim | 14 |
+| 11 | Deixar uma sessão terminar com uma pergunta | Cartão com Continuar e Parar; texto livre na Mini App retoma | 08 |
+| 12 | Abrir Status e Início com uma sessão viva, sem plano | A sessão aparece e muda na tela em até 5 s | 10, 12, 15 |
+| 13 | Ligar `GATEKEEPER_DUAL_SURFACE` e responder permissão, pergunta e plano em cada lado | Responder em um lugar resolve no outro | 23 |
+| 14 | Ligar `GATEKEEPER_MINIAPP_SPAWN`, fechar uma sessão no meio e reabrir pelo Histórico | Reabre em janela visível; a concluída não oferece | 21 |
+| 15 | Vincular duas sessões e trocar pedido, resposta e arquivo; pedir algo de produção | Funciona; a ação de produção pede aprovação mesmo no Autônomo total | 24 |
+| 16 | Digitar `/gatekeeper` num terminal largo e num estreito | Abre em Início, vai a Configurações, minimiza e deixa a faixa | 16, 17 |
+| 17 | Editar o mesmo arquivo em duas sessões | Um aviso no terminal e no Telegram | 17 |
+| 18 | Usar `/sessions` e `/mode` no bot | Os botões mudam a sessão certa | 03 |
+| 19 | Ocultar as duas tarefas do OmniRoute e esperar 24 h | Nenhuma janela de PowerShell | 22 |

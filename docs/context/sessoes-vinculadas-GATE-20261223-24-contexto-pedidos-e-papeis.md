@@ -1,6 +1,6 @@
 # GATE-20261223-24 — Sessões vinculadas que cooperam
 
-**Estado:** módulos e mod prontos e testados; falta ligar os hooks e as rotas. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -60,5 +60,5 @@ Os relógios precisam bater: mensagem com mais de 60 s de diferença é recusada
 - Na dúvida, conta: script gravado na mesma linha, tarefa sem arquivo legível, script de outro pacote e pedido agendado também pedem a aprovação do dono.
 - Limites: código ofuscado em `python -c` ou `node -e` pode passar; reiniciar a API abre até 60 s para repetir uma mensagem do relay; pedido pela Mini App pode não apagar a marca do turno, e aí pede aprovação a mais.
 - Não provado: entrega ao vivo, formato real da origem de mensagem de par no transcript, dois computadores.
-- Commit: pendente.
+- Commit: `d21ffde`.
 - Gate ao vivo: pendente.

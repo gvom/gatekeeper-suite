@@ -46,5 +46,5 @@ Custo de leitura: o arquivo tem 12,5 MB; nunca ler inteiro por consulta.
 - No modo legado o Telegram aparece como "Sem teste": a tela não chama a API do Telegram.
 - PC sem a rota `overview` mostra o resumo antigo, sem a lista de sessões.
 - Conferido em navegador sem janela, 390 px, claro e escuro, pt e en, com a API real e dados sintéticos. A paleta é uma só, então claro e escuro são iguais.
-- Commit: pendente.
+- Commit: `3b51e05`.
 - Gate ao vivo: pendente (publicar a página `?v=38`, reiniciar a API da Mini App e abrir no celular).

@@ -1,6 +1,6 @@
 # GATE-20261223-22 — Janelas de PowerShell que abrem sozinhas
 
-**Estado:** aberto. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** aberto: falta o dono aplicar a mudança no Agendador. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
