@@ -92,6 +92,8 @@ class Base(unittest.TestCase):
                             ("_content_review", lambda *_a, **_k: None),
                             ("make_decision", lambda _e: ("ask", "motivo"))):
             self.liga(mock.patch.object(gk, alvo, valor))
+        self.politica = self.tmp / "politica.json"
+        self.liga(mock.patch.object(ds, "_policy_file", lambda: self.politica))
         self.liga(mock.patch.object(ds, "_CHECK_EVERY_S", 0.0))
         self.liga(mock.patch.object(ds.LocalAnswer, "_live", lambda _s, unknown: unknown))
 
@@ -304,6 +306,42 @@ class LimpezaTests(Base):
     def test_sessao_fechada_encerra_a_espera(self):
         with mock.patch.object(ds.LocalAnswer, "_live", side_effect=[True, False]):
             self.assertTrue(ds.LocalAnswer(self.evento()).given())
+
+
+class LimiteInstaladoTests(Base):
+    """24/12: chave ligada depois da instalacao; a politica ficou com 437 s, o hook esperou alem
+    disso e o Claude Code o matou, derrubando a pergunta."""
+
+    def instala(self, limite, arquivo=None):
+        (arquivo or self.politica).write_text(json.dumps({"hooks": {"PermissionRequest": [
+            {"matcher": "ExitPlanMode", "hooks": [{"command": "py plan_gate.py", "timeout": 346200}]},
+            {"matcher": ".*", "hooks": [{"command": "py run_gatekeeper.py", "timeout": limite}]}]}}), "utf-8")
+
+    def test_a_espera_cabe_no_limite_que_esta_instalado(self):
+        self.assertEqual(ds.wait_s(), ds.WAIT_S)
+        self.instala(ds.HOOK_TIMEOUT_S)
+        self.assertEqual(ds.wait_s(), ds.WAIT_S)
+        self.instala(437)
+        self.assertEqual(ds.wait_s(), 377)
+        self.instala(300, self.tmp / "settings.json")
+        self.assertEqual(ds.wait_s(), 240, "vale o menor dos dois registros")
+
+    def test_fim_da_espera_curta_deixa_a_pergunta_no_terminal(self):
+        self.instala(437)
+        agora = time.monotonic()
+        with mock.patch.object(gk, "_PROCESS_START", agora - 376):
+            self.bot(ao_ler=lambda _n: time.sleep(0.2))
+            r = self.roda(self.evento(tool="AskUserQuestion", entrada={"questions": PERGUNTAS}))
+        self.assertNotIn("hookSpecificOutput", r)
+        self.assertLess(time.monotonic() - agora, 20)
+        self.assertEqual(self.esperas(), [])
+
+    def test_ligar_a_chave_com_politica_antiga_pede_reinstalacao(self):
+        self.instala(437)
+        self.assertTrue(ds.needs_reinstall(LIGADO))
+        self.assertFalse(ds.needs_reinstall({}))
+        self.instala(ds.HOOK_TIMEOUT_S)
+        self.assertFalse(ds.needs_reinstall(LIGADO))
 
 
 class LimiteDoHookTests(unittest.TestCase):

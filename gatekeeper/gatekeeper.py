@@ -6959,7 +6959,7 @@ class _NetworkDrop:
 
 # Pergunta aberta no terminal e no Telegram ao mesmo tempo (GATE-20261223-23). Preenchido so no
 # `PermissionRequest` com GATEKEEPER_DUAL_SURFACE: a espera deixa de ter o prazo curto.
-_DUAL: dict = {"id": "", "wait": None, "answer": None, "scope": None}
+_DUAL: dict = {"id": "", "wait": None, "answer": None, "scope": None, "until": 0.0}
 
 
 def _dual_module():
@@ -6976,7 +6976,8 @@ def _open_dual_wait(event: dict) -> None:
         return
     modulo.reap()
     escopo = modulo.waiting(str(event.get("session_id") or ""))
-    _DUAL.update(id=secrets.token_hex(4), scope=escopo, wait=escopo.__enter__(), answer=modulo.LocalAnswer(event))
+    _DUAL.update(id=secrets.token_hex(4), scope=escopo, wait=escopo.__enter__(), answer=modulo.LocalAnswer(event),
+                 until=_PROCESS_START + modulo.wait_s())
 
 
 def _close_dual_wait() -> None:
@@ -6999,8 +7000,8 @@ def _own_scope(session_id: str, cache_key: str) -> str:
 
 
 def _human_wait() -> float:
-    """Quanto esperar o dono: com o dialogo aberto ao lado nao ha pressa."""
-    return float(_dual_module().WAIT_S if _DUAL["wait"] is not None else REMOTE_TIMEOUT)
+    """Quanto esperar o dono: com o dialogo aberto ao lado, ate perto do limite instalado do hook."""
+    return max(0.0, _DUAL["until"] - time.monotonic()) if _DUAL["wait"] is not None else float(REMOTE_TIMEOUT)
 
 
 def _answered_at_terminal() -> bool:

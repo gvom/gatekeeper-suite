@@ -74,7 +74,7 @@ O token e o chat do bot são pedidos pelo instalador e ficam no cofre local. Se 
 gatekeeper-suite configure --set GATEKEEPER_DUAL_SURFACE=true
 ```
 
-A pergunta abre no terminal e no Telegram ao mesmo tempo, e vale a primeira resposta. Precisa do modo `hybrid`. Vem desligado.
+A pergunta abre no terminal e no Telegram ao mesmo tempo, e vale a primeira resposta. Precisa do modo `hybrid`. Vem desligado. Se a suíte foi instalada no modo `hardened`, reinstale depois de ligar, como administrador: `python install.py --security-mode hardened`. Sem isso, a espera no celular dura só alguns minutos e a pergunta segue no terminal.
 
 ### Quero abrir e retomar sessões pelo celular
 

@@ -24,6 +24,8 @@ FLAG = "GATEKEEPER_DUAL_SURFACE"
 WAIT_S = 96 * 3600
 # O hook precisa terminar sozinho antes do limite do Claude Code.
 HOOK_TIMEOUT_S = WAIT_S + 600
+# Folga para o hook sair sozinho, com o dialogo ainda aberto, antes de ser morto.
+_EXIT_MARGIN_S = 60
 _TAIL_BYTES = 512 * 1024
 _CHECK_EVERY_S = 3.0
 _SESSION_EVERY_S = 30.0
@@ -59,6 +61,36 @@ def plan_hook_installed() -> bool:
     blocos = ((dados.get("hooks") if isinstance(dados, dict) else None) or {}).get("PermissionRequest") or []
     return any("plan_gate.py" in str(h.get("command"))
                for b in blocos if isinstance(b, dict) for h in b.get("hooks") or () if isinstance(h, dict))
+
+
+def _policy_file() -> Path:
+    from .managed_settings import fragment_path
+    return fragment_path()
+
+
+def installed_limit() -> Optional[int]:
+    """Menor limite registrado para este hook. Ligar a chave so atualiza o `settings.json`; a
+    politica gerenciada fica com o limite da ultima instalacao."""
+    limites = []
+    for arquivo in (_policy_file(), settings_path()):
+        dados = load_json(arquivo, {})
+        blocos = ((dados.get("hooks") if isinstance(dados, dict) else None) or {}).get("PermissionRequest") or []
+        limites += [h["timeout"] for b in blocos if isinstance(b, dict) for h in b.get("hooks") or ()
+                    if isinstance(h, dict) and "gatekeeper.py" in str(h.get("command"))
+                    and isinstance(h.get("timeout"), int)]
+    return min(limites, default=None)
+
+
+def wait_s() -> int:
+    """Quanto esperar o dono sem passar do limite instalado: hook morto por prazo bloqueia a ferramenta."""
+    limite = installed_limit()
+    return WAIT_S if limite is None else max(0, min(WAIT_S, limite - _EXIT_MARGIN_S))
+
+
+def needs_reinstall(env: Optional[Mapping[str, str]] = None) -> bool:
+    """A chave esta ligada, mas o limite instalado encurta a espera?"""
+    limite = installed_limit() if enabled(env) else None
+    return limite is not None and limite < HOOK_TIMEOUT_S
 
 
 # ─── resposta dada no terminal ───────────────────────────────────────────────

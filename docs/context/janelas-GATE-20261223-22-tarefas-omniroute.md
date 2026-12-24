@@ -38,6 +38,9 @@ Tarefa deixar de rodar: o XML exportado desfaz.
 - **Aplicado em 23/12:** as duas tarefas iniciam ocultas. Para desfazer, importar os XML da cópia.
 - Ação das duas tarefas: `C:\Windows\System32\conhost.exe`, com os argumentos `--headless powershell.exe` seguidos dos argumentos atuais.
 - **Causa do módulo ausente (provado):** o OmniRoute instalado (3.8.51, de 02/10) não tem mais `src/lib/localDb.ts`, que `combo-sync/workers/reconcile.mjs` importa na linha 22. A última sincronização boa foi em 01/10; desde então a tarefa falha a cada 6 h.
-- Correção provável, não aplicada: importar `getDbInstance` de `src/lib/db/core.ts` e `getCombos` de `src/lib/db/combos.ts`, que exportam essas funções na versão atual.
+- **Sincronização corrigida em 24/12, autorizado pelo dono:** `getDbInstance` vem de `src/lib/db/core.ts` e `getCombos` de `src/lib/db/combos.ts`. Ensaiado antes numa cópia do banco: 42 modelos fora do catálogo saem, 160 novos entram. Pela tarefa oculta, terminou com `OK state updated`.
+- Para desfazer: `reconcile.original.mjs` e `storage-antes-da-sincronizacao.sqlite`, na mesma pasta de cópia.
+- Limite conhecido: a classificação por modelo de linguagem falhou (`spawnSync omniroute ENOENT`) e os modelos novos foram distribuídos por regra de nome. Já era assim em 02/10.
+- **Limpeza em 24/12, autorizada pelo dono:** saíram 46 modelos que não conversam, todos incluídos pela sincronização do mesmo dia, e o filtro do script passou a barrar transcrição, imagem, vídeo e busca. Cópias: `storage-antes-da-limpeza.sqlite` e `reconcile.antes-do-filtro.mjs`.
 - Processo-pai das janelas: não registrado.
 - Gate ao vivo: pendente.

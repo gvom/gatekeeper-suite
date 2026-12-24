@@ -24,6 +24,7 @@ from typing import Callable, Optional
 
 from . import config_registry as registry
 from . import i18n as _i18n
+from .hook_budget import affects_hook_budget, settings_env
 from .locks import FileLease
 from .paths import atomic_write_json, config_base_dir, load_json, suite_dir
 
@@ -297,9 +298,16 @@ def set_key(key: str, valor: object, *, chat_id: str = "",
         detalhe += _cw("cw_needs_restart")
     else:
         detalhe += _cw("cw_takes_effect")
+    if affects_hook_budget(key) and _dual_needs_reinstall():
+        detalhe += _cw("cw_reinstall_dual")
     _audit(key, anterior, texto, chat_id, True, detalhe)
     return WriteResult(True, key, texto, anterior, detalhe,
                        needs_restart=setting.needs_restart, shadowed=sombreado)
+
+
+def _dual_needs_reinstall() -> bool:
+    from .dual_surface import needs_reinstall
+    return needs_reinstall(settings_env())
 
 
 def _canonical(setting: registry.Setting, valor: object) -> str:

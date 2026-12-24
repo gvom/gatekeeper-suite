@@ -707,6 +707,8 @@ CONFIG_WRITER = {
     "cw_takes_effect": {"pt": " — vale na próxima chamada de ferramenta",
                         "en": " — takes effect on the next tool call"},
     "cw_unknown_key": {"pt": "chave desconhecida: {chave}", "en": "unknown key: {chave}"},
+    "cw_reinstall_dual": {"pt": ". Reinstale a suíte como administrador (python install.py --security-mode hardened) para a espera longa no terminal e no celular valer.",
+                          "en": ". Reinstall the suite as administrator (python install.py --security-mode hardened) for the long wait in terminal and phone to apply."},
     "cw_removed": {"pt": "removida; volta ao default do registry",
                    "en": "removed; back to the registry default"},
     "cw_absent": {"pt": "não estava no settings; nada a remover",
