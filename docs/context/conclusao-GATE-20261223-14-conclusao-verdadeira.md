@@ -55,4 +55,4 @@ Insistir à toa quando a lista é só contexto. Limite de 2 devoluções.
 - `suite_core/work_checks.py` decide pelo programa de cada trecho e pela saída, não pelo texto do comando. Teste em segundo plano só conta quando o Claude Code avisa que terminou bem.
 - Dispensar todos os itens de uma lista não gera "Concluída".
 - Limite conhecido: código gravado por um script (sem redirecionamento, `sed -i`, `tee`, `cp`) não é visto como edição. Leitura de um transcript de 18 MB leva cerca de 2 s.
-- Conferência final: um hash só prova a fase se o commit foi criado nesta execução; antes, qualquer sequência hexadecimal servia.
+- Conferência final (`31ba099`): um hash só prova a fase se o commit foi criado nesta execução; antes, qualquer sequência hexadecimal servia.

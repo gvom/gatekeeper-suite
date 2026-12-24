@@ -50,4 +50,4 @@ Médio a alto na autorização: vínculo com hash e sessão é obrigatório.
 - Baseline vermelha da Fase 8: não registrada. Os 6 achados da revisão (2 altos) foram corrigidos com teste.
 - Suíte completa após a última mudança: 3131 passaram, 1 falhou (`test_the_real_transcript_yields_human_messages`, falha anterior à rodada); autoteste 857 OK; Node 101 OK.
 - Gate ao vivo: pendente, após a Reinstalação 1.
-- Conferência final: Executar na aba Ações abre o plano, com aviso, quando há edição ou nota guardada no aparelho; antes rodava o plano original.
+- Conferência final (`31ba099`): Executar na aba Ações abre o plano, com aviso, quando há edição ou nota guardada no aparelho; antes rodava o plano original.

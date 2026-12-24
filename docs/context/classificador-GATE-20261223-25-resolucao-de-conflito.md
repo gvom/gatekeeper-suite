@@ -38,4 +38,4 @@ Escolher um lado pode perder conteúdo; é reversível pelo git.
 - Não provado: o motivo literal do bloqueio original em `classes.context.md`.
 - Commit: o mesmo do ticket 06.
 - Gate ao vivo: pendente, após a Reinstalação 1.
-- Conferência final: a análise recebe o diff da edição grande, até 4000 caracteres, com começo e fim do que entra e do que sai e o corte declarado; antes via só os primeiros 600 e 800. O conteúdo novo é mascarado antes do corte.
+- Conferência final (`31ba099`): a análise recebe o diff da edição grande, até 4000 caracteres, com começo e fim do que entra e do que sai e o corte declarado; antes via só os primeiros 600 e 800. O conteúdo novo é mascarado antes do corte.
