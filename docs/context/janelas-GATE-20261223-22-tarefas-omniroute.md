@@ -42,5 +42,6 @@ Tarefa deixar de rodar: o XML exportado desfaz.
 - Para desfazer: `reconcile.original.mjs` e `storage-antes-da-sincronizacao.sqlite`, na mesma pasta de cópia.
 - Limite conhecido: a classificação por modelo de linguagem falhou (`spawnSync omniroute ENOENT`) e os modelos novos foram distribuídos por regra de nome. Já era assim em 02/10.
 - **Limpeza em 24/12, autorizada pelo dono:** saíram 46 modelos que não conversam, todos incluídos pela sincronização do mesmo dia, e o filtro do script passou a barrar transcrição, imagem, vídeo e busca. Cópias: `storage-antes-da-limpeza.sqlite` e `reconcile.antes-do-filtro.mjs`.
+- A execução agendada das 05:29 de 24/12 terminou com `OK state updated`, sem incluir nem remover modelos.
 - Processo-pai das janelas: não registrado.
 - Gate ao vivo: pendente.

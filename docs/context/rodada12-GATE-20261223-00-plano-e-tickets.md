@@ -102,21 +102,21 @@ Fazer depois de reinstalar e abrir sessões novas. Resultado de cada um logo aba
 
 | # | Resultado | O que ficou de fora |
 |---|---|---|
-| 1 | Passou pelo menu | Botão antigo do chat |
+| 1 | Passou pelo menu e pelo botão antigo | |
 | 2 | Passou: aberto em Ações, Executar, execução começou sozinha | Editar o plano pelo celular não foi confirmado |
 | 3 | Passou na sessão parada | Sessão trabalhando |
 | 4 | Passou | |
 | 5 | Pendente | Precisa de PR e ticket reais |
 | 6 | Passou | |
-| 7 | Falhou e foi corrigido | Repetir depois de reinstalar |
+| 7 | Falhou, foi corrigido e passou na repetição | |
 | 8 | Pendente | Precisa de uma pausa por uso ativa |
 | 9 | Passou: a pergunta seguiu respondível no terminal | |
-| 10 | Falhou e foi corrigido | Repetir depois de reinstalar |
+| 10 | Falhou, foi corrigido e passou: a sessão foi devolvida e o selo só veio com os três itens | |
 | 11 | Passou; Voltar leva a Ações | Sessão em segundo plano |
 | 12 | Passou: a sessão aparece ativa no Início | Tempo de atualização não medido |
 | 13 | Passou no celular (pergunta, permissão, plano) e no terminal (pergunta) | Limite de 96 h |
 | 14 | Passou | |
-| 15 | Pedido, resposta e produção passaram; arquivo falhou e foi corrigido | Repetir o arquivo; dois computadores |
+| 15 | Pedido, resposta e produção passaram; arquivo falhou, foi corrigido e chegou com o mesmo sha256 | Dois computadores |
 | 16 | Passou | Terminal estreito não confirmado |
 | 17 | Passou: Telegram na hora, faixa do terminal em alguns segundos | |
 | 18 | Passou | |

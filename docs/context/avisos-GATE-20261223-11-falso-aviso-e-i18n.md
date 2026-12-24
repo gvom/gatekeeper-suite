@@ -1,6 +1,6 @@
 # GATE-20261223-11 — Aviso falso "needs your permission" e i18n
 
-**Estado:** implementado; correção de 24/12 pendente de gate. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

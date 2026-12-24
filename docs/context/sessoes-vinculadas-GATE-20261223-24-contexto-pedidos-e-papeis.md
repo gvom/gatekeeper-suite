@@ -1,6 +1,6 @@
 # GATE-20261223-24 — Sessões vinculadas que cooperam
 
-**Estado:** pedido, resposta e produção provados ao vivo em 24/12; envio de arquivo corrigido e dois computadores pendentes de gate. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12 na mesma máquina; dois computadores pendentes de gate. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
