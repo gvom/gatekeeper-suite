@@ -123,6 +123,11 @@
     } catch (e) { /* sem storage */ }
     return { anns: [], general: '' };
   }
+  function draftExists(hash) {
+    var d = loadDraft(hash);
+    return d.anns.length > 0 || Boolean(d.general.trim());
+  }
+  window.GK_UI = Object.assign(window.GK_UI || {}, { planDraftExists: draftExists });
   function saveDraft(hash, estado) {
     try { window.localStorage.setItem(draftKey(hash), JSON.stringify(estado)); } catch (e) { /* opcional */ }
   }
