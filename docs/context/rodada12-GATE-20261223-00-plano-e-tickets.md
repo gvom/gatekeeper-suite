@@ -88,7 +88,7 @@ Fazer depois de reinstalar e abrir sessões novas. Nada aqui foi visto funcionan
 | 8 | Desligar e ligar o governor com uma pausa por uso ativa | A pausa some em até 15 s; pausa manual fica | 13 |
 | 9 | Desligar o Wi-Fi com um pedido aberto | Vai ao terminal em até 50 s | 26 |
 | 10 | Pedido com três itens, deixando um de fora | A sessão é devolvida; o selo de concluída só vem no fim | 14 |
-| 11 | Deixar uma sessão terminar com uma pergunta | Cartão com Continuar e Parar; texto livre na Mini App retoma | 08 |
+| 11 | Deixar uma sessão terminar com uma pergunta | Cartão com Continuar e Parar; texto livre na Mini App retoma, também numa sessão em segundo plano; Voltar leva a Ações | 08 |
 | 12 | Abrir Status e Início com uma sessão viva, sem plano | A sessão aparece e muda na tela em até 5 s | 10, 12, 15 |
 | 13 | Ligar `GATEKEEPER_DUAL_SURFACE` e responder permissão, pergunta e plano em cada lado | Responder em um lugar resolve no outro | 23 |
 | 14 | Ligar `GATEKEEPER_MINIAPP_SPAWN`, fechar uma sessão no meio e reabrir pelo Histórico | Reabre em janela visível; a concluída não oferece | 21 |
@@ -96,4 +96,4 @@ Fazer depois de reinstalar e abrir sessões novas. Nada aqui foi visto funcionan
 | 16 | Digitar `/gatekeeper` num terminal largo e num estreito | Abre em Início, vai a Configurações, minimiza e deixa a faixa | 16, 17 |
 | 17 | Editar o mesmo arquivo em duas sessões | Um aviso no terminal e no Telegram | 17 |
 | 18 | Usar `/sessions` e `/mode` no bot | Os botões mudam a sessão certa | 03 |
-| 19 | Ocultar as duas tarefas do OmniRoute e esperar 24 h | Nenhuma janela de PowerShell | 22 |
+| 19 | Esperar 24 h com as duas tarefas do OmniRoute ocultas (feito em 23/12) | Nenhuma janela de PowerShell | 22 |

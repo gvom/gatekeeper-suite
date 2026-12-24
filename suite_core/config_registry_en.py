@@ -76,6 +76,7 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION": "Minimum Claude Code version required by hybrid mode.",
     "GATEKEEPER_HYBRID_UPDATE_RETENTION": "How long the broker retains an update for consumers that have not read it yet.",
     "GATEKEEPER_INSIDE": "Internal marker: 1 when the process runs inside the guardian itself.",
+    "GATEKEEPER_REVIEW_CHILD": "Internal marker: 1 in the process that plan review starts.",
     "GATEKEEPER_JSON_FORMAT": "Asks the backend for a structured JSON answer.",
     "GATEKEEPER_LIVE": "Live mode: terminal mirror on Telegram, one message per session.",
     "GATEKEEPER_LIVE_THROTTLE": "Minimum interval between edits of a session's live message.",

@@ -123,6 +123,20 @@ class SessaoParadaTests(unittest.TestCase):
         self.assertEqual(routes.card_answer(dono, {"value": "continue"}, self.cartao())[1]["code"], "no_session")
         self.assertTrue(self.cartao())
 
+    def test_acoes_so_mostra_parada_de_sessao_aberta(self):
+        self.para()
+        for vivas, esperado in (([self.viva], 1), ([], 0)):
+            with mock.patch.object(session_registry, "live_sessions", return_value=vivas):
+                self.assertEqual(len(routes.pending(None, {})[1]["cards"]), esperado)
+
+    def test_continuar_em_sessao_que_ja_voltou_a_trabalhar_diz_isso(self):
+        self.para()
+        card = self.cartao()
+        self.viva = session_registry.LiveSession("s1", 1, "/p", "n", "busy", 0, "cli")
+        self.clica("c", card)
+        self.assertIn("voltou a trabalhar", self.tg[0][1]["text"])
+        self.assertEqual((self.entregues(), self.cartao()), ([], ""))
+
     def test_responder_no_terminal_fecha_o_card(self):
         self.para()
         on_prompt({"session_id": "s1", "prompt": "<task-notification>x</task-notification>"})

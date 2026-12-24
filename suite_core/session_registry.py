@@ -33,6 +33,8 @@ SESSIONS_DIRNAME = "sessions"
 _AGENTS_TIMEOUT_S = 10.0
 _AGENTS_CACHE_S = 4.0
 _agents_cache: dict = {"at": 0.0, "items": None}
+# Sessão mandada para segundo plano (`bg` no registro, `background` na CLI) continua sendo do dono.
+_KINDS = ("interactive", "bg", "background")
 
 
 @dataclass(frozen=True)
@@ -113,8 +115,7 @@ def _is_terminal_session(data: dict) -> bool:
     entrada = str(data.get("entrypoint") or "")
     if entrada.startswith("sdk"):
         return False
-    tipo = str(data.get("kind") or "interactive")
-    return tipo == "interactive"
+    return str(data.get("kind") or "interactive") in _KINDS
 
 
 def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSession]]:
@@ -125,6 +126,7 @@ def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSes
         return None
     vistos = 0
     sessoes: List[LiveSession] = []
+    trabalhos, estacionadas = set(), {}
     for nome in nomes:
         try:
             with open(os.path.join(diretorio, nome), encoding="utf-8") as handle:
@@ -142,6 +144,10 @@ def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSes
             continue
         if not alive(pid, data.get("procStart")):
             continue
+        if data.get("jobId"):
+            trabalhos.add(str(data["jobId"]))
+        if data.get("parkedJobId"):
+            estacionadas[str(data["sessionId"])] = str(data["parkedJobId"])
         sessoes.append(LiveSession(
             session_id=str(data["sessionId"]), pid=pid, cwd=str(data.get("cwd") or ""),
             name=str(data.get("name") or ""), status=str(data.get("status") or ""),
@@ -149,6 +155,9 @@ def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSes
             entrypoint=str(data.get("entrypoint") or "")))
     if not nomes:
         return []
+    # O terminal que mandou a conversa para segundo plano só a exibe: mostrar os dois duplicava a
+    # sessão, e o terminal aparecia como parado enquanto o trabalho seguia.
+    sessoes = [s for s in sessoes if estacionadas.get(s.session_id) not in trabalhos]
     return sessoes if vistos else None
 
 
@@ -176,7 +185,7 @@ def _from_agents_cli(run=subprocess.run) -> List[LiveSession]:
     for data in itens if isinstance(itens, list) else []:
         if not isinstance(data, dict) or not data.get("sessionId") or not data.get("pid"):
             continue
-        if str(data.get("kind") or "") != "interactive":
+        if str(data.get("kind") or "") not in _KINDS:
             continue
         sessoes.append(LiveSession(
             session_id=str(data["sessionId"]), pid=int(data["pid"]),

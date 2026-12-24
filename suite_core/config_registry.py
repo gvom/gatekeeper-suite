@@ -286,6 +286,8 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_INSIDE", "guardiao", "text", "",
        "Marcador interno: 1 quando o processo roda dentro do próprio guardião.",
        sensitivity="critical"),
+    _s("GATEKEEPER_REVIEW_CHILD", "guardiao", "text", "",
+       "Marcador interno: 1 no processo que a revisão de planos abre.", sensitivity="critical"),
     _s("GATEKEEPER_PROJECT_CWD", "guardiao", "path", "",
        "Diretório do projeto, injetado pelo hardener a cada evento."),
     # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- o dominio real e so estes dois

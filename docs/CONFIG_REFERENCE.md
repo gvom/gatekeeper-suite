@@ -2,7 +2,7 @@
 
 Arquivo gerado por `scripts/gen_config_reference.py`; não edite à mão. Para escolher por objetivo, leia o [Manual](MANUAL.md).
 
-São 161 chaves. **Essencial**: as que valem a pena conhecer. **Crítica**: muda a segurança ou o canal de aprovação, e pede confirmação.
+São 162 chaves. **Essencial**: as que valem a pena conhecer. **Crítica**: muda a segurança ou o canal de aprovação, e pede confirmação.
 
 ## Interface
 
@@ -270,6 +270,16 @@ Score do pre-filtro a partir do qual o risco é alto, antes de qualquer LLM. Bai
 - **Valores:** número inteiro, de 1 a 1000
 - **Onde mudar:** Telegram, Mini App e computador
 - **Vale:** na hora
+
+### `GATEKEEPER_REVIEW_CHILD`
+
+Marcador interno: vale 1 no processo que a revisão de planos abre, para ele não ser tratado como uma sessão sua. Não edite.
+
+- **Padrão:** (vazio)
+- **Valores:** texto
+- **Onde mudar:** só no computador (`gatekeeper-suite configure`)
+- **Vale:** na hora
+- **Marcas:** crítica
 
 ### `GATEKEEPER_SESSION_HISTORY`
 

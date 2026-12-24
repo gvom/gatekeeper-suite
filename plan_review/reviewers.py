@@ -19,6 +19,7 @@ que obriga o teto de custo a ser realista em vez de decorativo.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -219,8 +220,11 @@ def call_headless(prompt: str, schema: dict, *, deadline_s: float, max_cost_usd:
 def _run_subprocess(comando: List[str], entrada: bytes, timeout: float) -> str:
     from suite_core.i18n import tr
     from suite_core.no_window import run_kwargs
+    # Marca o filho: sem isto, os registradores da suite o tomariam por uma sessao do dono. As travas
+    # nao leem esta marca e continuam valendo nele.
+    ambiente = {**os.environ, "GATEKEEPER_REVIEW_CHILD": "1"}
     concluido = subprocess.run(comando, input=entrada, capture_output=True, timeout=timeout,
-                               **run_kwargs())
+                               env=ambiente, **run_kwargs())
     saida = concluido.stdout.decode("utf-8", "replace")
     if concluido.returncode:
         _parse_headless(saida)  # o envelope de erro diz a causa melhor que o codigo

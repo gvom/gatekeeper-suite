@@ -42,3 +42,6 @@ Falso positivo na detecção de pergunta. Depende do ticket 19: a resposta chega
 - Gate ao vivo: pendente.
 - Revisão: o card some quando a sessão segue sem a resposta; outro motivo troca o card; falha na entrega mantém o pedido aberto.
 - Conferência final (`31ba099`): pergunta de escolha no meio de um plano vira cartão (pedir só licença para seguir continua devolvendo); vale também com opções ou frase curta depois da pergunta; Parar deixa de mostrar "Precisa de você". No autônomo, o agente decide e segue.
+- Depois da reinstalação, Continuar falhava. **Causa (provado):** sessão mandada para segundo plano fica no registro com `kind: bg`, e só `interactive` contava como aberta; o pedido era recusado como "sessão fechada". Agora ela conta. Ações deixa de mostrar parada de sessão que já fechou (a retomada fica no Histórico), e cada recusa tem a sua mensagem.
+- Voltar leva à tela anterior, também a partir de uma tela que falhou ao abrir; sem caminho, vai ao Início.
+- Não provado: a entrega de Continuar numa sessão em segundo plano, ao vivo.

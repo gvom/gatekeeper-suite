@@ -43,6 +43,8 @@
           stoppedPending: 'Ainda falta', stoppedText: 'Diga como seguir (opcional)', stoppedGo: 'Continuar', stoppedEnd: 'Parar aqui',
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
+          stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
+          stoppedWorking: 'Essa sessão já voltou a trabalhar.',
           stoppedConflict: 'A sessão foi fechada no computador ou o pedido já foi resolvido.',
           openDecision: 'Abrir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
@@ -83,6 +85,8 @@
           stoppedPending: 'Still to do', stoppedText: 'Say how to go on (optional)', stoppedGo: 'Continue', stoppedEnd: 'Stop here',
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
+          stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
+          stoppedWorking: 'That session is already working again.',
           stoppedConflict: 'The session was closed on the computer, or the request was already resolved.',
           openDecision: 'Open', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
@@ -351,6 +355,8 @@
   function showFallback(erro, tentarDeNovo) {
     cancelRetry();
     var s = screenNode(); clear(s);
+    // Sem as abas, uma tela contextual que falhou só saía fechando o app.
+    if (currentCtx && NAV_SCREENS.indexOf(currentCtx.screen) === -1) s.appendChild(backLink(currentCtx));
     var kind = (erro && erro.kind) || '';
     s.appendChild(el('p', 'err', typeof erro === 'string' ? erro : L[ERROR_TEXT[kind] || 'errInternal']));
     if (typeof tentarDeNovo === 'function' && kind !== 'expired') {
@@ -386,13 +392,14 @@
   var SCREENS = {};
   window.GK_SCREENS = SCREENS;
 
-  // Fase 1 do redesign (plano pos-Arco-C): link de volta para a Home nas telas contextuais
+  // Fase 1 do redesign (plano pos-Arco-C): link de volta para a tela anterior nas contextuais
   // (plan/question/permission). Nao substitui `tg.close()` — esse continua so em decisao enviada.
   function backLink(ctx) {
     var a = iconLabel('button', 'back', L.back);
     a.className = 'back-link';
     a.type = 'button';
-    a.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: 'home', card: '' }); };
+    // `trail` guarda o contexto inteiro (tela, card e sessão); vazio, o destino é o Início.
+    a.onclick = function () { goBack(ctx); };
     return a;
   }
 
@@ -677,12 +684,14 @@
         h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: valor, text: valor === 'continue' ? campo.value : '' })
           .then(function () {
             showToast(valor === 'continue' ? L.stoppedSent : L.stoppedEnded, 'success');
-            if (currentCtx === ctx) renderScreen({ api: ctx.api, who: ctx.who, screen: 'home', card: '' });
+            if (currentCtx === ctx) goBack(ctx);
           })
           .catch(function (erro) {
             var status = String((erro && erro.message) || '').replace('http_', '');
             continuar.disabled = parar.disabled = false;
-            showToast(status === '409' ? L.stoppedConflict : L.qSendFail + status + ').', 'danger');
+            var motivo = { no_session: L.stoppedClosed, working: L.stoppedWorking, not_open: L.stoppedDone }[erro && erro.code] ||
+              (status === '409' ? L.stoppedConflict : L.qSendFail + status + ').');
+            showToast(motivo, 'danger');
           });
       }
       continuar.onclick = function () { enviar('continue'); };
@@ -925,9 +934,24 @@
     renderScreen(novo);
   }
 
+  // Telas por onde o dono passou desde a última aba; `renderScreen` registra, `goBack` desfaz.
+  var trail = [];
+  function sameScreen(a, b) {
+    return a.screen === b.screen && (a.card || '') === (b.card || '') && (a.session || '') === (b.session || '');
+  }
+  function goBack(ctx) {
+    var antes = trail.pop() || { api: ctx.api, who: ctx.who, screen: 'home', card: '' };
+    currentCtx = null; // voltar não é um passo novo
+    renderScreen(antes);
+  }
+
   function renderScreen(ctx) {
     stopTimers();
     cancelRetry();
+    document.getElementById('foot').hidden = true; // o rodapé é só das telas de falha
+    // Uma aba é o começo do caminho; abrir de novo a mesma tela (nova tentativa) não conta.
+    if (NAV_SCREENS.indexOf(ctx.screen) !== -1) trail = [];
+    else if (currentCtx && !sameScreen(currentCtx, ctx)) trail.push(currentCtx);
     currentCtx = ctx;
     var s = screenNode();
     // Fase 3 do redesign: fade sutil ao trocar de tela — opacidade a 0, troca o conteudo, remove

@@ -245,6 +245,9 @@ HELP_EN: Dict[str, str] = {
     "GATEKEEPER_INSIDE":
         "Internal marker: 1 when the process runs inside the guardian itself. It is the "
         "anti-recursion guard. Do not edit.",
+    "GATEKEEPER_REVIEW_CHILD":
+        "Internal marker: 1 in the process that plan review starts, so it is not treated as one of "
+        "your sessions. Do not edit.",
     "GATEKEEPER_JSON_FORMAT":
         "Asks the backend for a structured JSON answer. Disabling accepts free text, "
         "which increases unreadable answers and discarded decisions.",

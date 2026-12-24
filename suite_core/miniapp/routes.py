@@ -236,7 +236,8 @@ def pending(verified, body: dict) -> Tuple[int, dict]:
     # Fase 11 do redesign de UX (Rodada 2): Home lista TODAS as decisoes pendentes, nao so a mais
     # recente -- list_open() ja devolve a lista completa, mais recente primeiro.
     from . import decision_inbox as inbox
-    abertos = inbox.list_open()
+    from ..stopped_card import answerable
+    abertos = answerable(inbox.list_open())
     cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", ""), "label": c.get("label", "")}
              for c in abertos]
     return 200, {"ok": True, "cards": cards}

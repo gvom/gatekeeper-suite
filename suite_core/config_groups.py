@@ -67,7 +67,7 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     ("guardiao", r"^GATEKEEPER_THIRD_PARTY_", "privacidade"),
     ("guardiao", r"^GATEKEEPER_(CACHE_TTL|SESSION_HISTORY|HOOK_BUDGET"
                  r"|ASYNC_MAX_QUIET_S)$", "sessao"),
-    ("guardiao", r"^GATEKEEPER_(LOG_ENABLED|INSIDE|PROJECT_CWD|SUITE_LAUNCHED_BY)$", "interno"),
+    ("guardiao", r"^GATEKEEPER_(LOG_ENABLED|INSIDE|REVIEW_CHILD|PROJECT_CWD|SUITE_LAUNCHED_BY)$", "interno"),
     ("guardiao", r"^GATEKEEPER_(TIMEOUT|AUTO_FLOOR|FALLBACK|FALLBACK_ENABLED|DENY_AUTO"
                  r"|PARANOID|CONFIDENCE_MIN|CONFIDENCE_MIN_DENY|QUICK_SCORE_HIGH"
                  r"|JSON_FORMAT)$", "decisao"),

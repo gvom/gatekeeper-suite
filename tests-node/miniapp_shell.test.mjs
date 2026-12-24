@@ -227,6 +227,43 @@ test('sessão parada: falha explica a causa e mantém o texto digitado', async (
   await app.botao(/Continuar/).onclick(); await app.esperar()
   assert.equal(app.tela().querySelector('textarea').value, 'use o B')
   assert.ok(!app.botao(/Continuar/).disabled)
+  assert.match(app.doc.body.textContent, /fechada no computador/)
+  assert.doesNotMatch(app.doc.body.textContent, /já foi resolvido/)
+})
+
+const pendente = { pending: () => ({ status: 200, json: { ok: true, cards: [{ id: 'z1', kind: 'session_stopped', sessionId: 's1', label: '' }] } }),
+  'cards/z1': () => ({ status: 200, json: PARADA }) }
+
+test('Voltar leva à tela anterior, não sempre ao Início', async () => {
+  const app = abrirMiniApp({ hash: hash('actions'), rota: backend(pendente) })
+  await app.iniciar()
+  await app.botao(/Sessão parada/).onclick(); await app.esperar()
+  await app.botao(/Voltar/).onclick(); await app.esperar()
+  assert.ok(app.botao(/Sessão parada/), 'não voltou a Ações: ' + app.texto())
+})
+
+test('tela que falhou ao abrir também tem Voltar', async () => {
+  const app = abrirMiniApp({ hash: hash('actions'), rota: backend({ ...pendente, 'cards/z1': () => ({ status: 500, json: {} }) }) })
+  await app.iniciar()
+  await app.botao(/Sessão parada/).onclick(); await app.esperar()
+  assert.ok(app.botao(/Tentar/), app.texto())
+  await app.botao(/Voltar/).onclick(); await app.esperar()
+  assert.ok(app.botao(/Sessão parada/), 'não voltou a Ações: ' + app.texto())
+})
+
+test('Voltar refaz o caminho inteiro e, sem caminho, vai ao Início', async () => {
+  const app = abrirMiniApp({ hash: hash('session_stopped', 'z1'), rota: backend(pendente) })
+  const h = {}
+  app.win.GK_SCREENS.meio = (ctx, root, x) => { h.go = x.go; root.appendChild(x.backLink()); root.appendChild(x.el('p', '', 'MEIO')) }
+  app.win.GK_SCREENS.home = (ctx, root, x) => root.appendChild(x.el('p', '', 'INICIO'))
+  app.win.GK_SCREENS.actions = (ctx, root, x) => { h.go = x.go; root.appendChild(x.el('p', '', 'ACOES')) }
+  await app.iniciar()
+  await app.botao(/Voltar/).onclick(); await app.esperar()
+  assert.match(app.texto(), /INICIO/)
+  app.doc.getElementById('tabs').querySelectorAll('button').find((b) => /Ações/.test(b.textContent)).onclick()
+  h.go('meio'); h.go('meio'); h.go('session_stopped', { card: 'z1' }); await app.esperar()
+  await app.botao(/Voltar/).onclick(); assert.match(app.texto(), /MEIO/)
+  await app.botao(/Voltar/).onclick(); assert.match(app.texto(), /ACOES/)
 })
 
 test('sessão parada já resolvida não oferece botões', async () => {

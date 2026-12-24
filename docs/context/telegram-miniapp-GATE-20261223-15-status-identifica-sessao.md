@@ -36,3 +36,4 @@ O governor usa a contagem total: ela precisa continuar igual.
 - Marcador de chamada em voo com a sessão no nome; a contagem total usada pelo governor não muda.
 - Seletor de sessão fica para a nova tela Status (ticket 10).
 - Gate ao vivo: pendente.
+- Sessão em segundo plano aparecia como "Parada (não verificada)". **Causa (provado):** a tela mostrava o terminal de origem, ocioso, no lugar dela. Agora ela aparece, e o terminal que a estacionou some enquanto ela viver; conferido com o registro real. Limite: sem o diretório de registro, a consulta pela CLI pode mostrar os dois.

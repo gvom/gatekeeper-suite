@@ -24,6 +24,7 @@ from suite_core.run_manifest import ManifestStore  # noqa: E402
 LISTA = "faça:\n1. corrigir o login\n2. criar a tela nova"
 DONO = {"GATEKEEPER_INSIDE": "", "CLAUDE_CODE_ENTRYPOINT": "cli"}
 INTERNAS = ({"GATEKEEPER_INSIDE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"},
+            {"GATEKEEPER_INSIDE": "", "CLAUDE_CODE_ENTRYPOINT": "cli", "GATEKEEPER_REVIEW_CHILD": "1"},
             {"GATEKEEPER_INSIDE": "", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
 
 
@@ -65,6 +66,20 @@ class SessaoInternaTests(unittest.TestCase):
             self.assertIn("AskUserQuestion", self.roda(inicio.main, DONO))
             for env in INTERNAS:
                 self.assertEqual(self.roda(inicio.main, env), "")
+
+    def test_revisor_de_plano_se_marca_sem_trocar_a_identidade(self):
+        from plan_review import reviewers
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), mock.patch("subprocess.run") as run:
+            run.return_value.stdout, run.return_value.returncode = b"", 0
+            try:
+                reviewers._run_subprocess(["claude", "-p"], b"", 1.0)
+            finally:
+                env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GATEKEEPER_REVIEW_CHILD"], env["CLAUDE_CODE_ENTRYPOINT"]), ("1", "cli"))
+
+    def test_marca_do_revisor_nao_desliga_trava_nenhuma(self):
+        for porteiro in ("gatekeeper/gatekeeper.py", "governor_barrier.py", "plan_mutation_gate.py"):
+            self.assertNotIn("GATEKEEPER_REVIEW_CHILD", (ROOT / porteiro).read_text(encoding="utf-8"), porteiro)
 
 
 if __name__ == "__main__":

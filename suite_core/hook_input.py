@@ -8,8 +8,11 @@ import sys
 def unattended() -> bool:
     """`claude -p` ou a análise do próprio guardião: não é sessão do dono, não há o que cobrar nem perguntar.
 
-    A política gerenciada carrega os ganchos também nesses processos, e o texto deles estragava a resposta."""
-    return os.environ.get("GATEKEEPER_INSIDE") == "1" or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+    A política gerenciada carrega os ganchos também nesses processos, e o texto deles estragava a resposta.
+    Só os registradores perguntam isto: as travas de comando e de arquivo valem em qualquer processo."""
+    if "1" in (os.environ.get("GATEKEEPER_INSIDE"), os.environ.get("GATEKEEPER_REVIEW_CHILD")):
+        return True
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
 
 
 def read_stdin() -> str:

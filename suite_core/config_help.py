@@ -118,6 +118,9 @@ _GUARDIAO = {
     "GATEKEEPER_INSIDE":
         "Marcador interno: vale 1 quando o processo roda dentro do próprio guardião. E a guarda "
         "anti-recursão. Não edite.",
+    "GATEKEEPER_REVIEW_CHILD":
+        "Marcador interno: vale 1 no processo que a revisão de planos abre, para ele não ser tratado "
+        "como uma sessão sua. Não edite.",
     "GATEKEEPER_PROJECT_CWD":
         "Diretório do projeto, injetado a cada evento pelo hardener. E o que permite a política por "
         "projeto ser lida do lugar certo. Não edite a mao.",

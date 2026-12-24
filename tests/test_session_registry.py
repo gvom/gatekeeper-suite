@@ -22,12 +22,12 @@ VERIFIED = VerifiedInitData(user_id=1, auth_date=1)
 
 
 def registra(base: Path, sid: str, *, pid=None, status="idle", entrypoint="cli",
-             kind="interactive", cwd="C:\\proj", proc_start=None, started=1000):
+             kind="interactive", cwd="C:\\proj", proc_start=None, started=1000, **extra):
     pasta = base / "sessions"
     pasta.mkdir(parents=True, exist_ok=True)
     pid = os.getpid() if pid is None else pid
     dados = {"pid": pid, "sessionId": sid, "cwd": cwd, "startedAt": started, "kind": kind,
-             "entrypoint": entrypoint, "name": "n-" + sid, "status": status}
+             "entrypoint": entrypoint, "name": "n-" + sid, "status": status, **extra}
     if proc_start is not None:
         dados["procStart"] = proc_start
     (pasta / f"{pid}-{sid}.json").write_text(json.dumps(dados), encoding="utf-8")
@@ -61,11 +61,22 @@ class RegistryTests(_Base):
         registra(self.tmp, "reusada", proc_start="1")
         self.assertEqual(reg.live_sessions(), [])
 
-    def test_sessoes_de_sdk_e_background_ficam_de_fora(self):
+    def test_sessoes_de_sdk_ficam_de_fora(self):
         registra(self.tmp, "sdk", entrypoint="sdk-cli")
-        registra(self.tmp, "bg", kind="background")
+        registra(self.tmp, "sdk-bg", entrypoint="sdk-cli", kind="bg")
         registra(self.tmp, "term")
         self.assertEqual([s.session_id for s in reg.live_sessions()], ["term"])
+
+    def test_segundo_plano_aparece_no_lugar_do_terminal_que_o_estacionou(self):
+        registra(self.tmp, "origem", parkedJobId="j1")
+        registra(self.tmp, "job", kind="bg", status="busy", jobId="j1")
+        self.assertEqual([(s.session_id, s.status) for s in reg.live_sessions()], [("job", "busy")])
+        self.assertIsNotNone(reg.find("job"))
+
+    def test_terminal_volta_quando_o_segundo_plano_acaba(self):
+        registra(self.tmp, "origem", parkedJobId="j1")
+        registra(self.tmp, "job", kind="bg", jobId="j1", pid=987_654_321)
+        self.assertEqual([s.session_id for s in reg.live_sessions()], ["origem"])
 
     def test_pasta_oculta_por_config(self):
         registra(self.tmp, "obs", cwd="C:\\Users\\x\\.claude-mem\\observer-sessions")
@@ -75,10 +86,11 @@ class RegistryTests(_Base):
     def test_sem_diretorio_cai_no_claude_agents(self):
         saida = mock.Mock(stdout=json.dumps([
             {"pid": 5, "sessionId": "via-cli", "kind": "interactive", "status": "busy", "cwd": "c"},
-            {"sessionId": "bg", "kind": "background", "state": "blocked"}]))
+            {"pid": 6, "sessionId": "bg", "kind": "background", "status": "idle", "cwd": "c"},
+            {"sessionId": "sem-processo", "kind": "background", "state": "blocked"}]))
         with mock.patch.object(reg, "_claude_binary", return_value="claude"):
             sessoes = reg.live_sessions(run=lambda *a, **k: saida)
-        self.assertEqual([(s.session_id, s.status) for s in sessoes], [("via-cli", "busy")])
+        self.assertEqual([(s.session_id, s.status) for s in sessoes], [("via-cli", "busy"), ("bg", "idle")])
 
     def test_find_recusa_id_com_caminho(self):
         registra(self.tmp, "ok")

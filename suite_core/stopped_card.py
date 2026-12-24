@@ -106,6 +106,16 @@ def open_card(session_id: str) -> str:
                  if c.get("kind") == KIND and c.get("sessionId") == session_id), "")
 
 
+def answerable(cards: list) -> list:
+    """Sem os cards de sessao que ja fechou: Continuar neles nao teria a quem chegar. A retomada dessa
+    sessao fica no Historico."""
+    if not any(c.get("kind") == KIND for c in cards):
+        return cards
+    from . import session_registry
+    vivas = {s.session_id for s in session_registry.live_sessions()}
+    return [c for c in cards if c.get("kind") != KIND or c.get("sessionId") in vivas]
+
+
 def close_for(session_id: str) -> None:
     """O dono respondeu no terminal: o card nao espera mais nada."""
     aberto = open_card(session_id)
@@ -158,7 +168,7 @@ def resolve(card_id: str, value: str, *, text: str = "", actor: str = "") -> Tup
             return False, "no_session"
         if viva.status == "busy":
             decision_inbox.close(card_id)
-            return False, "not_open"
+            return False, "working"
     if not decision_inbox.answer(card_id, {"value": value, "text": text}, actor):
         return False, "not_open"
     decision_inbox.take(card_id)
@@ -195,6 +205,7 @@ def answer_callback(query: dict, chat_id: str, transport: Callable) -> bool:
         "continued": tr("▶ Enviado. A sessão continua em instantes.", "▶ Sent. The session continues in a moment."),
         "stopped": tr("⏹ Certo, a sessão fica parada.", "⏹ Done, the session stays stopped."),
         "no_session": tr("Essa sessão já foi fechada no computador.", "That session was closed on the computer."),
+        "working": tr("Essa sessão já voltou a trabalhar.", "That session is already working again."),
         "no_card": tr("Este pedido já venceu.", "This request has expired."),
         "not_open": tr("Este pedido já foi resolvido.", "This request was already resolved."),
     }
