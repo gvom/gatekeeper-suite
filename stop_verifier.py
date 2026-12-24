@@ -673,7 +673,9 @@ def main(stdin_text: Optional[str] = None) -> int:
     except Exception:
         pass
     try:
-        from suite_core.hook_input import read_stdin
+        from suite_core.hook_input import read_stdin, unattended
+        if unattended():
+            return 0
         bruto = read_stdin() if stdin_text is None else stdin_text
         payload = json.loads(bruto or "{}")
     except Exception:

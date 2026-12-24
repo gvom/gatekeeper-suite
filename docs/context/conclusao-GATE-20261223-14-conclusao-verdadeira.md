@@ -56,3 +56,5 @@ Insistir à toa quando a lista é só contexto. Limite de 2 devoluções.
 - Dispensar todos os itens de uma lista não gera "Concluída".
 - Limite conhecido: código gravado por um script (sem redirecionamento, `sed -i`, `tee`, `cp`) não é visto como edição. Leitura de um transcript de 18 MB leva cerca de 2 s.
 - Conferência final (`31ba099`): um hash só prova a fase se o commit foi criado nesta execução; antes, qualquer sequência hexadecimal servia.
+- Achado depois da reinstalação: a análise do guardião roda um `claude -p`, e no modo hardened os ganchos valem também ali. O prompt dela tem listas, então o controle de itens as abria e o Stop a devolvia; a resposta passava a falar de fases e virava negativa sem sentido. O aviso de `AskUserQuestion` do SessionStart também entrava. Os três ganchos agora ignoram a análise interna e `claude -p`.
+- Pendente: marcar do mesmo jeito o processo da revisão de planos (`plan_review/reviewers.py`).

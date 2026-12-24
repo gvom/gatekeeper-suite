@@ -44,6 +44,8 @@ Um projeto pode fixar o modo no arquivo `.gatekeeper-suite.json` (`gatekeeper-su
 
 Cada bloco parte de uma instalação padrão. Rode os comandos no seu terminal: o agente não pode mudar a configuração por você.
 
+Se o terminal não reconhecer `gatekeeper-suite` (instalação pelo repositório, sem npm), use no lugar `python suite_cli.py`, de dentro da pasta do repositório.
+
 ### Quero segurança e estou no computador
 
 Fique no modo Manual. Nada a configurar. Para ser mais rígido quando a análise falha:

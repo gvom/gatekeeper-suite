@@ -29,7 +29,8 @@ def main(stdin_text=None) -> int:
     # P07: interruptor mestre — dono desligou a suite; passthrough imediato.
     try:
         from suite_core.kill_switch import suite_disabled
-        if suite_disabled():
+        from suite_core.hook_input import unattended
+        if suite_disabled() or unattended():
             return 0
     except Exception:
         pass

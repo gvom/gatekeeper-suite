@@ -1,7 +1,15 @@
 """Entrada dos hooks. O Claude Code manda JSON em UTF-8; no Windows, `sys.stdin.read()` usaria cp1252."""
 from __future__ import annotations
 
+import os
 import sys
+
+
+def unattended() -> bool:
+    """`claude -p` ou a análise do próprio guardião: não é sessão do dono, não há o que cobrar nem perguntar.
+
+    A política gerenciada carrega os ganchos também nesses processos, e o texto deles estragava a resposta."""
+    return os.environ.get("GATEKEEPER_INSIDE") == "1" or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
 
 
 def read_stdin() -> str:

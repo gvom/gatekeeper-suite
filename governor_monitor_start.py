@@ -57,6 +57,9 @@ def main() -> int:
         pass
 
     try:
+        from suite_core.hook_input import unattended
+        if unattended():
+            return 0  # a instrucao fala com o agente do dono
         from suite_core.instructions import session_context
         contexto = "\n\n".join(t for t in (session_context(), _linked_context()) if t)
         # `ensure_ascii=True`: este stdout é lido como JSON e o console do Windows é cp1252. O texto
