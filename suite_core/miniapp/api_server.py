@@ -484,9 +484,16 @@ def main() -> int:
     except OSError as erro:
         log(f"[MINIAPP] bind falhou: {type(erro).__name__}")
         return 1
+    from .local_api import LocalApi
+    painel = LocalApi(log=log)
+    try:
+        painel.start()
+    except OSError as erro:
+        log(f"[PANEL] bind falhou: {type(erro).__name__}")  # sem painel, a Mini App segue
     try:
         servidor.serve_forever()
     finally:
+        painel.stop()
         servidor.stop()
     return 0
 

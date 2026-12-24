@@ -150,18 +150,27 @@ O instalador completo ainda oferece, para o governor, **relaxed**: pausa em 98%,
 
 Onde mudar: `gatekeeper-suite configure --set CHAVE=VALOR`, `/config` no bot ou **Configurações** na Mini App. Algumas chaves só mudam no computador; a referência diz quais. `configure --list` mostra os valores atuais, e `configure --find termo` procura.
 
+### Quero acompanhar sem sair do Claude Code
+
+Digite `/gatekeeper`. Abre o painel ao lado da conversa, na tela Início: uso, sessões abertas e pendências. O botão **Configurações** mostra as chaves principais. `/gatekeeper` de novo, ou **Minimizar**, fecha o painel e deixa só a faixa acima do prompt. `/gatekeeper faixa` esconde ou mostra a faixa.
+
+- O painel altera só avisos, idioma e espelhamento. As outras chaves aparecem com o valor atual e se mudam na Mini App ou com `configure`.
+- Precisa do serviço da Mini App ligado (`GATEKEEPER_MINIAPP_ENABLED`). Em terminal estreito, aparece acima do prompt.
+- Quando o pedido de permissão também está no Telegram, o motivo do Gatekeeper aparece acima do pedido no terminal.
+- Duas sessões que editam o mesmo arquivo em 30 minutos geram um aviso no terminal e no Telegram. Worktrees diferentes não contam.
+
 ## Onde fazer cada coisa
 
 | Função | Terminal | Chat do Claude Code | Bot | Mini App |
 |---|---|---|---|---|
 | Responder pedidos e planos | na própria janela | na própria janela | sim | sim, com edição do plano |
-| Ver sessões | `sessions` | `gk status` | `/sessions` | tela inicial |
+| Ver sessões | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | tela inicial |
 | Pausar e retomar | `sessions pause`, `sessions resume` | — | `/sessions` | tela inicial |
 | Trocar o modo | `sessions mode` | `gk auto` | `/mode` | tela inicial |
 | Mandar um pedido à sessão | na própria janela | na própria janela | — | tela inicial |
 | Histórico e retomada | `claude --resume` | — | — | Histórico |
 | Vincular sessões | `link` | a sessão sugere papéis | — | tela inicial |
-| Configurar | `configure` | — | `/config` | Configurações |
+| Configurar | `configure` | `/gatekeeper` (avisos, idioma, espelhamento) | `/config` | Configurações |
 | Diagnóstico e reparo | `doctor`, `repair`, `rollback` | — | — | Status (só leitura) |
 | Desligar tudo | `disable`, `enable` | — | — | — |
 
@@ -193,6 +202,7 @@ gatekeeper-suite explain "o comando"
 | Sessão pausada sem você pedir | O governor viu o limite perto | `gatekeeper-suite governor status` mostra quando volta |
 | Mudou a configuração e nada aconteceu | Chave que exige reinício, ou variável de ambiente por cima | `configure --set` avisa nos dois casos |
 | Suíte com comportamento estranho depois de atualizar | Hooks antigos nas sessões abertas | `/reload-plugins` ou abra a sessão de novo; depois `gatekeeper-suite doctor` |
+| `/gatekeeper` diz que o serviço está parado | A API da Mini App não está no ar | `gatekeeper-suite miniapp status` |
 
 ## Limites
 

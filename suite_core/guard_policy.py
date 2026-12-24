@@ -54,7 +54,7 @@ _CODE_WRITES = re.compile(
 _STATE_MODULES = re.compile(
     r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
     r"decision_inbox|stopped_card|session_outcome|session_history|session_commands|sessions_ui|miniapp\.routes\w*|routes_sessions|"
-    r"link_state|link_protocol|link_roles|link_context|link_files|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
+    r"link_state|link_protocol|link_roles|link_context|link_files|local_api|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
     r"import\s+(?:un)?install)\b")
 
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.

@@ -1,6 +1,6 @@
 # GATE-20261223-05 — Compatibilidade com as versões novas do Claude Code
 
-**Estado:** aberto. **Fase:** 0 e 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 0 e 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -63,6 +63,15 @@ hooks `command` não mudaram.
 
 ## Execução
 
-- Baseline vermelha: pendente.
+- Baseline vermelha: `tests/test_doctor_git_bash_r12.py` falhava (função ausente). Os dois testes do inbox em `tests-node/mod_session.test.mjs` foram escritos depois do código.
+- Entregue na Fase 11: `$.fs.remove` na inbox; play com o turno em andamento usa `wait:false`; `session.state` diz se há turno; `engines["claude-code"] >= 2.1.333`; `doctor` confere o Git Bash. O arquivo `governor_inflight_end.py` ausente já era apontado pelo `doctor`.
 - Commit: pendente.
 - Gate ao vivo: pendente.
+
+### Adotar, sem entrega, com motivo
+
+| Item | Motivo |
+|---|---|
+| Hook `Interrupt` | O formato do evento não foi medido; Esc depende de uma pessoa no terminal. Entra na sonda ao vivo da Fase 0 |
+| `model` e contexto nos hooks | A tela Status mostra uso por conta e sessão; modelo por sessão não muda nenhuma decisão do dono |
+| `quota_auto_resume_*` | O governor já pausa antes do limite e retoma. Dois mecanismos de retomada para a mesma sessão podem enviar o pedido em dobro |

@@ -71,6 +71,7 @@ function fakeApi({ files, key = KEY, interactive = true, sessionId = SID }) {
       list: async () => Object.keys(files).map((name) => ({ name, kind: 'file' })),
       read: async (p) => (p.endsWith('gatekeeper_secret.key') ? key : files[p.split('/').pop()]),
       write: async () => {},
+      remove: async (p) => { delete files[p.split('/').pop()] },
     },
     clock: { now: async () => 1000000, every: (_ms, fn) => { tick = fn } },
     store: { get: async (k) => store[k], set: async (k, v) => { store[k] = v } },
@@ -241,4 +242,23 @@ test('session.start repetido: só o ciclo novo lê o inbox', async () => {
   await f.start(); await f.start()
   await ciclos[0](); assert.equal(leituras, 0, 'o ciclo velho ainda lê')
   await ciclos[1](); assert.ok(leituras > 0, 'o ciclo novo não lê')
+})
+
+test('play com o turno em andamento entra nele; parado, abre um turno do dono', async () => {
+  const f = fakeApi({ files: { 'a.json': JSON.stringify(await entry()) } })
+  await f.start()
+  f.handlers['session.state'](f.$, { status: 'busy' }, (e) => e)
+  await f.tick()
+  assert.deepEqual(f.submitted[0], { text: 'continue', asUser: true, wait: false })
+  const g = fakeApi({ files: { 'a.json': JSON.stringify(await entry()) } })
+  await g.start(); await g.tick()
+  assert.deepEqual(g.submitted[0], { text: 'continue', asUser: true })
+})
+
+test('entrada entregue ou vencida sai do inbox; a inválida recente fica', async () => {
+  const files = { 'a.json': JSON.stringify(await entry()), 'b.json': JSON.stringify(await entry({ ts: 1, nonce: 'b'.repeat(32) })),
+    'c.json': JSON.stringify(await entry({ mac: '0'.repeat(64), nonce: 'c'.repeat(32) })) }
+  const f = fakeApi({ files })
+  await f.start(); await f.tick()
+  assert.deepEqual(Object.keys(files), ['c.json'])
 })

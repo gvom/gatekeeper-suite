@@ -11,6 +11,8 @@ resposta; arquivo ilegivel vira None.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -63,6 +65,12 @@ def _rotulo(dados: dict) -> str:
     """Nome do arquivo do plano: distingue dois planos da mesma sessao sem expor o texto."""
     caminho = str((dados.get("payload") or {}).get("plan_file_path") or "")
     return re.split(r"[\\/]", caminho)[-1][:80]
+
+
+def input_hash(entrada: object) -> str:
+    """Resumo da entrada da ferramenta: liga o card ao pedido que o terminal mostra."""
+    texto = json.dumps(entrada, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(texto.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def post_card(kind: str, payload: dict, options: list, ttl_s: float, *, base_dir=None,

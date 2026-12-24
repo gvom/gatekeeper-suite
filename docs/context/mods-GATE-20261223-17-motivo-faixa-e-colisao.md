@@ -1,6 +1,6 @@
 # GATE-20261223-17 — Funcionalidades novas com mods
 
-**Estado:** aberto. **Fase:** 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; pendente de gate ao vivo. **Fase:** 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -40,6 +40,9 @@ Ruído. Um aviso por arquivo e par de sessões.
 
 ## Execução
 
-- Baseline vermelha: pendente.
+- Baseline vermelha: `tests/test_file_collision_r12.py` não coletava (módulo ausente).
+- **Colisão** ficou no gancho `PostToolUse` que já roda em segundo plano, e não no mod: tem o canal do Telegram e não depende da API. No terminal, quem mostra é a faixa: a saída de gancho assíncrono vai para o modelo, não para o dono (achado da revisão). Só avisa depois da edição; não bloqueia.
+- **Motivo**: vem do card de permissão aberto com a mesma ferramenta e a mesma entrada. Sem card (pedido só no terminal), o próprio Claude Code já mostra o motivo do gancho; repetir seria ruído.
+- **Faixa**: some sem a API, durante uma pesquisa do Claude Code e com `/gatekeeper faixa`.
 - Commit: pendente.
-- Gate ao vivo: pendente.
+- Gate ao vivo: pendente. Falta ver a faixa, o motivo e o aviso de colisão num terminal de verdade.

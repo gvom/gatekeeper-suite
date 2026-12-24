@@ -315,6 +315,7 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         items.extend(_miniapp_items(env))
 
     items.extend(_manifest_items())
+    items.extend(_git_bash_items(env))
     items.extend(_observability_items())
     items.extend(_plan_review_items())
 
@@ -499,6 +500,25 @@ def _miniapp_items(env) -> list:
                                    "Normal for up to 90s after the API starts. If it persists, check "
                                    "miniapp.log and the public URL (GATEKEEPER_MINIAPP_API_URL / tunnel).")))
     return itens
+
+
+def _git_bash_items(env, *, windows: bool = os.name == "nt") -> list:
+    """No Windows os ganchos rodam no Git Bash. Desde a 2.1.299, sem ele o Claude Code recusa a ferramenta."""
+    if not windows:
+        return []
+    fixado = str(env.get("CLAUDE_CODE_GIT_BASH_PATH") or os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or "")
+    git = shutil.which("git")
+    candidatos = [fixado] if fixado else [
+        *([os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe")] if git else []),
+        r"C:\Program Files\Git\bin\bash.exe"]
+    achado = next((c for c in candidatos if os.path.isfile(c)), "")
+    if achado:
+        return [HealthItem("git_bash", "ok", achado)]
+    return [HealthItem("git_bash", "error",
+                       tr("Git Bash não encontrado: o Claude Code recusa as ferramentas que têm gancho",
+                          "Git Bash not found: Claude Code refuses the tools that have hooks"),
+                       tr("Instale o Git para Windows ou aponte CLAUDE_CODE_GIT_BASH_PATH para o bash.exe.",
+                          "Install Git for Windows or point CLAUDE_CODE_GIT_BASH_PATH to bash.exe."))]
 
 
 def _manifest_items() -> list:

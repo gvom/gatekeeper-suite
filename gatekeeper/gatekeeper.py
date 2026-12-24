@@ -9551,6 +9551,7 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
             "reason": redact(str(reason))[:300], "text": _card_text(text),
             "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
+            "input_hash": inbox.input_hash((_PERMISSION_CALL["event"] or {}).get("tool_input")),
         }, list(_MINIAPP_PERMISSION_CODES), _human_wait(), session_id=session_id)
         _dual_note(card=card.id)
         return card.id
