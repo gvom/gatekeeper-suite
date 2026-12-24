@@ -1,6 +1,6 @@
 # GATE-20261223-26 — Bot inalcançável vai direto ao terminal
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 4. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12. **Fase:** 4. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

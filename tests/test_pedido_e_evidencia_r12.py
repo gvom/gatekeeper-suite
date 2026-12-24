@@ -24,6 +24,16 @@ class ItensTests(unittest.TestCase):
                       "- [ ] escrever o teste\n- [x] já feito antes\n- [ ] rodar a suíte toda"):
             self.assertEqual(len(request_items.extract(texto)), 2, texto)
 
+    def test_lista_numa_linha_so(self):
+        """Pedido real de 24/12 pela Mini App: a sessao parou sem o terceiro item e ninguem cobrou."""
+        self.assertEqual(request_items.extract("Faça três itens: 1. diga o nome da branch atual. 2. diga o último "
+                                               "commit. 3. conte os arquivos da pasta docs/context."),
+                         ["diga o nome da branch atual.", "diga o último commit.",
+                          "conte os arquivos da pasta docs/context."])
+        for texto in ("suba da versão 2. depois teste a 3. agora", "abra o item 1. e corrija", "use 1.5 e 2.5 no ajuste",
+                      "compare 1. api 2. web"):
+            self.assertEqual(request_items.extract(texto), [], texto)
+
     def test_o_que_nao_e_lista_de_tarefa(self):
         for texto in ("corrija o login", "1. só um item aqui", "/plan\n1. fazer isto\n2. fazer aquilo",
                       "veja:\n```\n1. linha de log\n2. outra linha\n```", "nestes arquivos:\n- a.py\n- b.py\n- c.py",

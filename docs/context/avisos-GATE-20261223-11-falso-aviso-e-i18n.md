@@ -1,6 +1,6 @@
 # GATE-20261223-11 — Aviso falso "needs your permission" e i18n
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; correção de 24/12 pendente de gate. **Fase:** 3. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -40,3 +40,4 @@ Calar um aviso real. Por isso não se suprime só por ser autônomo.
 - Continuam em português, de propósito: prompts e textos lidos pelo modelo, log, telemetria e motivos de infraestrutura comparados por texto.
 - Os textos de ajuda e as descrições das configurações ganharam acentuação.
 - Gate ao vivo: pendente.
+- Gate ao vivo, 24/12: aviso falso às 01:39, logo depois de a pergunta ser respondida no terminal. O hook fechava a chamada como "sobrou para o dono". Agora a resposta no terminal conta como resolvida. O aviso das 02:24, na volta da hibernação, era verdadeiro: a pergunta seguia aberta no terminal.

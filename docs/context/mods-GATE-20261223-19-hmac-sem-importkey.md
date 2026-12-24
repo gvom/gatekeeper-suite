@@ -1,6 +1,6 @@
 # GATE-20261223-19 — `crypto.subtle.importKey is not a function`
 
-**Estado:** implementado, pendente de gate. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12. **Fase:** 2. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

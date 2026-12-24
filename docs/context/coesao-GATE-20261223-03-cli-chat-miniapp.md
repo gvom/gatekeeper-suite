@@ -1,6 +1,6 @@
 # GATE-20261223-03 — Coesão entre CLI, chat e Mini App
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12 no bot. **Fase:** 12. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

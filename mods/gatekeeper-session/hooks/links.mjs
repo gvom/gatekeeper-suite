@@ -13,7 +13,7 @@ const MAX_LOCAL_FILE = 4 * 1024 * 1024
 const MAX_BODY = 16 * 1024
 const MAX_MINUTES = 24 * 60
 const PAIRS = [['executor', 'planner'], ['backend', 'frontend'], ['gatekeeper', 'project'], ['free', 'free']]
-const PRIVATE_FILE = /gatekeeper_secret|qwen_guardian_secret|gatekeeper-suite[\\/]|(^|[\\/])\.env(\.|$)|(^|[\\/])id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|key|p12|pfx|jks)$|credentials(\.json)?$/i
+const PRIVATE_FILE = /gatekeeper_secret|qwen_guardian_secret|[\\/]\.claude[\\/]gatekeeper-suite[\\/]|(^|[\\/])\.env(\.|$)|(^|[\\/])id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|key|p12|pfx|jks)$|credentials(\.json)?$/i
 
 const TEXTS = {
   pt: {
@@ -279,12 +279,20 @@ async function hasSecret($, ctx, text) {
   return !patterns.length || patterns.some((p) => new RegExp(p.source, p.flags).test(text))
 }
 
+const flat = (p) => { const s = p.replace(/\\/g, '/').replace(/\/+$/, ''); return /^[a-z]:/i.test(s) ? s.toLowerCase() : s }
+
 async function insideProject($, realPath) {
   const cwd = String((await $.session.cwd()) || '')
   const root = cwd && (await $.fs.stat(cwd, { resolve: true })).realPath
   if (!root) return false
-  const flat = (p) => { const s = p.replace(/\\/g, '/').replace(/\/+$/, ''); return /^[a-z]:/i.test(s) ? s.toLowerCase() : s }
   return flat(realPath).startsWith(flat(root) + '/')
+}
+
+// The installed state, wherever CLAUDE_CONFIG_DIR puts it; a repository of the same name is not it.
+async function isPrivate($, ctx, path, realPath) {
+  if (PRIVATE_FILE.test(path) || PRIVATE_FILE.test(realPath)) return true
+  const base = (await $.fs.stat(ctx.base, { resolve: true })).realPath
+  return !base || flat(realPath).startsWith(flat(base) + '/gatekeeper-suite/')
 }
 
 export async function sendFile($, ctx, link, input) {
@@ -297,7 +305,7 @@ export async function sendFile($, ctx, link, input) {
   if (typeof input.path !== 'string' || !input.path) return say(ctx, 'bad_input')
   const stat = await $.fs.stat(input.path, { resolve: true })
   if (stat.kind !== 'file' || !stat.realPath) return say(ctx, 'bad_input')
-  if (PRIVATE_FILE.test(input.path) || PRIVATE_FILE.test(stat.realPath)) return say(ctx, 'private_file')
+  if (await isPrivate($, ctx, input.path, stat.realPath)) return say(ctx, 'private_file')
   // Leaving this computer: a peer must not be able to ask for any file of the disk.
   if (link.kind !== 'local' && !(await insideProject($, stat.realPath))) return say(ctx, 'outside')
   if (stat.size > (link.kind === 'local' ? MAX_LOCAL_FILE : MAX_FILE)) return say(ctx, 'too_large')

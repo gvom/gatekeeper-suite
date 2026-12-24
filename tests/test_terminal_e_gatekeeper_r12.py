@@ -303,6 +303,22 @@ class LimpezaTests(Base):
         self.assertNotEqual(status, 200, "clique tardio nao decide nada")
         self.assertTrue((self.tmp / "gatekeeper-suite" / "stale-buttons" / "42.json").exists())
 
+    def test_resposta_no_terminal_nao_gera_aviso_de_terminal_esperando(self):
+        """24/12, 01:39: o aviso foi calado durante a espera e saiu logo depois da resposta."""
+        from suite_core import permission_watch
+        entrada = {"questions": PERGUNTAS}
+        self.grava({"type": "tool_use", "id": "x1", "name": "AskUserQuestion", "input": entrada})
+
+        def ao_ler(n):
+            if n == 1:
+                self.assertTrue(permission_watch.should_silence("s1"))
+            if n == 2:
+                self.grava({"type": "tool_result", "tool_use_id": "x1"})
+        self.bot(ao_ler=ao_ler)
+        with mock.patch.object(gk, "_notify_terminal_waiting") as aviso:
+            self.assertEqual(self.roda(self.evento(tool="AskUserQuestion", entrada=entrada)), {})
+        aviso.assert_not_called()
+
     def test_sessao_fechada_encerra_a_espera(self):
         with mock.patch.object(ds.LocalAnswer, "_live", side_effect=[True, False]):
             self.assertTrue(ds.LocalAnswer(self.evento()).given())

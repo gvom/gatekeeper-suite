@@ -1,6 +1,6 @@
 # GATE-20261223-23 — Responder no terminal ou no Gatekeeper, ao mesmo tempo
 
-**Estado:** implementado, desligado por padrão; celular primeiro provado ao vivo em 24/12; terminal primeiro e limite de 96 h pendentes de gate. **Fase:** 6. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado, desligado por padrão; provado ao vivo em 24/12 nos dois sentidos; limite de 96 h pendente de gate. **Fase:** 6. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -45,5 +45,5 @@ Alto: caminho de aprovação. Flag desligada até o gate.
 - Gate ao vivo: pendente. Ligar a chave, abrir sessão nova e conferir: permissão, pergunta e plano, respondendo primeiro no celular e depois primeiro no terminal; se o plano aprovado no celular começa a executar; se o limite de 96 h é aceito.
 - Revisão de segurança: bloqueou a primeira versão. Uma resposta dada no celular era reaproveitada pela próxima pergunta ou comando igual, sem perguntar. Agora cada espera é um pedido próprio, e nada é herdado. Corrigidos também: interação presa no manifesto, limpeza dependente só do monitor, clique em plano já trocado, plano sem o hook novo instalado.
 - Limite conhecido: ao tocar em Auto revisar, um plano que o painel corrigiu é executado na versão corrigida, enquanto o diálogo mostrava a anterior. Só acontece com autoridade dada pelo modo autônomo.
-- **Gate ao vivo, 24/12:** pergunta, permissão e plano respondidos no celular fecham no terminal; o plano aprovado na Mini App começou a executar sozinho. Falta responder primeiro no terminal.
+- **Gate ao vivo, 24/12:** pergunta, permissão e plano respondidos no celular fecham no terminal; o plano aprovado na Mini App começou a executar sozinho. Pergunta respondida no terminal fechou no celular.
 - **Defeito achado no gate:** uma pergunta sem resposta por 7 min foi bloqueada (`timed out; blocking because onFailure is "block"`). Ligar a chave só atualiza o limite no `settings.json`; a política gerenciada ficou com os 437 s da instalação, e o hook esperava além disso. Agora `dual_surface.wait_s()` lê o limite instalado e sai 60 s antes, com o diálogo ainda aberto, e a gravação da chave avisa que é preciso reinstalar. Testes: `LimiteInstaladoTests`.

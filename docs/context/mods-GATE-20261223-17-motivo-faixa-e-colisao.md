@@ -1,6 +1,6 @@
 # GATE-20261223-17 — Funcionalidades novas com mods
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** provado ao vivo em 24/12. **Fase:** 11. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 

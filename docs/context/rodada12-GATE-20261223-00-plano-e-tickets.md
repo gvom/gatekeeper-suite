@@ -74,7 +74,7 @@ Precisa do dono, em sessão isolada, sem tocar na instalação. Resultado regist
 
 ## Gate ao vivo
 
-Fazer depois de reinstalar e abrir sessões novas. Nada aqui foi visto funcionando fora dos testes.
+Fazer depois de reinstalar e abrir sessões novas. Resultado de cada um logo abaixo da tabela.
 
 | # | O que fazer | O que deve acontecer | Tickets |
 |---|---|---|---|
@@ -97,3 +97,29 @@ Fazer depois de reinstalar e abrir sessões novas. Nada aqui foi visto funcionan
 | 17 | Editar o mesmo arquivo em duas sessões | Um aviso no terminal e no Telegram | 17 |
 | 18 | Usar `/sessions` e `/mode` no bot | Os botões mudam a sessão certa | 03 |
 | 19 | Esperar 24 h com as duas tarefas do OmniRoute ocultas (feito em 23/12) | Nenhuma janela de PowerShell | 22 |
+
+### Resultado em 24/12
+
+| # | Resultado | O que ficou de fora |
+|---|---|---|
+| 1 | Passou pelo menu | Botão antigo do chat |
+| 2 | Passou: aberto em Ações, Executar, execução começou sozinha | Editar o plano pelo celular não foi confirmado |
+| 3 | Passou na sessão parada | Sessão trabalhando |
+| 4 | Passou | |
+| 5 | Pendente | Precisa de PR e ticket reais |
+| 6 | Passou | |
+| 7 | Falhou e foi corrigido | Repetir depois de reinstalar |
+| 8 | Pendente | Precisa de uma pausa por uso ativa |
+| 9 | Passou: a pergunta seguiu respondível no terminal | |
+| 10 | Falhou e foi corrigido | Repetir depois de reinstalar |
+| 11 | Passou; Voltar leva a Ações | Sessão em segundo plano |
+| 12 | Passou: a sessão aparece ativa no Início | Tempo de atualização não medido |
+| 13 | Passou no celular (pergunta, permissão, plano) e no terminal (pergunta) | Limite de 96 h |
+| 14 | Passou | |
+| 15 | Pedido, resposta e produção passaram; arquivo falhou e foi corrigido | Repetir o arquivo; dois computadores |
+| 16 | Passou | Terminal estreito não confirmado |
+| 17 | Passou: Telegram na hora, faixa do terminal em alguns segundos | |
+| 18 | Passou | |
+| 19 | Pendente | Termina em 24/12 à noite |
+
+Defeitos achados aqui e corrigidos no mesmo dia: espera além do limite instalado (23), aviso falso depois de responder no terminal (11), lista numa linha só (14), arquivo do repositório recusado no vínculo (24), exemplos do manual sem `--advanced` (02).

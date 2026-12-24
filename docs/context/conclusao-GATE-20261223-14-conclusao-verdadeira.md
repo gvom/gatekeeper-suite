@@ -1,6 +1,6 @@
 # GATE-20261223-14 — Implementação dada como completa sem estar
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** implementado; correção de 24/12 pendente de gate. **Fase:** 5. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -58,3 +58,4 @@ Insistir à toa quando a lista é só contexto. Limite de 2 devoluções.
 - Conferência final (`31ba099`): um hash só prova a fase se o commit foi criado nesta execução; antes, qualquer sequência hexadecimal servia.
 - Achado depois da reinstalação: a análise do guardião roda um `claude -p`, e no modo hardened os ganchos valem também ali. O prompt dela tem listas, então o controle de itens as abria e o Stop a devolvia; a resposta passava a falar de fases e virava negativa sem sentido. O aviso de `AskUserQuestion` do SessionStart também entrava. Os três ganchos agora ignoram a análise interna e `claude -p`.
 - O processo da revisão de planos também se marca (`GATEKEEPER_REVIEW_CHILD`); as travas continuam valendo nele.
+- Gate ao vivo, 24/12: pedido com três itens numa linha só (`1. … 2. … 3. …`), como sai do teclado do celular, não abria o controle, e a sessão parou sem o terceiro. `request_items` agora reconhece a numeração corrida que começa em 1.

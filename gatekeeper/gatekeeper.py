@@ -7005,7 +7005,10 @@ def _human_wait() -> float:
 
 
 def _answered_at_terminal() -> bool:
-    return _DUAL["answer"] is not None and _DUAL["answer"].given()
+    dada = _DUAL["answer"] is not None and _DUAL["answer"].given()
+    if dada:
+        _PERMISSION_CALL["answered"] = True  # nada sobrou para o dono: sem "terminal esperando"
+    return dada
 
 
 def _ask_owner_is_gone(entry: dict) -> bool:

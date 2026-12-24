@@ -1,6 +1,6 @@
 # GATE-20261223-24 — Sessões vinculadas que cooperam
 
-**Estado:** implementado; pendente de gate ao vivo. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** pedido, resposta e produção provados ao vivo em 24/12; envio de arquivo corrigido e dois computadores pendentes de gate. **Fase:** 10. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
 ## Pedido
 
@@ -62,3 +62,4 @@ Os relógios precisam bater: mensagem com mais de 60 s de diferença é recusada
 - Não provado: entrega ao vivo, formato real da origem de mensagem de par no transcript, dois computadores.
 - Commit: `d21ffde`.
 - Gate ao vivo: pendente.
+- Gate ao vivo, 24/12: com o Autônomo total ligado no par, a ação em master esperou a aprovação do dono; sem resposta em 200 s, foi negada. `link_file` recusava qualquer pasta chamada `gatekeeper-suite`, inclusive o repositório; agora recusa só a pasta de instalação.

@@ -142,6 +142,21 @@ test('arquivo na mesma máquina vai por caminho e sha256', async (t) => {
   assert.equal(b.received.length, 2)
 })
 
+test('só a instalação da suíte é recusada, não o repositório de mesmo nome', async (t) => {
+  const { base, a } = await cenario(t)
+  const grava = async (...partes) => {
+    const arquivo = path.join(base, ...partes)
+    await fs.mkdir(path.dirname(arquivo), { recursive: true })
+    await fs.writeFile(arquivo, 'olá\n')
+    return arquivo
+  }
+  assert.match(await a.call('link_file', { path: await grava('GitHub', 'gatekeeper-suite', 'README.md') }), /Entregue/)
+  assert.match(await a.call('link_file', { path: await grava('gatekeeper-suite', 'x.json') }), /Recusado/)
+  assert.match(await a.call('link_file', { path: await grava('outro', '.claude', 'gatekeeper-suite', 'x.json') }), /Recusado/)
+  assert.match(await a.call('link_file', { path: path.join(base, 'GitHub') + '/../gatekeeper-suite/x.json' }), /Recusado/)
+  assert.match(await a.call('link_file', { path: await grava('GitHub', 'gatekeeper-suite', '.env') }), /Recusado/)
+})
+
 test('entre máquinas: anexo de texto, com recusa de segredo, binário e tamanho', async (t) => {
   const { base, a } = await cenario(t, { link: REMOTE, fetch: async () => ({ ok: true, status: 200, text: '{"ok":true}' }) })
   const envia = async (nome, dados) => {
