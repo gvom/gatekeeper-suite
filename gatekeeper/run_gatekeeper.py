@@ -64,6 +64,18 @@ def fast_exit(event: dict) -> bool:
     return False
 
 
+def _ask_after_failure(event, error: Exception) -> None:
+    """O gatekeeper não carregou. Sair com erro liberaria a ação sem análise: pergunta no terminal."""
+    nome = type(error).__name__
+    motivo = (f"Gatekeeper nao carregou ({nome}); rode `gatekeeper-suite doctor`. / "
+              f"Gatekeeper failed to load ({nome}); run `gatekeeper-suite doctor`.")
+    print(f"[gatekeeper] {motivo}", file=sys.stderr)
+    if isinstance(event, dict) and event.get("hook_event_name") == "PreToolUse":
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "ask",
+            "permissionDecisionReason": motivo}}))
+
+
 def main() -> None:
     if os.getenv("GATEKEEPER_INSIDE") == "1":
         sys.exit(0)
@@ -72,6 +84,7 @@ def main() -> None:
         gatekeeper.main()
         return
     bruto = sys.stdin.buffer.read()
+    evento = None
     try:
         evento = json.loads(bruto.decode("utf-8", errors="replace"))
         if isinstance(evento, dict) and fast_exit(evento):
@@ -80,7 +93,11 @@ def main() -> None:
         pass
     # O gatekeeper lê `sys.stdin.buffer`: devolve o payload já lido.
     sys.stdin = io.TextIOWrapper(io.BytesIO(bruto), encoding="utf-8")
-    import gatekeeper
+    try:
+        import gatekeeper
+    except Exception as erro:
+        _ask_after_failure(evento, erro)
+        return
     gatekeeper.main()
 
 

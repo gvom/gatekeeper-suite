@@ -225,19 +225,36 @@ try:
 except Exception:
     _ENV_RECONCILED = []
 
+def _env_number(name, default, cast):
+    """Numero do ambiente; valor invalido vira o padrao, com aviso. Um erro aqui derrubava o hook
+    inteiro, e o Claude Code segue sem a analise quando o hook quebra."""
+    bruto = (os.getenv(name) or "").strip()
+    if not bruto:
+        return cast(default)
+    try:
+        valor = cast(bruto)
+        if math.isfinite(valor):
+            return valor
+    except (ValueError, OverflowError):
+        pass
+    print(f"[gatekeeper] {name}: valor invalido, usando {default} / invalid value, using {default}",
+          file=sys.stderr)
+    return cast(default)
+
+
 HOOK_VERSION      = "8.3"
 OLLAMA_URL        = os.getenv("GATEKEEPER_OLLAMA_URL",  "http://localhost:11434/api/chat")
 OLLAMA_MODEL      = os.getenv("GATEKEEPER_MODEL",       "qwen2.5")
-REQUEST_TIMEOUT         = int(os.getenv("GATEKEEPER_TIMEOUT",         "180"))
-OLLAMA_CONNECT_TIMEOUT  = int(os.getenv("GATEKEEPER_CONNECT_TIMEOUT",  "5"))
+REQUEST_TIMEOUT         = _env_number("GATEKEEPER_TIMEOUT", "180", int)
+OLLAMA_CONNECT_TIMEOUT  = _env_number("GATEKEEPER_CONNECT_TIMEOUT", "5", int)
 LOG_FILE          = _gatekeeper_path("gatekeeper.log")
 SESSION_FILE      = _gatekeeper_path("gatekeeper_session.json")
-SESSION_HISTORY_MAX = int(os.getenv("GATEKEEPER_SESSION_HISTORY", "20"))
+SESSION_HISTORY_MAX = _env_number("GATEKEEPER_SESSION_HISTORY", "20", int)
 LOG_ENABLED       = os.getenv("GATEKEEPER_LOG_ENABLED", "true").lower() == "true"
 FALLBACK_DECISION = os.getenv("GATEKEEPER_FALLBACK",    "ask")
 CACHE_FILE        = _gatekeeper_path("gatekeeper_cache.json")
 CACHE_LOCK_FILE   = CACHE_FILE + ".lock"
-CACHE_TTL         = int(os.getenv("GATEKEEPER_CACHE_TTL", "3600"))
+CACHE_TTL         = _env_number("GATEKEEPER_CACHE_TTL", "3600", int)
 # Pedidos remotos ainda vivos, p/ nao reenviar a mesma pergunta ao dono quando o
 # PermissionRequest chega depois do PreToolUse ter perguntado.
 REMOTE_ASK_FILE   = _gatekeeper_path("gatekeeper_remote_asks.json")
@@ -245,9 +262,9 @@ FORCE_JSON_FORMAT = os.getenv("GATEKEEPER_JSON_FORMAT", "true").lower() == "true
 PARANOID_MODE     = os.getenv("GATEKEEPER_PARANOID", "false").lower() == "true"
 DEEP_INSPECTION   = os.getenv("GATEKEEPER_DEEP_INSPECTION", "true").lower() == "true"
 
-QUICK_SCORE_THRESHOLD_HIGH  = int(os.getenv("GATEKEEPER_QUICK_SCORE_HIGH",      "100"))
-EDIT_PROJECT_TIMEOUT        = int(os.getenv("GATEKEEPER_EDIT_TIMEOUT",       "180"))
-EDIT_SUSPICIOUS_TIMEOUT     = int(os.getenv("GATEKEEPER_SUSPICIOUS_TIMEOUT", "180"))
+QUICK_SCORE_THRESHOLD_HIGH  = _env_number("GATEKEEPER_QUICK_SCORE_HIGH", "100", int)
+EDIT_PROJECT_TIMEOUT        = _env_number("GATEKEEPER_EDIT_TIMEOUT", "180", int)
+EDIT_SUSPICIOUS_TIMEOUT     = _env_number("GATEKEEPER_SUSPICIOUS_TIMEOUT", "180", int)
 
 VALID_DECISIONS = ("allow", "ask")
 # Decisoes que o LLM pode emitir apos os gates (deny so passa qualificado — ver
@@ -255,12 +272,12 @@ VALID_DECISIONS = ("allow", "ask")
 DECISIONS_WITH_DENY = ("allow", "ask", "deny")
 
 # Confianca minima para manter um 'allow' do LLM; abaixo disso rebaixa p/ 'ask'.
-CONFIDENCE_MIN_ALLOW = float(os.getenv("GATEKEEPER_CONFIDENCE_MIN", "0.5"))
+CONFIDENCE_MIN_ALLOW = _env_number("GATEKEEPER_CONFIDENCE_MIN", "0.5", float)
 
 # Deny automatico (Fase 4 v8.2): so com certeza altissima + alternativa acionavel
 # obrigatoria. Conservador por padrao. deny sem alternativa NUNCA e emitido.
 DENY_AUTO_ENABLED  = os.getenv("GATEKEEPER_DENY_AUTO", "true").lower() == "true"
-CONFIDENCE_MIN_DENY = float(os.getenv("GATEKEEPER_CONFIDENCE_MIN_DENY", "0.85"))
+CONFIDENCE_MIN_DENY = _env_number("GATEKEEPER_CONFIDENCE_MIN_DENY", "0.85", float)
 
 # --- Backends de LLM -------------------------------------------------------
 LLM_BACKEND        = os.getenv("GATEKEEPER_BACKEND", "ollama").lower()
@@ -278,7 +295,7 @@ OPENROUTER_MODEL    = os.getenv("GATEKEEPER_OPENROUTER_MODEL", "openai/gpt-4o-mi
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Modelos de raciocinio gastavam os 512 tokens pensando: `finish_reason=length` e `content`
 # vazio em 7 de 8 chamadas do roteador `openrouter/free` (medido 2026-09-30, prompt real).
-OPENROUTER_MAX_TOKENS = int(os.getenv("GATEKEEPER_OPENROUTER_MAX_TOKENS", "2048"))
+OPENROUTER_MAX_TOKENS = _env_number("GATEKEEPER_OPENROUTER_MAX_TOKENS", "2048", int)
 
 HUGGINGFACE_API_KEY   = os.getenv("HUGGINGFACE_API_KEY", "")
 HUGGINGFACE_MODEL_URL = os.getenv("GATEKEEPER_HF_URL", "")
@@ -492,17 +509,17 @@ def _backend_circuit_failure(backend: str, *, threshold: Optional[int] = None,
 # medium (default): auto-allow em erro de infra para risco baixo/medio.
 # low: so risco baixo. zero: so risco zero. off: nunca fail-open (sempre ask).
 FAILOPEN_MAX_RISK = os.getenv("GATEKEEPER_FAILOPEN_MAX_RISK", "medium").lower()
-FAILOPEN_ALARM_PER_HOUR = int(os.getenv("GATEKEEPER_FAILOPEN_ALARM", "20"))
+FAILOPEN_ALARM_PER_HOUR = _env_number("GATEKEEPER_FAILOPEN_ALARM", "20", int)
 _FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
 
 # Teto de tempo POR backend na cadeia: impede que um backend lento/pendurado
 # consuma todo o orcamento e impeca os proximos de serem tentados.
-PER_BACKEND_TIMEOUT = int(os.getenv("GATEKEEPER_PER_BACKEND_TIMEOUT", "20"))
+PER_BACKEND_TIMEOUT = _env_number("GATEKEEPER_PER_BACKEND_TIMEOUT", "20", int)
 
 # ─── Backend local ───────────────────────────────────────────────────────────
 # Contexto explicito: sem ele o servidor usa o default do modelo (4.096 num modelo pequeno) e
 # TRUNCA a entrada pela cabeca quando o prompt passa disso, decidindo sobre texto mutilado.
-OLLAMA_NUM_CTX = int(os.getenv("GATEKEEPER_OLLAMA_NUM_CTX", "4096"))
+OLLAMA_NUM_CTX = _env_number("GATEKEEPER_OLLAMA_NUM_CTX", "4096", int)
 # Regras compactas para o modelo local. A avaliacao do prompt em CPU roda a ~35 tok/s medidos,
 # entao o system prompt completo (~2.750 tokens) domina o custo: 84% do tempo total. Com esta
 # versao o custo cai para ~970 tokens. Desligue com GATEKEEPER_OLLAMA_COMPACT_PROMPT=false para
@@ -510,7 +527,7 @@ OLLAMA_NUM_CTX = int(os.getenv("GATEKEEPER_OLLAMA_NUM_CTX", "4096"))
 OLLAMA_COMPACT_PROMPT = os.getenv(
     "GATEKEEPER_OLLAMA_COMPACT_PROMPT", "true").lower() == "true"
 # Teto de tokens gerados pelo modelo local. A decisao cabe em ~72; 512 dobrava o tempo.
-OLLAMA_NUM_PREDICT = int(os.getenv("GATEKEEPER_OLLAMA_NUM_PREDICT", "150"))
+OLLAMA_NUM_PREDICT = _env_number("GATEKEEPER_OLLAMA_NUM_PREDICT", "150", int)
 
 LOCAL_SYSTEM_PROMPT = """Voce e um guardiao de seguranca para um agente de codigo. Decida se a
 acao pode rodar automaticamente.
@@ -577,7 +594,7 @@ REMOTE_CHAT_ID = os.getenv("GATEKEEPER_REMOTE_CHAT_ID", "")
 # Default 200s (P03, decisao do dono 2026-08-18): 60s era MENOR que a latencia do
 # classificador local (ollama 60-90s medidos) — a mensagem nascia no PreToolUse e o
 # PermissionRequest reaproveitava um pedido ja VENCIDO: "expirava instantaneamente".
-REMOTE_TIMEOUT = int(os.getenv("GATEKEEPER_REMOTE_TIMEOUT", "200"))
+REMOTE_TIMEOUT = _env_number("GATEKEEPER_REMOTE_TIMEOUT", "200", int)
 
 # Modo do fluxo de permissao remota. Congelado no import como todas as constantes remotas acima,
 # e DERIVADO de `suite_core.remote` — este arquivo nao interpreta `GATEKEEPER_REMOTE_MODE`, senao
@@ -614,30 +631,30 @@ CLAUDE_HEADLESS_MODEL    = os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MODEL", "haiku"
 # carregados no filho (claude-mem etc.). Com `--setting-sources project,local` a mesma chamada
 # caiu de 62,1s para 17,8s (API 1,0-1,8s) nesta maquina. 180s so fazia a falha demorar mais:
 # 28 de 29 tentativas estouravam o tempo.
-CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "60"))
+CLAUDE_HEADLESS_TIMEOUT  = _env_number("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "60", int)
 # Orcamento minimo restante para valer a pena tentar. Abaixo do piso real medido, a tentativa
 # so queima o resto do deadline e devolve None.
-CLAUDE_HEADLESS_MIN_BUDGET = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "45"))
+CLAUDE_HEADLESS_MIN_BUDGET = _env_number("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "45", int)
 
 # --- HTTP layer (timeouts segmentados, streaming, retry) ----------------------
-HTTP_CONNECT_TIMEOUT = int(os.getenv("GATEKEEPER_HTTP_CONNECT_TIMEOUT", "10"))
-HTTP_READ_TIMEOUT    = int(os.getenv("GATEKEEPER_HTTP_READ_TIMEOUT",    "120"))
-HTTP_WRITE_TIMEOUT   = int(os.getenv("GATEKEEPER_HTTP_WRITE_TIMEOUT",   "10"))
-HTTP_POOL_TIMEOUT    = int(os.getenv("GATEKEEPER_HTTP_POOL_TIMEOUT",    "10"))
-HTTP_MAX_RETRIES     = int(os.getenv("GATEKEEPER_HTTP_MAX_RETRIES",     "2"))
-HTTP_BACKOFF_BASE    = float(os.getenv("GATEKEEPER_HTTP_BACKOFF_BASE",  "1.0"))
-HTTP_BACKOFF_JITTER  = float(os.getenv("GATEKEEPER_HTTP_BACKOFF_JITTER","0.5"))
+HTTP_CONNECT_TIMEOUT = _env_number("GATEKEEPER_HTTP_CONNECT_TIMEOUT", "10", int)
+HTTP_READ_TIMEOUT    = _env_number("GATEKEEPER_HTTP_READ_TIMEOUT", "120", int)
+HTTP_WRITE_TIMEOUT   = _env_number("GATEKEEPER_HTTP_WRITE_TIMEOUT", "10", int)
+HTTP_POOL_TIMEOUT    = _env_number("GATEKEEPER_HTTP_POOL_TIMEOUT", "10", int)
+HTTP_MAX_RETRIES     = _env_number("GATEKEEPER_HTTP_MAX_RETRIES", "2", int)
+HTTP_BACKOFF_BASE    = _env_number("GATEKEEPER_HTTP_BACKOFF_BASE", "1.0", float)
+HTTP_BACKOFF_JITTER  = _env_number("GATEKEEPER_HTTP_BACKOFF_JITTER", "0.5", float)
 HTTP_STREAMING       = os.getenv("GATEKEEPER_HTTP_STREAMING", "true").lower() == "true"
 HTTP_USE_HTTPX       = os.getenv("GATEKEEPER_USE_HTTPX", "true").lower() == "true"
-OLLAMA_STREAM_READ_TIMEOUT = int(os.getenv("GATEKEEPER_OLLAMA_STREAM_READ_TIMEOUT", "600"))
+OLLAMA_STREAM_READ_TIMEOUT = _env_number("GATEKEEPER_OLLAMA_STREAM_READ_TIMEOUT", "600", int)
 
 # --- Circuit Breaker (persistido em disco: o hook roda como processo novo a ──
 # cada invocacao, entao estado em memoria se perderia entre chamadas) ---------
-CB_THRESHOLD     = int(os.getenv("GATEKEEPER_CB_THRESHOLD", "3"))
-CB_RESET_SECONDS = int(os.getenv("GATEKEEPER_CB_RESET", "60"))
+CB_THRESHOLD     = _env_number("GATEKEEPER_CB_THRESHOLD", "3", int)
+CB_RESET_SECONDS = _env_number("GATEKEEPER_CB_RESET", "60", int)
 # Cota/credencial nao se resolvem em 60s: o cooldown dessas classes e longo, e a
 # digital da credencial na chave garante que rotacionar a chave o limpe na hora.
-CB_PERMANENT_COOLDOWN = int(os.getenv("GATEKEEPER_CB_PERMANENT_COOLDOWN", "1800"))
+CB_PERMANENT_COOLDOWN = _env_number("GATEKEEPER_CB_PERMANENT_COOLDOWN", "1800", int)
 # O estado vive em `suite_core.backend_health.BackendCircuitStore`, indexado por backend.
 # Nao ha mais contador agregado: um provedor em cooldown nao freia os outros.
 
@@ -648,9 +665,9 @@ _HTTP_CACHE_LOADED: bool = False
 
 # --- Smart Review -------------------------------------------------------
 SMART_REVIEW_ENABLED  = os.getenv("GATEKEEPER_SMART_REVIEW", "false").lower() == "true"
-SMART_REVIEW_TIMEOUT  = int(os.getenv("GATEKEEPER_SMART_REVIEW_TIMEOUT", "180"))
-SMART_REVIEW_MAX_FILES = int(os.getenv("GATEKEEPER_SMART_REVIEW_MAX_FILES", "3"))
-SMART_REVIEW_FILE_CHARS = int(os.getenv("GATEKEEPER_SMART_REVIEW_FILE_CHARS", "800"))
+SMART_REVIEW_TIMEOUT  = _env_number("GATEKEEPER_SMART_REVIEW_TIMEOUT", "180", int)
+SMART_REVIEW_MAX_FILES = _env_number("GATEKEEPER_SMART_REVIEW_MAX_FILES", "3", int)
+SMART_REVIEW_FILE_CHARS = _env_number("GATEKEEPER_SMART_REVIEW_FILE_CHARS", "800", int)
 _SMART_REVIEW_TIERS_RAW = os.getenv("GATEKEEPER_SMART_REVIEW_TIERS", "suspicious")
 SMART_REVIEW_TIERS    = {t.strip() for t in _SMART_REVIEW_TIERS_RAW.split(",")}
 
@@ -1027,7 +1044,7 @@ def _write_session_file(data: dict) -> None:
     tmp = f"{SESSION_FILE}.{os.getpid()}.tmp"
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, SESSION_FILE)
+    _troca_atomica(tmp, SESSION_FILE)
 
 def _save_session_full(session_id: str, history: list, existing: dict) -> None:
     """Salva sessao preservando campos extras (intent_log, active_task, modified_files_session)."""
@@ -1062,7 +1079,8 @@ def _get_or_create_secret() -> bytes:
             if len(k) >= 32:
                 return k
         k = secrets.token_hex(32).encode()
-        with open(_SECRET_KEY_FILE, "wb") as f:
+        # "xb": dois hooks criando juntos nao trocam a chave um do outro.
+        with open(_SECRET_KEY_FILE, "wb" if os.path.exists(_SECRET_KEY_FILE) else "xb") as f:
             f.write(k)
         try:
             os.chmod(_SECRET_KEY_FILE, 0o600)
@@ -1070,7 +1088,9 @@ def _get_or_create_secret() -> bytes:
             pass
         return k
     except OSError:
-        return b"gatekeeper-ephemeral-fallback-key-do-not-rely"
+        # Chave aleatoria e so desta chamada: nenhuma assinatura confere e o autonomo fica
+        # desligado. Uma constante no codigo deixaria qualquer um forjar a assinatura.
+        return secrets.token_hex(32).encode()
 
 def _autonomous_sig(session_id: str) -> str:
     return hmac.new(_get_or_create_secret(), session_id.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -3064,10 +3084,10 @@ def inspect_multiedit_tool(tool_input: dict, cwd: str) -> str:
 # ctx) usam valores menores; backends cloud (Claude/OpenRouter) suportam 10x.
 _CLOUD_BACKENDS = {"claude", "openai", "openrouter"}
 _is_cloud_primary = LLM_BACKEND in _CLOUD_BACKENDS
-PROMPT_MAX_CHARS = int(os.getenv(
-    "GATEKEEPER_PROMPT_MAX_CHARS", "40000" if _is_cloud_primary else "16000"))
-EXTRACT_CONTEXT_LINES = int(os.getenv("GATEKEEPER_EXTRACT_CONTEXT", "3"))
-EXTRACT_HEAD_TAIL = int(os.getenv("GATEKEEPER_EXTRACT_HEAD_TAIL", "40"))
+PROMPT_MAX_CHARS = _env_number(
+    "GATEKEEPER_PROMPT_MAX_CHARS", "40000" if _is_cloud_primary else "16000", int)
+EXTRACT_CONTEXT_LINES = _env_number("GATEKEEPER_EXTRACT_CONTEXT", "3", int)
+EXTRACT_HEAD_TAIL = _env_number("GATEKEEPER_EXTRACT_HEAD_TAIL", "40", int)
 
 # Padroes que marcam uma LINHA como relevante para analise de risco.
 _RISK_LINE_RE = re.compile(
@@ -3221,14 +3241,14 @@ def get_git_context(cwd: str) -> str:
 # Fronteira de privacidade respeitada, não contornada: `local` (padrão) nunca manda corpo de código
 # para fora da máquina, e `all` redige antes de enviar. É a mesma disciplina de `THIRD_PARTY_MINIMAL`.
 CONTENT_ANALYSIS_MODE = os.getenv("GATEKEEPER_CONTENT_ANALYSIS", "local").strip().lower()
-CONTENT_ANALYSIS_TIMEOUT = int(os.getenv("GATEKEEPER_CONTENT_TIMEOUT", "180"))
+CONTENT_ANALYSIS_TIMEOUT = _env_number("GATEKEEPER_CONTENT_TIMEOUT", "180", int)
 # P10 (tópico 14): conteudo acima do orcamento do backend deixava de virar "analise
 # inconclusiva" muda (teto de 6 fatias, ZERO chamadas) e passa a map-reduce semantico.
 CONTENT_CHUNKING = os.getenv("GATEKEEPER_CONTENT_CHUNKING", "true").lower() == "true"
 # "BUDGET", nao "TOKENS", no nome: o schema do registry marca qualquer chave com
 # "TOKEN" como segredo (e este e um orcamento, nao uma credencial).
-CONTENT_CHUNK_TOKENS = int(os.getenv("GATEKEEPER_CONTENT_CHUNK_BUDGET", "2500"))
-CONTENT_OVERLAP_LINES = int(os.getenv("GATEKEEPER_CONTENT_OVERLAP_LINES", "10"))
+CONTENT_CHUNK_TOKENS = _env_number("GATEKEEPER_CONTENT_CHUNK_BUDGET", "2500", int)
+CONTENT_OVERLAP_LINES = _env_number("GATEKEEPER_CONTENT_OVERLAP_LINES", "10", int)
 
 
 def _content_chunk_budget(backend: str) -> int:
@@ -4441,7 +4461,7 @@ def make_decision(event: dict) -> Tuple[str, str]:
     return query_llm(enriched)
 
 # ─── Health-check memoizado + auto-resolucao de tag Ollama ───────────────────
-OLLAMA_HEALTH_TTL = int(os.getenv("GATEKEEPER_OLLAMA_HEALTH_TTL", "30"))
+OLLAMA_HEALTH_TTL = _env_number("GATEKEEPER_OLLAMA_HEALTH_TTL", "30", int)
 _OLLAMA_HEALTH_CACHE = {"ts": 0.0, "ok": None}   # memoiza reachability por TTL
 _RESOLVED_OLLAMA_MODEL: Optional[str] = None     # tag real casada por prefixo
 
@@ -4710,7 +4730,7 @@ def _parse_stream_anthropic(lines) -> str:
 
 # Piso de tempo por tentativa: abaixo disso a chamada nao tem como completar e so consome o
 # orcamento reservado para a cauda (headless / pergunta ao dono).
-CHAIN_MIN_ATTEMPT = int(os.getenv("GATEKEEPER_CHAIN_MIN_ATTEMPT", "8"))
+CHAIN_MIN_ATTEMPT = _env_number("GATEKEEPER_CHAIN_MIN_ATTEMPT", "8", int)
 
 # ─── Orcamento do processo ──────────────────────────────────────────────────
 # Um unico relogio para a invocacao inteira. Antes cada etapa tinha o seu: `query_llm` e o
@@ -4737,7 +4757,7 @@ def _default_hook_budget() -> int:
         return 380
 
 
-HOOK_BUDGET = int(os.getenv("GATEKEEPER_HOOK_BUDGET") or _default_hook_budget())
+HOOK_BUDGET = _env_number("GATEKEEPER_HOOK_BUDGET", _default_hook_budget(), int)
 _PROCESS_START = time.monotonic()
 
 
@@ -8124,7 +8144,7 @@ QUESTION_BTN_MAX = 40
 QUESTION_TEXT_MAX = 3500  # margem sob o limite de 4096 caracteres do sendMessage
 # P09 (tópico 11): orcamento de CONTEXTO anexado a pergunta — as ultimas linhas do texto
 # do assistant que precede o AskUserQuestion no transcript. 0 desliga.
-QUESTION_CONTEXT_CHARS = int(os.getenv("GATEKEEPER_QUESTION_CONTEXT_CHARS", "1500"))
+QUESTION_CONTEXT_CHARS = _env_number("GATEKEEPER_QUESTION_CONTEXT_CHARS", "1500", int)
 
 
 def _question_transcript_context(event: dict) -> str:
@@ -10940,7 +10960,7 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
 # ─── Modo live (P11): espelho do terminal no Telegram, 1 mensagem por sessão ──
 LIVE_ENV = os.getenv("GATEKEEPER_LIVE", "").strip().lower()
 try:
-    LIVE_THROTTLE_S = float(os.getenv("GATEKEEPER_LIVE_THROTTLE", "3"))
+    LIVE_THROTTLE_S = _env_number("GATEKEEPER_LIVE_THROTTLE", "3", float)
 except (TypeError, ValueError):
     # Env malformada nao pode derrubar o IMPORT do guardiao inteiro (painel P11,
     # ressalva 5): um `=abc` aqui deixaria ate o PreToolUse de seguranca fail-open.
