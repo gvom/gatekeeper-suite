@@ -183,7 +183,7 @@ class SchemaInvalidoTests(unittest.TestCase):
         salvos = {n: getattr(qg, n) for n in nomes}
         linhas = []
         qg._build_backend_chain = lambda: ["openrouter"]
-        qg._dispatch_backend = lambda *a, **k: '{"decision":"deny","reason":"password=hunter2hunter2"}'
+        qg._dispatch_backend = lambda *a, **k: '{"decision":"talvez","reason":"password=hunter2hunter2"}'
         qg._backend_circuit_is_open = lambda b: False
         qg._backend_circuit_failure = lambda b, **k: None
         qg._backend_circuit_success = lambda b: None
@@ -196,7 +196,7 @@ class SchemaInvalidoTests(unittest.TestCase):
                 setattr(qg, n, v)
         alvo = [l for l in linhas if "fora do schema" in l]
         self.assertTrue(alvo, linhas)
-        self.assertIn('"decision":"deny"', alvo[0])
+        self.assertIn('"decision":"talvez"', alvo[0])
         self.assertNotIn("hunter2hunter2", alvo[0])
 
 

@@ -71,6 +71,7 @@ import os
 import random
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import sys
@@ -378,7 +379,7 @@ _BACKEND_CRED_HINT = {
     "claude": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
-    "huggingface": "GATEKEEPER_HUGGINGFACE_MODEL_URL",
+    "huggingface": "GATEKEEPER_HF_URL",
     "custom": "GATEKEEPER_CUSTOM_URL",
     "cerebras": "GATEKEEPER_CEREBRAS_API_KEY",
     "gemini": "GATEKEEPER_GEMINI_API_KEY",
@@ -623,7 +624,6 @@ CLAUDE_HEADLESS_TIMEOUT  = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT", "
 # Orcamento minimo restante para valer a pena tentar. Abaixo do piso real medido, a tentativa
 # so queima o resto do deadline e devolve None.
 CLAUDE_HEADLESS_MIN_BUDGET = int(os.getenv("GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET", "45"))
-CLAUDE_CLI_PATH          = os.getenv("GATEKEEPER_CLAUDE_CLI", "claude")
 
 # --- HTTP layer (timeouts segmentados, streaming, retry) ----------------------
 HTTP_CONNECT_TIMEOUT = int(os.getenv("GATEKEEPER_HTTP_CONNECT_TIMEOUT", "10"))
@@ -684,11 +684,6 @@ GIT_AMBIGUOUS = {
     "branch", "tag", "stash", "config", "remote", "submodule",
     "worktree", "notes", "push",
 }
-GIT_PRE_FILTER_SAFE_OPS = {
-    "add", "status", "log", "diff", "show", "commit", "push",
-    "fetch", "pull", "stash", "branch", "tag", "describe",
-    "rev-parse", "blame", "ls-files",
-}
 # Substituicao de comando que o bashlex nao analisa: dentro de `${...}` ou num heredoc.
 _SUBST_ESCONDIDA = re.compile(r"\$\{[^}]*(?:\$\(|`)|<<.*(?:\$\(|`)", re.DOTALL)
 # Flags que fazem um subcomando "de leitura" executar programa externo (Rodada 11, revisao).
@@ -700,10 +695,6 @@ RTK_DANGEROUS_SUBCOMMANDS = {"rm", "del", "rmdir", "dd", "fdisk", "format", "dro
 BENIGN_REDIRECT_DESTS = {"/dev/null", "/dev/stderr", "/dev/stdout", "NUL", "/dev/fd/2", "&1", "&2"}
 OUTPUT_REDIRECT_TYPES = {">", ">>", "&>", "&>>", ">|"}
 
-FIND_DANGEROUS_FLAGS = {
-    "-exec", "-execdir", "-ok", "-okdir", "-delete",
-    "-fprint", "-fprint0", "-fprintf", "-fls",
-}
 FIND_EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 SAFE_EXEC_COMMANDS = {
     "cat", "head", "tail", "grep", "rg", "wc", "diff",
@@ -753,6 +744,7 @@ SENSITIVE_PATH_PATTERNS = [
 ]
 
 def is_sensitive_word(word: str) -> bool:
+    word = word.replace("\\", "/")  # caminho do Windows
     return any(p.search(word) for p in SENSITIVE_PATH_PATTERNS)
 
 # ─── Detecção de PowerShell ──────────────────────────────────────────────────
@@ -841,7 +833,34 @@ def _is_ps_readonly_command(cmd: str) -> bool:
         return False
     if _PS_WRITE_EXCEPTIONS.search(cmd):
         return False
-    return bool(_PS_SAFE_VERBS.search(cmd))
+    return bool(_PS_SAFE_VERBS.search(cmd)) and _ps_every_part_reads(cmd)
+
+
+_PS_QUOTED = re.compile(r"'[^']*'|\"(?:(?!\$\()[^\"])*\"")
+_PS_HARMLESS_REDIRECT = re.compile(r"\d?>\s*(?:&1|\$null)", re.IGNORECASE)
+_PS_ASSIGN = re.compile(r"^\$[\w:.]+\s*(?:[+-]?=|\s+in\s)\s*", re.IGNORECASE)
+# Metodo chamado num objeto pode apagar ou gravar; estes so devolvem texto.
+_PS_METHOD = re.compile(
+    r"(?:\.|::)(?!(?:ToString|Trim|TrimEnd|TrimStart|Split|Substring|Replace|Contains|StartsWith|EndsWith"
+    r"|ToLower|ToUpper|IndexOf)\()\w+\(", re.IGNORECASE)
+_PS_PART_READS = re.compile(
+    r"^(?:(?:Get|Read|Select|Sort|Where|ForEach|Measure|Compare|Find|Test|Resolve|Group|ConvertTo|ConvertFrom)-\w+"
+    r"|Format-(?:Table|List|Wide|Custom|Hex)|Out-(?:String|Host|Null|Default)"
+    r"|Write-(?:Output|Host|Verbose|Debug|Warning|Error|Information)"
+    r"|(?:where|select|sort|measure|ft|fl|sls|gci|gc|dir|ls|cat|echo|cd|tasklist|if|elseif|else|foreach|return)"
+    r")(?![\w-])|^[$\d'\",\]-]|^\.\w", re.IGNORECASE)
+
+
+def _ps_every_part_reads(cmd: str) -> bool:
+    """Cada comando da linha so le: um `Get-Date` no comeco nao libera o `rm` que vem depois."""
+    texto = _PS_HARMLESS_REDIRECT.sub(" ", _PS_QUOTED.sub("'x'", cmd))
+    if re.search(r"[>`]|(?<!&)&(?!&)", texto) or _PS_METHOD.search(texto):
+        return False
+    # `ForEach-Object Delete` chama o metodo pelo nome.
+    if re.search(r"ForEach-Object\s+(?:-MemberName|[A-Za-z'])", texto, re.IGNORECASE):
+        return False
+    partes = (_PS_ASSIGN.sub("", p.strip()) for p in re.split(r"&&|[;\n|{}()]", texto))
+    return all(_PS_PART_READS.search(p) for p in partes if p.strip())
 
 # ─── Detecção de node -e diagnóstico de MCP ─────────────────────────────────
 def _is_node_mcp_diagnostic(command: str) -> bool:
@@ -856,7 +875,11 @@ def _is_node_mcp_diagnostic(command: str) -> bool:
         command,
         re.IGNORECASE,
     )
-    return has_spawn and has_exit and no_harm
+    # O programa aberto precisa ser um servidor MCP: `spawn('rm', ...)` tambem e "spawn + exit".
+    alvos = re.findall(r"\b(?:spawn|exec|execFile|fork)(?:Sync)?\s*\(\s*([^,)]*)", command)
+    servidor = all(re.fullmatch(r"\\?['\"`](?:node|npx|uvx|python3?)(?:\.cmd|\.exe)?\\?['\"`]", a.strip())
+                   for a in alvos)
+    return has_spawn and has_exit and no_harm and bool(alvos) and servidor
 
 def _is_mkdir_safe(command: str) -> bool:
     """True se o comando é apenas mkdir sem pipes, subshells ou redirecionamentos."""
@@ -910,16 +933,87 @@ _PYTHON_FILE_WRITE = re.compile(
 def _is_python_readonly_oneliner(command: str) -> bool:
     """True para `python -c "..."` read-only (sem writes/subprocess/eval).
     Aceita prefixo opcional `cd "..." &&` e sufixo `2>&1`."""
-    cmd = re.sub(r'\s+2>&?1?\s*$', '', command.strip())
-    # Strip leading: cd "path" && ou cd path &&
-    cmd = re.sub(r'^\s*cd\s+(?:"[^"]*"|\'[^\']*\'|\S+)\s*&&\s*', '', cmd)
-    if not re.match(r'^python3?\s+-c\s+', cmd.strip(), re.IGNORECASE):
+    argv = _single_argv(command, after_cd=True)
+    return (len(argv) >= 3 and re.fullmatch(r'python3?', argv[0], re.IGNORECASE) is not None
+            and argv[1] == "-c" and _python_code_reads(argv[2]))
+
+
+def _python_code_reads(codigo: str) -> bool:
+    """O codigo so le, pela analise da arvore dele. Sem o analisador, False (vai ao LLM)."""
+    if _PYTHON_DANGEROUS.search(codigo) or _PYTHON_FILE_WRITE.search(codigo):
         return False
-    if _PYTHON_DANGEROUS.search(cmd):
+    try:
+        from suite_core.code_reads import only_reads
+        return only_reads(codigo)
+    except Exception as e:
+        log(f"AVISO code_reads indisponivel: {type(e).__name__}: {e}")
         return False
-    if _PYTHON_FILE_WRITE.search(cmd):
+
+
+def _single_argv(command: str, *, after_cd: bool = False, filtered: bool = False) -> Tuple[str, ...]:
+    """Palavras do unico comando da linha, ou () quando ha mais de um ou algo so se resolve na hora.
+
+    Os atalhos do pre-filtro liberam a linha inteira, entao ela precisa ser um comando so.
+    `after_cd` aceita `cd pasta &&` antes; `filtered` aceita `| tail -5` e afins depois."""
+    try:
+        from suite_core.shell_split import is_filter, split_strict
+        segs = split_strict(command) or []
+    except Exception as e:
+        log(f"AVISO shell_split indisponivel: {type(e).__name__}: {e}")
+        return ()
+    if after_cd and len(segs) > 1 and segs[0].name == "cd" and segs[1].op == "&&":
+        segs = segs[1:]
+    while filtered and len(segs) > 1 and is_filter(segs[-1]):
+        segs = segs[:-1]
+    return tuple(segs[0].argv) if len(segs) == 1 else ()
+
+_CURL_LOCAL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)", re.IGNORECASE)
+_CURL_VALUE = frozenset({
+    "-H", "--header", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-X",
+    "--request", "-u", "--user", "-A", "--user-agent", "-m", "--max-time", "--connect-timeout", "-F", "--form",
+    "-b", "--cookie", "--retry", "--retry-delay", "-w", "--write-out", "-e", "--referer"})
+_CURL_FLAG = re.compile(
+    r"-[sSfivkIgGN#0]+|-X[A-Z]+|--(?:silent|show-error|fail|include|verbose|insecure|head|globoff|get"
+    r"|no-buffer|compressed|fail-with-body|retry-connrefused|http1\.1)")
+
+
+def _curl_only_local(argv: Tuple[str, ...]) -> bool:
+    """Todos os enderecos sao desta maquina e nada e gravado em arquivo. Opcao desconhecida: False."""
+    urls: List[str] = []
+    i = 1
+    while i < len(argv):
+        a, valor = argv[i], argv[i + 1] if i + 1 < len(argv) else ""
+        if a in ("-o", "--output"):
+            if valor not in ("/dev/null", "NUL"):
+                return False
+            i += 1
+        elif a in _CURL_VALUE or re.fullmatch(r"-[sSfivkIgGN#0]+[Xdmwu]", a):  # `-sX POST`
+            if a.endswith(("w", "--write-out")) and ("%output" in valor or valor.startswith("@")):
+                return False
+            i += 1
+        elif not a.startswith("-"):
+            urls.append(a)
+        elif not _CURL_FLAG.fullmatch(a):
+            return False
+        i += 1
+    return bool(urls) and all(_CURL_LOCAL.match(u) for u in urls)
+
+
+_RM_SAFE_EXT = re.compile(r"\.(?:txt|log|tmp|cache|bak|orig|out|err|result|dump|debug)$", re.IGNORECASE)
+# So prefixo com separador: `tmp_saida.json` sim, `Debug.java` e `run_gatekeeper.py` nao.
+_RM_TEMP_NAME = re.compile(r"(?:^|/)_?(?:temp|tmp|scratch|throwaway)[_-][^/]*$", re.IGNORECASE)
+
+
+def _rm_only_temp(argv: Tuple[str, ...]) -> bool:
+    """`rm` so de sobras, por caminho relativo que nao sai da pasta. Fora disso, vai ao LLM."""
+    if any(a not in ("-f", "-v", "-fv", "-vf") for a in argv[1:] if a.startswith("-")):
         return False
-    return True
+    alvos = [a.replace("\\", "/") for a in argv[1:] if not a.startswith("-")]
+    return bool(alvos) and all(
+        (_RM_SAFE_EXT.search(a) or _RM_TEMP_NAME.search(a))
+        and not re.match(r"[/~]|[A-Za-z]:", a) and ".." not in a.split("/")
+        and not re.search(r"[*?\[{]", a) and not is_sensitive_word(a) for a in alvos)
+
 
 # ─── Histórico de sessão ─────────────────────────────────────────────────────
 def _load_session(session_id: str) -> dict:
@@ -940,13 +1034,6 @@ def _write_session_file(data: dict) -> None:
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, SESSION_FILE)
-
-def _save_session(session_id: str, history: list) -> None:
-    try:
-        data = {'session_id': session_id, 'history': history, 'ts': time.time()}
-        _write_session_file(data)
-    except Exception as e:
-        log(f"AVISO session save: {e}")
 
 def _save_session_full(session_id: str, history: list, existing: dict) -> None:
     """Salva sessao preservando campos extras (intent_log, active_task, modified_files_session)."""
@@ -1728,7 +1815,8 @@ def make_cache_key(event: dict) -> str:
         "input": tool_input,
         "cwd":   event.get("cwd", ""),
     }, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    # "replace": um surrogate solto no comando derrubaria o hook inteiro.
+    return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()
 
 def cache_get(key: str) -> Optional[Tuple[str, str]]:
     if CACHE_TTL == 0:
@@ -1904,6 +1992,34 @@ WRAPPER_RULES = {"sleep": _regra_sleep, "timeout": _regra_timeout,
                  "awk": _regra_awk, "gawk": _regra_awk}
 
 
+def _filter_writes(nome: str, args: List[str]) -> bool:
+    """`sed` e `sort` so filtram texto, salvo opcao ou programa que grava. Na duvida, True."""
+    if nome == "sort":
+        return any(re.match(r"-[A-Za-z]*o|--o|--comp", a) for a in args)
+    if nome != "sed":
+        return False
+    try:
+        from suite_core.shell_split import sed_only_prints
+    except Exception as e:
+        log(f"AVISO shell_split indisponivel: {type(e).__name__}: {e}")
+        return True
+    programas, livres, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        if re.fullmatch(r"-[nErsuz]*e", a):
+            programas.append(args[i + 1] if i + 1 < len(args) else "")
+            i += 1
+        elif a.startswith("-") and not re.fullmatch(r"-[nErsuz]+|--quiet|--silent|--regexp-extended", a):
+            return a not in ("--version", "--help")
+        elif not a.startswith("-"):
+            livres.append(a)
+        i += 1
+    programas = programas or livres[:1]
+    partes = [p.strip() for prog in programas for p in re.split(r"[;\n]", prog) if p.strip()]
+    return not partes or not all(sed_only_prints(["-n", p]) or re.fullmatch(
+        r"(?:\d+|\$|/[^/]*/)?(?:,(?:\d+|\$|/[^/]*/))?[dq=]", p) for p in partes)
+
+
 # ─── SafeVisitor ─────────────────────────────────────────────────────────────
 def _make_safe_visitor():
     if not HAS_BASHLEX:
@@ -2003,7 +2119,8 @@ def _make_safe_visitor():
                         exec_cmd = ""
                         if i + 1 < len(words):
                             exec_cmd = _normalize_command(words[i + 1])
-                        if exec_cmd not in SAFE_EXEC_COMMANDS:
+                        fim = next((k for k in range(i, len(words)) if words[k] in (";", "\\;", "+")), len(words))
+                        if exec_cmd not in SAFE_EXEC_COMMANDS or _filter_writes(exec_cmd, words[i + 2:fim]):
                             self.safe = False
                             self.reasons.append(
                                 f"find {w} com comando não seguro: {exec_cmd!r}"
@@ -2012,13 +2129,10 @@ def _make_safe_visitor():
                     i += 1
                 return
 
-            if clean == "sed":
-                for part in parts[1:]:
-                    w = _get_word(part)
-                    if w == "-i" or w.startswith("-i") or w.startswith("--in-place"):
-                        self.safe = False
-                        self.reasons.append("sed -i modifica arquivos in-place")
-                        return
+            if clean in ("sed", "sort"):
+                if _filter_writes(clean, [_get_word(p) for p in parts[1:]]):
+                    self.safe = False
+                    self.reasons.append(f"{clean} pode gravar arquivo ou executar")
                 return
 
             if clean == "ollama":
@@ -2036,6 +2150,11 @@ def _make_safe_visitor():
                         self.safe = False
                         self.reasons.append("python -c executa script inline")
                         return
+                palavras = [_get_word(p) for p in parts[1:]]
+                if not any(w in ("-V", "--version", "-h", "--help") for w in palavras) and (
+                        "-" in palavras or not any(w and not w.startswith("-") for w in palavras)):
+                    self.safe = False
+                    self.reasons.append("python lendo o programa da entrada")
                 return
 
             if clean == "mvn":
@@ -2100,7 +2219,30 @@ def _make_safe_visitor():
     return SafeVisitor
 
 # ─── FeatureExtractor ────────────────────────────────────────────────────────
-def _extract_features(command: str) -> Tuple[dict, list, bool]:
+def _inner_commands(words: List[str]) -> List[str]:
+    """Comandos que este roda por dentro: `bash -c X`, `xargs X`, `timeout 5 X`, `find -exec X`."""
+    if not words:
+        return []
+    nome = _normalize_command(words[0])
+    if nome in ("bash", "sh", "zsh", "dash", "ksh"):
+        return [words[k + 1] for k, a in enumerate(words[:-1]) if k and re.fullmatch(r"-[a-z]*c", a)]
+    if nome == "find":
+        dentro = ["rm -r x"] if "-delete" in words else []
+        for i, w in enumerate(words):
+            if w in FIND_EXEC_FLAGS:
+                fim = next((k for k in range(i, len(words)) if words[k] in (";", "\\;", "+")), len(words))
+                dentro.append(shlex.join(words[i + 1:fim]))
+        return dentro
+    try:
+        from suite_core.shell_split import unwrap
+    except Exception as e:
+        log(f"AVISO shell_split indisponivel: {type(e).__name__}: {e}")
+        return []
+    resto = list(unwrap(tuple(words)))
+    return [shlex.join(resto)] if resto and len(resto) < len(words) else []
+
+
+def _extract_features(command: str, _depth: int = 0) -> Tuple[dict, list, bool]:
     features = {
         "has_rm": 0, "has_rm_recursive": 0, "has_sudo": 0, "has_network": 0,
         "has_eval_exec": 0, "obfuscation_score": 0,
@@ -2146,6 +2288,14 @@ def _extract_features(command: str) -> Tuple[dict, list, bool]:
                 features["has_network"] += 1
             if clean in {"eval", "exec", "source", "."}:
                 features["has_eval_exec"] += 1
+            for dentro in _inner_commands([_get_word(p) for p in parts]):
+                if not dentro.strip():
+                    continue
+                if _depth >= 4:
+                    features["parse_error"] += 1
+                    continue
+                for chave, valor in _extract_features(dentro, _depth + 1)[0].items():
+                    features[chave] += valor
 
         def visitpipeline(self, n, parts):
             cmds: List[str] = []
@@ -2272,16 +2422,18 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
         log("Comando PowerShell com potencial ação; delegando ao LLM")
         return None
 
+    unico = _single_argv(command)
+
     # mkdir simples (sem pipes, subshells, redirecionamentos)
-    if _is_mkdir_safe(command):
+    if unico and _is_mkdir_safe(command):
         return "allow", _t("reason_pre_mkdir")
 
     # node -e diagnóstico de MCP: spawn + kill sem efeitos destrutivos
-    if _is_node_mcp_diagnostic(command):
+    if unico and _is_node_mcp_diagnostic(command):
         return "allow", _t("reason_pre_node_mcp")
 
     # Docker read-only (ps, images, logs, stats, inspect, version)
-    if _is_docker_readonly(command):
+    if unico and _is_docker_readonly(command):
         return "allow", _t("reason_pre_docker_read")
 
     # mvnw/gradlew: mesmo perfil que mvn -- normaliza e re-analisa
@@ -2295,13 +2447,13 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
         return "allow", _t("reason_pre_python_read")
 
     # python "script.py" em diretorio de hooks proprios (sem pipe/subshell)
-    if re.match(r'\s*python3?\s+"[^"]+"', command.strip(), re.IGNORECASE):
+    if unico and re.match(r'\s*python3?\s+"[^"]+[/\\]\.claude[/\\]hooks[/\\][^"]+"', command.strip(), re.IGNORECASE):
         if re.search(r'[/\\]\.claude[/\\]hooks[/\\]', command):
             if not re.search(r'[|;&`]', command):
                 return 'allow', _t("reason_pre_hook_script")
 
     # npm/pnpm/yarn install/ci -- sem publish nem registry externo
-    _pkg_install = re.match(
+    _pkg_install = unico and re.match(
         r'\s*(?:npm|pnpm|yarn)\s+(?:install|ci|i|add)\b', command.strip(), re.IGNORECASE
     )
     if _pkg_install and not re.search(
@@ -2310,27 +2462,26 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
         return 'allow', _t("reason_pre_pkg_install")
 
     # npm run / pnpm run / yarn run -- scripts locais sem pipes
-    if re.match(r'\s*(?:npm|pnpm|yarn)\s+run\s+\w', command.strip(), re.IGNORECASE):
+    if unico and re.match(r'\s*(?:npm|pnpm|yarn)\s+run\s+\w', command.strip(), re.IGNORECASE):
         if not re.search(r'[|;&`]', command):
             return 'allow', _t("reason_pre_pkg_run")
 
     # docker compose up/down/restart/build/ps (fluxo dev normal)
-    if re.match(
+    if _single_argv(command, filtered=True) and re.match(
         r'\s*docker(?:-|\s+)compose\s+(?:up|down|restart|build|ps|logs)\b',
         command.strip(), re.IGNORECASE,
     ) and not re.search(r'[;&`]', command):
         return 'allow', _t("reason_pre_compose")
 
     # curl somente para localhost (sem pipes ou subshell)
-    if re.match(r'\s*(?:rtk\s+)?curl\s+', command.strip(), re.IGNORECASE):
-        if re.search(r'https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)[:/]', command):
-            if not re.search(r'[|;&`]', command):
-                return 'allow', _t("reason_pre_curl_local")
+    if unico and unico[0].lower() in ("curl", "curl.exe") and _curl_only_local(unico):
+        return 'allow', _t("reason_pre_curl_local")
 
     # python -c deletando scripts temporarios (_patch_/_fix_) em .claude/hooks/
-    if (re.match(r'\s*python3?\s+-c\s+', command.strip(), re.IGNORECASE)
-            and 'os.remove' in command
-            and re.search(r'[/\\]\.claude[/\\]hooks', command)
+    if (unico and re.match(r'\s*python3?\s+-c\s+', command.strip(), re.IGNORECASE)
+            and len(re.findall(r'os\.remove\b', command)) == len(re.findall(
+                r'''os\.remove\(\s*r?['"][^'"]*[/\\]\.claude[/\\]hooks[/\\]_(?:patch|fix)_[\w.-]+['"]\s*\)''',
+                command)) > 0
             and not re.search(r'(?:subprocess|shutil|exec\s*\(|eval\s*\(|[|;`]|&&)', command)):
         return 'allow', _t("reason_pre_hook_cleanup")
 
@@ -2341,34 +2492,12 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
                 return 'allow', _t("reason_pre_uvx_read")
 
     # rm de arquivos temp/log nao-sensiveis (sem -r, sem wildcards, extensoes seguras)
-    if re.match(r"\s*rm\s+", command.strip(), re.IGNORECASE):
-        if (not re.search(r"\s-[a-zA-Z]*[rR]|\s--recursive", command)
-                and not re.search(r"[*?]", command)
-                and not re.search(r"(?:&&|\|\||`|\$\()", command)):
-            # Pega so o trecho do rm (antes de ; && || que iniciam outro comando)
-            rm_part = re.split(r"[;]|&&|\|\|", command, maxsplit=1)[0]
-            paths = re.findall(r'"([^"]+)"', rm_part)
-            if not paths:
-                paths = [
-                    p for p in rm_part.split()[1:]
-                    if not p.startswith(("-", ";", "&", "2>", ">"))
-                ]
-            _RM_SAFE_EXT = re.compile(r"\.(?:txt|log|tmp|cache|bak|orig|out|err|result|dump|debug)$", re.I)
-            # TEMP_PAT cobre tanto prefixos comuns de scripts ad-hoc quanto sufixos de output
-            _RM_TEMP_PAT = re.compile(
-                r"(?:^|[_./\\])(?:temp|tmp|test|debug|fix|patch|jira|fetch|query|check|inspect|script|run|exec|backup|scratch|sandbox|throwaway)"
-                r"|_(?:result|log|debug|output|test|tmp|backup|bak|temp|fix|patch)\b",
-                re.I
-            )
-            if paths and all(
-                (_RM_SAFE_EXT.search(p) or _RM_TEMP_PAT.search(p)) and not is_sensitive_word(p)
-                for p in paths
-            ):
-                return "allow", _t("reason_pre_rm_temp")
+    if unico and unico[0] == "rm" and _rm_only_temp(unico):
+        return "allow", _t("reason_pre_rm_temp")
 
     # PowerShell: invoke direto de executavel com --version/--help
-    if re.search(
-        r"powershell.*&\s+[\'\"].*(?:uvx|pipx|uv).*[\'\"].*--(?:version|help)",
+    if unico and re.search(
+        r"powershell[^;|\n]*&\s+[\'\"][^'\";|\n]*(?:uvx|pipx|uv)(?:\.exe)?[\'\"]\s+--(?:version|help)[\s'\"]*$",
         command, re.IGNORECASE
     ):
         return 'allow', _t("reason_pre_powershell_version")
@@ -2416,17 +2545,17 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
         if (visitor.reasons
                 and not visitor.has_output_redirect
                 and all("python -c" in r for r in visitor.reasons)):
-            inline_parts = list(re.finditer(
-                r'python3?\s+-c\s+"([^"]*)"', command, re.IGNORECASE
-            ))
-            extracted = [m.group(1) for m in inline_parts]
-            if not extracted:
-                extracted = [m.group(1) for m in re.finditer(
-                    r"python3?\s+-c\s+'([^']*)'", command, re.IGNORECASE
-                )]
-            if extracted and all(
-                _is_python_readonly_oneliner('python -c "' + p + '"') for p in extracted
-            ):
+            try:
+                from suite_core.shell_split import walk
+                segs = walk(command) or ()
+            except Exception as e:
+                log(f"AVISO shell_split indisponivel: {type(e).__name__}: {e}")
+                return None
+            extracted = [s.argv[2] for s in segs
+                         if s.name in ("python", "python3") and len(s.argv) > 2 and s.argv[1] == "-c"]
+            # Um trecho por motivo: codigo que nao foi encontrado nao pode passar junto.
+            if len(extracted) == len(visitor.reasons) and all(_python_code_reads(p) for p in extracted) \
+                    and not re.search(r"[$`]", "".join(extracted)):
                 return 'allow', _t("reason_pre_python_chain")
 
         if visitor.reasons:
@@ -2638,22 +2767,6 @@ def _edit_new_content(tool_input: dict) -> str:
         return ""
     return str(tool_input.get("new_string") or tool_input.get("content")
                or tool_input.get("new_source") or "")
-
-
-def _is_multiedit_safe(edits: list, cwd: str) -> Optional[Tuple[str, str]]:
-    """Allow MultiEdit se todos os arquivos são não-sensíveis e dentro do projeto."""
-    if not edits:
-        return None
-    for edit in edits:
-        ep = edit.get("file_path", "") or edit.get("path", "")
-        if not ep or is_sensitive_word(ep) or is_sensitive_word(os.path.basename(ep)):
-            return None
-        ens = edit.get("new_string", "")
-        if ens and _FORBIDDEN_PATTERNS.search(ens):
-            return None
-        if not _is_within_project(ep, cwd):
-            return None
-    return "allow", _t("reason_multiedit")
 
 
 # is_trivial_edit removida (dead code): lógica migrada para _classify_edit + make_decision
@@ -3332,7 +3445,8 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         if corroborado:
             return "deny", _t("reason_content_deny", feicoes=feicoes, motivos=motivos)
         return None, _t("reason_content_uncorroborated", tier=tier, motivos=motivos)
-    if veredito == ca.SAFE and tier in ("low", "medium"):
+    # `python -c "print(1)"; outra-coisa`: o modelo so viu o corpo do `-c`, nao a linha.
+    if veredito == ca.SAFE and tier in ("low", "medium") and ca.covers_command(comando, unidades):
         return "allow", _t("reason_content_allow", motivos=motivos)
     if veredito == ca.SAFE:
         # Conteúdo parece bom, mas o piso não libera esta classe de ação. Devolve `None` como
@@ -4309,7 +4423,7 @@ def make_decision(event: dict) -> Tuple[str, str]:
                 _set_audit_source("prefiltro")
                 return quick
 
-    # Injeta o tool_input resolvido no event para query_ollama/build_prompt
+    # Injeta o tool_input resolvido no event para query_llm/build_prompt
     enriched = dict(event)
     enriched["tool_name"]  = tool_name
     enriched["tool_input"] = tool_input
@@ -4732,9 +4846,7 @@ FAIL_TEMPORARY = "temporary"            # recuperavel
 FAIL_UNAVAILABLE = "unavailable"        # nao alcancavel
 FAIL_QUOTA = "quota"                    # limite de cota
 FAIL_INVALID = "invalid_response"       # semanticamente invalida
-FAIL_CANCELLED = "cancelled"
 FAIL_LOCAL_TIMEOUT = "local_timeout"
-FAIL_GLOBAL_TIMEOUT = "global_timeout"
 
 # Classes que NAO devem ser retentadas no mesmo endpoint nem manter o backend elegivel.
 FAIL_PERMANENT = (FAIL_BAD_REQUEST, FAIL_CREDENTIAL, FAIL_BACKEND, FAIL_QUOTA)
@@ -5317,23 +5429,18 @@ def _dispatch_backend(
     return _call_ollama_adapter(system_prompt, user_prompt, timeout, keep_system=keep_system)
 
 
-def _dispatch_llm(system_prompt: str, user_prompt: str, timeout: int) -> str:
-    """Despacha para o backend primario (LLM_BACKEND)."""
-    return _dispatch_backend(LLM_BACKEND, system_prompt, user_prompt, timeout)
-
-
 def _has_valid_decision(content_str: str) -> bool:
-    """True se a resposta contem uma decisao valida recuperavel (allow/ask)."""
+    """True se a resposta contem uma decisao valida recuperavel (allow/ask/deny)."""
     if not content_str:
         return False
     try:
         if content_str.strip()[:1] in "{[":
             p = _coerce_to_dict(json.loads(content_str))
-            if p and str(p.get("decision", "")).lower().strip() in VALID_DECISIONS:
+            if p and str(p.get("decision", "")).lower().strip() in DECISIONS_WITH_DENY:
                 return True
     except Exception:
         pass
-    return bool(re.search(r'"decision"\s*:\s*"(allow|ask)"', content_str, re.IGNORECASE))
+    return bool(re.search(r'"decision"\s*:\s*"(allow|ask|deny)"', content_str, re.IGNORECASE))
 
 def _format_alternatives(alts) -> str:
     """Formata a lista de alternativas mais seguras sugeridas pelo LLM."""
@@ -5439,10 +5546,11 @@ def _parse_llm_response(content_str: str, fallback: str) -> tuple:
         if decision == "ask" and alt_txt and alt_txt not in reason:
             reason = f"{reason}{alt_txt}"
     else:
-        m = re.search(r'"decision"\s*:\s*"(allow|ask)"', content_str, re.IGNORECASE)
+        m = re.search(r'"decision"\s*:\s*"(allow|ask|deny)"', content_str, re.IGNORECASE)
         if m:
-            decision = m.group(1).lower()
-            r = re.search(r'"reason"\s*:\s*"([^"]*(?:\\"[^"]*)*)"', content_str)
+            # Sem confianca nem alternativa legiveis, um `deny` vale como `ask`.
+            decision = "allow" if m.group(1).lower() == "allow" else "ask"
+            r =re.search(r'"reason"\s*:\s*"([^"]*(?:\\"[^"]*)*)"', content_str)
             reason = r.group(1).replace('\\\"', '"') if r else _t("llm_regex")
             log(f"Decisao via regex: {decision}")
         else:
@@ -5672,9 +5780,11 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
 
     system_text = redact(system_prompt)
     stdin_text = redact(user_prompt + _HEADLESS_JSON_INSTRUCTION)
-    system_file = os.path.join(tempfile.gettempdir(), "qg_headless_system.txt")
+    system_file = None
     try:
-        with open(system_file, "w", encoding="utf-8") as f:
+        # Nome unico: duas sessoes ao mesmo tempo trocavam o prompt uma da outra.
+        fd, system_file = tempfile.mkstemp(prefix="qg_headless_", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write(system_text)
     except OSError as e:
         # Degradacao para a forma antiga: cabe no argv quando o prompt e pequeno.
@@ -5716,6 +5826,12 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
         log(f"[claude-headless] status=exec_error; {type(e).__name__}: {e}")
         return None, None, "exec_error"
+    finally:
+        if system_file:
+            try:
+                os.unlink(system_file)
+            except OSError:
+                pass
     if r.returncode != 0:
         # Onde caem falha de autenticacao e limite de conta atingido.
         log(f"[claude-headless] status=nonzero_rc rc={r.returncode}: {(r.stderr or '')[:200]}")
@@ -5744,7 +5860,7 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
     # DECISIONS_WITH_DENY, entao o desfecho fica visivel. O resultado para o usuario nao muda:
     # a cadeia cai no seu proprio fail-open, que tambem e `ask`, mas com motivo verdadeiro.
     decision, reason = _parse_llm_response(inner, "")
-    if decision in VALID_DECISIONS:
+    if decision in DECISIONS_WITH_DENY:
         log(f"[claude-headless] status=ok; decidiu: {decision}")
         return decision, reason, "ok"
     # Antes este caminho saia sem logar: era o unico desfecho invisivel do headless, e foi
@@ -6013,7 +6129,6 @@ def query_llm(
 
 
 # Alias retrocompat
-query_ollama = query_llm
 
 # ─── Construção do output ────────────────────────────────────────────────────
 # Decisoes emissiveis: allow/ask sempre; 'deny' SO chega aqui via resposta remota
@@ -6108,7 +6223,7 @@ def _rm_target_scope(command: str, cwd: str) -> str:
         return "outside"
     skip = {"rm", "sudo", "&&", "||", ";", "|", "-", "--"}
     targets = [t for t in toks if t and not t.startswith("-") and t not in skip]
-    if not targets:
+    if not targets or "xargs" in toks:  # os alvos do `xargs` so se sabem na hora
         return "outside"
     for t in targets:
         tl = t.strip('"').strip("'")
@@ -6579,7 +6694,8 @@ def _autonomous_resolve(event: dict, base_decision: str, base_reason: str):
         safe_event = dict(event); safe_event["tool_name"] = "Bash"; safe_event["tool_input"] = {"command": cmd}
         if _RISK_ORDER.get(rtier, 4) <= _RISK_ORDER["medium"] and not _floor_hard_stop(safe_event, floor):
             log(f"[AUTO-RESOLVE] rewrite transparente (piso={floor}, risco={rtier})")
-            return ("allow", f"[AUTO-RESOLVE rewrite|piso={floor}] {verdict['reason']}", {"command": cmd})
+            return ("allow", f"[AUTO-RESOLVE rewrite|piso={floor}] {verdict['reason']}",
+                    {**(_ti if isinstance(_ti, dict) else {}), "command": cmd})
         log(f"[AUTO-RESOLVE] rewrite rejeitada pela re-validacao (risco={rtier}); vira steer")
     # muda de ferramenta ou reescrita insegura → steer (Mec.1: modelo re-planeja)
     return _autonomous_steer(floor, verdict["reason"] or _t("auto_safer_path"),
@@ -6656,21 +6772,6 @@ def _validate_config() -> List[str]:
             "Nenhum backend LLM utilizavel. Defina GATEKEEPER_BACKEND_CHAIN e a chave "
             "correspondente (ex.: OPENROUTER_API_KEY) ou rode Ollama local."
         )
-    for backend in chain:
-        if backend == "openrouter" and not OPENROUTER_API_KEY:
-            warnings.append("openrouter na cadeia mas OPENROUTER_API_KEY ausente.")
-        if backend == "openai" and not OPENAI_API_KEY:
-            warnings.append("openai na cadeia mas OPENAI_API_KEY ausente.")
-        if backend == "claude" and not ANTHROPIC_API_KEY:
-            warnings.append("claude na cadeia mas ANTHROPIC_API_KEY ausente.")
-        if backend == "custom" and not CUSTOM_API_URL:
-            warnings.append("custom na cadeia mas GATEKEEPER_CUSTOM_URL ausente.")
-        if backend == "cerebras" and not CEREBRAS_API_KEY:
-            warnings.append("cerebras na cadeia mas GATEKEEPER_CEREBRAS_API_KEY ausente "
-                            "(crie em cloud.cerebras.ai — gratuito, sem cartao).")
-        if backend == "gemini" and not GEMINI_API_KEY:
-            warnings.append("gemini na cadeia mas GATEKEEPER_GEMINI_API_KEY ausente "
-                            "(crie em aistudio.google.com/apikey — gratuito, sem cartao).")
     if "openrouter" in chain and ":free" in OPENROUTER_MODEL:
         warnings.append(
             f"GATEKEEPER_OPENROUTER_MODEL={OPENROUTER_MODEL!r} usa tier ':free' — "
@@ -7318,7 +7419,7 @@ def _remote_ask_cas(nonce: str, expected: Tuple[str, ...], new_state: str,
     return ok
 
 
-def _remote_ask_open(cache_key: str, nonce: str, text: str) -> bool:
+def _remote_ask_open(cache_key: str, nonce: str, text: str, session_id: str = "") -> bool:
     """Abre o registro `pending` ANTES do `sendMessage`.
 
     Gravar depois do envio deixava um buraco: se o `sendMessage` sucedia no servidor mas a
@@ -7331,6 +7432,7 @@ def _remote_ask_open(cache_key: str, nonce: str, text: str) -> bool:
     def _mutate(store: dict, now: float) -> bool:
         (store.setdefault("asks", {}))[nonce] = {
             "cache_key": cache_key,
+            "session_id": session_id,
             "message_id": None,
             "ts": now,
             "state": ASK_PENDING,
@@ -7569,7 +7671,6 @@ _FALLBACK_PT = {
     "reason_pre_powershell_version": "[Pré-filtro] PowerShell invoke --version/--help somente-leitura",
     "reason_pre_high_risk": "[Pré-filtro] Risco Alto (score={score})",
     "reason_pre_whitelist": "[Pré-filtro] whitelist + score=0, sem redirect",
-    "reason_multiedit": "[Edição no projeto] MultiEdit de arquivos não sensíveis",
     "win_encoded": "powershell -EncodedCommand (payload base64 ofuscado)",
     "win_iex": "Invoke-Expression / iex (execução dinâmica de código)",
     "win_base64": "decodificação base64 inline ([Convert]::FromBase64String)",
@@ -8218,7 +8319,7 @@ def _question_store_save(dados: dict) -> None:
     if len(dados) > QUESTION_ANSWERS_MAX:
         mantidas = sorted(dados, key=lambda k: float(dados[k].get("ts") or 0))[-QUESTION_ANSWERS_MAX:]
         dados = {k: dados[k] for k in mantidas}
-    tmp = QUESTION_ANSWERS_FILE + ".tmp"
+    tmp = f"{QUESTION_ANSWERS_FILE}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(dados, f, ensure_ascii=False)
@@ -8227,15 +8328,36 @@ def _question_store_save(dados: dict) -> None:
         log(f"[QUESTION] store de respostas nao gravado: {type(e).__name__}: {e}")
 
 
+def _question_store_update(mutate) -> None:
+    """Le, muda e grava sob trava: sem ela, duas sessoes respondendo juntas perdem uma resposta.
+
+    Trava ocupada ou ausente grava assim mesmo; perder a resposta com certeza seria pior."""
+    lease = None
+    try:
+        from suite_core.locks import FileLease
+        lease = FileLease("question-answers", stale_after=10.0)
+        if not lease.acquire(timeout=3.0):
+            lease = None
+    except Exception as e:
+        log(f"[QUESTION] trava indisponivel: {type(e).__name__}: {e}")
+        lease = None
+    try:
+        dados = _question_store_load()
+        if mutate(dados) is not False:
+            _question_store_save(dados)
+    finally:
+        if lease is not None:
+            lease.release()
+
+
 def _question_record(session_id: str, questions: List[dict], outcome: str,
                      updated_input: Optional[dict] = None, tool_use_id: str = "",
                      source: str = "") -> None:
-    dados = _question_store_load()
-    dados[_question_key(session_id, questions)] = {
+    nova = {
         "ts": time.time(), "outcome": outcome, "updated_input": updated_input,
         "tool_use_id": str(tool_use_id or ""), "source": source, "used_by_pr": False,
     }
-    _question_store_save(dados)
+    _question_store_update(lambda dados: dados.update({_question_key(session_id, questions): nova}))
 
 
 def _question_lookup(session_id: str, questions: List[dict]) -> Optional[dict]:
@@ -8246,11 +8368,15 @@ def _question_lookup(session_id: str, questions: List[dict]) -> Optional[dict]:
 
 def _question_mark_used(session_id: str, questions: List[dict]) -> None:
     """Marca, nao apaga: a segunda passagem PreToolUse do mesmo tool_use ainda precisa dela."""
-    dados = _question_store_load()
     chave = _question_key(session_id, questions)
-    if chave in dados:
+
+    def marca(dados: dict):
+        if chave not in dados:
+            return False
         dados[chave]["used_by_pr"] = True
-        _question_store_save(dados)
+        return None
+
+    _question_store_update(marca)
 
 
 def _question_describe(questions: List[dict]) -> str:
@@ -8943,7 +9069,8 @@ def _handle_elicitation_event(event: dict) -> None:
     """`_handle_elicitation_event_inner` com a confirmacao registrada no manifesto."""
     sessao = str(event.get("session_id") or "")
     servidor = _elicitation_fields(event).get("server")
-    interacao = f"elicit-{hashlib.sha256((str(servidor) + str(event.get("elicitation_id") or event.get("tool_name"))).encode("utf-8")).hexdigest()[:16]}"
+    pedido = str(servidor) + str(event.get("elicitation_id") or event.get("tool_name"))
+    interacao = "elicit-" + hashlib.sha256(pedido.encode("utf-8")).hexdigest()[:16]
     _manifest_open_interaction(sessao, interacao, "ELICITATION",
                                description=f"{servidor}: {event.get('tool_name') or event.get('message') or ''}"[:200],
                                options=("Aceitar", "Recusar"))
@@ -10035,13 +10162,16 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
             text = "\n".join(_cabecalho) + "\n\n" + detail[:400]
             _texto_simples = text
             _usar_html = False
+        # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
+        # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
+        # Sem registro o clique do dono seria recusado como desconhecido: melhor nem enviar.
+        if not _remote_ask_open(escopo, nonce, text, str(event.get("session_id") or "")):
+            log("[REMOTE] pedido nao registrado; ask local")
+            _soltar_poll()
+            return "ask", f"{reason} {_t('reason_remote_unreachable')}"
         _miniapp_card = _miniapp_permission_card(nonce, "\n".join(_cabecalho) + "\n\n" + detail, tool_name, tier, reason,
                                                   session_id=event.get("session_id", ""))
         keyboard = _permission_keyboard(nonce, event.get("session_id", ""), card_id=_miniapp_card)
-
-        # Registro ANTES do envio: se o sendMessage sucede no servidor mas a leitura HTTP
-        # levanta, o teclado existe e o nonce precisa estar gravado para poder ser invalidado.
-        _remote_ask_open(escopo, nonce, text)
 
         # Offset inicial: descarta updates antigos (evita reaproveitar cliques velhos)
         offset = 0
@@ -10612,6 +10742,9 @@ def _apply_floor(sid: Optional[str], floor: Optional[str] = None) -> str:
         data["session_id"] = sid
         data["auto_floor"] = fl
         _save_session_full(sid, data.get("history", []), data)
+    vigente = _auto_floor(sid)
+    if vigente != fl:
+        return _t("gk_floor_not_persisted", floor=vigente, path=SESSION_FILE)
     return _t("gk_floor_set", floor=fl, legend=_floor_legend(fl))
 
 

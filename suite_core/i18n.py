@@ -483,9 +483,6 @@ GATEKEEPER = {
     "reason_pre_whitelist": {
         "pt": "[Pré-filtro] whitelist + score=0, sem redirect",
         "en": "[Pre-filter] whitelist + score=0, no redirect"},
-    "reason_multiedit": {
-        "pt": "[Edição no projeto] MultiEdit de arquivos não sensíveis",
-        "en": "[Edit in the project] MultiEdit of non-sensitive files"},
     "win_encoded": {
         "pt": "powershell -EncodedCommand (payload base64 ofuscado)",
         "en": "powershell -EncodedCommand (obfuscated base64 payload)"},

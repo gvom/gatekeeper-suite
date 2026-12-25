@@ -123,6 +123,52 @@ def extract_units(command: str) -> List[Unit]:
     return unidades[:MAX_UNITS]
 
 
+_INTERPRETERS = re.compile(r"^(?:python[\d.]*|py|node|deno|bun|ruby|perl|php|bash|sh|zsh)$")
+
+
+def _quote_plain_heredoc(match: "re.Match") -> str:
+    """Sem `$`, crase ou barra no corpo, `<<PY` entrega o mesmo texto que `<<'PY'`."""
+    if match.group(1) or re.search(r"[$`\\]", match.group(3)):
+        return match.group(0)
+    return match.group(0).replace(match.group(2), f"'{match.group(2)}'", 1)
+
+
+def covers_command(command: str, units: List[Unit]) -> bool:
+    """O material revisado é tudo o que a linha executa? Só então um `safe` fala pela linha inteira.
+
+    O resto da linha pode ler e filtrar. Outro programa, corpo que não foi extraído, arquivo lido
+    pela metade ou script que não está entre as unidades: False.
+    """
+    from .guard_policy import _reads_only
+    from .shell_split import walk
+    segs = walk(_HEREDOC.sub(_quote_plain_heredoc, command))
+    if not segs or any(u.truncated for u in units):
+        return False
+    arquivos = {u.label for u in units if u.kind == "file"}
+    embutidos = sum(1 for u in units if u.kind != "file")
+    heredocs = sum(1 for u in units if u.kind == "heredoc")
+    for seg in segs:
+        if any(w not in ("/dev/null", "&1", "&2") for w in seg.writes):
+            return False
+        if not seg.argv or seg.name == "cd":
+            continue
+        if not _INTERPRETERS.match(seg.name):
+            if not _reads_only(seg):
+                return False
+            continue
+        args = seg.argv[1:]
+        script = next((a for a in args if not a.startswith("-")), "")
+        if any(a in ("-c", "-e") for a in args):
+            embutidos -= 1  # `walk` também devolve o corpo do heredoc como `-c`
+        elif not script:
+            if seg.piped or seg.reads:
+                return False  # o programa vem de outro lugar
+            heredocs -= 1
+        elif "-m" in args or os.path.basename(script.replace("\\", "/")) not in arquivos:
+            return False
+    return embutidos >= 0 and heredocs >= 0
+
+
 # Só **código**. Medido: sem este filtro, um heredoc que edita `CHANGELOG.md` fazia o arquivo inteiro
 # ser lido como "script a analisar", estourava o teto de fatias e derrubava o veredito do heredoc de
 # verdade para `unclear`. O `CHANGELOG.md` é o alvo da edição, não algo que vai executar — e julgar

@@ -56,12 +56,24 @@ def chk(label: str, got, expected):
         print(f"  {status} | {label}")
 
 def bash_quick(cmd):
-    """Retorna decisão do pré-filtro Bash (None = vai pro LLM)."""
+    """Retorna decisão do pré-filtro Bash (None = vai pro LLM).
+
+    Só aqui `suite_core` fica ao alcance, como na instalação: sem ele nenhum atalho libera nada, e
+    os outros checks deste arquivo dependem da ausência dele."""
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ja_tinha = raiz in sys.path
+    if not ja_tinha:
+        sys.path.insert(0, raiz)
     try:
         r = qg.quick_decision_command(cmd)
         return r[0] if r else "LLM"
     except Exception as e:
         return f"ERROR:{e}"
+    finally:
+        if not ja_tinha:
+            sys.path.remove(raiz)
+            for nome in [n for n in sys.modules if n.split(".")[0] == "suite_core"]:
+                del sys.modules[nome]
 
 def edit_tier(file_path, new_str="", old_str="", content="", cwd=CWD):
     inp = {"file_path": file_path, "new_string": new_str,
@@ -110,7 +122,7 @@ _graphify_cmd = (
     r'python -c "import json; g=json.load(open(\'graphify-out/graph.json\')); '
     r'nodes=[n for n in g[\'nodes\'] if \'architecture\' in str(n.get(\'src\',\'\'))]; '
     r'[print(n[\'label\'][:80]) for n in nodes]" 2>&1'
-)
+).replace("\\'", "'")
 chk("python -c graphify read-only",
     bash_quick(_graphify_cmd), "allow")
 chk("python -c simples read json",

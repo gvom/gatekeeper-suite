@@ -409,7 +409,15 @@ def writes_powershell(command: str) -> str:
     if segs is None or "::" in command or re.search(r"&|\.\w+\(", command):
         return UNKNOWN
     for seg in segs:
-        nome = seg.argv[0].lower() if seg.argv else UNKNOWN
+        argv = seg.argv
+        while len(argv) > 2 and argv[0].startswith("$") and argv[1] in ("=", "+="):
+            argv = argv[2:]  # `$x = Set-Content ...` também grava
+        nome = argv[0].lower() if argv else UNKNOWN
+        if len(argv) < len(seg.argv) and len(argv) == 1 and re.match(r"[\d@\[]", nome) and not seg.writes:
+            continue
+        # `ForEach-Object Delete` chama o método pelo nome.
+        if nome == "foreach-object" and len(argv) > 1 and re.match(r"[A-Za-z]|-m", argv[1], re.IGNORECASE):
+            return nome
         if seg.writes or not _PS_READ.match(nome) or any(a.startswith("$(") for a in seg.argv):
             return nome
     return ""

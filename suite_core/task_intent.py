@@ -82,7 +82,10 @@ _NOMES = {"merge": r"merge|mescl\w+", "force": r"force|for[cç]ad\w+", "delete":
           "deploy": r"deploy\w*|public\w+|publi\w+|release|implant\w+", "protected": r"push|sub[ai]\w*|envi\w+|publi\w+"}
 _NEGA = re.compile(r"\b(?:n[aã]o|nunca|jamais|evit\w+|exceto|don'?t|do not|never|without|avoid|sem\s+(?:fazer|dar|usar)"
                    r"|sem(?=\s+(?:merge|force|push|deploy))|no(?=\s+(?:merge|force|push|deploy)))\b", re.IGNORECASE)
-_NAO_E_PEDIDO = re.compile(r"(?:conflitos?\s+(?:de|do|no)\s+merge|merge\s+conflicts?|p[oó]s-merge"
+# "nao, sob hipotese alguma, faca push": o trecho entre virgulas nao separa a negacao da ordem.
+_APOSTO = re.compile(r",\s*(?:under|for|at|in|by|please|sob|de|em|por|pelo|at[eé]|ainda|agora)\b[^,.;!?\n]{0,40},",
+                     re.IGNORECASE)
+_NAO_E_PEDIDO =re.compile(r"(?:conflitos?\s+(?:de|do|no)\s+merge|merge\s+conflicts?|p[oó]s-merge"
                            r"|merge\s+request|release\s+notes)", re.IGNORECASE)
 # Entre a ordem e a branch, estas palavras dizem que a branch e outra coisa que nao o destino.
 _NAO_DESTINO = re.compile(r"\b(?:prs?|pull\s+requests?|contra|against|base|from|partir|compar\w+|desde)\b", re.IGNORECASE)
@@ -208,7 +211,7 @@ def asks_for(requests: Sequence[str], kind: str, target: str = "") -> bool:
     pediu = False
     for r in requests:  # do mais novo para o mais antigo
         texto = _NAO_E_PEDIDO.sub(" ", _own_words(r)).replace("`", "")
-        for clausula in _CLAUSULA.split(texto):
+        for clausula in _CLAUSULA.split(_APOSTO.sub(" ", texto)):
             nega = _NEGA.search(clausula or "")
             if nega and re.search(rf"\b(?:{_NOMES[kind]})\b", clausula[nega.start():], re.IGNORECASE):
                 return False

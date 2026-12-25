@@ -10,7 +10,8 @@ import os
 import re
 import shutil
 import sys
-from typing import Callable, List, Optional, Sequence
+from dataclasses import replace
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from .delivery_policy import git_only_reads
 from .code_reads import only_reads
@@ -372,12 +373,24 @@ def _targets(seg: Segment) -> List[str]:
     return _words(args)
 
 
-def _segment_hits(seg: Segment, pasta: str, config: str, is_state: Callable[[str], bool]) -> bool:
+def _code_first(argv: Tuple[str, ...]) -> Tuple[str, ...]:
+    """`python -I -X utf8 -c codigo` lido como `python -c codigo`. Sem `-c`, fica como veio."""
+    i = 1
+    while i < len(argv) and argv[i].startswith("-") and argv[i] != "-":
+        if re.fullmatch(r"-[bBdEiIOPqsSuvx]*c", argv[i]):
+            return (argv[0], "-c") + tuple(argv[i + 1:])
+        i += 2 if argv[i] in ("-X", "-W") else 1
+    return tuple(argv)
+
+
+def _segment_hits(seg: Segment,pasta: str, config: str, is_state: Callable[[str], bool]) -> bool:
     if seg.name == "git":
         return _git_hits(seg, pasta, config, is_state)
     if config_relative(pasta, config) not in (None, "") and is_state(os.path.join(pasta, "x")):
         return True
     interprete = _PYTHONS.match(seg.name) or seg.name in ("node", "perl", "ruby", "deno", "bun")
+    if _PYTHONS.match(seg.name):
+        seg = replace(seg, argv=_code_first(seg.argv))
     embutido = interprete and re.match(r"-(?:c|e|p|-eval)$", seg.argv[1] if len(seg.argv) > 1 else "")
     if _PYTHONS.match(seg.name) and "-c" in seg.argv[1:-1]:
         trecho = seg.argv[seg.argv.index("-c") + 1]
