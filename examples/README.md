@@ -30,9 +30,10 @@ GATEKEEPER_REMOTE_CHAT_ID=<SEU_CHAT_ID>
 GATEKEEPER_REMOTE_TIMEOUT=60
 ```
 
-## Governor mais conservador (pausa a 90%, margem maior)
+## Governor mais conservador (pausa a 85% na janela de 5 h e 90% na semanal, margem maior)
 
 ```env
-GOVERNOR_MAXIMUM_USAGE_PERCENTAGE=90
+GOVERNOR_MAX_USAGE_FIVE_HOUR=85
+GOVERNOR_MAX_USAGE_SEVEN_DAY=90
 GOVERNOR_SAFETY_MARGIN_MS=300000
 ```

@@ -218,7 +218,9 @@ returns on its own. `gatekeeper-suite doctor` shows the probe as `miniapp_probe`
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GOVERNOR_MONITORING_INTERVAL_MS` | `30000` | Daemon polling interval. |
-| `GOVERNOR_MAXIMUM_USAGE_PERCENTAGE` | `95` | Pause threshold. |
+| `GOVERNOR_MAXIMUM_USAGE_PERCENTAGE` | `95` | Pause threshold for any window without its own limit. |
+| `GOVERNOR_MAX_USAGE_FIVE_HOUR` | `92` | Pause threshold of the 5-hour window. |
+| `GOVERNOR_MAX_USAGE_SEVEN_DAY` | `97` | Pause threshold of the weekly window. |
 | `GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME` | `50` | Minimum free capacity before resume, unless a real reset is detected. |
 | `GOVERNOR_SAFETY_MARGIN_MS` | `120000` | Predictive time-to-100% margin. |
 | `GOVERNOR_BURN_RATE_WINDOW_MS` | `600000` | Moving burn-rate window. |
@@ -240,11 +242,11 @@ returns on its own. `gatekeeper-suite doctor` shows the probe as `miniapp_probe`
 
 ### Wizard presets
 
-| Preset | Pause | Resume free capacity | Safety margin | Polling |
+| Preset | Pause (5 h / weekly) | Resume free capacity | Safety margin | Polling |
 |--------|------:|---------------------:|--------------:|--------:|
-| Recommended | 95% | 50% | 120 s | 30 s |
-| Conservative | 90% | 60% | 300 s | 20 s |
-| Relaxed | 98% | 30% | 60 s | 30 s |
+| Recommended | 92% / 97% | 50% | 120 s | 30 s |
+| Conservative | 85% / 90% | 60% | 300 s | 20 s |
+| Relaxed | 97% / 98% | 30% | 60 s | 30 s |
 
 The `settings.json` hook timeout is 21,600 seconds. Keep
 `GOVERNOR_HOOK_WAIT_TIMEOUT_MS / 1000` below that value so Governor releases fail-open before Claude

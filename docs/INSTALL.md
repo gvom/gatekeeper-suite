@@ -122,10 +122,10 @@ by Governor.
 
 ### 5. Governor preset
 
-- **Recommended**: pause at 95%, 120-second predictive margin, poll every 30 seconds.
-- **Conservative**: pause at 90%, 300-second margin, poll every 20 seconds.
-- **Relaxed**: pause at 98%, 60-second margin, poll every 30 seconds.
-- **Custom**: choose threshold, free capacity required to resume, safety margin, and polling interval.
+- **Recommended**: pause at 92% of the 5-hour window or 97% of the weekly one, 120-second predictive margin, poll every 30 seconds.
+- **Conservative**: pause at 85% or 90%, 300-second margin, poll every 20 seconds.
+- **Relaxed**: pause at 97% or 98%, 60-second margin, poll every 30 seconds.
+- **Custom**: choose one threshold for both windows, free capacity required to resume, safety margin, and polling interval.
 
 ### 6. Telegram
 

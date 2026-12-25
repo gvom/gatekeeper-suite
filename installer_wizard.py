@@ -76,6 +76,8 @@ MANAGED_ENV_KEYS = frozenset({
     "GATEKEEPER_REMOTE_TIMEOUT",
     "GOVERNOR_MONITORING_INTERVAL_MS",
     "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE",
+    "GOVERNOR_MAX_USAGE_FIVE_HOUR",
+    "GOVERNOR_MAX_USAGE_SEVEN_DAY",
     "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME",
     "GOVERNOR_SAFETY_MARGIN_MS",
     "GOVERNOR_BURN_RATE_WINDOW_MS",
@@ -308,9 +310,7 @@ class Prompt:
             self.write("  Backend chain: " + plan.env.get("GATEKEEPER_BACKEND_CHAIN", "preserve existing"))
             self.write("  Execution floor: " + plan.env.get("GATEKEEPER_AUTO_FLOOR", "preserve existing"))
         if plan.governor_enabled:
-            threshold = plan.env.get("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", "preserve existing")
-            self.write(f"  Governor pause threshold: {threshold}%" if threshold != "preserve existing" else
-                       "  Governor pause threshold: preserve existing")
+            self.write("  Governor pause threshold: " + _governor_limits(plan.env))
         # Chave ausente do plano significa "este install nao mexe nisso", nao "desligado" — e todo
         # o resto deste painel ja diz "preserve existing" nesse caso. Dizer "disabled" fazia uma
         # reinstalacao com `--no-config` anunciar que o Telegram seria desligado quando a secao de
@@ -538,8 +538,7 @@ class VisualPrompt(Prompt):
             table.add_row("Third-party redaction", plan.env.get("GATEKEEPER_THIRD_PARTY_MINIMAL", "preserve existing"))
             table.add_row("claude -p fallback", plan.env.get("GATEKEEPER_CLAUDE_HEADLESS", "preserve existing"))
         if plan.governor_enabled:
-            threshold = plan.env.get("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", "preserve existing")
-            table.add_row("Governor threshold", f"{threshold}%" if threshold != "preserve existing" else threshold)
+            table.add_row("Governor threshold", _governor_limits(plan.env))
             margin = plan.env.get("GOVERNOR_SAFETY_MARGIN_MS")
             if margin:
                 table.add_row("Predictive margin", f"{int(margin) // 1000} seconds")
@@ -547,6 +546,11 @@ class VisualPrompt(Prompt):
         secret_count = sum(1 for key, value in plan.env.items() if value and _is_secret_key(key))
         table.add_row("Secrets", f"{secret_count} configured (hidden)" if secret_count else "none")
         self._console.print(table)
+
+
+def _governor_limits(env: Dict[str, str]) -> str:
+    five_hour, weekly = env.get("GOVERNOR_MAX_USAGE_FIVE_HOUR"), env.get("GOVERNOR_MAX_USAGE_SEVEN_DAY")
+    return f"{five_hour}% (5 h), {weekly}% (weekly)" if five_hour and weekly else "preserve existing"
 
 
 def _is_secret_key(key: str) -> bool:
@@ -867,6 +871,8 @@ def governor_preset(name: str) -> Dict[str, str]:
     presets = {
         "recommended": {
             "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "95",
+            "GOVERNOR_MAX_USAGE_FIVE_HOUR": "92",
+            "GOVERNOR_MAX_USAGE_SEVEN_DAY": "97",
             "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": "50",
             "GOVERNOR_SAFETY_MARGIN_MS": "120000",
             "GOVERNOR_MONITORING_INTERVAL_MS": "30000",
@@ -874,6 +880,8 @@ def governor_preset(name: str) -> Dict[str, str]:
         },
         "conservative": {
             "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "90",
+            "GOVERNOR_MAX_USAGE_FIVE_HOUR": "85",
+            "GOVERNOR_MAX_USAGE_SEVEN_DAY": "90",
             "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": "60",
             "GOVERNOR_SAFETY_MARGIN_MS": "300000",
             "GOVERNOR_MONITORING_INTERVAL_MS": "20000",
@@ -881,6 +889,8 @@ def governor_preset(name: str) -> Dict[str, str]:
         },
         "relaxed": {
             "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": "98",
+            "GOVERNOR_MAX_USAGE_FIVE_HOUR": "97",
+            "GOVERNOR_MAX_USAGE_SEVEN_DAY": "98",
             "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": "30",
             "GOVERNOR_SAFETY_MARGIN_MS": "60000",
             "GOVERNOR_MONITORING_INTERVAL_MS": "30000",
@@ -894,9 +904,9 @@ def configure_governor(prompt: Prompt) -> Dict[str, str]:
     preset = prompt.choose(
         "Choose the Governor preset",
         (
-            "Recommended: pause at 95%, 2-minute predictive margin",
-            "Conservative: pause at 90%, 5-minute predictive margin",
-            "Relaxed: pause at 98%, 1-minute predictive margin",
+            "Recommended: pause at 92% (5 h) or 97% (weekly), 2-minute predictive margin",
+            "Conservative: pause at 85% (5 h) or 90% (weekly), 5-minute predictive margin",
+            "Relaxed: pause at 97% (5 h) or 98% (weekly), 1-minute predictive margin",
             "Custom",
         ),
         default=1,
@@ -910,6 +920,8 @@ def configure_governor(prompt: Prompt) -> Dict[str, str]:
     poll_seconds = prompt.number("Usage polling interval (seconds)", 30, 5, 600, integer=True)
     return {
         "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": f"{threshold:g}",
+        "GOVERNOR_MAX_USAGE_FIVE_HOUR": f"{threshold:g}",
+        "GOVERNOR_MAX_USAGE_SEVEN_DAY": f"{threshold:g}",
         "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": f"{resume_available:g}",
         "GOVERNOR_SAFETY_MARGIN_MS": str(int(safety_seconds * 1000)),
         "GOVERNOR_MONITORING_INTERVAL_MS": str(int(poll_seconds * 1000)),

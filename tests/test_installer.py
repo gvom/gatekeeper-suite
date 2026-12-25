@@ -17,6 +17,7 @@ import installer_wizard
 from installer_wizard import (
     COMPONENT_GATEKEEPER,
     COMPONENT_GOVERNOR,
+    MANAGED_ENV_KEYS,
     CheckResult,
     Prompt,
     VisualPrompt,
@@ -276,6 +277,19 @@ class InstallerTestCase(unittest.TestCase):
             float(recommended["GOVERNOR_MAXIMUM_USAGE_PERCENTAGE"]),
         )
 
+
+    def test_presets_set_the_limits_the_governor_really_uses(self):
+        from governor.config import load_config
+        from governor.decision import PauseDecisionEngine
+        limits = {}
+        for name in ("conservative", "recommended", "relaxed"):
+            env = governor_preset(name)
+            self.assertLessEqual(set(env), MANAGED_ENV_KEYS)
+            with mock.patch.dict(os.environ, env):
+                engine = PauseDecisionEngine(load_config())
+            limits[name] = [engine.threshold_for(w) for w in ("five_hour", "seven_day")]
+        self.assertEqual(limits, {"conservative": [85.0, 90.0], "recommended": [92.0, 97.0],
+                                  "relaxed": [97.0, 98.0]})
 
     def test_backend_diagnostics_does_not_execute_ollama_cli(self):
         from unittest.mock import patch

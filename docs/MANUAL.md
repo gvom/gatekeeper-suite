@@ -125,11 +125,11 @@ Pares de papéis: `planner`/`executor`, `frontend`/`backend`, `project`/`gatekee
 | Modo ao ligar o autônomo | Autônomo | Autônomo |
 | Libera sozinho se a análise falhar | até risco médio | até risco baixo |
 | `claude -p` como último recurso | sim (gasta o seu limite) | não |
-| Governor pausa em | 95% de uso | 90% de uso |
+| Governor pausa em (janela de 5 h / semanal) | 92% / 97% de uso | 85% / 90% de uso |
 | Retoma com | 50% livre | 60% livre |
-| Espera depois da renovação | 120 s | 300 s |
+| Margem: pausa se a previsão de chegar a 100% for menor que | 120 s | 300 s |
 
-O instalador completo ainda oferece, para o governor, **relaxed**: pausa em 98%, retoma com 30% livre, espera 60 s.
+O instalador completo ainda oferece, para o governor, **relaxed**: pausa em 97% / 98%, retoma com 30% livre, margem de 60 s.
 
 ## Chaves que valem conhecer
 
