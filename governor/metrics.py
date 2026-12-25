@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
+from suite_core.claude_credentials import read_credentials
 from .config import GovernorConfig, config_base_dir, load_config
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
@@ -74,14 +75,9 @@ class UsageSnapshot:
         return max(values) if values else None
 
 
-def _credentials_path() -> str:
-    return os.path.join(config_base_dir(), ".credentials.json")
-
-
 def read_access_token() -> str:
     try:
-        with open(_credentials_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = read_credentials()
     except (OSError, ValueError) as exc:
         raise MetricsUnavailable(f"credentials unreadable: {type(exc).__name__}") from exc
     token = ((data.get("claudeAiOauth") or {}).get("accessToken")) if isinstance(data, dict) else None

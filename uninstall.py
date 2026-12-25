@@ -194,7 +194,7 @@ def main(argv=None) -> int:
         admin / "governor_barrier.py", admin / "governor_monitor_start.py", admin / "governor_inflight_end.py",
         admin / "stop_verifier.py", admin / "manifest_bootstrap.py", admin / "plan_gate.py",
         admin / "plan_mutation_gate.py",
-        admin / "plan_review",
+        admin / "plan_review", admin / "venv",
         admin / "installation.json",
     ):
         if path.is_dir():

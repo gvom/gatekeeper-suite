@@ -33,6 +33,10 @@ class _Base(unittest.TestCase):
         os.environ["GATEKEEPER_MINIAPP_SPAWN_DIRS"] = str(self.proj)
         routes_sessions._spawn_recentes.clear()
         self.chamadas = []
+        # O caminho do Windows Terminal, em qualquer sistema; os outros estao em test_platforms.py.
+        sistema = mock.patch.object(session_spawn, "sys", mock.Mock(platform="win32"))
+        sistema.start()
+        self.addCleanup(sistema.stop)
 
     def tearDown(self):
         os.environ.clear()

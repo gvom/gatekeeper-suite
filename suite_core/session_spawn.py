@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -27,6 +28,8 @@ _ENV_PERMITIDO = (
     "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "USERNAME", "USERDOMAIN",
     "COMPUTERNAME", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
     "TERM", "CLAUDE_CONFIG_DIR", "SHELL", "LOGNAME", "USER", "XDG_RUNTIME_DIR",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
 )
 
 
@@ -135,6 +138,37 @@ def _launcher(claude: str, which) -> List[str]:
     raise SpawnError("no_claude", 503)
 
 
+# Terminais do Linux que recebem o programa como lista de argumentos, sem shell no meio.
+_LINUX_TERMINALS = (("gnome-terminal", "--"), ("konsole", "-e"), ("xfce4-terminal", "-x"),
+                    ("alacritty", "-e"), ("kitty", ""), ("xterm", "-e"))
+
+
+def _macos_argv(cwd: str, comando: List[str]) -> List[str]:
+    """O Terminal só aceita uma linha de shell: cada parte vai citada por `shlex.quote`, e a linha
+    chega ao AppleScript como argumento, nunca dentro do texto do script."""
+    import shlex
+    linha = f"cd {shlex.quote(cwd)} && exec {' '.join(shlex.quote(p) for p in comando)}"
+    return ["/usr/bin/osascript", "-e", "on run argv", "-e", 'tell application "Terminal"',
+            "-e", "activate", "-e", "do script (item 1 of argv)", "-e", "end tell", "-e", "end run", linha]
+
+
+def terminal_argv(cwd: str, prompt: str, *, which, claude: List[str], resume: str = "",
+                  platform: Optional[str] = None) -> List[str]:
+    """Linha de comando que abre um terminal visível neste sistema, ou `no_terminal`."""
+    sistema = platform or sys.platform
+    if sistema == "win32":
+        return build_argv(cwd, prompt, wt=which("wt"), claude=claude, resume=resume)
+    comando = [*claude, *(["--resume", resume] if resume else []), "--", prompt]
+    if sistema == "darwin":
+        return _macos_argv(cwd, comando)
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        for nome, opcao in _LINUX_TERMINALS:
+            programa = which(nome)
+            if programa:
+                return [programa, *([opcao] if opcao else []), *comando]
+    raise SpawnError("no_terminal", 503)
+
+
 def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: List[str],
                resume: str = "") -> List[str]:
     """Windows Terminal com argv em lista. Sem wt a função fica indisponível: abrir console pelo
@@ -172,7 +206,7 @@ def spawn(cwd: object, prompt: object, *, live_cwds: Optional[List[str]] = None,
     claude = which("claude")
     if not claude:
         raise SpawnError("no_claude", 503)
-    argv = build_argv(real, texto, wt=which("wt"), claude=_launcher(claude, which))
+    argv = terminal_argv(real, texto, which=which, claude=_launcher(claude, which))
     _abrir(popen or subprocess.Popen, argv, real)
     return {"cwd": real}
 
@@ -197,8 +231,8 @@ def reopen(session_id: str, prompt: object, *, popen=None, which=None) -> dict:
     if pasta is None:
         raise SpawnError("no_folder", 409)
     _abrir(popen or subprocess.Popen,
-           build_argv(pasta, texto, wt=which("wt"), claude=_launcher(claude, which),
-                      resume=session_id), pasta)
+           terminal_argv(pasta, texto, which=which, claude=_launcher(claude, which),
+                         resume=session_id), pasta)
     return {"cwd": pasta}
 
 
@@ -210,6 +244,6 @@ def _abrir(popen, argv: List[str], cwd: str) -> None:
     try:
         popen(argv, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL,
               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
-              creationflags=flags)
+              creationflags=flags, start_new_session=os.name != "nt")
     except OSError as erro:
         raise SpawnError(f"spawn_failed_{type(erro).__name__}", 503)
