@@ -47,9 +47,19 @@ desinstalação real). **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-pla
 - Heredoc sem aspas no delimitador só recebe a liberação por conteúdo quando o corpo não tem `$`,
   crase nem barra: nesses casos o shell mudaria o texto que foi revisado.
 - O horário de silêncio passa a ser gravado em `notifications.json`, o arquivo que é lido.
-- Não feito: unir as montagens iguais de ambiente em `suite_cli.py` e `routes_read.py`.
-- Não confirmado: `claude.cmd` ao abrir sessão nova. O caminho exige a opção ligada, uma pasta
-  conhecida e o dono autenticado; recusar `.cmd` quebraria quem instalou o Claude Code pelo npm.
+
+## Segunda passada
+
+- **Sessão nova com `claude.cmd` (npm):** confirmado em teste local que o texto do pedido com aspas e
+  `&` executava um segundo comando. Agora o alvo real sai do `package.json` do pacote (`.exe`, ou
+  `node` com o script). Atalho `.cmd` sem pacote conhecido não abre (`no_claude`).
+- **`uvx --version` e `Out-File`:** os dois padrões tinham o caractere de retrocesso no lugar de `\b` e
+  nunca casavam. `Out-File` já era barrado por outra conferência.
+- **`gatekeeper.py`:** um só leitor de JSON de modelo; `json_repair` só é importado quando a resposta
+  vem quebrada (cerca de 0,1 s a menos por gancho); saíram a pontuação de risco sempre zero e o desvio
+  para httpx antigo.
+- **Ambiente com segredos:** `secrets.settings_env_with_secrets`, usado pela CLI e pela Mini App, com
+  teste de precedência e de que nada é exibido nem gravado.
 
 ## Para o dono decidir
 
