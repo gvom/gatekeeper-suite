@@ -147,9 +147,15 @@
     painel.setAttribute('aria-modal', 'true');
     painel.appendChild(h.el('div', 'sheet-grip'));
     painel.appendChild(h.el('h2', 'sheet-title', titulo));
+    painel.setAttribute('aria-label', titulo);
+    painel.tabIndex = -1;
     var corpo = h.el('div', 'sheet-body');
     painel.appendChild(corpo);
+    var antes = document.activeElement;
+    function tecla(ev) { if (ev.key === 'Escape') fechar(); }
     function fechar() {
+      document.removeEventListener('keydown', tecla);
+      if (antes && antes.focus) antes.focus();
       if (fundo.parentNode) fundo.parentNode.removeChild(fundo);
       window.__gkSheetOpen = false;
     }
@@ -158,6 +164,8 @@
     document.body.appendChild(fundo);
     window.__gkSheetOpen = true;
     montar(corpo, fechar);
+    document.addEventListener('keydown', tecla);
+    if (painel.focus) painel.focus();
     return fechar;
   }
   window.GK_SHEET = openSheet;

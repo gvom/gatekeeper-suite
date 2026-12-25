@@ -1,0 +1,46 @@
+// Contraste, teclado e cores da edição (auditoria, Q7 e F1).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { abrirMiniApp } from './helpers/miniapp_dom.mjs'
+
+const css = readFileSync(new URL('../miniapp/web/app.css', import.meta.url), 'utf-8')
+const cor = (nome) => css.match(new RegExp('--' + nome + ': (#[0-9a-f]{6})'))[1]
+const luz = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  .reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i], 0)
+const contraste = (a, b) => { const [x, y] = [luz(cor(a)), luz(cor(b))].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+
+test('texto legível: contraste de pelo menos 4,5', () => {
+  for (const [a, b] of [['fg', 'bg'], ['hint', 'card'], ['link', 'card'], ['btn-fg', 'btn'],
+    ['success-fg', 'success'], ['danger-fg', 'danger'], ['danger', 'card'], ['success', 'card']]) {
+    assert.ok(contraste(a, b) >= 4.5, `${a} sobre ${b}: ${contraste(a, b).toFixed(2)}`)
+  }
+})
+
+test('respeita quem reduz movimento e mostra o foco', () => {
+  assert.match(css, /prefers-reduced-motion: reduce/)
+  assert.match(css, /:focus-visible \{ outline/)
+})
+
+test('pedido de edição colore o que entra e o que sai', async () => {
+  const card = { id: 'c1', kind: 'permission', sessionId: 's1', state: 'open', options: ['a', 'd'],
+    payload: { tool: 'Edit', tier: 'low', text: 'a.py\n-velho\n+novo' } }
+  const app = abrirMiniApp({ hash: '#screen=permission&card=c1&api=https%3A%2F%2Fx-y.trycloudflare.com',
+    rota: (url) => ({ status: 200, json: /whoami/.test(url) ? { ok: true, protocol_version: 1, api_url: '' }
+      : /cards\/c1/.test(url) ? card : { ok: true } }) })
+  await app.iniciar()
+  const achar = (classe) => app.tela().all().filter((n) => n.className === classe).map((n) => n.textContent)
+  assert.deepEqual(achar('diff-add'), ['+novo'])
+  assert.deepEqual(achar('diff-del'), ['-velho'])
+})
+
+test('painel fecha com Esc', async () => {
+  const app = abrirMiniApp({ rota: () => ({ status: 200, json: { ok: true, protocol_version: 1, api_url: '' } }) })
+  await app.iniciar()
+  const el = (tag, classe, texto) => { const n = app.doc.createElement(tag); if (classe) n.className = classe; if (texto) n.textContent = texto; return n }
+  app.win.GK_SHEET({ el }, 'Papéis', () => {})
+  assert.equal(app.win.__gkSheetOpen, true)
+  app.doc.listeners.keydown.slice().forEach((f) => f({ key: 'Escape' }))
+  assert.equal(app.win.__gkSheetOpen, false)
+})

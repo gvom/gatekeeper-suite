@@ -216,7 +216,7 @@
   var _toastTimer = null;
   function showToast(msg, kind) {
     var no = document.getElementById('toast');
-    if (!no) { no = document.createElement('div'); no.id = 'toast'; document.body.appendChild(no); }
+    if (!no) { no = document.createElement('div'); no.id = 'toast'; no.setAttribute('role', 'status'); document.body.appendChild(no); }
     clear(no);
     // Mesma linguagem do resto do app (Regra da Cor Rara): a cor semantica mora no icone, nunca
     // em faixa/fundo colorido do card inteiro.
@@ -415,6 +415,7 @@
   // montagem de HTML em string — mesma regra ja usada em screens_plan.js e na tela question.
   // Rodada 10 (plannotator, PermissionCard): rótulo, ferramenta e risco como chips, motivo em
   // texto corrido e o comando em monoespaçado quebrável.
+  var EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
   function permissionHeader(h, payload) {
     var card = h.el('section', 'perm-card');
     card.appendChild(iconLabel('p', 'alert-triangle', L.permRequest)).className = 'perm-label';
@@ -424,7 +425,11 @@
     chips.appendChild(h.el('span', 'perm-chip perm-risk-' + risco, L.permRisk + risco));
     card.appendChild(chips);
     if (payload.reason) card.appendChild(h.el('p', 'perm-reason', payload.reason));
-    card.appendChild(h.el('pre', 'perm-command', payload.text || ''));
+    var texto = h.el('pre', 'perm-command', EDIT_TOOLS.indexOf(payload.tool) < 0 ? payload.text || '' : '');
+    if (!texto.textContent) String(payload.text || '').split('\n').forEach(function (linha) {
+      texto.appendChild(h.el('div', { '+': 'diff-add', '-': 'diff-del', '@': 'diff-gap' }[linha.charAt(0)] || null, linha));
+    });
+    card.appendChild(texto);
     return card;
   }
 

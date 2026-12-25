@@ -5,8 +5,8 @@
   --bg: #0f1115;
   --fg: #e8eaed;
   --hint: #9aa0ac;
-  --link: #6d5ef8;
-  --btn: #6d5ef8;
+  --link: #9488ff;
+  --btn: #6a5bf5;
   --btn-fg: #ffffff;
   --card: #1a1d24;
   --border: #2a2e37;
@@ -21,8 +21,8 @@
      (success/danger/primary). Todos fixos agora (paleta unica, sem tema do cliente). --danger
      ganha tom distinto de `.err` (erro de rede) de proposito — bloqueio e erro tecnico nao podem
      parecer a mesma cor. */
-  --success: #3fb950; --success-fg: #ffffff;
-  --danger: #f0483e; --danger-fg: #ffffff;
+  --success: #3fb950; --success-fg: #0f1115;
+  --danger: #f0483e; --danger-fg: #0f1115;
   --warning: #d29922;
 }
 * { box-sizing: border-box; }
@@ -424,6 +424,10 @@ section.action-card { flex-wrap: wrap; }
 /* `display:flex` do #tabs vencia o atributo `hidden`: nas telas contextuais (plano, permissão,
    live) sobrava uma faixa fixa vazia cobrindo o fim do conteúdo. */
 [hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}
 
 /* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
 .q-context { margin: var(--space-2) 0; color: var(--hint); font-size: var(--font-sm); }
