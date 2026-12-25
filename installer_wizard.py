@@ -751,10 +751,12 @@ def _set_secret(
 def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     existing = existing_env or {}
     labels = [label for _name, label in BACKENDS]
+    names = [name for name, _label in BACKENDS]
+    current = tuple(names.index(name) + 1 for name in _existing_backend_chain(existing) if name in names)
     selected_indexes = prompt.choose_many(
         "Select Gatekeeper LLM backends. Their order is the fallback order.",
         labels,
-        default=(1,),
+        default=current or (1,),
     )
     selected = [BACKENDS[index - 1][0] for index in selected_indexes]
     env: Dict[str, str] = {
@@ -1028,7 +1030,8 @@ def _discover_telegram_chat_id_polling(
 
 def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     existing = existing_env or {}
-    if not prompt.confirm("Enable Telegram approvals and Governor notifications?", default=False):
+    if not prompt.confirm("Enable Telegram approvals and Governor notifications?",
+                          default=existing.get("GATEKEEPER_REMOTE") == "telegram"):
         return {
             "GATEKEEPER_REMOTE": "",
             "GATEKEEPER_REMOTE_TOKEN": "",
@@ -1065,7 +1068,11 @@ def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = 
             break
         prompt.error("The chat ID must be numeric, such as 1234567890 — a bot @username will not work.")
         chat_default = ""
-    timeout = prompt.number("Remote approval timeout (seconds)", 60, 5, 3600, integer=True)
+    try:
+        timeout_default = min(3600, max(5, int(existing.get("GATEKEEPER_REMOTE_TIMEOUT", ""))))
+    except ValueError:
+        timeout_default = 60
+    timeout = prompt.number("Remote approval timeout (seconds)", timeout_default, 5, 3600, integer=True)
     env["GATEKEEPER_REMOTE_TIMEOUT"] = str(int(timeout))
     return env
 
@@ -1261,7 +1268,7 @@ def build_interactive_plan(
 
 def existing_settings_env(settings_path: str) -> Dict[str, str]:
     try:
-        with open(settings_path, encoding="utf-8") as handle:
+        with open(settings_path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}

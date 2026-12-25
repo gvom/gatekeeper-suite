@@ -91,6 +91,21 @@ class NotificationPreferences:
         return bool(getattr(self, event, True))
 
 
+_FIELD_OF = {"GATEKEEPER_NOTIFY_QUIET_START": "quietStart", "GATEKEEPER_NOTIFY_QUIET_END": "quietEnd"}
+
+
+def field_of(key: str) -> str:
+    """Campo do `notifications.json` que guarda a chave de configuração."""
+    return _FIELD_OF.get(key) or key.removeprefix("GATEKEEPER_NOTIFY_").lower()
+
+
+def stored_text(value: object) -> str:
+    """Valor do arquivo no formato de texto da configuração (hora ausente = vazio)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "" if value is None else str(value)
+
+
 class NotificationPreferenceStore:
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = Path(path) if path else suite_dir() / "notifications.json"

@@ -135,10 +135,10 @@ _INVENTORY: Tuple[Setting, ...] = (
     # um `int` obrigaria default numerico e mudaria o comportamento "ausente = sem janela".
     _s("GATEKEEPER_NOTIFY_QUIET_START", "notificacoes", "text", "",
        "Início da janela de silêncio das notificações (hora 0-23; vazio desliga).",
-       remote_editable=True),
+       remote_editable=True, target="notification-store"),
     _s("GATEKEEPER_NOTIFY_QUIET_END", "notificacoes", "text", "",
        "Fim da janela de silêncio das notificações (hora 0-23; vazio desliga).",
-       remote_editable=True),
+       remote_editable=True, target="notification-store"),
     _s("GATEKEEPER_QUESTION_CONTEXT_CHARS", "notificacoes", "int", "1500",
        "Contexto do terminal anexado a pergunta de múltipla escolha no Telegram (0 desliga).",
        minimum=0, maximum=3000, steps=(100, 500, 1500), remote_editable=True),
@@ -789,9 +789,10 @@ def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
         caminho = suite_dir() / "notifications.json"
         dados = load_json(caminho, {})
         if isinstance(dados, dict) and dados:
-            campo = key.removeprefix("GATEKEEPER_NOTIFY_").lower()
+            from .notifications import field_of, stored_text
+            campo = field_of(key)
             if campo in dados:
-                return ("true" if dados[campo] else "false"), "notifications.json"
+                return stored_text(dados[campo]), "notifications.json"
 
     arquivo = _settings_env()
     do_processo = os.environ.get(key)

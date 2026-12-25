@@ -78,6 +78,7 @@ function compareVersion(actual, minimum = MINIMUM_PYTHON) {
 function probePythonCandidate(candidate, spawnSyncFn = spawnSync) {
   const probe = [
     ...candidate.prefixArgs,
+    '-I', // a json.py in the current folder must not run
     '-c',
     'import json,sys; print(json.dumps({"version":[sys.version_info.major,sys.version_info.minor,sys.version_info.micro],"executable":sys.executable}))',
   ];
@@ -291,7 +292,8 @@ async function main(argv = process.argv.slice(2), options = {}) {
   }
 
   if (options.runChildFn) return options.runChildFn(invocation);
-  return runChild(invocation, { cwd: options.root || PACKAGE_ROOT });
+  // The user's folder: relative paths such as `profile export file.json` belong there.
+  return runChild(invocation, { cwd: process.cwd() });
 }
 
 module.exports = {

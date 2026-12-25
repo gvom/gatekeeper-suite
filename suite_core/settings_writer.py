@@ -169,11 +169,20 @@ def _resync_hook_budget(key: str, dados: dict) -> None:
         pass
 
 
+def _load_settings_strict(caminho: Path) -> dict:
+    """Conteúdo do settings.json. Arquivo ilegível levanta: gravar por cima apagaria o resto dele."""
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(dados, dict):
+        raise ValueError(f"{caminho.name}: JSON object expected")
+    return dados
+
+
 def _write_settings_env(key: str, valor: str, writer: Callable) -> None:
     caminho = settings_path()
-    dados = load_json(caminho, {})
-    if not isinstance(dados, dict):
-        dados = {}
+    dados = _load_settings_strict(caminho)
     bloco = dados.get("env")
     dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
     dados["env"][key] = valor
@@ -188,12 +197,12 @@ def _write_notification(key: str, valor: str, writer: Callable) -> None:
     `notifications.json` existe e não está vazio, e só cai em `from_env()` na ausência dele.
     Gravar a variável de ambiente com esse arquivo presente seria inerte.
     """
-    from .notifications import NotificationPreferenceStore
+    from .notifications import NotificationPreferences, NotificationPreferenceStore, field_of
     store = NotificationPreferenceStore()
-    atual = store.load().to_dict()
-    campo = key.removeprefix("GATEKEEPER_NOTIFY_").lower()
-    atual[campo] = str(valor).strip().lower() in registry.BOOL_TRUE
-    writer(store.path, atual, mode=0o600)
+    texto = str(valor).strip()
+    novo = texto.lower() in registry.BOOL_TRUE if registry.SETTINGS[key].kind == "bool" else texto
+    atual = {**store.load().to_dict(), field_of(key): novo}
+    writer(store.path, NotificationPreferences.from_dict(atual).to_dict(), mode=0o600)
 
 
 def _read_target(setting: registry.Setting) -> str:
@@ -203,12 +212,9 @@ def _read_target(setting: registry.Setting) -> str:
     e quem responde é `registry.effective`.
     """
     if setting.target == "notification-store":
-        from .notifications import NotificationPreferenceStore
+        from .notifications import NotificationPreferenceStore, field_of, stored_text
         dados = load_json(NotificationPreferenceStore().path, {})
-        campo = setting.key.removeprefix("GATEKEEPER_NOTIFY_").lower()
-        if isinstance(dados, dict) and campo in dados:
-            return "true" if dados[campo] else "false"
-        return ""
+        return stored_text(dados.get(field_of(setting.key))) if isinstance(dados, dict) else ""
     dados = load_json(settings_path(), {})
     bloco = dados.get("env") if isinstance(dados, dict) else None
     return str(bloco.get(setting.key, "")) if isinstance(bloco, dict) else ""
@@ -378,10 +384,8 @@ def unset_key(key: str, *, lease_timeout: float = 5.0,
         return WriteResult(False, key, "", anterior, _cw("cw_busy"))
     writer = _writer or atomic_write_json
     try:
-        backup = _backup(caminho)
-        dados = load_json(caminho, {})
-        if not isinstance(dados, dict):
-            dados = {}
+        _backup(caminho)
+        dados = _load_settings_strict(caminho)
         bloco = dados.get("env")
         dados["env"] = dict(bloco) if isinstance(bloco, dict) else {}
         existia = key in dados["env"]

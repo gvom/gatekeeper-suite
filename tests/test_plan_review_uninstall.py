@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -65,7 +66,9 @@ class UninstallTests(unittest.TestCase):
         self.assertFalse(ms.remove_fragment(override=str(self.tmp)))
 
     def test_the_remover_never_raises_on_a_missing_policy(self):
-        self.assertFalse(uninstall.remove_managed_settings())
+        # Sem isto o teste miraria a politica real desta maquina.
+        with mock.patch.object(ms, "policy_root", return_value=self.tmp):
+            self.assertFalse(uninstall.remove_managed_settings())
 
 
 if __name__ == "__main__":

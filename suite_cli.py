@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ from suite_core.health import build_health_report, print_health, render_health
 from suite_core.manifest import ManifestStore
 from suite_core.migrations import migrate_installation
 from suite_core.run_manifest import PHASE_STATUSES
-from suite_core.paths import config_base_dir, hooks_dir, load_json, settings_path, suite_dir
+from suite_core.paths import config_base_dir, load_json, settings_path, suite_dir
 from suite_core.policy import explain_command
 from suite_core.project_policy import load_project_policy, write_project_policy
 from suite_core.providers import configured_chain, probe_chain, probe_provider
@@ -119,7 +120,8 @@ def _settings_env() -> dict[str, str]:
 
 
 def _enabled_components() -> tuple[str, ...]:
-    commands = json.dumps(load_json(settings_path(), {}))
+    from suite_core.observability import policy_hooks
+    commands = json.dumps([load_json(settings_path(), {}), policy_hooks()])
     components = []
     if "gatekeeper.py" in commands:
         components.append("gatekeeper")
@@ -228,7 +230,7 @@ def command_recovery(args: argparse.Namespace) -> int:
         if not record.session_id:
             print("The record has no session ID.", file=sys.stderr)
             return 1
-        command = ["claude", "--resume", record.session_id, *args.extra]
+        command = [shutil.which("claude") or "claude", "--resume", record.session_id, *args.extra]
         print("Executing:", " ".join(command))
         result = subprocess.run(command, check=False)
         if result.returncode == 0:
@@ -1061,7 +1063,7 @@ def command_update(args: argparse.Namespace) -> int:
         return 0 if not info.error else 1
     if origin == "npm" or os.getenv("GATEKEEPER_SUITE_LAUNCHED_BY") == "npm":
         command = [
-            "npx", "--yes", "@gvom/gatekeeper-suite@latest", "install",
+            shutil.which("npx") or "npx", "--yes", "@gvom/gatekeeper-suite@latest", "install",
             "--non-interactive", "--no-config",
         ]
         return subprocess.run(command, check=False).returncode
@@ -1075,7 +1077,7 @@ def command_manifest(args: argparse.Namespace) -> int:
     `prune` simulates by default. A cleanup routine that deletes unless told otherwise is exactly
     how live work disappears, and a manifest is the only record of what a run had left to do.
     """
-    from suite_core.run_manifest import CLOSED_LIFECYCLES, ManifestStore
+    from suite_core.run_manifest import ManifestStore
 
     store = ManifestStore()
     session = os.environ.get("CLAUDE_SESSION_ID", "")

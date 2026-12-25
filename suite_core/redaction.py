@@ -5,6 +5,8 @@ import json
 import re
 from typing import Any
 
+from .secret_patterns import redact_text
+
 _SECRET_KEY = re.compile(r"(?:token|secret|password|credential|api[_-]?key|access[_-]?key)", re.I)
 _TOKEN_VALUE = re.compile(
     r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+|"
@@ -17,7 +19,7 @@ def redact_value(value: str) -> str:
     def repl(match: re.Match[str]) -> str:
         prefix = match.group(1) or ""
         return prefix + "<redacted>"
-    return _TOKEN_VALUE.sub(repl, value)
+    return redact_text(_TOKEN_VALUE.sub(repl, value))
 
 
 def redact_object(value: Any) -> Any:

@@ -92,6 +92,8 @@ class ManifestStore:
                     name = str(path)
                 file_map[name] = checksum
         previous = self.read()
+        if not file_map and previous:
+            file_map = dict(previous.files)  # só a configuração mudou: os arquivos são os mesmos
         manifest = InstallationManifest(
             installed_at=previous.installed_at if previous else datetime.now(timezone.utc).isoformat(),
             origin=origin,

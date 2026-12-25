@@ -53,6 +53,11 @@ def _run(args: List[str], run: Callable = subprocess.run) -> Tuple[bool, str]:
 def copy_mod(repo_root: Path) -> Path:
     origem = source_dir(repo_root)
     destino = installed_dir()
+    if not origem.is_dir():
+        raise FileNotFoundError(f"mod source not found: {origem}")
+    # `repair` roda a partir da copia instalada: apagar o destino apagaria a origem.
+    if origem.resolve() == destino.resolve():
+        return destino
     if destino.exists():
         shutil.rmtree(destino)
     shutil.copytree(origem, destino, ignore=shutil.ignore_patterns("*.test.*", "__pycache__"))

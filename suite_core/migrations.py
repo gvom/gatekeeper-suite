@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import json
-import shutil
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 
 from .constants import SCHEMA_VERSION
 from .manifest import ManifestStore
-from .paths import atomic_write_json, hooks_dir, load_json, settings_path
+from .paths import hooks_dir, load_json, settings_path
 from .recovery_journal import RecoveryJournal
 from .secrets import SecretStore, is_secret_name
 from .transaction import InstallationTransaction
@@ -30,7 +28,9 @@ class MigrationResult:
 
 
 def _enabled_components(settings: dict) -> tuple[str, ...]:
-    rendered = json.dumps(settings)
+    from .observability import policy_hooks
+    # No modo hardened os ganchos ficam na politica gerenciada, nao no settings.json.
+    rendered = json.dumps([settings, policy_hooks()])
     components = []
     if "gatekeeper.py" in rendered:
         components.append("gatekeeper")
@@ -102,6 +102,15 @@ def _migrate_legacy_checkpoint(result: MigrationResult) -> None:
     result.actions.append("imported the legacy recovery checkpoint into the concurrent journal")
 
 
+def _needs_migration(settings: dict, components: tuple[str, ...]) -> bool:
+    """Falso quando nada mudaria: cada transação aberta deixa uma pasta de registro no disco."""
+    env = settings.get("env")
+    if isinstance(env, dict) and any(is_secret_name(str(k)) and str(v or "").strip() for k, v in env.items()):
+        return True
+    manifest = ManifestStore().read()
+    return manifest is None or manifest.schema_version < SCHEMA_VERSION or bool(components and not manifest.files)
+
+
 def migrate_installation(*, origin: str = "python") -> MigrationResult:
     result = MigrationResult()
     path = settings_path()
@@ -111,6 +120,9 @@ def migrate_installation(*, origin: str = "python") -> MigrationResult:
         result.warnings.append("settings.json was not a JSON object; it was not rewritten")
 
     components = _enabled_components(settings)
+    if not _needs_migration(settings, components):
+        _migrate_legacy_checkpoint(result)
+        return result
     with InstallationTransaction() as transaction:
         changed_settings = _migrate_secrets(settings, result, transaction)
         if changed_settings:

@@ -12,7 +12,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -44,7 +43,6 @@ from installer_wizard import (
     configure_gatekeeper,
     configure_governor,
     configure_telegram,
-    ollama_diagnostic,
     recommended_plan,
     telegram_diagnostic,
     print_preflight,
@@ -112,17 +110,6 @@ def _copy_file(src: str, dst: str, prompt: Optional[Prompt] = None) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
     (prompt or Prompt()).write(f"  copied: {os.path.relpath(dst, config_dir())}")
-
-
-def _copy_package(src_dir: str, dst_dir: str, prompt: Optional[Prompt] = None) -> None:
-    for root, dirs, files in os.walk(src_dir):
-        dirs[:] = [name for name in dirs if name != "__pycache__" and name != "tests"]
-        for name in files:
-            if name.endswith((".pyc", ".pyo")):
-                continue
-            src = os.path.join(root, name)
-            rel = os.path.relpath(src, src_dir)
-            _copy_file(src, os.path.join(dst_dir, rel), prompt)
 
 
 def validate_source_layout(components: Iterable[str] = VALID_COMPONENTS) -> None:
@@ -376,7 +363,7 @@ def strip_suite_hooks(prompt: Optional[Prompt] = None,
     """
     ui = prompt or Prompt()
     settings_path = os.path.join(config_dir(), "settings.json")
-    data = _load_settings(settings_path, ui)
+    data = _load_settings(settings_path)
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
         return 0
@@ -390,7 +377,8 @@ def strip_suite_hooks(prompt: Optional[Prompt] = None,
                 (event, str(block.get("matcher", "")) if isinstance(block, dict) else "") in covered)
             if _is_managed_block(block) and coberto:
                 removidos += 1
-            else:
+                block = _without_managed(block)
+            if block is not None:
                 mantidos.append(block)
         hooks[event] = mantidos
     if not removidos:
@@ -401,7 +389,7 @@ def strip_suite_hooks(prompt: Optional[Prompt] = None,
         transaction.write_bytes(settings_path,
                                 (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     else:
-        _atomic_write_json(settings_path, data)
+        shared_atomic_write_json(settings_path, data)
     return removidos
 
 
@@ -738,6 +726,16 @@ def _is_managed_block(block: object) -> bool:
     return any(script in commands for script in MANAGED_SCRIPTS)
 
 
+def _without_managed(block: dict) -> Optional[dict]:
+    """O bloco so com os ganchos do usuario, ou None quando todos eram da suite."""
+    others = [
+        item for item in block["hooks"]
+        if not (isinstance(item, dict)
+                and any(script in str(item.get("command", "")) for script in MANAGED_SCRIPTS))
+    ]
+    return {**block, "hooks": others} if others else None
+
+
 def _secure_backup(path: str, transaction: Optional[InstallationTransaction] = None) -> None:
     backup = path + ".bak"
     if transaction is not None:
@@ -750,35 +748,18 @@ def _secure_backup(path: str, transaction: Optional[InstallationTransaction] = N
         pass
 
 
-def _atomic_write_json(path: str, data: dict) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(tmp, path)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-
-
-def _load_settings(settings_path: str, prompt: Optional[Prompt] = None) -> dict:
+def _load_settings(settings_path: str) -> dict:
+    """Conteudo do settings.json. Ilegivel levanta: regravar por cima apagaria a config do usuario."""
     if not os.path.exists(settings_path):
         return {}
     try:
-        with open(settings_path, encoding="utf-8") as handle:
+        with open(settings_path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
-    except (OSError, ValueError):
-        (prompt or Prompt()).warning(
-            "settings.json is unreadable; a minimal structure will be created after backup."
-        )
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"settings.json is unreadable ({exc}). Nothing was changed; fix it and try again.") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("settings.json is not a JSON object. Nothing was changed; fix it and try again.")
+    return data
 
 
 def merge_settings(
@@ -795,7 +776,7 @@ def merge_settings(
     """
     ui = prompt or Prompt()
     settings_path = os.path.join(config_dir(), "settings.json")
-    data = _load_settings(settings_path, ui)
+    data = _load_settings(settings_path)
     hooks = data.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         hooks = {}
@@ -809,7 +790,8 @@ def merge_settings(
         for block in blocks:
             if _is_managed_block(block):
                 removed += 1
-            else:
+                block = _without_managed(block)
+            if block is not None:
                 kept.append(block)
         hooks[event] = kept
 
@@ -886,7 +868,7 @@ def merge_settings(
     if transaction is not None:
         transaction.write_bytes(settings_path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     else:
-        _atomic_write_json(settings_path, data)
+        shared_atomic_write_json(settings_path, data)
     ui.success(
         f"settings.json updated: {added} hook(s) enabled, {removed} old suite hook(s) replaced, "
         f"{env_changed} configuration value(s) changed."
@@ -1151,6 +1133,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         prompt.info(f"Claude config directory: {cfg}")
         settings_file = os.path.join(cfg, "settings.json")
+        try:
+            _load_settings(settings_file)
+        except RuntimeError as exc:
+            prompt.error(str(exc))
+            return 1
         existing_env = existing_settings_env(settings_file)
         def save_progress(step, components, env):
             draft_store.save(SetupDraft(
@@ -1313,6 +1300,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if not args.configure_only:
                     installed_files = copy_code(hooks_dir, plan.components, prompt, transaction)
                 _public_env, _secret_env = split_secret_env(plan.env)
+                # `merge_settings` tira do settings.json todo segredo gerenciado: o que o plano nao
+                # mencionou (ex.: --profile) vai para o cofre antes, senao se perderia.
+                _secret_env = {**{k: v for k, v in split_secret_env(existing_env)[1].items()
+                                  if k in MANAGED_ENV_KEYS and k not in plan.env}, **_secret_env}
                 SecretStore().merge(_secret_env, replace_managed=plan.replace_managed_env, transaction=transaction)
                 merge_settings(
                     hooks_dir,
@@ -1327,7 +1318,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     validation_ok = _validate_installed_gatekeeper(hooks_dir, prompt)
                 if not validation_ok:
                     raise RuntimeError("Gatekeeper validation failed; rolling back installation files and settings")
-                if not installed_files:
+                if not installed_files and not ManifestStore().read():
                     for path in (
                         os.path.join(hooks_dir, "gatekeeper.py"),
                         os.path.join(hooks_dir, "governor_barrier.py"),

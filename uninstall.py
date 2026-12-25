@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 from installer_wizard import MANAGED_ENV_KEYS
-from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, load_json, suite_dir
+from suite_core.locks import pid_alive, pid_reused
+from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, suite_dir
 
 SCRIPTS = (
     "gatekeeper.py", "run_gatekeeper.py", "governor_barrier.py", "governor_monitor_start.py", "governor_inflight_end.py",
@@ -20,12 +21,11 @@ SCRIPTS = (
 
 
 def remove_managed_settings(prompt=None) -> bool:
-    """Remove so o fragmento da suite. Politica de outro produto nao e nossa para apagar."""
-    try:
-        from suite_core import managed_settings
-        return managed_settings.remove_fragment()
-    except Exception:
-        return False
+    """Remove so o fragmento da suite. Politica de outro produto nao e nossa para apagar.
+
+    Levanta `ManagedSettingsError` sem permissao: a politica continuaria chamando scripts apagados."""
+    from suite_core import managed_settings
+    return managed_settings.remove_fragment()
 
 
 def _strip_blocks(hooks: dict) -> int:
@@ -36,11 +36,15 @@ def _strip_blocks(hooks: dict) -> int:
         kept = []
         for block in blocks:
             items = block.get("hooks", []) if isinstance(block, dict) else []
-            commands = " ".join(str(item.get("command", "")) for item in items if isinstance(item, dict))
-            if any(script in commands for script in SCRIPTS):
-                removed += 1
-            else:
+            # A block may also hold a hook that belongs to the user: that one stays.
+            others = [item for item in items if not (isinstance(item, dict) and any(
+                script in str(item.get("command", "")) for script in SCRIPTS))]
+            if len(others) == len(items):
                 kept.append(block)
+                continue
+            removed += 1
+            if others:
+                kept.append({**block, "hooks": others})
         hooks[event] = kept
     return removed
 
@@ -49,10 +53,31 @@ def _stop_monitor(cfg: Path) -> None:
     lock = cfg / "governor" / "monitor.lock"
     try:
         pid = int(lock.read_text(encoding="utf-8").strip())
+        # The lock survives a crash and the pid may belong to another program by now.
+        if not pid_alive(pid) or pid_reused(pid, lock):
+            return
         os.kill(pid, signal.SIGTERM)
         print(f"  stopped Governor monitor pid {pid}")
     except (OSError, ValueError, ProcessLookupError):
         pass
+
+
+def _stop_services() -> None:
+    """Tunnel, Mini App API and broker. Runs after the monitor, which would start them again."""
+    from suite_core.miniapp import api_process, tunnel
+    from suite_core.remote import broker_process
+    for name, stop in (
+        ("Mini App tunnel", tunnel.stop_tunnel),
+        ("Mini App API", api_process.stop_miniapp),
+        ("Telegram broker", lambda: broker_process.stop_broker(retry_for_s=10.0)),
+    ):
+        try:
+            stopped = stop()
+        except Exception as exc:
+            print(f"  {name}: not stopped ({exc})")
+            continue
+        if not stopped:
+            print(f"  {name}: still running; close it manually")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,13 +98,45 @@ def main(argv=None) -> int:
             print("Uninstall cancelled.")
             return 0
 
+    # Hook registrations go first: a hook that points to a deleted script blocks every tool.
+    settings = cfg / "settings.json"
+    data = None
+    if settings.exists():
+        try:
+            data = json.loads(settings.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] settings.json is unreadable ({exc}). Nothing was removed; fix it and try again.")
+            return 1
+        if not isinstance(data, dict):
+            print("[ERROR] settings.json is not a JSON object. Nothing was removed; fix it and try again.")
+            return 1
+    try:
+        if remove_managed_settings():
+            print("  removed: managed policy fragment")
+    except Exception as exc:
+        print(f"[ERROR] {exc}\nNothing was removed. Run the uninstaller as administrator/root.")
+        return 1
+    if data is not None:
+        backup = settings.with_suffix(settings.suffix + ".bak")
+        shutil.copy2(settings, backup)
+        removed = _strip_blocks(data.get("hooks", {})) if isinstance(data.get("hooks"), dict) else 0
+        removed_env = 0
+        if args.purge_config and isinstance(data.get("env"), dict):
+            for key in list(data["env"]):
+                if key in MANAGED_ENV_KEYS:
+                    del data["env"][key]
+                    removed_env += 1
+        atomic_write_json(settings, data)
+        print(f"settings.json cleaned ({removed} hook block(s), {removed_env} env value(s); backup saved).")
+
     _stop_monitor(cfg)
+    _stop_services()
     for script in SCRIPTS:
         path = hooks / script
         if path.exists():
             path.unlink()
             print(f"  removed: {script}")
-    for directory in (hooks / "governor", hooks / "suite_core"):
+    for directory in (hooks / "governor", hooks / "suite_core", hooks / "plan_review"):
         if directory.is_dir():
             shutil.rmtree(directory, ignore_errors=True)
             print(f"  removed: {directory.name}/")
@@ -89,24 +146,6 @@ def main(argv=None) -> int:
         print(f"  session mod: {_detalhe_mod}")
     except Exception as exc:
         print(f"  session mod: not removed ({exc})")
-
-    settings = cfg / "settings.json"
-    if settings.exists():
-        data = load_json(settings)
-        if isinstance(data, dict):
-            backup = settings.with_suffix(settings.suffix + ".bak")
-            shutil.copy2(settings, backup)
-            removed = _strip_blocks(data.get("hooks", {})) if isinstance(data.get("hooks"), dict) else 0
-            removed_env = 0
-            if args.purge_config and isinstance(data.get("env"), dict):
-                for key in list(data["env"]):
-                    if key in MANAGED_ENV_KEYS:
-                        del data["env"][key]
-                        removed_env += 1
-            atomic_write_json(settings, data)
-            print(f"settings.json cleaned ({removed} hook block(s), {removed_env} env value(s); backup saved).")
-        else:
-            print("  WARNING: settings.json is unreadable and was not modified.")
 
     admin = suite_dir()
     for path in (
