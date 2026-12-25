@@ -278,8 +278,10 @@ history, telemetry, and transaction journals for a later reinstall. Optional cle
 ```bash
 python uninstall.py --purge-config --yes
 python uninstall.py --purge-state --yes
-python uninstall.py --purge-config --purge-state --yes
+python uninstall.py --everything --yes          # leave nothing behind
 ```
+
+`--everything` is `--purge-config` and `--purge-state` together, saved credentials included.
 
 `--purge-config` removes suite-managed non-secret environment values from `settings.json`.
 `--purge-state` removes the administrative data directory, including secrets and profiles. Review the

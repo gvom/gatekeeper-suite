@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Connect the phone step by step:** `telegram setup` and `miniapp setup`, also offered by the installer. The Mini App
+  uses the official page by default; `miniapp export` gives you the files to host your own.
+- **The installer says when no analysis model is available** and offers ways out, instead of assuming Ollama.
+- **Recent decisions** (`decisions --recent` and a Mini App screen): what was stopped and why, with a way to mark a
+  mistake. **`eval`** compares your models on cases with a known answer, your marked mistakes included.
+- **Remembered permissions** (`rules`): one exact command, in one folder, with a deadline.
+- **One quiet period for everything:** what waits for you arrives without sound; the rest comes in one summary.
+- **Installs on systems that block system `pip`** (own virtual environment), and reads the macOS credential.
+- **Manual and configuration reference in English,** and a table of what each failure does.
 - **The approval card shows what an edit changes,** in the chat and, in colour, in the Mini App.
 - **Deny sits next to Allow** and needs no confirmation; after a decision the Mini App shows the next requests.
 - **Installation backups, logs and telemetry have a size limit.**
@@ -48,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **In legacy mode, a second session waiting for the phone could keep a request from ever arriving there.**
+- **Running the setup again and pressing Enter no longer replaces your settings** with the defaults, and the visual
+  menu lets you choose which model is tried first.
+- **Saving several settings in the Mini App ends with one summary** of what was saved and what was not.
+- **On a plan card, Modify opens the plan ready to write what should change;** it used to do the same as Open.
 - **The session mod failed with `crypto.subtle.importKey is not a function`,** so prompts from the Mini App were lost.
 - **Plan screen without buttons, dead chat buttons, and Execute that did not start the work.**
 - **"Backend unavailable" after sleep or a network drop.** The Mini App reconnects and says the cause.

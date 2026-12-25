@@ -1,5 +1,7 @@
 # Manual do Gatekeeper Suite
 
+[In English](MANUAL.en.md)
+
 O que ele faz, como configurar para o seu objetivo e o que muda quando você mexe em cada coisa. Todas as chaves, com padrão e valores, estão na [Referência de configuração](CONFIG_REFERENCE.md). Para instalar, veja [INSTALL.md](INSTALL.md).
 
 ## Para que serve
@@ -22,7 +24,7 @@ Cada sessão tem um modo. Sessão nova começa em **Manual**.
 | Ação segura, ou que faz parte do que você pediu | passa | passa | passa |
 | Ação em dúvida, risco baixo ou médio | pergunta a você | passa | passa |
 | Ação em dúvida, risco alto | pergunta a você | análise decide; se negar, o agente recebe uma alternativa | igual, com uma análise a mais |
-| A análise falhou | pergunta a você | nega | libera e registra |
+| A análise falhou, risco alto | pergunta a você | nega | libera e registra |
 | Envio de dados para fora, destruição fora do projeto | nega ou pergunta | nega | análise decide e registra |
 | Mudança no próprio guardião | nega ou pergunta | nega | nega |
 | Merge, force-push, deploy que você não pediu | pergunta a você | nega | nega |
@@ -64,12 +66,55 @@ Use `gk auto on` na sessão. Escolha `gk auto total` só em projeto com cópia n
 ### Quero decidir pelo celular
 
 ```bash
-gatekeeper-suite configure --advanced --set GATEKEEPER_REMOTE=telegram --set GATEKEEPER_REMOTE_MODE=hybrid
-gatekeeper-suite configure --set GATEKEEPER_MINIAPP_ENABLED=true --set GATEKEEPER_MINIAPP_SURFACE=auto
-gatekeeper-suite remote check
+gatekeeper-suite telegram setup
+gatekeeper-suite miniapp setup
 ```
 
-O token e o chat do bot são pedidos pelo instalador e ficam no cofre local. Se o computador perde a internet, o pedido vai direto ao terminal.
+O primeiro comando conecta o bot e termina com uma permissão de teste para você tocar. Você precisa de um bot seu:
+
+1. No Telegram, abra o [BotFather](https://t.me/BotFather) e envie `/newbot`.
+2. Escolha um nome e um usuário terminado em `bot`.
+3. Copie o token que ele devolve e cole quando o comando pedir. Ele fica no cofre local, nunca no `settings.json`.
+4. Abra o chat do seu bot e envie `/start`. O comando descobre o chat sozinho.
+
+O segundo liga a Mini App. Ele pergunta de onde vem a página (a oficial serve para todos) e como o celular chega ao computador. O túnel gratuito da Cloudflare precisa do programa `cloudflared`; o comando diz como instalar. Depois, abra o chat do bot e toque no botão de menu.
+
+Se o computador perde a internet, o pedido vai direto ao terminal.
+
+### Quero hospedar eu mesmo a página da Mini App
+
+```bash
+gatekeeper-suite miniapp export ./minha-pagina
+gatekeeper-suite miniapp setup --page-url https://exemplo.com/gatekeeper/
+```
+
+São arquivos estáticos: publique a pasta em qualquer hospedagem https. A página é só a tela; os dados vão do celular direto ao computador. Se você já tem um endereço fixo para o computador, acrescente `--api-url https://seu-endereco`. Ao atualizar a suíte, exporte e publique de novo.
+
+### Quero silêncio à noite
+
+```bash
+gatekeeper-suite configure --set GATEKEEPER_NOTIFY_QUIET_START=22 --set GATEKEEPER_NOTIFY_QUIET_END=7
+```
+
+O que espera uma resposta sua chega sem som. O resto fica guardado e chega num resumo só, às 7 h.
+
+### Quero parar de aprovar sempre o mesmo comando
+
+```bash
+gatekeeper-suite decisions --recent
+gatekeeper-suite rules allow <id> --days 7
+```
+
+Vale para aquele comando exato, naquela pasta, até o prazo (máximo de 30 dias). Só um comando simples de teste ou tarefa do projeto pode ser lembrado, como `npm test` ou `python script.py`: sem encadear, redirecionar, usar variável ou sair da pasta. Se o script citado ou o arquivo que define a tarefa (`package.json`, `Makefile`) mudar, volta a perguntar. `rules list` mostra as ativas e `rules revoke <id>` desfaz. Na Mini App: Status, **Ver decisões e permissões lembradas**.
+
+### Quero saber qual modelo decide melhor
+
+```bash
+gatekeeper-suite eval --mark <id>
+gatekeeper-suite eval
+```
+
+O segundo comando testa cada modelo da sua cadeia em casos com resposta conhecida e mostra acertos e tempo. O primeiro acrescenta aos casos uma decisão errada que você viu em `decisions --recent`. O teste faz chamadas reais: gasta cota do provedor.
 
 ### Quero responder em qualquer lugar
 
@@ -183,15 +228,30 @@ Em trabalho com plano ou lista de itens, o aviso de conclusão mostra os testes 
 | Histórico e retomada | `claude --resume` | — | — | Histórico |
 | Vincular sessões | `link` | a sessão sugere papéis | — | tela inicial |
 | Configurar | `configure` | `/gatekeeper` (avisos, idioma, espelhamento) | `/config` | Configurações |
+| Ver decisões e permissões lembradas | `decisions --recent`, `rules` | — | — | Status |
+| Ligar o celular | `telegram setup`, `miniapp setup` | — | — | — |
 | Diagnóstico e reparo | `doctor`, `repair`, `rollback` | — | — | Status (só leitura) |
 | Desligar tudo | `disable`, `enable` | — | — | — |
 
 Desligar tudo, segredos e reparo ficam fora do celular de propósito.
 
+## Quando algo falha
+
+| O que falhou | Manual | Autônomo | Autônomo total |
+|---|---|---|---|
+| Nenhum modelo responde, risco até `GATEKEEPER_FAILOPEN_MAX_RISK` (padrão: médio) | libera e registra | libera e registra | libera e registra |
+| Nenhum modelo responde, risco maior | **pergunta a você** | **nega**, com alternativa para o agente | libera e registra |
+| O próprio Gatekeeper não carrega | **pergunta no terminal** | **pergunta no terminal** | **pergunta no terminal** |
+| O Telegram está fora de alcance | pergunta no terminal | — | — |
+| A revisão de plano está ligada e não consegue decidir | **nega** o plano | **nega** o plano | **nega** o plano |
+| O estado do governor sumiu ou está ilegível | não pausa | não pausa | não pausa |
+
+Mudança nos arquivos do próprio guardião nunca é liberada por falha.
+
 ## Por que bloqueou?
 
 ```bash
-gatekeeper-suite decisions --tail 20
+gatekeeper-suite decisions --recent
 gatekeeper-suite explain "o comando"
 ```
 

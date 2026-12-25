@@ -1,4 +1,4 @@
-"""Gera `docs/CONFIG_REFERENCE.md` a partir do inventário de configurações.
+"""Gera `docs/CONFIG_REFERENCE.md` e a versão em inglês, `CONFIG_REFERENCE.en.md`, a partir do inventário de configurações.
 
     python scripts/gen_config_reference.py           grava
     python scripts/gen_config_reference.py --check   só confere (sai 1 se estiver desatualizado)
@@ -13,85 +13,118 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from suite_core.config_help import HELP  # noqa: E402
+from suite_core.config_help_en import HELP_EN  # noqa: E402
 from suite_core.config_registry import SETTINGS, Setting  # noqa: E402
+from suite_core.config_registry_en import DESCRIPTIONS_EN  # noqa: E402
 
 DESTINO = ROOT / "docs" / "CONFIG_REFERENCE.md"
+DESTINOS = {"pt": DESTINO, "en": ROOT / "docs" / "CONFIG_REFERENCE.en.md"}
 CATEGORIAS = (
-    ("interface", "Interface"), ("guardiao", "Guardião (decisões)"), ("backends", "Modelos e provedores"),
-    ("remoto", "Telegram, Mini App e sessões"), ("governor", "Governor (limite de uso)"),
-    ("notificacoes", "Notificações"), ("http", "Rede"),
+    ("interface", "Interface", "Interface"), ("guardiao", "Guardião (decisões)", "Guardian (decisions)"),
+    ("backends", "Modelos e provedores", "Models and providers"),
+    ("remoto", "Telegram, Mini App e sessões", "Telegram, Mini App and sessions"),
+    ("governor", "Governor (limite de uso)", "Governor (usage limit)"),
+    ("notificacoes", "Notificações", "Notifications"), ("http", "Rede", "Network"),
 )
-_TIPOS = {"bool": "`true` ou `false`", "int": "número inteiro", "float": "número", "text": "texto",
-          "path": "caminho", "duration_s": "segundos", "duration_ms": "milissegundos"}
+_TIPOS = {"bool": ("`true` ou `false`", "`true` or `false`"), "int": ("número inteiro", "whole number"),
+          "float": ("número", "number"), "text": ("texto", "text"), "path": ("caminho", "path"),
+          "duration_s": ("segundos", "seconds"), "duration_ms": ("milissegundos", "milliseconds")}
 
 
-def _valores(s: Setting) -> str:
+def _t(lang: str, pt: str, en: str) -> str:
+    return en if lang == "en" else pt
+
+
+def _valores(s: Setting, lang: str) -> str:
     if s.choices:
-        return ", ".join(f"`{c}`" if c else "(vazio)" for c in s.choices)
-    texto = _TIPOS.get(s.kind, s.kind)
+        return ", ".join(f"`{c}`" if c else _t(lang, "(vazio)", "(empty)") for c in s.choices)
+    texto = _t(lang, *_TIPOS.get(s.kind, (s.kind, s.kind)))
     if s.minimum is not None and s.maximum is not None:
-        return f"{texto}, de {s.minimum:g} a {s.maximum:g}"
+        return _t(lang, f"{texto}, de {s.minimum:g} a {s.maximum:g}", f"{texto}, {s.minimum:g} to {s.maximum:g}")
     if s.minimum is not None:
-        return f"{texto}, mínimo {s.minimum:g}"
-    return f"{texto}, máximo {s.maximum:g}" if s.maximum is not None else texto
+        return _t(lang, f"{texto}, mínimo {s.minimum:g}", f"{texto}, minimum {s.minimum:g}")
+    return texto if s.maximum is None else _t(lang, f"{texto}, máximo {s.maximum:g}", f"{texto}, maximum {s.maximum:g}")
 
 
-def _onde(s: Setting) -> str:
+def _onde(s: Setting, lang: str) -> str:
     if s.sensitivity == "sensitive":
-        return "só no computador (`gatekeeper-suite configure`); guardada no cofre de segredos"
-    return "Telegram, Mini App e computador" if s.remote_editable else "só no computador (`gatekeeper-suite configure`)"
+        return _t(lang, "só no computador (`gatekeeper-suite configure`); guardada no cofre de segredos",
+                  "computer only (`gatekeeper-suite configure`); kept in the secret store")
+    if s.remote_editable:
+        return _t(lang, "Telegram, Mini App e computador", "Telegram, Mini App and computer")
+    return _t(lang, "só no computador (`gatekeeper-suite configure`)", "computer only (`gatekeeper-suite configure`)")
 
 
-def _efeito(s: Setting) -> str:
+def _efeito(s: Setting, lang: str) -> str:
     if s.session_frozen:
-        return "sessões abertas depois da mudança"
-    return "depois de reiniciar o daemon (`gatekeeper-suite governor restart`)" if s.needs_restart else "na hora"
+        return _t(lang, "sessões abertas depois da mudança", "sessions opened after the change")
+    if s.needs_restart:
+        return _t(lang, "depois de reiniciar o daemon (`gatekeeper-suite governor restart`)",
+                  "after restarting the daemon (`gatekeeper-suite governor restart`)")
+    return _t(lang, "na hora", "right away")
 
 
-def _bloco(s: Setting) -> str:
-    marcas = [m for m, tem in (("essencial", s.essential), ("crítica", s.sensitivity == "critical")) if tem]
+def _ajuda(s: Setting, lang: str) -> str:
+    if lang == "en":
+        return HELP_EN.get(s.key) or DESCRIPTIONS_EN.get(s.key) or s.description
+    return HELP.get(s.key) or s.description
+
+
+def _bloco(s: Setting, lang: str) -> str:
+    marcas = [m for m, tem in ((_t(lang, "essencial", "essential"), s.essential),
+                               (_t(lang, "crítica", "critical"), s.sensitivity == "critical")) if tem]
+    padrao = f"`{s.default}`" if s.default else _t(lang, "(vazio)", "(empty)")
     linhas = [f"### `{s.key}`", ""]
     if s.deprecated:
-        linhas += [f"**Obsoleta:** use `{s.deprecated}`.", ""]
-    linhas += [HELP.get(s.key) or s.description, "",
-               f"- **Padrão:** {f'`{s.default}`' if s.default else '(vazio)'}",
-               f"- **Valores:** {_valores(s)}", f"- **Onde mudar:** {_onde(s)}", f"- **Vale:** {_efeito(s)}"]
+        linhas += [_t(lang, f"**Obsoleta:** use `{s.deprecated}`.", f"**Deprecated:** use `{s.deprecated}`."), ""]
+    linhas += [_ajuda(s, lang), "",
+               f"- **{_t(lang, 'Padrão', 'Default')}:** {padrao}",
+               f"- **{_t(lang, 'Valores', 'Values')}:** {_valores(s, lang)}",
+               f"- **{_t(lang, 'Onde mudar', 'Where to change it')}:** {_onde(s, lang)}",
+               f"- **{_t(lang, 'Vale', 'Takes effect')}:** {_efeito(s, lang)}"]
     if marcas:
-        linhas.append(f"- **Marcas:** {', '.join(marcas)}")
+        linhas.append(f"- **{_t(lang, 'Marcas', 'Marks')}:** {', '.join(marcas)}")
     return "\n".join(linhas)
 
 
-def render() -> str:
+def render(lang: str = "pt") -> str:
     chaves = list(SETTINGS.values())
-    conhecidas = {c for c, _t in CATEGORIAS}
-    grupos = [*CATEGORIAS, *((c, c.capitalize()) for c in sorted({s.category for s in chaves} - conhecidas))]
+    conhecidas = {c for c, _pt, _en in CATEGORIAS}
+    grupos = [*CATEGORIAS, *((c, c.capitalize(), c.capitalize()) for c in sorted({s.category for s in chaves} - conhecidas))]
     partes = [
+        "# Configuration reference",
+        "Generated by `scripts/gen_config_reference.py`; do not edit by hand. To choose by goal, read the "
+        "[Manual](MANUAL.en.md).",
+        f"{len(chaves)} settings. **Essential**: worth knowing. **Critical**: changes security or the approval "
+        "channel, and asks for confirmation.",
+    ] if lang == "en" else [
         "# Referência de configuração",
         "Arquivo gerado por `scripts/gen_config_reference.py`; não edite à mão. Para escolher por objetivo, "
         "leia o [Manual](MANUAL.md).",
         f"São {len(chaves)} chaves. **Essencial**: as que valem a pena conhecer. **Crítica**: muda a segurança ou "
         "o canal de aprovação, e pede confirmação.",
     ]
-    for categoria, titulo in grupos:
+    for categoria, titulo_pt, titulo_en in grupos:
         itens = [s for s in chaves if s.category == categoria]
         if itens:
             itens.sort(key=lambda s: (bool(s.deprecated), not s.essential, s.key))
-            partes += [f"## {titulo}", *(_bloco(s) for s in itens)]
+            partes += [f"## {_t(lang, titulo_pt, titulo_en)}", *(_bloco(s, lang) for s in itens)]
     return "\n\n".join(partes) + "\n"
 
 
 def main() -> int:
-    novo = render()
-    atual = DESTINO.read_text(encoding="utf-8") if DESTINO.exists() else ""
-    if "--check" in sys.argv[1:]:
-        if atual == novo:
-            return 0
-        print("docs/CONFIG_REFERENCE.md is outdated: run python scripts/gen_config_reference.py")
-        return 1
-    with DESTINO.open("w", encoding="utf-8", newline="\n") as saida:
-        saida.write(novo)
-    print(f"{DESTINO.relative_to(ROOT)}: {len(SETTINGS)} settings")
-    return 0
+    rc = 0
+    for lang, destino in DESTINOS.items():
+        novo = render(lang)
+        if "--check" in sys.argv[1:]:
+            if not destino.exists() or destino.read_text(encoding="utf-8") != novo:
+                print(f"docs/{destino.name} is outdated: run python scripts/gen_config_reference.py")
+                rc = 1
+            continue
+        with destino.open("w", encoding="utf-8", newline="\n") as saida:
+            saida.write(novo)
+        print(f"docs/{destino.name}: {len(SETTINGS)} settings")
+    return rc
 
 
 if __name__ == "__main__":

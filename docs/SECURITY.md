@@ -6,14 +6,16 @@ gatekeeper-suite is a workflow guard and continuity layer, not an operating-syst
 Use containers, VMs, least-privilege credentials, and filesystem/network restrictions when strong
 containment is required.
 
-## Fail-open behavior
+## Failure behavior
 
-Availability is the governing rule: internal guard failure must not permanently trap a Claude Code
-session. Important consequences:
+The [table in the README](../README.md#what-happens-when-something-fails) says what each failure does. In short,
+Gatekeeper asks or denies when it cannot judge a risky action, and the Governor releases:
 
 - unreadable or unknown Governor state releases execution;
 - a fatal monitor state releases execution;
-- provider failure can permit low-risk Gatekeeper actions according to the configured fail-open ceiling;
+- when no model answers, Gatekeeper allows only up to `GATEKEEPER_FAILOPEN_MAX_RISK` (default `medium`); above it,
+  manual mode asks, `balanced` denies and `open` allows;
+- a Gatekeeper that does not load asks in the terminal;
 - the Governor can release after the explicit prolonged-metrics-failure timeout;
 - the barrier releases when its hook wait cap is reached and records assisted recovery.
 

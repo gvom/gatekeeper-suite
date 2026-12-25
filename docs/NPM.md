@@ -14,6 +14,9 @@ npx @gvom/gatekeeper-suite status
 npx @gvom/gatekeeper-suite doctor --repair
 npx @gvom/gatekeeper-suite providers check
 npx @gvom/gatekeeper-suite recovery list
+npx @gvom/gatekeeper-suite telegram setup
+npx @gvom/gatekeeper-suite miniapp setup
+npx @gvom/gatekeeper-suite miniapp export ./my-page
 ```
 
 Arguments are forwarded to the corresponding Python command, including uninstall purge flags. Python installer flags are forwarded after `install`, `configure`, or `check`. The launcher searches
@@ -47,8 +50,9 @@ gatekeeper-suite install --help
 1. Confirm that the npm account or organization owns the `@gvom` scope. Change `package.json` if a
    different scope will be used.
 2. Keep the npm version synchronized with `CHANGELOG.md`.
-3. Authenticate with `npm login`.
-4. Run `npm publish --access public`.
+3. Once: create an npm automation token and store it as the `NPM_TOKEN` secret of the `release` environment
+   in the GitHub repository.
+4. Push a tag equal to the package version: `git tag v2.1.0 && git push origin v2.1.0`.
 
-For CI publishing, store an npm automation token as a repository secret and publish only from a
-reviewed release/tag workflow. Do not commit npm tokens or a user `.npmrc`.
+The `release.yml` workflow checks that the tag matches `package.json` and that `CHANGELOG.md` has a section for the
+version, runs every test, publishes to npm and creates the GitHub release. Do not commit npm tokens or a user `.npmrc`.

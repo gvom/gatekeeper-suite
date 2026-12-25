@@ -122,11 +122,11 @@ notifications. Each class has its own switch, so turning one off does not silenc
 | `GATEKEEPER_NOTIFY_RECOVERY` | `true` | An interrupted session can be resumed. |
 | `GATEKEEPER_NOTIFY_HEARTBEAT` | `true` | The pause is still in effect. |
 | `GATEKEEPER_NOTIFY_COMPLETION` | `true` | The verifier confirmed the work finished, is blocked, or failed. |
-| `GATEKEEPER_NOTIFY_QUIET_START` | — | Hour (0–23) when quiet hours begin. |
-| `GATEKEEPER_NOTIFY_QUIET_END` | — | Hour (0–23) when quiet hours end. |
+| `GATEKEEPER_NOTIFY_QUIET_START` | — | Hour (0–23) when quiet hours begin. What waits for your answer arrives without sound; other notices and suggestions wait for the summary. |
+| `GATEKEEPER_NOTIFY_QUIET_END` | — | Hour (0–23) when quiet hours end and the summary arrives. Same as the start hour: quiet all day, everything arrives right away without sound. |
 
-Quiet hours suppress everything except states that require intervention: a blocked or failed run
-is delivered regardless, because losing it means never learning the work stopped.
+During quiet hours nothing is lost. What waits for you, or means the work stopped, arrives without sound; the rest
+is kept and arrives in one summary when quiet hours end.
 
 The chat ID is **not** the bot `@username`: Telegram refuses delivery for a non-numeric value
 without returning a local error, so the channel goes quiet. `doctor` reports

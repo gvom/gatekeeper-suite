@@ -14,12 +14,14 @@ A suite of two hook-based guards for Claude Code, usable together or separately:
 - **Gatekeeper** — a permission guardian. It intercepts tool calls and returns *allow / ask / deny*
   through static analysis plus an ordered LLM backend chain. It supports local Ollama, cloud providers,
   custom OpenAI-compatible endpoints, autonomous execution floors, and authenticated Telegram approval.
+  Permissions, questions and plans can be answered from your phone, in the chat or in the Mini App.
 - **Governor** — a usage-limit monitor. It watches the account's rolling usage window and, before the
   limit is exhausted, holds pending tool calls and resumes them after reset — without a new prompt,
   model-generated summary, `/compact`, or intentionally discarding the active context.
 
-Both components are designed to be **fail-open**: an internal failure releases the tool instead of
-trapping the session. This favors availability and context preservation over hard security enforcement.
+When something fails, the two behave differently on purpose. The Governor **releases** the tool, so a
+monitoring problem never traps a session. Gatekeeper **asks you or denies** when it cannot judge a risky
+action; see [what happens when something fails](#what-happens-when-something-fails).
 
 ## Why use this suite
 
@@ -38,15 +40,15 @@ top of those primitives:
   skip unavailable or unconfigured providers.
 - **It can keep source code local.** Ollama and custom self-hosted endpoints receive full context;
   third-party providers get a reduced, secret-masked payload by default (see [what is sent](docs/SECURITY.md#provider-privacy)).
-- **It remains operable when integrations fail.** Atomic state, a single-instance monitor, fail-open
-  behavior, and assisted `claude --resume` recovery reduce the chance of a stuck session.
+- **It remains operable when integrations fail.** Atomic state, a single-instance monitor, defined
+  failure behavior, and assisted `claude --resume` recovery reduce the chance of a stuck session.
 
 ## How it compares
 
 | Approach | Where gatekeeper-suite is stronger | Important trade-off |
 |---|---|---|
 | Native rules, auto mode, and generic hooks | Provides a maintained static classifier, ordered multi-provider/self-hosted backend chain, named execution floors, authenticated Telegram workflow, and Governor coordination in one installer. | Claude Code's native primitives are simpler and may be preferable for a small fixed policy; the suite still depends on their hook semantics. |
-| Prompt or instruction-only guardrails | Runs outside the agent's normal reasoning turn, before tools execute, so the policy is not merely a suggestion in the prompt. | The suite is fail-open by design and is not a hardened security boundary. |
+| Prompt or instruction-only guardrails | Runs outside the agent's normal reasoning turn, before tools execute, so the policy is not merely a suggestion in the prompt. | The suite is not a hardened security boundary. |
 | Basic usage meters or status bars | Predicts exhaustion, blocks new tool calls across agents, holds the pending call, detects reset, and resumes automatically. | Governor uses an internal, undocumented usage endpoint that may change. |
 | A single cloud moderation model | Supports Ollama, Gemini, Cerebras, OpenRouter, OpenAI, Anthropic, custom endpoints, and fallback ordering. | External backends may add latency and may receive redacted metadata; use Ollama/self-hosting for maximum locality. |
 | Containers, VMs, OS sandboxes | Adds workflow-aware approvals and account-limit continuity that isolation tools do not provide. | It does **not** replace OS-level isolation. Use a container/VM when you need a real containment boundary. |
@@ -81,6 +83,17 @@ this suite with least-privilege credentials and OS/container isolation.
 
 Governor itself uses only the Python standard library. Gatekeeper's optional parsing and HTTP packages
 are installed by the setup script.
+
+### Platforms
+
+| Platform | Automated tests in CI | Used day to day | Notes |
+|---|:---:|:---:|---|
+| Windows 10/11 | yes | yes | Needs Git Bash, as Claude Code does |
+| Linux | yes, Python 3.9 and 3.12 | not yet | On distributions that block system `pip` (PEP 668), the installer creates its own virtual environment |
+| macOS | yes | not yet | The first read of the Claude credential from the Keychain may ask for your authorization |
+
+"Used day to day" means exercised by hand in real sessions. If something fails on Linux or macOS, please open an
+issue with the output of `gatekeeper-suite support-bundle`.
 
 ## Simplest installation with npm
 
@@ -182,6 +195,21 @@ After installation, start a new Claude Code session and run:
 gk status
 ```
 
+## Answer from your phone
+
+```bash
+gatekeeper-suite telegram setup   # your own bot, step by step, ending with a test permission
+gatekeeper-suite miniapp setup    # optional: the full screen inside Telegram
+```
+
+The first command explains how to create the bot, finds your chat and stores the token in the local secret store.
+Without a global install, use `npx @gvom/gatekeeper-suite` in place of `gatekeeper-suite`.
+
+The Mini App shows sessions, pending requests with the diff of each edit, plans you can edit, recent decisions and
+settings. Its page is static and public; the data goes from your phone straight to your computer through a tunnel,
+never through a server of this project. You can also
+[host the page yourself](docs/MANUAL.en.md#host-the-mini-app-page-yourself).
+
 ## Operate, diagnose, and recover
 
 ```bash
@@ -190,6 +218,9 @@ gatekeeper-suite doctor --repair
 gatekeeper-suite recovery list
 gatekeeper-suite rollback
 gatekeeper-suite explain "rm -rf build"
+gatekeeper-suite decisions --recent      # what was stopped lately, and why
+gatekeeper-suite rules allow <id>        # remember that exact command in that project for 7 days
+gatekeeper-suite eval                    # compare your models on cases with a known answer
 gatekeeper-suite support-bundle
 ```
 
@@ -220,6 +251,16 @@ privacy-safe metrics, logs, secrets, migration, and updates. See
 - Three modes: Manual, Autonomous (`balanced` floor) and Full autonomous (`open` floor).
 - Authenticated Telegram approval using a chat allowlist and one-shot nonce.
 
+### Phone, completion and linked sessions
+
+- **Phone:** permissions, questions, plans and "the session stopped" cards, with quiet hours and a morning summary.
+- **Completion check:** a session only counts as finished with evidence for each item and a check after the last edit;
+  otherwise it goes back to work.
+- **Linked sessions:** sessions with roles exchange requests, replies and files. Nothing a peer asks for counts as your
+  approval.
+- **Remembered permissions:** one exact test or task command, in one project, with a deadline. It asks again if the
+  script changes.
+
 ### Integration
 
 During a Governor pause, Gatekeeper skips the account-consuming headless `claude -p` fallback. The
@@ -232,7 +273,7 @@ flowchart TD
     A[Claude Code tool call] --> B[PreToolUse hooks]
     B --> C{Governor barrier\nstate.json?}
     C -- paused --> D[hold same call\nuntil reset]
-    C -- running / fail-open --> E{Gatekeeper\nallow / ask / deny}
+    C -- running / state unreadable --> E{Gatekeeper\nallow / ask / deny}
     E -- allow --> F[Tool runs]
     E -- ask --> G[Local prompt or Telegram]
     D -- reset detected --> E
@@ -289,10 +330,24 @@ escalates to you (including through Telegram); it is not a hard block.
 
 Use `gk help`, `gk status`, `gk floor <name>`, and `gk auto on|total|off|status` inside Claude Code.
 
+## What happens when something fails
+
+| What failed | Manual | Autonomous | Full autonomous |
+|---|---|---|---|
+| No model answers, risk up to `GATEKEEPER_FAILOPEN_MAX_RISK` (default: medium) | allows and logs | allows and logs | allows and logs |
+| No model answers, higher risk | **asks you** | **denies**, with an alternative for the agent | allows and logs |
+| Gatekeeper itself does not load | **asks in the terminal** | **asks in the terminal** | **asks in the terminal** |
+| Telegram cannot be reached | asks in the terminal | — | — |
+| Plan review is on and cannot decide | **denies** the plan | **denies** the plan | **denies** the plan |
+| Governor state is missing or unreadable | does not pause | does not pause | does not pause |
+
+A change to the guard's own files is never released by a failure. To be stricter, set
+`GATEKEEPER_FAILOPEN_MAX_RISK` to `low`, `zero` or `off`.
+
 ## Security and limitations
 
-- Fail-open behavior prevents a broken guard from trapping work, but it also means the suite is not a
-  mandatory-access-control system.
+- The suite is a workflow guard, not a mandatory-access-control system: some failures release the action, as the
+  table above says.
 - API keys and Telegram tokens configured by the wizard are stored in `<config>/gatekeeper-suite/secrets.json`, not in Claude Code `settings.json`. Restrictive permissions are applied where supported; never commit or share this file.
 - The Governor calls an internal, undocumented Claude Code OAuth usage endpoint. Endpoint changes,
   authorization failures, or rate limits cause monitoring to continue fail-open rather than pause.
@@ -308,10 +363,10 @@ Read [docs/SECURITY.md](docs/SECURITY.md) before using the suite with privileged
 - [docs/INSTALL.md](docs/INSTALL.md) — wizard, automation, verification, upgrade, uninstall
 - [docs/NPM.md](docs/NPM.md) — npm launcher, local package verification, and publishing
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — all environment variables and presets
-- [docs/MANUAL.md](docs/MANUAL.md) — user manual in Portuguese: goals, modes, presets and troubleshooting
-- [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md) — every key with default, accepted values and effect
+- [docs/MANUAL.en.md](docs/MANUAL.en.md) — user manual: goals, modes, presets and troubleshooting ([em português](docs/MANUAL.md))
+- [docs/CONFIG_REFERENCE.en.md](docs/CONFIG_REFERENCE.en.md) — every key with default, accepted values and effect ([em português](docs/CONFIG_REFERENCE.md))
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — decision chain and barrier internals
-- [docs/SECURITY.md](docs/SECURITY.md) — threat model, fail-open behavior, endpoint disclaimer
+- [docs/SECURITY.md](docs/SECURITY.md) — threat model, failure behavior, endpoint disclaimer
 
 ## License and credits
 

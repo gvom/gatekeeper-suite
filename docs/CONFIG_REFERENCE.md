@@ -255,7 +255,7 @@ Eleva o rigor da classificação: o que seria médio vira alto. Mais perguntas, 
 
 ### `GATEKEEPER_PROJECT_CWD`
 
-Diretório do projeto, injetado a cada evento pelo hardener. E o que permite a política por projeto ser lida do lugar certo. Não edite a mao.
+Diretório do projeto, gravado a cada evento. É o que permite a política por projeto ser lida do lugar certo. Não edite a mao.
 
 - **Padrão:** (vazio)
 - **Valores:** caminho
@@ -1377,7 +1377,7 @@ Avisa no Telegram quando o governor pausa. Desligar deixa a pausa silenciosa —
 
 ### `GATEKEEPER_NOTIFY_QUIET_END`
 
-Hora (0-23) em que termina a janela de silêncio das notificações. Vazio desliga a janela.
+Hora (0-23) em que termina o horário de silêncio e chega o resumo do que ficou guardado. Igual à hora de início, o silêncio vale o dia todo: tudo chega na hora, sem som. Vazio desliga.
 
 - **Padrão:** (vazio)
 - **Valores:** texto
@@ -1386,7 +1386,7 @@ Hora (0-23) em que termina a janela de silêncio das notificações. Vazio desli
 
 ### `GATEKEEPER_NOTIFY_QUIET_START`
 
-Hora (0-23) em que começa a janela de silêncio: notificações do governor deixam de ser enviadas até a hora de fim. Vazio desliga a janela.
+Hora (0-23) em que começa o horário de silêncio. Dentro dele, o que espera resposta sua (permissão, pergunta, plano) chega sem som, e os demais avisos e sugestões ficam guardados para um resumo na hora de fim. Vazio desliga.
 
 - **Padrão:** (vazio)
 - **Valores:** texto
