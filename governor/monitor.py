@@ -126,6 +126,10 @@ class SingleInstanceLock:
         return (pid is not None and pid != os.getpid() and _pid_alive(pid)
                 and not _pid_reused(pid, self._path))
 
+    def _held(self) -> bool:
+        return self.is_another_instance_running() or (
+            self.existing_pid() is None and _just_created(self._path))
+
     def acquire(self) -> bool:
         # O_CREAT|O_EXCL torna a criacao atomica: o antigo "checa depois escreve" deixava uma
         # janela onde varios spawns concorrentes (ex.: restarts disparados em sequencia rapida)
@@ -135,14 +139,8 @@ class SingleInstanceLock:
         try:
             fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            if self.is_another_instance_running() or (
-                    self.existing_pid() is None and _just_created(self._path)):
-                return False
-            try:
-                os.unlink(self._path)
-            except OSError:
-                return False
-            return self.acquire()
+            from suite_core.locks import take_over
+            return not self._held() and take_over(self._path, lambda: not self._held()) and self.acquire()
         try:
             os.write(fd, str(os.getpid()).encode("utf-8"))
         finally:
@@ -813,6 +811,15 @@ class Monitor:
         except Exception as erro:
             _log(self._config, f"[MANIFEST] watchdog de inatividade falhou ({type(erro).__name__})")
 
+    def _clean_up_daily(self) -> None:
+        try:
+            from suite_core import housekeeping
+            if housekeeping.due(time.time()):
+                feito = housekeeping.run()
+                _log(self._config, f"[CLEANUP] {feito['runs']} plano(s) e {feito['leftovers']} sobra(s) removidos")
+        except Exception as erro:
+            _log(self._config, f"[CLEANUP] limpeza falhou ({type(erro).__name__})")
+
     def _check_for_updates(self) -> None:
         """Verifica uma vez por dia e avisa uma vez por versao. NUNCA aplica.
 
@@ -846,6 +853,7 @@ class Monitor:
         self._sweep_abandoned_runs()
         self._notice_idle_runs()
         self._check_for_updates()
+        self._clean_up_daily()
         if not governor_enabled():
             self._stand_down()
             return

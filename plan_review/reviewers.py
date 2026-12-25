@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -193,6 +194,9 @@ def headless_command(prompt_unused: str, schema: dict, *, deadline_s: float,
 
     **Sem `--bare`**: medido, ele responde "Not logged in" porque não carrega credencial. E o plano
     vai por **stdin**, nunca em `argv` — §14 pede, e argv fica visível na lista de processos.
+
+    Isolado como o do guardião: sem ferramentas, sem MCP e sem as configurações do usuário. O texto do
+    plano é dado, e uma instrução dentro dele não tem o que executar.
     """
     return [
         executable, "-p",
@@ -201,6 +205,9 @@ def headless_command(prompt_unused: str, schema: dict, *, deadline_s: float,
         "--max-turns", "1",
         "--max-budget-usd", f"{max(0.01, float(max_cost_usd)):.2f}",
         "--no-session-persistence",
+        "--tools", "",
+        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+        "--setting-sources", "project,local",
         *(["--model", model] if model else []),
     ]
 
@@ -223,7 +230,7 @@ def _run_subprocess(comando: List[str], entrada: bytes, timeout: float) -> str:
     # nao leem esta marca e continuam valendo nele.
     ambiente = {**os.environ, "GATEKEEPER_REVIEW_CHILD": "1"}
     concluido = subprocess.run(comando, input=entrada, capture_output=True, timeout=timeout,
-                               env=ambiente, **run_kwargs())
+                               env=ambiente, cwd=tempfile.gettempdir(), **run_kwargs())
     saida = concluido.stdout.decode("utf-8", "replace")
     if concluido.returncode:
         _parse_headless(saida)  # o envelope de erro diz a causa melhor que o codigo
@@ -245,6 +252,11 @@ def _parse_headless(bruto: str) -> CallResult:
             break
     if envelope is None:
         raise BackendUnavailable("headless nao devolveu envelope de resultado")
+    try:
+        from suite_core.telemetry import record_headless
+        record_headless("plan_review", envelope)
+    except Exception:
+        pass  # medir nunca derruba a revisão
     if envelope.get("is_error"):
         raise BackendUnavailable(
             f"headless falhou: {str(envelope.get('result'))[:120]}")

@@ -177,16 +177,16 @@ class SchemaInvalidoTests(unittest.TestCase):
 
     def test_log_traz_trecho_redigido(self):
         qg = self.qg
-        nomes = ("_build_backend_chain", "_dispatch_backend", "_backend_circuit_is_open",
+        nomes = ("_build_backend_chain_verbose", "_dispatch_backend", "_backend_circuit_is_open",
                  "_backend_circuit_failure", "_backend_circuit_success",
                  "CLAUDE_HEADLESS_FALLBACK", "log")
         salvos = {n: getattr(qg, n) for n in nomes}
         linhas = []
-        qg._build_backend_chain = lambda: ["openrouter"]
+        qg._build_backend_chain_verbose = lambda: (["openrouter"], [])
         qg._dispatch_backend = lambda *a, **k: '{"decision":"talvez","reason":"password=hunter2hunter2"}'
         qg._backend_circuit_is_open = lambda b: False
         qg._backend_circuit_failure = lambda b, **k: None
-        qg._backend_circuit_success = lambda b: None
+        qg._backend_circuit_success = lambda *_a: None
         qg.CLAUDE_HEADLESS_FALLBACK = False
         qg.log = lambda m, *a, **k: linhas.append(str(m))
         try:
@@ -231,7 +231,7 @@ class OllamaUltimoFallbackTests(unittest.TestCase):
         qg._build_backend_chain_verbose = lambda: (list(cadeia), [])
         qg._backend_circuit_is_open = lambda b: False
         qg._backend_circuit_failure = lambda b, **k: None
-        qg._backend_circuit_success = lambda b: None
+        qg._backend_circuit_success = lambda *_a: None
         qg._ollama_is_reachable = lambda: True
         qg.log = lambda *a, **k: None
         # O prazo da cauda so e limitado pelo hook; aqui o hook tem folga de sobra.

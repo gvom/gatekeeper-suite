@@ -19,7 +19,7 @@ class TestRecovery(GovernorTestCase):
         self.rec = SessionRecoveryManager(self.cfg, notifier=lambda c, m: self.captured.append(m))
 
     def _make_checkpoint(self, sid="sess-XYZ", tool="Edit"):
-        barrier.write_checkpoint(self.cfg, {"session_id": sid, "cwd": os.getcwd()}, tool)
+        barrier._create_recovery({"session_id": sid, "cwd": os.getcwd()}, tool, config=self.cfg)
 
     def test_no_checkpoint(self):
         self.assertIsNone(self.rec.pending())
@@ -51,7 +51,7 @@ class TestRecovery(GovernorTestCase):
 
     def _abandona(self, sid):
         rec = SessionRecoveryManager(self.cfg, notifier=lambda c, m: None)
-        barrier.write_checkpoint(self.cfg, {"session_id": sid, "cwd": os.getcwd()}, "Bash")
+        barrier._create_recovery({"session_id": sid, "cwd": os.getcwd()}, "Bash", config=self.cfg)
         rec.mark_abandoned()
 
     def test_doze_registros_da_mesma_sessao_viram_uma_mensagem(self):
@@ -138,7 +138,7 @@ class TestRecovery(GovernorTestCase):
         cfg = self.reload_cfg()
         store = GlobalPauseStateStore(cfg)
         store.request_pause("usage_limit", 99.0, None)
-        barrier.write_checkpoint(cfg, {"session_id": "sess-CAP", "cwd": os.getcwd()}, "Write")
+        barrier._create_recovery({"session_id": "sess-CAP", "cwd": os.getcwd()}, "Write", config=cfg)
         rec = SessionRecoveryManager(cfg, notifier=lambda c, m: None)
         tc = {"t": 0.0}
         barrier.run({"session_id": "sess-CAP", "cwd": os.getcwd(), "tool_name": "Write"},
@@ -152,7 +152,7 @@ class TestRecovery(GovernorTestCase):
         cfg = self.reload_cfg()
         store = GlobalPauseStateStore(cfg)
         store.request_pause("usage_limit", 99.0, None)
-        barrier.write_checkpoint(cfg, {"session_id": "sess-REL", "cwd": os.getcwd()}, "Read")
+        barrier._create_recovery({"session_id": "sess-REL", "cwd": os.getcwd()}, "Read", config=cfg)
         rec = SessionRecoveryManager(cfg)
         flip = {"n": 0}
         def s(_):

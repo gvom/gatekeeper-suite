@@ -69,36 +69,36 @@ class TestDecision(GovernorTestCase):
         self.eng = PauseDecisionEngine(self.cfg)  # max 95, margin 2min
 
     def test_normal_no_pause(self):
-        d = self.eng.decide(50.0, None)
+        d = self.eng.decide_for(None, 50.0, None)
         self.assertFalse(d.should_pause)
 
     def test_threshold_pause(self):
-        d = self.eng.decide(96.0, None)
+        d = self.eng.decide_for(None, 96.0, None)
         self.assertTrue(d.should_pause)
         self.assertEqual(d.reason, "usage_threshold")
 
     def test_in_flight_pushes_over(self):
-        d = self.eng.decide(94.0, None, in_flight_requests=2)
+        d = self.eng.decide_for(None, 94.0, None, in_flight_requests=2)
         self.assertTrue(d.should_pause)
         self.assertAlmostEqual(d.effective_utilization, 96.0, places=6)
 
     def test_predictive_pause(self):
-        d = self.eng.decide(80.0, minutes_to_100=1.5)
+        d = self.eng.decide_for(None, 80.0, minutes_to_100=1.5)
         self.assertTrue(d.should_pause)
         self.assertEqual(d.reason, "predictive")
 
     def test_predictive_no_pause_when_far(self):
-        self.assertFalse(self.eng.decide(80.0, minutes_to_100=5.0).should_pause)
+        self.assertFalse(self.eng.decide_for(None, 80.0, minutes_to_100=5.0).should_pause)
 
     def test_insufficient_samples_below_threshold(self):
-        self.assertFalse(self.eng.decide(90.0, None).should_pause)
+        self.assertFalse(self.eng.decide_for(None, 90.0, None).should_pause)
 
     def test_total_limit_change_via_config(self):
         import os
         from governor.config import load_config
         os.environ["GOVERNOR_MAXIMUM_USAGE_PERCENTAGE"] = "85"
         eng = PauseDecisionEngine(load_config())
-        self.assertTrue(eng.decide(86.0, None).should_pause)
+        self.assertTrue(eng.decide_for(None, 86.0, None).should_pause)
 
 
 class TestResetDetector(GovernorTestCase):

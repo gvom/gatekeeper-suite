@@ -105,7 +105,11 @@ def _html(texto: str, limite: int) -> str:
 
 
 class SuggestionSession:
-    """Estado da tela, persistido para sobreviver a um reinício do daemon."""
+    """Estado da tela, persistido para sobreviver a um reinício do daemon.
+
+    Uma tela por execução: com um registro só, publicar as sugestões de uma sessão fazia os botões
+    da mensagem de outra responderem "tela expirada".
+    """
 
     def __init__(self, chat_id: str, transport: Callable, *,
                  clock: Callable[[], float] = time.time,
@@ -124,12 +128,22 @@ class SuggestionSession:
         self._load()
 
     # ── persistência ─────────────────────────────────────────────────────────
-    def _load(self) -> None:
+    def _screens(self) -> dict:
+        """Telas vivas, por execução."""
         dados = load_json(_state_path(), {})
-        if not isinstance(dados, dict) or not dados.get("nonce"):
+        dados = dados if isinstance(dados, dict) else {}
+        telas = dados.get("screens")
+        if not isinstance(telas, dict):  # formato antigo: uma tela só, na raiz
+            telas = {str(dados.get("sessionId") or ""): dados}
+        return {sid: t for sid, t in telas.items() if isinstance(t, dict) and t.get("nonce")
+                and self._clock() - float(t.get("ts") or 0) <= SESSION_TTL}
+
+    def _load(self, nonce: str = "") -> None:
+        """A tela do clique; sem `nonce`, a última publicada."""
+        telas = [t for t in self._screens().values() if not nonce or t["nonce"] == nonce]
+        if not telas:
             return
-        if self._clock() - float(dados.get("ts") or 0) > SESSION_TTL:
-            return
+        dados = max(telas, key=lambda t: float(t.get("ts") or 0))
         self.nonce = str(dados.get("nonce") or "")
         self.message_id = dados.get("messageId")
         self.session_id = str(dados.get("sessionId") or "")
@@ -140,12 +154,12 @@ class SuggestionSession:
 
     def _save(self) -> None:
         try:
-            atomic_write_json(_state_path(), {
+            atomic_write_json(_state_path(), {"screens": {**self._screens(), self.session_id: {
                 "nonce": self.nonce, "messageId": self.message_id,
                 "sessionId": self.session_id, "view": self.view, "page": self.page,
                 "focus": self.focus, "selected": self.selected,
                 "chatId": self.chat_id, "ts": self._clock(),
-            }, mode=0o600)
+            }}}, mode=0o600)
         except Exception:
             pass
 
@@ -196,6 +210,8 @@ class SuggestionSession:
         partes = dado.split(":")
         if len(partes) < 3 or partes[0] != "s":
             return self._answer(query, _t("invalid", lang))
+        if partes[1] != self.nonce:
+            self._load(partes[1])
         if not self.nonce or partes[1] != self.nonce:
             # Clique numa tela anterior. Recusar aqui é o que impede um callback antigo de
             # autorizar sugestão de uma execução que não é a desta tela.

@@ -256,6 +256,18 @@ class AuthorisationTests(SuggestionTestCase):
         self.assertEqual(self._sug().status, "pending")
         self.assertIn("expirada", str(self.tg.ultimo("answerCallbackQuery")))
 
+    def test_two_runs_keep_their_own_buttons(self):
+        self._sugere("trocar X")
+        primeira = self._publica()
+        clique = f"s:{primeira.nonce}:ok:{self._sug(0).id}"
+        self.store.open_run(session_id="s2", goal="outra", plan_path="/o.md",
+                            phases=[{"id": "g1", "title": "g1"}], planned_tests=[], acceptance=[])
+        self.store.add_suggestion("s2", title="sugestao alheia", why="w")
+        primeira.publish(self.store.load("s2"))
+        self._clique(clique)
+        self.assertEqual(self._sug().status, "approved")
+        self.assertEqual(self.store.load("s2").suggestions[0].status, "pending")
+
     def test_acting_on_an_index_that_does_not_exist_is_refused(self):
         self._sugere("trocar X")
         sessao = self._publica()

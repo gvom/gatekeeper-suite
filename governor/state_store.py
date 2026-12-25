@@ -1,11 +1,14 @@
 """Atomic, versioned global Governor state."""
 from __future__ import annotations
 
+import functools
 import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
+from suite_core.locks import FileLease
 from suite_core.paths import atomic_write_json
 from .config import governor_enabled, GovernorConfig, load_config
 
@@ -159,10 +162,28 @@ def _fail_open() -> GovernorState:
     return GovernorState(synthetic_fail_open=True)
 
 
+def _exclusive(method):
+    """Read-change-write under a short cross-process lock: the monitor, the barrier and the CLI
+    write the same file, and the last writer used to erase the change of the other one."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if self._lease.acquired:  # a method that calls another one
+            return method(self, *args, **kwargs)
+        # Busy for too long: writing without the lock is better than losing a pause.
+        self._lease.acquire(timeout=1.0)
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._lease.release()
+    return wrapper
+
+
 class GlobalPauseStateStore:
     def __init__(self, config: Optional[GovernorConfig] = None):
         self._config = config or load_config()
         self._path = self._config.state_file_path
+        path = Path(self._path)
+        self._lease = FileLease(path.name, directory=path.parent, stale_after=10.0, poll_interval=0.02)
 
     @property
     def path(self) -> str:
@@ -188,6 +209,7 @@ class GlobalPauseStateStore:
         version = 0 if current.synthetic_fail_open else current.version
         return self._write_atomic(replace(state, version=version + 1, synthetic_fail_open=False))
 
+    @_exclusive
     def transition(self, new_state: str, **fields) -> GovernorState:
         if new_state not in VALID_STATES:
             raise ValueError(f"invalid state: {new_state}")
@@ -202,6 +224,7 @@ class GlobalPauseStateStore:
             return current
         return self.write(candidate)
 
+    @_exclusive
     def mark_running(self, last_metrics_at: Optional[str] = None) -> GovernorState:
         return self.transition(
             RUNNING, reason=None, usage_percentage=None, remaining_usage=None,
@@ -213,6 +236,7 @@ class GlobalPauseStateStore:
             last_metrics_at=last_metrics_at or self.read().last_metrics_at,
         )
 
+    @_exclusive
     def set_override(self, until: str, *, reason: Optional[str] = None) -> GovernorState:
         """Suspends enforcement until ``until`` without discarding the pause.
 
@@ -224,12 +248,14 @@ class GlobalPauseStateStore:
         return self.write(replace(base, override_until=until, override_reason=reason,
                                   synthetic_fail_open=False))
 
+    @_exclusive
     def clear_override(self) -> GovernorState:
         current = self.read()
         base = current if not current.synthetic_fail_open else GovernorState()
         return self.write(replace(base, override_until=None, override_reason=None,
                                   synthetic_fail_open=False))
 
+    @_exclusive
     def touch_monitor(self, version: str, *, pid: Optional[int] = None,
                       at: Optional[str] = None) -> GovernorState:
         """Records which build is running and that it is still alive.
@@ -264,6 +290,7 @@ class GlobalPauseStateStore:
             windows=windows if windows is not None else self.read().windows,
         )
 
+    @_exclusive
     def mark_observed_limit(self, marker: str, *, reset_at: Optional[str] = None,
                             text: Optional[str] = None, at: Optional[str] = None) -> GovernorState:
         """Pauses on first-hand evidence that Claude Code already blocked.
@@ -282,6 +309,7 @@ class GlobalPauseStateStore:
             metrics_unavailable_since=None, synthetic_fail_open=False,
         ))
 
+    @_exclusive
     def record_windows(self, windows: dict) -> GovernorState:
         """Per-window observability, written without touching `version`.
 
@@ -291,6 +319,7 @@ class GlobalPauseStateStore:
         base = current if not current.synthetic_fail_open else GovernorState()
         return self._write_atomic(replace(base, windows=windows, synthetic_fail_open=False))
 
+    @_exclusive
     def mark_metrics_unavailable(self) -> GovernorState:
         current = self.read()
         return self.transition(

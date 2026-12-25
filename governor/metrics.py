@@ -178,11 +178,6 @@ class UsageMetricsProvider:
         self._failure_streak = 0
         self._retry_after = None
 
-    def next_wait_s(self, *, base: float) -> float:
-        if not self._failure_streak:
-            return base
-        return backoff_seconds(self._failure_streak, base=base, retry_after=self._retry_after)
-
     def _request(self, token: str) -> dict:
         request = urllib.request.Request(USAGE_URL, headers={
             "Authorization": f"Bearer {token}",

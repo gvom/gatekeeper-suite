@@ -47,7 +47,6 @@ class BackoffTests(GovernorTestCase):
         self.assertEqual(provider.failure_streak, 2)
         provider.note_success()
         self.assertEqual(provider.failure_streak, 0)
-        self.assertEqual(provider.next_wait_s(base=30.0), 30.0)
 
 
 class BlindPolicyTests(GovernorTestCase):

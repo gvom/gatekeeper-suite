@@ -57,11 +57,6 @@ def _write_legacy_checkpoint(config, record, data: dict, tool_name: str) -> None
         pass
 
 
-def write_checkpoint(config, data: dict, tool_name: str) -> None:
-    """Backward-compatible checkpoint API backed by the concurrent journal."""
-    _create_recovery(data, tool_name, config=config)
-
-
 def _record_start(config, session_id=None) -> None:
     try:
         from governor.inflight import InflightTracker

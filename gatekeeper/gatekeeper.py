@@ -74,6 +74,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import stat
 import sys
 import tempfile
 import time
@@ -81,7 +82,8 @@ import traceback
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import List, Optional, Sequence, Tuple
 
 # ─── Compat de env: GATEKEEPER_* (canônico) ↔ QWEN_GUARDIAN_* (legado) ────────
 # O hook foi renomeado de "qwen_guardian" para "gatekeeper". Para não quebrar
@@ -461,7 +463,18 @@ def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
     if dropped:
         log("[CHAIN] descartados na construcao: "
             + "; ".join(f"{b} ({why})" for b, why in dropped))
-    return chain, dropped
+    return _slow_backends_last(chain), dropped
+
+
+def _slow_backends_last(chain: List[str]) -> List[str]:
+    try:
+        from suite_core.backend_health import BackendCircuitStore
+        ordenada = BackendCircuitStore().slow_last(chain, _backend_identity)
+    except Exception:
+        return chain  # sem o historico vale a ordem configurada
+    if ordenada != chain:
+        log("[CHAIN] backend lento foi para o fim da fila: " + ", ".join(ordenada))
+    return ordenada
 
 
 def _build_backend_chain() -> List[str]:
@@ -481,10 +494,11 @@ def _backend_circuit_is_open(backend: str) -> bool:
         return False
 
 
-def _backend_circuit_success(backend: str) -> None:
+def _backend_circuit_success(backend: str, elapsed_s: Optional[float] = None) -> None:
     try:
         from suite_core.backend_health import BackendCircuitStore
-        if not BackendCircuitStore().success(_backend_identity(backend)):
+        if not BackendCircuitStore().success(
+                _backend_identity(backend), None if elapsed_s is None else elapsed_s * 1000.0):
             # Contention on the store lease. Left unsaid, the next process would keep a
             # backend that just answered in cooldown for the rest of its window.
             log(f"[CHAIN] estado de recuperacao de {backend} descartado: lease ocupado")
@@ -1027,32 +1041,44 @@ def _rm_only_temp(argv: Tuple[str, ...]) -> bool:
 
 
 # ─── Histórico de sessão ─────────────────────────────────────────────────────
+def _session_actions_file(session_id: str) -> str:
+    nome = hashlib.sha256(str(session_id).encode("utf-8", "replace")).hexdigest()[:32]
+    return os.path.join(os.path.dirname(SESSION_FILE), "gatekeeper-suite", "session-actions", nome + ".json")
+
+
 def _load_session(session_id: str) -> dict:
-    try:
-        if os.path.exists(SESSION_FILE):
-            with open(SESSION_FILE, 'r', encoding='utf-8') as f:
+    """Estado desta sessao. `SESSION_FILE` guarda so a ultima que gravou: com duas abertas, o que uma
+    fez aparecia como historico da outra na analise do modelo."""
+    lidos = []
+    for caminho in (_session_actions_file(session_id), SESSION_FILE):
+        try:
+            with open(caminho, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            # Aceita mesma sessão ou arquivo com menos de 4h
-            if data.get('session_id') == session_id or (time.time() - data.get('ts', 0) < 14400):
-                return data
-    except Exception as e:
-        log(f"AVISO session load: {e}")
-    return {'session_id': session_id, 'history': [], 'ts': time.time()}
+            if data.get('session_id') == session_id:
+                lidos.append(data)
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            log(f"AVISO session load: {e}")
+    return max(lidos, key=lambda d: float(d.get('ts') or 0), default=None) or {
+        'session_id': session_id, 'history': [], 'ts': time.time()}
 
 def _write_session_file(data: dict) -> None:
     """Escrita atomica (tmp + replace): hooks paralelos liam arquivo pela metade."""
-    tmp = f"{SESSION_FILE}.{os.getpid()}.tmp"
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    _troca_atomica(tmp, SESSION_FILE)
+    for caminho in (_session_actions_file(data.get('session_id')), SESSION_FILE):
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        tmp = f"{caminho}.{os.getpid()}.tmp"
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        _troca_atomica(tmp, caminho)
 
 def _save_session_full(session_id: str, history: list, existing: dict) -> None:
     """Salva sessao preservando campos extras (intent_log, active_task, modified_files_session)."""
     try:
         data = dict(existing)
         if data.get('session_id') not in (None, session_id):
-            # Arquivo adotado de outra sessao (_load_session aceita <4h): o autonomo e o piso
-            # dela nao viajam junto, senao a assinatura fica de uma sessao e o id de outra.
+            # Estado que veio de outra sessao: o autonomo e o piso dela nao viajam junto, senao a
+            # assinatura fica de uma sessao e o id de outra.
             data.pop('autonomous', None)
             data.pop('auto_floor', None)
         data['session_id'] = session_id
@@ -1784,9 +1810,20 @@ class _CacheLock:
         self.lock_path = lock_path
         self.exclusive = exclusive
         self.fp = None
+        self.lease = None
 
     def __enter__(self):
         if not HAS_FCNTL:
+            # No Windows a leitura dispensa trava (a troca do arquivo e atomica); a escrita nao: duas
+            # sessoes liam o mesmo conteudo e a segunda apagava a decisao gravada pela primeira.
+            if self.exclusive:
+                try:
+                    from suite_core.locks import FileLease
+                    self.lease = FileLease("gatekeeper-cache", directory=Path(self.lock_path).parent,
+                                           stale_after=10.0, poll_interval=0.02)
+                    self.lease.acquire(timeout=1.0)
+                except Exception as e:
+                    log(f"AVISO cache lock acquire: {e}")
             return self
         try:
             os.makedirs(os.path.dirname(self.lock_path), exist_ok=True)
@@ -1801,6 +1838,8 @@ class _CacheLock:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if self.lease is not None:
+            self.lease.release()
         if self.fp is not None:
             try:
                 fcntl.flock(self.fp.fileno(), fcntl.LOCK_UN)
@@ -4357,7 +4396,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
                     backend, SMART_REVIEW_SYSTEM_PROMPT + _llm_lang_note(),
                     _sr_prompt(full_p, min_p, backend), per_to,
                 )
-                _backend_circuit_success(backend)
+                _backend_circuit_success(backend, time.time() - started)
                 parsed_local = _parse_llm_json(content_str)
                 if parsed_local is not None:
                     return parsed_local
@@ -4932,6 +4971,8 @@ def _classify_exception(exc: BaseException) -> Tuple[str, float]:
     """Classifica uma excecao de transporte."""
     if isinstance(exc, BackendFailure):
         return exc.kind, exc.retry_after
+    if isinstance(exc, _HttpRetryError):
+        return _classify_http_status(exc.status, exc.body, exc.retry_after)
     if isinstance(exc, urllib.error.HTTPError):
         try:
             body = exc.read().decode("utf-8", errors="replace")
@@ -4972,8 +5013,8 @@ def _http_status_is_retryable(status: int, body: str = "", retry_after=None) -> 
     return kind not in FAIL_PERMANENT
 
 
-def _http_raise_for_status(status: int, body: str) -> None:
-    kind, wait = _classify_http_status(status, body)
+def _http_raise_for_status(status: int, body: str, retry_after=None) -> None:
+    kind, wait = _classify_http_status(status, body, retry_after)
     raise BackendFailure(kind, status=status, detail=body[:300], retry_after=wait)
 
 
@@ -5081,7 +5122,8 @@ def _http_post_json_httpx(
                                         resp.headers.get("retry-after"),
                                     )
                                 else:
-                                    _http_raise_for_status(resp.status_code, body)
+                                    _http_raise_for_status(
+                            resp.status_code, body, resp.headers.get("retry-after"))
                             else:
                                 try:
                                     content = stream_parser(_stream_with_deadline(
@@ -5117,7 +5159,8 @@ def _http_post_json_httpx(
                                 resp.status_code, body,
                                 resp.headers.get("retry-after"),
                             )
-                        _http_raise_for_status(resp.status_code, body)
+                        _http_raise_for_status(
+                            resp.status_code, body, resp.headers.get("retry-after"))
                     log(
                         f"[HTTP] {provider_key[0]} non-stream "
                         f"attempt={attempt + 1} status={resp.status_code} "
@@ -5811,6 +5854,8 @@ def _claude_headless_raw(user_prompt: str, system_prompt: str,
         envelope = json.loads(out)
         if isinstance(envelope, dict) and "result" in envelope:
             inner = envelope["result"]
+            from suite_core.telemetry import record_headless
+            record_headless("gatekeeper", envelope)
     except Exception:
         pass
     if not isinstance(inner, str):
@@ -6013,7 +6058,7 @@ def query_llm(
                 log(f"[CHAIN] {backend}: resposta fora do schema apos correcao; proximo "
                     f"(trecho: {redact(str(content_str or ''))[:160]!r})")
                 return None
-            _backend_circuit_success(backend)
+            _backend_circuit_success(backend, time.time() - _backend_started_at)
             decision, reason = _parse_llm_response(content_str, _fallback)
             globals()["_GATEKEEPER_LAST_BACKEND"] = backend
             _set_audit_source(f"backend:{backend}")
@@ -6029,6 +6074,10 @@ def query_llm(
             if _kind in FAIL_PERMANENT:
                 _backend_circuit_failure(backend, threshold=1,
                                          reset_seconds=CB_PERMANENT_COOLDOWN)
+            elif _wait > 0:
+                # O provedor disse quanto esperar: chamar antes disso so gasta o tempo da decisao.
+                _backend_circuit_failure(backend, threshold=1,
+                                         reset_seconds=int(min(_wait, CB_PERMANENT_COOLDOWN)) + 1)
             else:
                 _backend_circuit_failure(backend)
             log(f"[CHAIN] backend {backend!r} falhou ({_kind}, {_elapsed:.1f}s): "
@@ -6418,6 +6467,24 @@ def _is_cacheable(event: dict) -> bool:
         r"\b(?:git|gh|glab)\b", str(ti.get("command") or ""), re.IGNORECASE)
 
 
+def _decision_inputs(event: dict) -> str:
+    """O que muda o veredito sem mudar o texto do pedido: as configuracoes e os arquivos citados.
+    `python x.py` liberado e depois reescrito e outro pedido."""
+    _tn, ti = _resolve_tool_info(event)
+    ti = ti if isinstance(ti, dict) else {}
+    partes = [f"{k}={v}" for k, v in sorted(os.environ.items())
+              if k.startswith(("GATEKEEPER_", "QWEN_GUARDIAN_"))]
+    citados = re.split(r"[\s'\"=;|&()<>]+", str(ti.get("command") or "")[:4000])[:60]
+    for nome in citados + [str(ti.get("file_path") or "")]:
+        try:
+            info = os.stat(os.path.join(event.get("cwd") or "", nome)) if nome else None
+        except (OSError, ValueError):
+            continue
+        if info and stat.S_ISREG(info.st_mode):
+            partes.append(f"{nome}:{info.st_mtime_ns}:{info.st_size}")
+    return "\n".join(partes)
+
+
 def _decision_cache_key(event: dict, key: str) -> str:
     """Chave do cache de decisao: a do pedido mais a sessao e o que o dono pediu nela.
 
@@ -6425,7 +6492,7 @@ def _decision_cache_key(event: dict, key: str) -> str:
     e no PermissionRequest."""
     contexto = "\n".join(_task_requests(event))
     return hashlib.sha256(
-        f"{key}|{event.get('session_id', '')}|{contexto}".encode("utf-8", "replace")).hexdigest()
+        f"{key}|{event.get('session_id', '')}|{contexto}|{_decision_inputs(event)}".encode("utf-8", "replace")).hexdigest()
 
 
 def _build_resolver_prompt(event: dict, base_reason: str, floor: str, nonce: str = "") -> str:
@@ -9690,6 +9757,14 @@ def _card_text(text: str) -> str:
     return _t("card_truncated").format(n=len(texto) - _CARD_TEXT_MAX) + "\n\n" + texto[:_CARD_TEXT_MAX]
 
 
+def _card_detail() -> str:
+    """Comeco do comando ou do arquivo, ja redigido: distingue os pedidos na lista da Mini App."""
+    entrada = (_PERMISSION_CALL["event"] or {}).get("tool_input")
+    entrada = entrada if isinstance(entrada, dict) else {}
+    alvo = next((str(entrada[c]) for c in ("command", "file_path", "url", "pattern") if entrada.get(c)), "")
+    return redact(" ".join(alvo[:4000].split()))[:120]
+
+
 def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, reason: str,
                               session_id: str = "") -> str:
     """Card da permissao na Mini App (6d, decisao do dono). '' quando a superficie e o chat.
@@ -9709,7 +9784,7 @@ def _miniapp_permission_card(nonce: str, text: str, tool_name: str, tier: str, r
         card = inbox.post_card("permission", {
             "nonce": str(nonce), "tool": str(tool_name), "tier": str(tier),
             "reason": redact(str(reason))[:300], "text": _card_text(text),
-            "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
+            "detail": _card_detail(), "auto": bool(_is_autonomous(session_id)), "floor": str(_auto_floor(session_id)),
             "input_hash": inbox.input_hash((_PERMISSION_CALL["event"] or {}).get("tool_input")),
         }, list(_MINIAPP_PERMISSION_CODES), _human_wait(), session_id=session_id)
         _dual_note(card=card.id)

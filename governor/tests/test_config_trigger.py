@@ -12,6 +12,7 @@ solta o lease imediatamente.
 from __future__ import annotations
 
 import os
+import unittest
 
 from governor.tests.base import GovernorTestCase
 

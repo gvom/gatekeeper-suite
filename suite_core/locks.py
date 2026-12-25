@@ -126,6 +126,40 @@ def just_created(path) -> bool:
         return False
 
 
+def take_over(path, still_stale: Callable[[], bool]) -> bool:
+    """Removes an abandoned lock file. Only one process at a time, and only after checking again.
+
+    Two processes that both saw the old lock used to unlink it one after the other, and the second
+    unlink removed the lock the first one had just created: both ended up holding it.
+    """
+    guard = f"{path}.steal"
+    try:
+        os.close(os.open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        if not just_created(guard):  # who was taking it over died half way
+            try:
+                os.unlink(guard)
+            except OSError:
+                pass
+        return False
+    except OSError:
+        return False
+    try:
+        if not still_stale():
+            return False
+        os.unlink(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            os.unlink(guard)
+        except OSError:
+            pass
+
+
 class FileLease(AbstractContextManager):
     """Exclusive, stale-recoverable lock implemented with O_EXCL.
 
@@ -167,11 +201,7 @@ class FileLease(AbstractContextManager):
         try:
             fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            if self._stale():
-                try:
-                    self.path.unlink()
-                except OSError:
-                    return False
+            if self._stale() and take_over(self.path, self._stale):
                 return self._try_once()
             return False
         try:

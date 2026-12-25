@@ -652,10 +652,13 @@ def command_metrics(args: argparse.Namespace) -> int:
             print(f"Average pause duration: {summary['averagePauseDurationMs'] / 1000.0:.1f}s")
         if summary.get("averageSetupDurationMs") is not None:
             print(f"Average setup duration: {summary['averageSetupDurationMs'] / 1000.0:.1f}s")
+        if summary["headless"]["calls"]:
+            h = summary["headless"]
+            print(f"claude -p calls: {h['calls']} (US$ {h['costUsd']:.4f} at list price, {h['tokens']} tokens)")
         if summary.get("backendLatencies"):
             print("Backend latency:")
             for backend, stats in sorted(summary["backendLatencies"].items()):
-                print(f"  {backend}: avg {stats['averageMs']:.0f} ms, max {stats['maxMs']:.0f} ms ({stats['samples']} samples)")
+                print(f"  {backend}: p50 {stats['p50Ms']:.0f} ms, p95 {stats['p95Ms']:.0f} ms, max {stats['maxMs']:.0f} ms ({stats['samples']} samples)")
     return 0
 
 

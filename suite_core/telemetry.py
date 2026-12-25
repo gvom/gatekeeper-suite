@@ -6,6 +6,7 @@ contains source code, prompts, commands, API responses, tokens, or file contents
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections import Counter
 from datetime import datetime, timezone
@@ -123,6 +124,23 @@ def read_events(*, limit: int = 5000, path: Optional[Path] = None) -> list[dict]
     return events
 
 
+def record_headless(origin: str, envelope: dict) -> None:
+    """Custo e tokens de uma chamada `claude -p`: sai do limite da conta e nao aparecia em lugar nenhum."""
+    # "Count" e não "Tokens": o mascarador trata campo com "token" no nome como segredo.
+    uso = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+    record_event("headless_call", {
+        "origin": origin, "costUsd": envelope.get("total_cost_usd"),
+        "inputCount": sum(int(uso.get(c) or 0) for c in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
+        "outputCount": int(uso.get("output_tokens") or 0)})
+
+
+def _percentile(samples: list, fraction: float) -> float:
+    """Valor observado (posto mais proximo): poucas amostras nao viram um numero inventado."""
+    ordenadas = sorted(samples)
+    return ordenadas[max(0, math.ceil(fraction * len(ordenadas)) - 1)]
+
+
 def summarize(events: Optional[Iterable[dict]] = None) -> dict:
     values = list(events) if events is not None else read_events()
     event_counts = Counter(str(item.get("event") or "unknown") for item in values)
@@ -131,6 +149,7 @@ def summarize(events: Optional[Iterable[dict]] = None) -> dict:
     pause_durations = []
     backend_latencies: Dict[str, list[float]] = {}
     setup_durations = []
+    headless = {"calls": 0, "costUsd": 0.0, "tokens": 0}
     for item in values:
         props = item.get("properties") or {}
         if not isinstance(props, dict):
@@ -140,6 +159,10 @@ def summarize(events: Optional[Iterable[dict]] = None) -> dict:
         if props.get("backend"):
             backend_counts[str(props["backend"])] += 1
         try:
+            if item.get("event") == "headless_call":
+                headless["calls"] += 1
+                headless["costUsd"] += float(props.get("costUsd") or 0)
+                headless["tokens"] += int(props.get("inputCount") or 0) + int(props.get("outputCount") or 0)
             duration = props.get("durationMs")
             if duration is not None and item.get("event") == "governor_resume":
                 pause_durations.append(float(duration))
@@ -156,6 +179,8 @@ def summarize(events: Optional[Iterable[dict]] = None) -> dict:
             "samples": len(samples),
             "averageMs": sum(samples) / len(samples),
             "maxMs": max(samples),
+            "p50Ms": _percentile(samples, 0.50),
+            "p95Ms": _percentile(samples, 0.95),
         }
         for backend, samples in backend_latencies.items() if samples
     }
@@ -167,4 +192,5 @@ def summarize(events: Optional[Iterable[dict]] = None) -> dict:
         "averagePauseDurationMs": (sum(pause_durations) / len(pause_durations)) if pause_durations else None,
         "averageSetupDurationMs": (sum(setup_durations) / len(setup_durations)) if setup_durations else None,
         "backendLatencies": backend_latency_summary,
+        "headless": headless,
     }

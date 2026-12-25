@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from .paths import atomic_write_json, config_base_dir, load_json
 from .locks import FileLease
 
 
 SCHEMA_VERSION = 3
+# Tres respostas seguidas acima disso: o backend funciona, mas segura cada pedido a toa.
+SLOW_MS = 15_000.0
+SLOW_STREAK = 3
+SLOW_SECONDS = 600.0
 
 
 def default_path() -> Path:
@@ -65,6 +69,17 @@ class BackendCircuitStore:
         state = self.read().get(backend, {})
         return float(state.get("openUntil", 0) or 0) > (time.time() if now is None else now)
 
+    def slow_last(self, chain: List[str], identity: Callable[[str], str],
+                  now: Optional[float] = None) -> List[str]:
+        """The same chain with backends that keep answering slowly moved behind the others."""
+        agora = time.time() if now is None else now
+        estados = self.read()
+
+        def lento(backend: str) -> bool:
+            return float(estados.get(identity(backend), {}).get("slowUntil", 0) or 0) > agora
+
+        return sorted(chain, key=lento)
+
     def _write(self, backends: Dict[str, dict], global_section: dict) -> None:
         atomic_write_json(
             self.path,
@@ -113,9 +128,18 @@ class BackendCircuitStore:
         # A dropped reset used to be indistinguishable from "there was nothing to clear".
         return removed if self._mutate(update) else -1
 
-    def success(self, backend: str) -> bool:
+    def success(self, backend: str, elapsed_ms: Optional[float] = None) -> bool:
         def update(states: Dict[str, dict]) -> None:
-            states[backend] = {"failures": 0, "openUntil": 0, "lastSuccessAt": time.time()}
+            anterior = states.get(backend, {})
+            agora = time.time()
+            estado = {"failures": 0, "openUntil": 0, "lastSuccessAt": agora,
+                      "slowStreak": int(anterior.get("slowStreak", 0) or 0),
+                      "slowUntil": float(anterior.get("slowUntil", 0) or 0)}
+            if elapsed_ms is not None:
+                lento = elapsed_ms > SLOW_MS
+                estado["slowStreak"] = estado["slowStreak"] + 1 if lento else 0
+                estado["slowUntil"] = agora + SLOW_SECONDS if estado["slowStreak"] >= SLOW_STREAK else 0
+            states[backend] = estado
         return self._mutate(update)
 
     def failure(self, backend: str, *, threshold: int = 3, reset_seconds: int = 60) -> bool:

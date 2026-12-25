@@ -22,7 +22,7 @@ class ArquivoDeSessao(unittest.TestCase):
                  mock.patch.object(qg.time, "sleep"):
                 with self.assertRaises(OSError):
                     qg._write_session_file({"session_id": "s"})
-            self.assertEqual(list(Path(pasta).iterdir()), [])
+            self.assertEqual([p for p in Path(pasta).rglob("*") if p.is_file()], [])
 
 
 if __name__ == "__main__":

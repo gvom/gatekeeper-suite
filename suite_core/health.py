@@ -257,6 +257,23 @@ def build_health_report(now: Optional[float] = None) -> SuiteHealthReport:
         {"backends": backend_states},
     ))
 
+    lentos = sorted(name for name, state in backend_states.items()
+                    if float(state.get("slowUntil", 0) or 0) > now)
+    items.append(HealthItem(
+        "slow_backends", "warning" if lentos else "ok",
+        ("moved to the end of the chain for answering slowly: " + ", ".join(lentos)) if lentos
+        else "no backend is answering slowly",
+        "Run `gatekeeper-suite metrics` to compare response times." if lentos else None,
+    ))
+
+    from .housekeeping import WARN_BYTES, disk_usage
+    ocupado = disk_usage()
+    items.append(HealthItem(
+        "disk_usage", "warning" if ocupado > WARN_BYTES else "ok",
+        f"suite folder uses {ocupado / 1024 / 1024:.0f} MB",
+        "Look for large logs with `gatekeeper-suite logs`." if ocupado > WARN_BYTES else None,
+    ))
+
     # Use the runtime tracker instead of counting marker files directly.  The
     # tracker applies the configured TTL and removes stale markers left behind
     # when PostToolUse was not delivered (for example after a terminated test or
