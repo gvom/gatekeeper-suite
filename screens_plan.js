@@ -22,6 +22,7 @@
           changed: 'O plano mudou desde que o pedido foi feito. Decida pelo chat.',
           edit: 'Editar', editHint: 'Texto em Markdown. Apague tudo para tirar o trecho.', edited: 'Editado',
           noteSel: 'Anotar seleção', fbReplace: 'Trocar isto', fbBy: 'por', tooBig: 'Edições grandes demais. Peça as mudanças por texto.',
+          tooLong: 'Anotações longas demais para um envio só. Encurte ou remova algumas.',
           execEdits: 'Executar com {n} edição(ões) e o seu comentário geral?', discardExtra: ' As outras {n} anotação(ões) não vão junto.',
           diff: 'O que mudou desde a versão anterior', diffNone: 'Não há versão anterior para comparar.', diffSame: 'Nada mudou.',
           loading: 'Carregando…',
@@ -39,6 +40,7 @@
           changed: 'The plan changed since the request. Decide in chat.',
           edit: 'Edit', editHint: 'Markdown text. Clear it to drop the passage.', edited: 'Edited',
           noteSel: 'Annotate selection', fbReplace: 'Replace this', fbBy: 'with', tooBig: 'Edits are too large. Ask for the changes in words.',
+          tooLong: 'The notes are too long to send at once. Shorten or remove some.',
           execEdits: 'Execute with {n} edit(s) and your general comment?', discardExtra: ' The other {n} annotation(s) will not be sent.',
           diff: 'What changed since the previous version', diffNone: 'There is no previous version to compare.', diffSame: 'Nothing changed.',
           loading: 'Loading…',
@@ -356,7 +358,7 @@
       .then(function () {
         clearDraft(hash);
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
-        tg.close();
+        return ui.afterDecision(ctx);
       })
       .catch(function (erro) {
         var st = String((erro && erro.message) || '').replace('http_', '');
@@ -369,6 +371,7 @@
   }
 
   var EDITS_MAX = 12000;  // o mesmo teto do PC (plan_review/edits.py)
+  var FEEDBACK_MAX = 12000;  // idem (suite_core/miniapp/routes.py)
 
   // Executar leva as edições e o comentário geral quando o PC sabe aplicá-los; as anotações, não.
   function executePlan(ctx, cardId, hash, estado, editavel) {
@@ -397,6 +400,7 @@
         var geral = [estado.general, nota].filter(function (t) { return t && t.trim(); }).join('\n\n');
         var fb = exportFeedback({ anns: estado.anns, general: geral });
         if (!estado.anns.length && !geral.trim()) { window.GK_UI.showToast(L.needFeedback, 'warning'); return; }
+        if (fb.length > FEEDBACK_MAX) { window.GK_UI.showToast(L.tooLong, 'warning'); return; }
         postDecision(ctx, cardId, hash, 'modify', fb);
         return;
       }
@@ -549,6 +553,7 @@
     root.appendChild(h.backLink());
     var limpar = h.skeleton(root);
     loadPlan(ctx, h).then(function (r) {
+      if (!h.active()) return;
       limpar();
       if (r.card && r.card.state !== 'open') root.appendChild(h.el('p', 'muted', L.decided));
       if (!r.plan) return;

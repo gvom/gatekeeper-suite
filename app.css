@@ -5,8 +5,8 @@
   --bg: #0f1115;
   --fg: #e8eaed;
   --hint: #9aa0ac;
-  --link: #6d5ef8;
-  --btn: #6d5ef8;
+  --link: #9488ff;
+  --btn: #6a5bf5;
   --btn-fg: #ffffff;
   --card: #1a1d24;
   --border: #2a2e37;
@@ -21,9 +21,9 @@
      (success/danger/primary). Todos fixos agora (paleta unica, sem tema do cliente). --danger
      ganha tom distinto de `.err` (erro de rede) de proposito — bloqueio e erro tecnico nao podem
      parecer a mesma cor. */
-  --success: #3fb950; --success-fg: #ffffff;
-  --danger: #f0483e; --danger-fg: #ffffff;
-  --warning: #d29922; --warning-fg: #ffffff;
+  --success: #3fb950; --success-fg: #0f1115;
+  --danger: #f0483e; --danger-fg: #0f1115;
+  --warning: #d29922;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
@@ -151,7 +151,7 @@ textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px sol
    fundo/faixa do card inteiro). Fase 13 (Rodada 3): reposicionado pro topo (era acima da barra de
    navegacao) -- fica logo abaixo do cabecalho, z-index alto pra sobrepor qualquer conteudo. */
 #toast { position: fixed; left: 16px; right: 16px; top: max(56px, env(safe-area-inset-top) + 44px);
-  z-index: 20; background: var(--card); color: var(--fg); border: 1px solid var(--border);
+  z-index: 70; background: var(--card); color: var(--fg); border: 1px solid var(--border);
   border-radius: var(--radius-md); padding: var(--space-3); font-size: var(--font-sm);
   display: flex; align-items: center; gap: var(--space-2); }
 .toast-icon-success { color: var(--success); flex: 0 0 auto; }
@@ -191,11 +191,6 @@ button { width: 100%; padding: 12px; border: 0; border-radius: 10px;
 .state-actions { margin-top: 16px; }
 .state-actions button { background: transparent; border: 1px solid var(--border);
   color: var(--fg); margin-top: 8px; }
-/* Fase 3 do redesign: variantes semanticas de botao — mesma linguagem que o chat ja usa via
-   `style` da Bot API (success/danger/primary). Reservadas ao que e TERMINAL (decisao final). */
-.btn-success { background: var(--success); color: var(--success-fg); }
-.btn-danger { background: var(--danger); color: var(--danger-fg); }
-.btn-neutral { background: var(--card); color: var(--fg); }
 .icon { vertical-align: -3px; flex-shrink: 0; margin-left: 4px; }
 .icon:first-child { margin-left: 0; }
 .skeleton-line { height: 14px; border-radius: var(--radius-sm); background: var(--card);
@@ -226,16 +221,8 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .usage-bar { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden;
   margin: var(--space-2) 0; }
 .usage-bar-fill { height: 100%; border-radius: 999px; transition: width var(--transition-fast); }
-/* Selo de status por sessao -- fundo tenue na mesma cor semantica do texto (nunca faixa solida
-   cobrindo o card, mesma disciplina do toast/achado de outras fases). */
-.status-pill { display: inline-flex; align-items: center; padding: 2px 10px;
-  border-radius: 999px; font-size: var(--font-sm); font-weight: 600; flex: 0 0 auto; }
-.status-pill-running { background: rgba(63, 185, 80, .15); color: var(--success); }
-.status-pill-paused { background: rgba(210, 153, 34, .15); color: var(--warning); }
-.status-pill-waiting_reset { background: rgba(240, 72, 62, .15); color: var(--danger); }
 .session-card-head { display: flex; justify-content: space-between; align-items: center;
   gap: var(--space-2); margin-bottom: var(--space-2); }
-.session-card-goal { font-weight: 600; min-width: 0; overflow-wrap: break-word; }
 .session-meta { display: flex; gap: var(--space-3); flex-wrap: wrap; color: var(--hint);
   font-size: var(--font-sm); margin-bottom: var(--space-3); }
 /* Estado vazio ilustrado (aba Acoes sem nada pendente) -- pedido do dono no lugar da tela em
@@ -336,6 +323,7 @@ pre.cmd { font-size: 12px; user-select: all; }
   border-radius: var(--radius-lg); padding: var(--space-3); margin-bottom: var(--space-2); }
 .action-card-permission { border-left-color: var(--warning); }
 .action-card-plan { border-left-color: var(--success); }
+.action-card-suggestion { border-left-color: var(--hint); }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
 .action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .action-title { font-weight: 600; }
@@ -363,6 +351,7 @@ section.action-card { flex-wrap: wrap; }
 .decision { margin: var(--space-3) 0; }
 .decision-split { display: flex; gap: 2px; }
 .decision-primary { flex: 1 1 auto; border-radius: 12px 4px 4px 12px; font-weight: 600; min-height: 48px; }
+.decision-deny { flex: 1 1 auto; border-radius: 12px; font-weight: 600; min-height: 48px; margin-right: 6px; }
 .decision-caret { width: 52px; flex: 0 0 52px; border-radius: 4px 12px 12px 4px; padding: 0;
   display: flex; align-items: center; justify-content: center; }
 .tone-success { background: var(--success); color: var(--success-fg); }
@@ -434,7 +423,11 @@ section.action-card { flex-wrap: wrap; }
 .ann-note { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
 /* `display:flex` do #tabs vencia o atributo `hidden`: nas telas contextuais (plano, permissão,
    live) sobrava uma faixa fixa vazia cobrindo o fim do conteúdo. */
-#tabs[hidden], [hidden].sheet-backdrop, .decision-panel[hidden], .perm-floor[hidden], .selection-note[hidden] { display: none; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}
 
 /* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
 .q-context { margin: var(--space-2) 0; color: var(--hint); font-size: var(--font-sm); }

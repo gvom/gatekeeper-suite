@@ -31,7 +31,7 @@
           notIdle: 'A sessão voltou a trabalhar; espere ela parar.',
           fail: 'Não deu certo agora (', failEnd: '). Tente de novo.',
           liveTitle: 'Live', liveOff: 'O live desta sessão está desligado.', liveEmpty: 'Nada no terminal ainda.',
-          liveUpdated: 'atualizado ', back: 'Voltar',
+          liveUpdated: 'atualizado ',
           newTitle: 'Nova sessão', newFolder: 'Pasta do projeto', newPrompt: 'O que a sessão deve fazer?',
           newOpen: 'Abrir terminal', newOpened: 'Terminal aberto. A sessão aparece aqui em instantes.',
           newDisabled: 'Abrir sessão pelo celular está desligado. Ligue no computador com:',
@@ -49,7 +49,7 @@
           linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.',
           roles: 'Papéis', rolesTitle: 'Quem faz o quê', rolesHint: 'O papel orienta as duas sessões. Ele não dá permissão nenhuma.',
-          rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.',
+          rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.', rolesHere: 'Papéis salvos só aqui: o outro computador não respondeu.', copyFail: 'Não deu para copiar. Selecione o código e copie.',
           productionQ: 'Com produção, toda escrita pedida pela outra sessão passa a depender de você, mesmo no Autônomo total. Continuar?',
           proposed: 'Uma das sessões sugeriu: ', acceptProposal: 'Aceitar sugestão', openRequests: '{n} pedido(s) em aberto',
           role: { free: 'livre', planner: 'planejador', executor: 'executor', frontend: 'frontend', backend: 'backend',
@@ -77,7 +77,7 @@
           notIdle: 'The session is working again; wait for it to stop.',
           fail: 'Did not work now (', failEnd: '). Try again.',
           liveTitle: 'Live', liveOff: 'Live is off for this session.', liveEmpty: 'Nothing in the terminal yet.',
-          liveUpdated: 'updated ', back: 'Back',
+          liveUpdated: 'updated ',
           newTitle: 'New session', newFolder: 'Project folder', newPrompt: 'What should the session do?',
           newOpen: 'Open terminal', newOpened: 'Terminal opened. The session shows up here in a moment.',
           newDisabled: 'Opening a session from the phone is off. Turn it on at the computer with:',
@@ -95,7 +95,7 @@
           linkHow: 'Both sessions get the link_send tool to exchange messages.',
           unlinkQ: 'Unlink this session?', unlinked: 'Link closed.',
           roles: 'Roles', rolesTitle: 'Who does what', rolesHint: 'A role guides both sessions. It grants no permission.',
-          rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.',
+          rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.', rolesHere: 'Roles saved only here: the other computer did not answer.', copyFail: 'Could not copy. Select the code and copy it.',
           productionQ: 'With production, every write asked by the other session depends on you, even in Full autonomous. Continue?',
           proposed: 'One of the sessions suggested: ', acceptProposal: 'Accept suggestion', openRequests: '{n} open request(s)',
           role: { free: 'free', planner: 'planner', executor: 'executor', frontend: 'frontend', backend: 'backend',
@@ -147,9 +147,15 @@
     painel.setAttribute('aria-modal', 'true');
     painel.appendChild(h.el('div', 'sheet-grip'));
     painel.appendChild(h.el('h2', 'sheet-title', titulo));
+    painel.setAttribute('aria-label', titulo);
+    painel.tabIndex = -1;
     var corpo = h.el('div', 'sheet-body');
     painel.appendChild(corpo);
+    var antes = document.activeElement;
+    function tecla(ev) { if (ev.key === 'Escape') fechar(); }
     function fechar() {
+      document.removeEventListener('keydown', tecla);
+      if (antes && antes.focus) antes.focus();
       if (fundo.parentNode) fundo.parentNode.removeChild(fundo);
       window.__gkSheetOpen = false;
     }
@@ -158,6 +164,8 @@
     document.body.appendChild(fundo);
     window.__gkSheetOpen = true;
     montar(corpo, fechar);
+    document.addEventListener('keydown', tecla);
+    if (painel.focus) painel.focus();
     return fechar;
   }
   window.GK_SHEET = openSheet;
@@ -404,7 +412,10 @@
       function gravar(botao, dados) {
         botao.disabled = true;
         h.api(ctx, 'POST', 'links-roles/' + encodeURIComponent(link.id), dados)
-          .then(function () { haptic('success'); fechar(); h.showToast(L.rolesSaved, 'success'); refresh(); })
+          .then(function (r) {
+            haptic('success'); fechar(); refresh();
+            if (r && r.peerNotified === false) h.showToast(L.rolesHere, 'warning'); else h.showToast(L.rolesSaved, 'success');
+          })
           .catch(function (erro) { botao.disabled = false; failToast(h, erro); });
       }
       corpo.appendChild(h.el('p', 'muted small', L.rolesHint));
@@ -554,6 +565,7 @@
       });
     }
     h.api(ctx, 'GET', 'dashboard').then(function (resp) {
+      if (!h.active()) return;
       limpar();
       if (!resp || resp.ok !== true) { h.fallback({ kind: 'server', path: 'sessions' }, function () { h.go('home'); }); return; }
       root.appendChild(lista);
@@ -733,7 +745,8 @@
         var copiar = h.el('button', 'btn-secondary', L.linkCopy);
         copiar.type = 'button';
         copiar.onclick = function () {
-          navigator.clipboard.writeText(r.code).then(function () { h.showToast(L.linkCopied, 'success'); });
+          navigator.clipboard.writeText(r.code).then(function () { h.showToast(L.linkCopied, 'success'); })
+            .catch(function () { h.showToast(L.copyFail, 'warning'); });
         };
         saida.appendChild(copiar);
       }).catch(function (erro) { gerar.disabled = false; failToast(h, erro); });

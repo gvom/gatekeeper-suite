@@ -40,6 +40,10 @@
           kindQuestionSub: 'O Claude precisa de uma escolha sua',
           kindPlanSub: 'Um plano aguarda sua aprovação',
           kindStopped: 'Sessão parada', kindStoppedSub: 'Parou e espera você decidir como seguir',
+          kindSuggestion: 'Sugestão', sugRun: 'Executar', sugDefer: 'Adiar', sugReject: 'Recusar', sugDeferred: 'adiada',
+          sugRisk: 'Risco: ', sugEffort: 'Esforço: ', sugImpact: 'Impacto: ', sugConfirm: 'Mandar a sessão fazer isto agora?',
+          sugSent: 'Enviada. A sessão começa em instantes.', sugSaved: 'Decisão guardada.',
+          sugClosed: 'Essa sessão foi fechada no computador. A sugestão continua aqui.', sugDone: 'Esta sugestão já foi decidida.',
           stoppedPending: 'Ainda falta', stoppedText: 'Diga como seguir (opcional)', stoppedGo: 'Continuar', stoppedEnd: 'Parar aqui',
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
@@ -51,7 +55,7 @@
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
           permNoteFor: 'Nota para ', send: 'Enviar', backToMenu: 'Voltar',
-          moreOptions: 'Mais opções' },
+          moreOptions: 'Mais opções', sentNext: 'Enviado. Ainda há pedidos esperando você.' },
     en: { connecting: 'Connecting…',
           errOffline: 'Your phone is offline. This screen comes back on its own when the connection returns.',
           errUnreachable: 'Your computer did not respond: it may be off, asleep or offline. I keep trying. Meanwhile, you can only answer in the terminal.',
@@ -82,6 +86,10 @@
           kindQuestionSub: 'Claude needs a choice from you',
           kindPlanSub: 'A plan is waiting for your approval',
           kindStopped: 'Session stopped', kindStoppedSub: 'It stopped and waits for you to decide how to go on',
+          kindSuggestion: 'Suggestion', sugRun: 'Run', sugDefer: 'Later', sugReject: 'Decline', sugDeferred: 'put off',
+          sugRisk: 'Risk: ', sugEffort: 'Effort: ', sugImpact: 'Impact: ', sugConfirm: 'Have the session do this now?',
+          sugSent: 'Sent. The session starts in a moment.', sugSaved: 'Decision saved.',
+          sugClosed: 'That session was closed on the computer. The suggestion stays here.', sugDone: 'This suggestion was already decided.',
           stoppedPending: 'Still to do', stoppedText: 'Say how to go on (optional)', stoppedGo: 'Continue', stoppedEnd: 'Stop here',
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
@@ -93,7 +101,7 @@
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
           permDenyNote: 'Deny with a reason…', permTerminal: 'Decide in the terminal',
           permNoteFor: 'Note for ', send: 'Send', backToMenu: 'Back',
-          moreOptions: 'More options' }
+          moreOptions: 'More options', sentNext: 'Sent. Other requests are still waiting for you.' }
   };
 
   function lang() {
@@ -130,16 +138,12 @@
     // auto-intersectante, por isso nao aparecia nada).
     edit: [{ t: 'polygon', a: { points: '16.73,2.73 5.73,13.73 4,18 8.27,16.27 19.27,5.27',
                               fill: 'currentColor', stroke: 'none' } }],
-    search: [{ t: 'circle', a: { cx: 10, cy: 10, r: 6 } },
-             { t: 'line', a: { x1: 21, y1: 21, x2: 15, y2: 15 } }],
     shield: [{ t: 'polygon', a: { points: '12,2 20,6 20,12 12,22 4,12 4,6' } }],
     check: [{ t: 'polyline', a: { points: '4,12 9,17 20,6' } }],
     x: [{ t: 'line', a: { x1: 5, y1: 5, x2: 19, y2: 19 } },
         { t: 'line', a: { x1: 19, y1: 5, x2: 5, y2: 19 } }],
     'help-circle': [{ t: 'circle', a: { cx: 12, cy: 10, r: 7 } },
                     { t: 'line', a: { x1: 12, y1: 18, x2: 12, y2: 18.01 } }],
-    'arrow-up': [{ t: 'polyline', a: { points: '6,15 12,9 18,15' } },
-                 { t: 'line', a: { x1: 12, y1: 9, x2: 12, y2: 20 } }],
     'arrow-down': [{ t: 'polyline', a: { points: '6,9 12,15 18,9' } },
                    { t: 'line', a: { x1: 12, y1: 4, x2: 12, y2: 15 } }],
     lock: [{ t: 'rect', a: { x: 5, y: 11, width: 14, height: 10, rx: 2 } },
@@ -212,7 +216,7 @@
   var _toastTimer = null;
   function showToast(msg, kind) {
     var no = document.getElementById('toast');
-    if (!no) { no = document.createElement('div'); no.id = 'toast'; document.body.appendChild(no); }
+    if (!no) { no = document.createElement('div'); no.id = 'toast'; no.setAttribute('role', 'status'); document.body.appendChild(no); }
     clear(no);
     // Mesma linguagem do resto do app (Regra da Cor Rara): a cor semantica mora no icone, nunca
     // em faixa/fundo colorido do card inteiro.
@@ -411,6 +415,7 @@
   // montagem de HTML em string — mesma regra ja usada em screens_plan.js e na tela question.
   // Rodada 10 (plannotator, PermissionCard): rótulo, ferramenta e risco como chips, motivo em
   // texto corrido e o comando em monoespaçado quebrável.
+  var EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
   function permissionHeader(h, payload) {
     var card = h.el('section', 'perm-card');
     card.appendChild(iconLabel('p', 'alert-triangle', L.permRequest)).className = 'perm-label';
@@ -420,14 +425,18 @@
     chips.appendChild(h.el('span', 'perm-chip perm-risk-' + risco, L.permRisk + risco));
     card.appendChild(chips);
     if (payload.reason) card.appendChild(h.el('p', 'perm-reason', payload.reason));
-    card.appendChild(h.el('pre', 'perm-command', payload.text || ''));
+    var texto = h.el('pre', 'perm-command', EDIT_TOOLS.indexOf(payload.tool) < 0 ? payload.text || '' : '');
+    if (!texto.textContent) String(payload.text || '').split('\n').forEach(function (linha) {
+      texto.appendChild(h.el('div', { '+': 'diff-add', '-': 'diff-del', '@': 'diff-gap' }[linha.charAt(0)] || null, linha));
+    });
+    card.appendChild(texto);
     return card;
   }
 
   // Rodada 10 (plannotator, DecisionControl): ação primária à esquerda + seta que abre um menu;
   // escolher "com nota" transforma o MESMO elemento no compositor da nota. `itens` =
   // [{code, label, note, tone}]; `enviar(code, nota)` devolve Promise.
-  function decisionControl(h, primario, itens, enviar) {
+  function decisionControl(h, primario, itens, enviar, secundario) {
     var caixa = h.el('div', 'decision');
     var linha = h.el('div', 'decision-split');
     var principal = iconLabel('button', 'check', primario.label);
@@ -438,6 +447,14 @@
     seta.className = 'decision-caret tone-' + (primario.tone || 'success');
     seta.setAttribute('aria-label', L.moreOptions);
     seta.appendChild(icon('chevron-down'));
+    // Negar é tão alcançável quanto permitir, e sem confirmação: negar por engano não executa nada.
+    if (secundario) {
+      var negar = iconLabel('button', 'x', secundario.label);
+      negar.type = 'button';
+      negar.className = 'decision-deny tone-' + secundario.tone;
+      negar.onclick = function () { enviar(secundario.code, ''); };
+      linha.appendChild(negar);
+    }
     linha.appendChild(principal);
     linha.appendChild(seta);
     caixa.appendChild(linha);
@@ -488,17 +505,32 @@
     nota.focus();
   }
 
-  // Decisão sem nota pede confirmação (toque acidental custa caro); com nota, o compositor já é
+  // Permitir sem nota pede confirmação (toque acidental custa caro); com nota, o compositor já é
   // o gesto deliberado. A resposta segue pelo mesmo CAS do chat (`cards-answer`).
+  // Decisão enviada: havendo outro pedido esperando, mostra a lista; senão, fecha.
+  // Sessão parada e sugestão não seguram a tela: ficam na lista por horas.
+  function afterDecision(ctx) {
+    return api(ctx, 'GET', 'pending').then(function (r) {
+      return ((r && r.cards) || []).some(function (c) {
+        return c.id !== ctx.card && ['permission', 'question', 'plan'].indexOf(c.kind) >= 0;
+      });
+    }).catch(function () { return false; }).then(function (falta) {
+      if (!falta) { tg.close(); return; }
+      if (currentCtx !== ctx) return;
+      renderScreen({ api: ctx.api, who: ctx.who, screen: 'actions', card: '', session: '' });
+      showToast(L.sentNext, 'success');
+    });
+  }
+
   function permissionSend(ctx, cardId, rotulos) {
     return function enviar(code, nota) {
-      var pronto = nota ? Promise.resolve(true) : new Promise(function (res) {
+      var pronto = nota || code === 'd' ? Promise.resolve(true) : new Promise(function (res) {
         tg.showConfirm(L.planConfirm + ' ' + rotulos[code] + '?', res);
       });
       return pronto.then(function (ok) {
         if (!ok) return;
         return api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { decision: code, feedback: nota })
-          .then(function () { tg.HapticFeedback.notificationOccurred('success'); tg.close(); })
+          .then(function () { tg.HapticFeedback.notificationOccurred('success'); return afterDecision(ctx); })
           .catch(function (erro) {
             var status = String((erro && erro.message) || '').replace('http_', '');
             showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
@@ -508,7 +540,7 @@
   }
 
   // Componentes compartilhados com screens_plan.js (mesmo controle de decisão nas duas telas).
-  window.GK_UI = { decisionControl: decisionControl, backLink: backLink, api: api,
+  window.GK_UI = { decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
                    showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
   function permissionDecision(ctx, h, cardId, opcoes) {
@@ -517,10 +549,10 @@
     var tem = function (c) { return opcoes.indexOf(c) >= 0; };
     var itens = [];
     if (tem('a')) itens.push({ code: 'a', label: L.permWithNote, note: true, tone: 'success' });
-    if (tem('d')) itens.push({ code: 'd', label: L.permDenyNow, tone: 'danger' });
     if (tem('d')) itens.push({ code: 'd', label: L.permDenyNote, note: true, tone: 'danger' });
     if (tem('l')) itens.push({ code: 'l', label: L.permTerminal, tone: 'neutral' });
-    return decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar);
+    return decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar,
+      tem('d') ? { code: 'd', label: L.permDenyNow, tone: 'danger' } : null);
   }
 
   SCREENS.permission = function (ctx, root, h) {
@@ -566,6 +598,7 @@
       return caixa;
     }
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
+      if (!h.active()) return;  // o dono já trocou de tela
       limpar();
       if (json.kind !== 'permission') { root.appendChild(h.el('p', 'err', L.permUnavailable)); return; }
       if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.permAnswered)); return; }
@@ -649,7 +682,8 @@
     permission: { icon: 'shield', title: 'kindPermission', sub: 'kindPermissionSub' },
     question: { icon: 'help-circle', title: 'kindQuestion', sub: 'kindQuestionSub' },
     plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' },
-    session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' }
+    session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' },
+    suggestion: { icon: 'edit', title: 'kindSuggestion', sub: '' }
   };
 
   // GATE-20261223-08: a sessão terminou o turno precisando do dono. O texto vai cru para o
@@ -657,6 +691,7 @@
   SCREENS.session_stopped = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(ctx.card || '')).then(function (card) {
+      if (!h.active()) return;
       limpar();
       root.appendChild(backLink(ctx));
       root.appendChild(h.el('h2', '', L.kindStopped));
@@ -700,6 +735,7 @@
       root.appendChild(barra);
       window.GK_SYNC.watchCard(ctx, h, card, function () { return window.GK_SYNC.hasDraft(root); });
     }).catch(function (erro) {
+      if (!h.active()) return;
       limpar();
       if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(backLink(ctx)); root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
       h.fallback(erro, function () { renderScreen(ctx); });
@@ -741,19 +777,53 @@
     return barra;
   }
 
+  // Sugestão do agente fora do pedido. O texto aparece inteiro: executar manda exatamente isto à sessão.
+  function suggestionBody(ctx, h, card, textos) {
+    if (card.why) textos.appendChild(h.el('span', 'action-sub', card.why));
+    var dados = [['sugImpact', card.impact], ['sugRisk', card.risk], ['sugEffort', card.effort]]
+      .filter(function (d) { return d[1]; }).map(function (d) { return L[d[0]] + d[1]; });
+    if (dados.length) textos.appendChild(h.el('span', 'action-sub', dados.join(' · ')));
+    var barra = h.el('div', 'action-buttons'), botoes = [];
+    function decidir(valor) {
+      botoes.forEach(function (b) { b.disabled = true; });
+      api(ctx, 'POST', 'suggestions/' + encodeURIComponent(card.sessionId), { id: card.id, value: valor })
+        .then(function () { showToast(valor === 'run' ? L.sugSent : L.sugSaved, 'success'); })
+        .catch(function (erro) {
+          var status = String((erro && erro.message) || '').replace('http_', '');
+          showToast({ no_session: L.sugClosed, not_open: L.sugDone }[erro && erro.code] || L.qSendFail + status + ').', 'danger');
+        })
+        .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
+    }
+    function botao(classe, rotulo, acao) {
+      var b = h.el('button', classe, rotulo);
+      b.type = 'button';
+      b.onclick = acao;
+      botoes.push(b);
+      barra.appendChild(b);
+    }
+    botao('btn-primary', L.sugRun, function () {
+      tg.showConfirm(L.sugConfirm, function (ok) { if (ok) decidir('run'); });
+    });
+    if (!card.deferred) botao('btn-secondary', L.sugDefer, function () { decidir('defer'); });
+    botao('btn-secondary', L.sugReject, function () { decidir('reject'); });
+    return barra;
+  }
+
   function actionCard(ctx, h, card) {
     var meta = KIND_META[card.kind] || { icon: 'alert-triangle', title: card.kind, sub: '' };
     var plano = card.kind === 'plan';
-    var box = h.el(plano ? 'section' : 'button', 'action-card action-card-' + card.kind);
-    if (!plano) box.type = 'button';
+    var sugestao = card.kind === 'suggestion';
+    var box = h.el(plano || sugestao ? 'section' : 'button', 'action-card action-card-' + card.kind);
+    if (!plano && !sugestao) box.type = 'button';
     var marca = h.el('span', 'action-icon');
     marca.appendChild(h.icon(meta.icon));
     box.appendChild(marca);
     var textos = h.el('span', 'action-texts');
-    textos.appendChild(h.el('span', 'action-title', L[meta.title] || meta.title));
+    textos.appendChild(h.el('span', 'action-title', (L[meta.title] || meta.title) + (card.deferred ? ' · ' + L.sugDeferred : '')));
     var sub = card.label || (meta.sub ? L[meta.sub] : '');
     if (sub) textos.appendChild(h.el('span', 'action-sub', sub));
     box.appendChild(textos);
+    if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
     box.appendChild(h.el('span', 'action-open', L.openDecision));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
@@ -800,13 +870,14 @@
           var titulo = (nomes[sessionId] || L.sessionUnknown) + (sessionId ? ' · ' + sessionId.slice(0, 8) : '');
           itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h3', 'group-title', titulo); } });
           porSessao[sessionId].forEach(function (card) {
-            itens.push({ key: 'c-' + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
+            itens.push({ key: 'c-' + sessionId + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
           });
         });
         window.GK_SYNC.reconcile(area, itens);
       });
     }
     carregar().then(function (versao) {
+      if (!h.active()) return;
       limpar();
       root.appendChild(area);
       window.GK_SYNC.watch(ctx, h, { secao: 'actions', versao: versao, recarregar: carregar });
@@ -819,7 +890,6 @@
   // Rodada 5: "home" virou o dashboard de uso/sessoes; "actions" (as decisoes pendentes que
   // costumavam morar na Home) ganha aba propria.
   var NAV_SCREENS = ['home', 'actions', 'status', 'config'];
-  var TABS = ['home', 'actions', 'status', 'config'];
   // Fase 8 do redesign (Rodada 2): icone por aba — status/config reaproveitam icones ja usados
   // em outro contexto (shield no titulo de permission, edit em "Modificar" plano); sempre
   // acompanhados do rotulo (iconLabel), entao a reutilizacao nao gera ambiguidade. Rodada 5:
@@ -847,7 +917,7 @@
     if (NAV_SCREENS.indexOf(activeScreen) === -1) { nav.hidden = true; return; }
     clear(nav);
     nav.hidden = false;
-    TABS.forEach(function (name, i) {
+    NAV_SCREENS.forEach(function (name, i) {
       // Rodada 10: botão central "+" (sessão nova), elevado acima da barra, entre Ações e Status.
       if (i === 2) nav.appendChild(fabButton());
       var btn = iconLabel('button', TAB_ICONS[name] || name, L[name] || name);
@@ -868,7 +938,6 @@
     var fallback = function (erro, tentar) { if (ativa()) showFallback(erro, tentar); };
     return { el: el, clear: clear, api: api, L: L, fallback: fallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
-             every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
              // Resposta lenta que chega depois da troca de tela não liga timer na tela nova.
              active: ativa, svgEl: svgEl,
              poll: function (ms, fn, opcoes) { if (ativa()) poll(ms, fn, opcoes); },
@@ -887,7 +956,7 @@
   var screenToken = 0;
   function stopTimers() {
     screenToken += 1;
-    screenTimers.forEach(function (id) { clearInterval(id); clearTimeout(id); });
+    screenTimers.forEach(clearTimeout);
     screenTimers = [];
     var limpezas = screenCleanups;
     screenCleanups = [];

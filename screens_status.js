@@ -405,9 +405,12 @@
     }) });
   }
 
+  var ultima = null;
   function desenhar(ctx, h, area, resp) {
     var llm = comFimDaPausa(resp);
-    var redesenhar = function () { desenhar(ctx, h, area, resp); };
+    ultima = resp;
+    // O seletor de sessão pode ser de uma resposta anterior: redesenha com a mais nova.
+    var redesenhar = function () { desenhar(ctx, h, area, ultima); };
     window.GK_SYNC.reconcile(area, [
       { key: 'veredito', data: resp.verdict, build: function () { return veredito(h, resp.verdict || {}); } },
       { key: 'conexoes', data: resp.connections, build: function () { return conexoes(h, resp.connections); } },
@@ -429,6 +432,7 @@
       });
     }
     carregar().then(function (versao) {
+      if (!h.active()) return;
       limpar();
       root.appendChild(area);
       window.GK_SYNC.watch(ctx, h, { secao: 'status', versao: versao, recarregar: carregar,

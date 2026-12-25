@@ -19,6 +19,7 @@
           modelProbeLoading: 'Buscando modelos reais do provedor...',
           moveUp: 'Mover pra cima', moveDown: 'Mover pra baixo', removeItem: 'Remover',
           addItem: 'Adicionar',
+          offline: 'Sem conexão com o computador. Nada foi confirmado; tente de novo.',
           criticalConfirm: 'Chave crítica. Trocar {key} de {from} para {to}?' },
     en: { state: 'State', session: 'Session', inflight: 'Tools in flight', subagents: 'Subagents',
           indicative: 'indicative', goal: 'Goal', phase: 'Phase', open: 'Open phases',
@@ -34,6 +35,7 @@
           modelProbeLoading: 'Looking up the real models from the provider...',
           moveUp: 'Move up', moveDown: 'Move down', removeItem: 'Remove',
           addItem: 'Add',
+          offline: 'No connection to the computer. Nothing was confirmed; try again.',
           criticalConfirm: 'Critical key. Change {key} from {from} to {to}?' }
   };
 
@@ -101,7 +103,7 @@
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     return fetch(ctx.api.replace(/\/$/, '') + '/v1/miniapp/' + path, opts).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (json) { return { status: r.status, json: json }; });
-    });
+    }).catch(function () { return { status: 0, json: null }; });  // sem rede: quem chama avisa
   }
 
   function setConfig(ctx, key, value, confirm) {
@@ -113,10 +115,11 @@
   function handleWriteResult(ctx, status, json, onDone, h) {
     var tg = window.Telegram && window.Telegram.WebApp;
     var t = T[pickLang(tg)];
-    var msg = (json && json.detail) ? json.detail : ('HTTP ' + status);
+    var msg = (json && json.detail) ? json.detail : status ? ('HTTP ' + status) : t.offline;
     if (status === 200 && json && json.ok && json.needs_restart) {
       new Promise(function (res) { tg.showConfirm(msg + '\n' + t.restartQ, res); })
-        .then(function (ok) { if (ok) apiRaw(ctx, 'POST', 'daemon/restart', {}); });
+        .then(function (ok) { return ok ? apiRaw(ctx, 'POST', 'daemon/restart', {}) : null; })
+        .then(function (r) { if (r && r.status !== 200 && h) h.showToast(r.status ? 'HTTP ' + r.status : t.offline, 'danger'); });
     } else if (h && h.showToast) {
       // Fase 10 do redesign (Rodada 2): toast proprio no lugar de tg.showAlert -- sucesso e
       // falha de escrita de config nao devem parecer o Telegram falando com o dono.
