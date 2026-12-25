@@ -29,7 +29,31 @@ const COMMANDS = Object.freeze({
   secrets: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['secrets'] }),
   metrics: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['metrics'] }),
   providers: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['providers'] }),
+  decisions: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['decisions'] }),
+  governor: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['governor'] }),
+  remote: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['remote'] }),
+  sessions: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['sessions'] }),
+  link: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['link'] }),
+  broker: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['broker'] }),
+  miniapp: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['miniapp'] }),
+  manifest: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['manifest'] }),
+  enable: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['enable'] }),
+  disable: Object.freeze({ script: 'suite_cli.py', prefixArgs: ['disable'] }),
 });
+
+// `configure` opens the wizard; with only these options it changes keys directly, as the manual shows.
+const DIRECT_CONFIGURE = Object.freeze({ script: 'suite_cli.py', prefixArgs: ['configure'] });
+const DIRECT_CONFIGURE_FLAGS = Object.freeze([
+  '--set', '--unset', '--list', '--all', '--find', '--group', '--advanced', '--preset', '--dry-run',
+]);
+
+function commandSpec(commandName, args) {
+  const flags = args.filter((arg) => arg.startsWith('--')).map((arg) => arg.split('=')[0]);
+  const direct = commandName === 'configure'
+    && flags.some((flag) => flag !== '--dry-run')
+    && flags.every((flag) => DIRECT_CONFIGURE_FLAGS.includes(flag));
+  return direct ? DIRECT_CONFIGURE : COMMANDS[commandName];
+}
 
 function packageMetadata(root = PACKAGE_ROOT) {
   const packagePath = path.join(root, 'package.json');
@@ -155,6 +179,7 @@ function helpText(metadata = packageMetadata()) {
     'Setup:\n' +
     '  gatekeeper-suite install [options]\n' +
     '  gatekeeper-suite configure [options]\n' +
+    '  gatekeeper-suite configure --set KEY=VALUE | --list | --find <term>\n' +
     '  gatekeeper-suite check\n' +
     '  gatekeeper-suite uninstall\n\n' +
     'Operations:\n' +
@@ -171,6 +196,9 @@ function helpText(metadata = packageMetadata()) {
     '  gatekeeper-suite secrets list|remove\n' +
     '  gatekeeper-suite metrics [--json]\n' +
     '  gatekeeper-suite providers list|check|models\n' +
+    '  gatekeeper-suite decisions [--tail N]\n' +
+    '  gatekeeper-suite governor | remote | sessions | link | miniapp | broker | manifest\n' +
+    '  gatekeeper-suite disable | enable\n' +
     '  gatekeeper-suite migrate | update\n\n' +
     'Python 3.9+ is required. Set GATEKEEPER_SUITE_PYTHON to choose an interpreter.\n' +
     'Run any command with --help for detailed options.';
@@ -190,7 +218,7 @@ function pythonFailureMessage(attempts) {
 }
 
 function buildPythonInvocation(commandName, forwardedArgs, pythonMatch, root = PACKAGE_ROOT) {
-  const spec = COMMANDS[commandName];
+  const spec = commandSpec(commandName, forwardedArgs);
   if (!spec) throw new Error(`unsupported command: ${commandName}`);
   const script = path.join(root, spec.script);
   if (!fs.existsSync(script)) {

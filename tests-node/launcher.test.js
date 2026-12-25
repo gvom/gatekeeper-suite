@@ -185,4 +185,25 @@ test('package manifest includes source globs instead of cache-prone directories'
   // Diretorio nu arrastaria `__pycache__`, que era o defeito original.
   assert.ok(!metadata.files.includes('suite_core/'));
   assert.ok(!metadata.files.includes('scripts/'));
+  // Notas internas (docs/context, docs/plans) nao vao no pacote; todo guia citado no README vai.
+  assert.ok(!metadata.files.includes('docs/'));
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  const guides = [...readme.matchAll(/\]\((docs\/[\w./-]+\.md)/g)].map((match) => match[1]);
+  assert.deepEqual(guides.filter((guide) => !metadata.files.includes(guide)), []);
+});
+
+test('every suite_cli command is reachable from the launcher', () => {
+  const cli = fs.readFileSync(path.join(__dirname, '..', 'suite_cli.py'), 'utf8').replace(/\r/g, '');
+  const names = [...cli.matchAll(/^    \w+ = sub\.add_parser\(\s*"([a-z-]+)"/gm)].map((match) => match[1]);
+  assert.ok(names.length >= 20, names.join());
+  assert.deepEqual(names.filter((name) => !launcher.COMMANDS[name]), []);
+});
+
+test('configure opens the wizard or changes keys directly', () => {
+  const match = { candidate: { command: 'python', prefixArgs: [] } };
+  const script = (...args) => path.basename(launcher.buildPythonInvocation('configure', args, match).script);
+  assert.equal(script(), 'install.py');
+  assert.equal(script('--preset', 'private', '--non-interactive'), 'install.py');
+  assert.equal(script('--set', 'A=B', '--advanced'), 'suite_cli.py');
+  assert.equal(script('--preset', 'private', '--dry-run'), 'suite_cli.py');
 });

@@ -37,11 +37,18 @@
     "README.md",
     "LICENSE",
     "NOTICE",
-    "docs/"
+    "docs/ARCHITECTURE.md",
+    "docs/CONFIGURATION.md",
+    "docs/CONFIG_REFERENCE.md",
+    "docs/INSTALL.md",
+    "docs/MANUAL.md",
+    "docs/NPM.md",
+    "docs/OPERATIONS.md",
+    "docs/SECURITY.md"
   ],
   "scripts": {
-    "test": "node --test tests-node/*.test.js tests-node/*.test.mjs",
-    "test:npm": "node --test tests-node/*.test.js",
+    "test": "node tests-node/run.js",
+    "test:npm": "node tests-node/run.js launcher",
     "verify:package": "node scripts/verify-npm-package.js",
     "prepack": "node scripts/verify-npm-package.js"
   },

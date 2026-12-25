@@ -1,0 +1,41 @@
+name: release
+
+# Push a tag such as v2.1.0 to publish. The npm token lives in the `NPM_TOKEN` secret of the
+# `release` environment, where a manual approval can also be required.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+      - name: The tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - name: The changelog describes this version
+        run: |
+          awk -v v="[${GITHUB_REF_NAME#v}]" '/^## /{on=index($0,v)>0; next} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests governor/tests
+      - run: python gatekeeper/test_gatekeeper.py
+      - run: npm test
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

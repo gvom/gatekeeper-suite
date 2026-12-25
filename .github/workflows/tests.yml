@@ -12,31 +12,52 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.9", "3.12"]
-        exclude:
-          - os: windows-latest
-            python-version: "3.9"
-          - os: macos-latest
+        python-version: ["3.12"]
+        include:
+          # The newest Ubuntu image no longer offers Python 3.9, the oldest version we support.
+          - os: ubuntu-22.04
             python-version: "3.9"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
       - name: Compile Python sources
-        run: python -m compileall -q install.py installer_wizard.py suite_cli.py uninstall.py plan_gate.py suite_core governor scripts gatekeeper plan_review
-      - name: Installer and backlog regression tests
-        run: python -m unittest discover -s tests -p "test_*.py"
-      - name: Governor tests
-        run: python -m unittest discover -t . -s governor/tests -p "test_*.py"
-        if: ${{ hashFiles('governor/tests/test_*.py') != '' }}
-      # Windows only, measured: on Linux the harness fails 33 checks and then crashes
-      # (AttributeError at the autonomous-resolver block), because its fixtures assume a
-      # Windows project path and `bashlex` is absent. Now that the harness exits non-zero
-      # on failure, running it elsewhere would fail the build for pre-existing reasons.
+        run: python -m compileall -q install.py installer_wizard.py suite_cli.py uninstall.py plan_gate.py plan_mutation_gate.py stop_verifier.py manifest_bootstrap.py governor_barrier.py governor_monitor_start.py governor_inflight_end.py suite_core governor scripts gatekeeper plan_review
+      # pytest, not unittest: conftest.py isolates the suite from the real installation, and part of
+      # the tests are plain functions that unittest skips in silence.
+      - name: Python tests
+        run: python -m pytest -q tests governor/tests
       - name: Gatekeeper tests
         run: python gatekeeper/test_gatekeeper.py
-        if: ${{ runner.os == 'Windows' && hashFiles('gatekeeper/test_gatekeeper.py') != '' }}
+      - name: Generated configuration reference is current
+        run: python scripts/gen_config_reference.py --check
+      # `doctor` answers 1 for warnings, normal in a fresh installation; an error is not.
+      - name: Install, diagnose and uninstall
+        shell: bash
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
+        run: |
+          mkdir -p "$CLAUDE_CONFIG_DIR"
+          python install.py --non-interactive --skip-deps --skip-session-mod --force
+          python "$CLAUDE_CONFIG_DIR/gatekeeper-suite/suite_cli.py" doctor | tee report.txt || true
+          grep -q "all selected hooks and runtime files are present" report.txt
+          ! grep -q "\[ERROR" report.txt
+          python uninstall.py --everything -y
+          test -z "$(find "$CLAUDE_CONFIG_DIR" -type f ! -name 'settings.json*')"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Only what is always a mistake: syntax, undefined names, broken comparisons.
+      - run: python -m pip install ruff==0.14.0
+      - run: ruff check --select E9,F63,F7,F82 --target-version py39 .
 
   npm:
     name: npm launcher / ${{ matrix.os }} / Node ${{ matrix.node }}
@@ -59,7 +80,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: npm test
+      # The Mini App and mod tests need the global `crypto` of Node 20; Node 18 checks the launcher.
+      - run: npm ${{ matrix.node == 18 && 'run test:npm' || 'test' }}
       - run: npm pack --dry-run
 
   package-install:

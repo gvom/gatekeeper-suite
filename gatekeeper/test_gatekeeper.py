@@ -37,7 +37,16 @@ spec = importlib.util.spec_from_file_location(
 qg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qg)
 
-CWD = r"C:\Users\gvome\Documents\Projetos\Langgo Backend\backend-principal"
+# Projeto de mentira, criado na hora: o autoteste tem de dar o mesmo resultado em qualquer maquina.
+_PROJETOS = _tempfile_iso.TemporaryDirectory(prefix="gk-autoteste-")
+CWD = os.path.join(os.path.realpath(_PROJETOS.name), "Documents", "Projetos", "Loja Exemplo", "backend")
+os.makedirs(os.path.join(CWD, "docs", "context"))
+with open(os.path.join(CWD, "docs", "context", "INDEX.md"), "w", encoding="utf-8") as _f:
+    _f.write("# Contexto\n")
+with open(os.path.join(CWD, "CLAUDE.md"), "w", encoding="utf-8") as _f:
+    _f.write("# Loja\n\n## Key Rules (OBRIGATORIO)\n- CQRS: todo comando sai pelo `commandGateway`.\n"
+             "- Entrada externa passa pelo InputSanitizer.\n\n## Contexto\n"
+             "- [Indice de contexto](docs/context/INDEX.md)\n")
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 PASS = 0
@@ -118,7 +127,7 @@ chk("pnpm install",  bash_quick("pnpm install"),                ("allow","LLM"))
 
 # ── python -c somente-leitura (graphify, JSON analysis) ──────────────────────
 _graphify_cmd = (
-    r'cd "C:\Users\gvome\Documents\Projetos\Langgo Backend\backend-principal" && '
+    r'cd "C:\Users\dev\Documents\Projetos\Loja Exemplo\backend" && '
     r'python -c "import json; g=json.load(open(\'graphify-out/graph.json\')); '
     r'nodes=[n for n in g[\'nodes\'] if \'architecture\' in str(n.get(\'src\',\'\'))]; '
     r'[print(n[\'label\'][:80]) for n in nodes]" 2>&1'
@@ -191,7 +200,7 @@ chk("Edit id_rsa",            edit_tier(ssh_key,   content="key"),         "susp
 # Caminho neutro DE VERDADE. Antes este exemplo era `~/.claude/hooks/some_script.py`, que deixou de
 # ser neutro quando o diretorio de hooks instalados entrou na lista de sensiveis: o codigo do
 # guardian mora ali, e sobrescreve-lo o neutraliza com a politica ainda intacta.
-outside = r"C:\Users\gvome\Documents\outro-projeto\some_script.py"
+outside = os.path.join(os.path.dirname(CWD), "outro-projeto", "some_script.py")
 chk("Edit cosmético fora do projeto",
     edit_tier(outside,
               old_str="import os  # old comment",
@@ -3046,10 +3055,10 @@ if _saved_cli is None:
 else:
     os.environ["GATEKEEPER_CLAUDE_CLI"] = _saved_cli
 _resolved = qg._resolve_claude_cli()
-chk("resolve o binario neste ambiente",
-    "ok" if _resolved and os.path.exists(_resolved) else "fail", "ok")
-chk("caminho resolvido e absoluto (nao o nome puro)",
-    "ok" if _resolved and os.path.isabs(_resolved) else "fail", "ok")
+if _resolved:  # sem o Claude Code instalado (CI) nao ha o que resolver
+    chk("resolve o binario neste ambiente", "ok" if os.path.exists(_resolved) else "fail", "ok")
+    chk("caminho resolvido e absoluto (nao o nome puro)",
+        "ok" if os.path.isabs(_resolved) else "fail", "ok")
 
 # binario ausente -> None com log, em vez de FileNotFoundError engolido
 _saved_env = (os.environ.get("GATEKEEPER_CLAUDE_CLI"), os.environ.get("APPDATA"), qg.shutil.which)
@@ -3373,7 +3382,7 @@ def _chain_run(chain, behaviour, *, tier="high", headless=None, cooldown=(),
     qg._build_backend_chain_verbose = lambda: (list(chain), [])
     qg._build_backend_chain = lambda: list(chain)
     qg._backend_circuit_is_open = lambda b: b in cooldown
-    qg._backend_circuit_success = lambda b: None
+    qg._backend_circuit_success = lambda *_a: None
     qg._backend_circuit_failure = lambda b, **k: None
     qg._ollama_is_reachable = lambda *a, **k: ollama_up
     qg._risk_tier = lambda ev: tier
@@ -4010,7 +4019,7 @@ _ev_p02 = {"session_id": _FULL, "cwd": CWD,
            "tool_name": "Bash", "tool_input": {"command": "echo x"}}
 _linha = qg._ask_session_line(_ev_p02)
 chk("linha contem Sessao:", "ok" if _linha.startswith(qg._t("ask_session")) else "fail", "ok")
-chk("linha mostra origem (cwd curto)", "ok" if "backend-principal" in _linha else f"fail: {_linha}", "ok")
+chk("linha mostra origem (cwd curto)", "ok" if os.path.basename(CWD) in _linha else f"fail: {_linha}", "ok")
 chk("manual por default", "ok" if qg._t("mode_manual") in _linha else f"fail: {_linha}", "ok")
 
 qg._apply_autonomous(_FULL, "on", "balanced")
