@@ -18,7 +18,7 @@
           execute: 'Executar', modify: 'Pedir mudanças', modifyNote: 'Pedir mudanças com nota…',
           autoReview: 'Auto revisar', discardQ: 'Executar descarta {n} anotação(ões). Continuar?',
           needFeedback: 'Anote um trecho ou escreva o que deve mudar.',
-          confirm: 'Confirmar: ', alreadyChat: 'Já decidido pelo chat.', decided: 'Este pedido já foi decidido.', fail: 'Não foi possível enviar (HTTP ',
+          confirm: 'Confirmar: ', decided: 'Este pedido já foi decidido.', fail: 'Não foi possível enviar (HTTP ',
           changed: 'O plano mudou desde que o pedido foi feito. Decida pelo chat.',
           edit: 'Editar', editHint: 'Texto em Markdown. Apague tudo para tirar o trecho.', edited: 'Editado',
           noteSel: 'Anotar seleção', fbReplace: 'Trocar isto', fbBy: 'por', tooBig: 'Edições grandes demais. Peça as mudanças por texto.',
@@ -36,7 +36,7 @@
           execute: 'Execute', modify: 'Request changes', modifyNote: 'Request changes with a note…',
           autoReview: 'Auto review', discardQ: 'Executing discards {n} annotation(s). Continue?',
           needFeedback: 'Annotate a passage or write what should change.',
-          confirm: 'Confirm: ', alreadyChat: 'Already decided in chat.', decided: 'This request was already decided.', fail: 'Could not send (HTTP ',
+          confirm: 'Confirm: ', decided: 'This request was already decided.', fail: 'Could not send (HTTP ',
           changed: 'The plan changed since the request. Decide in chat.',
           edit: 'Edit', editHint: 'Markdown text. Clear it to drop the passage.', edited: 'Edited',
           noteSel: 'Annotate selection', fbReplace: 'Replace this', fbBy: 'with', tooBig: 'Edits are too large. Ask for the changes in words.',
@@ -47,7 +47,7 @@
           removeNote: "I don't want this in the plan.", fbTitle: 'Plan feedback',
           fbRemove: 'Remove this', fbOn: 'Feedback on', fbGeneral: 'General feedback' }
   };
-  var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var code = window.GK_LANG || 'en';
   var PT = String(code).toLowerCase().indexOf('pt') === 0;
   var L = PT ? T.pt : T.en;
 
@@ -361,8 +361,7 @@
         return ui.afterDecision(ctx);
       })
       .catch(function (erro) {
-        var st = String((erro && erro.message) || '').replace('http_', '');
-        ui.showToast(st === '409' ? L.alreadyChat : L.fail + st + ').', 'danger');
+        ui.showToast(ui.answerError(erro), 'danger');
       });
   }
 
@@ -540,10 +539,12 @@
       openBlockSheet(h, bloco, anotar(bloco), editavel ? { atual: editou(bloco.id) } : null);
     });
     selectionNote(h, nos, blocos, function (trecho) { openBlockSheet(h, trecho, anotar(trecho), null); });
-    root.appendChild(generalBox(h, estado, salvar));
+    var geral = generalBox(h, estado, salvar);
+    root.appendChild(geral);
     root.appendChild(painel);
     root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado, editavel));
     redesenhar();
+    if (ctx.writeNote) geral.querySelector('textarea').focus();
     window.GK_SYNC.watchCard(ctx, h, card, function () {
       return estado.anns.length > 0 || window.GK_SYNC.hasDraft(root);
     });

@@ -16,7 +16,6 @@
           edit: 'Alterar', send: 'Enviar resposta', missing: 'Sem resposta',
           answerAll: 'Responda todas as perguntas.', answered: 'Esta pergunta já foi respondida.',
           unavailable: 'Pergunta indisponível — responda pelo chat.',
-          alreadyChat: 'Já respondida pelo chat.', sendFail: 'Não foi possível enviar (HTTP ',
           note: 'Nota: ', preview: 'Prévia' },
     en: { title: 'Question', context: 'Session context', of: ' of ', pickOne: 'Pick one',
           pickMany: 'Pick one or more', other: 'Other…', otherPh: 'Type your answer',
@@ -25,10 +24,9 @@
           edit: 'Change', send: 'Send answer', missing: 'No answer',
           answerAll: 'Answer every question.', answered: 'This question was already answered.',
           unavailable: 'Question unavailable — answer in chat.',
-          alreadyChat: 'Already answered in chat.', sendFail: 'Could not send (HTTP ',
           note: 'Note: ', preview: 'Preview' }
   };
-  var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var code = window.GK_LANG || 'en';
   var L = T[String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'];
 
   // Estado de cada pergunta: opções marcadas, "Outro" (ativo + texto) e nota.
@@ -196,7 +194,20 @@
     return card;
   }
 
-  function httpStatus(erro) { return String((erro && erro.message) || '').replace('http_', ''); }
+  // Rascunho por pedido: fechar o app sem querer não perde o que já foi respondido.
+  function draftKey(cardId) { return 'gk-q-' + cardId; }
+  function loadDraft(cardId, perguntas) {
+    try {
+      var d = JSON.parse(window.sessionStorage.getItem(draftKey(cardId)) || 'null');
+      return Array.isArray(d) && d.length === perguntas.length ? d : null;
+    } catch (e) { return null; }
+  }
+  function saveDraft(cardId, estados) {
+    try { window.sessionStorage.setItem(draftKey(cardId), JSON.stringify(estados)); } catch (e) { /* opcional */ }
+  }
+  function clearDraft(cardId) {
+    try { window.sessionStorage.removeItem(draftKey(cardId)); } catch (e) { /* opcional */ }
+  }
 
   function enviar(ctx, h, cardId, perguntas, estados, irPara, botao) {
     var falta = -1;
@@ -207,12 +218,12 @@
     if (mb) mb.showProgress();
     h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), corpoDaResposta(perguntas, estados))
       .then(function () {
+        clearDraft(cardId);
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
         return window.GK_UI.afterDecision(ctx);
       })
       .catch(function (erro) {
-        var st = httpStatus(erro);
-        h.showToast(st === '409' ? L.alreadyChat : L.sendFail + st + ').', 'danger');
+        h.showToast(window.GK_UI.answerError(erro), 'danger');
       })
       .then(function () {
         if (botao) botao.disabled = false;
@@ -261,7 +272,8 @@
 
   // Monta a tela de um card já carregado e aberto. Texto só via h.el/textContent.
   function montar(ctx, h, root, cardId, perguntas) {
-    var estados = novoEstado(perguntas);
+    var estados = loadDraft(cardId, perguntas) || novoEstado(perguntas);
+    if (h.onLeave) h.onLeave(function () { if (editado()) saveDraft(cardId, estados); });
     var vista = { atual: 0, revisando: false };
     var area = h.el('div', 'q-area');
     root.appendChild(area);
@@ -279,7 +291,11 @@
       // Pergunta simples respondida: avança sozinho, como no terminal.
       if (perguntas.length > 1) setTimeout(function () { irPara(vista.atual + 1); }, 220);
     }
+    function editado() {
+      return estados.some(function (est) { return respondida(est) || est.otherOn || !!est.note.trim(); });
+    }
     function desenhar() {
+      if (editado()) saveDraft(cardId, estados);
       h.clear(area);
       if (perguntas.length > 1) area.appendChild(abas(h, perguntas, estados, vista, irPara));
       area.appendChild(vista.revisando ? revisao(h, perguntas, estados, irPara)
@@ -288,9 +304,8 @@
       mostrarMain(vista.revisando || perguntas.length === 1);
     }
     desenhar();
-    return function () {
-      return estados.some(function (est) { return respondida(est) || est.otherOn || !!est.note.trim(); });
-    };
+    area.addEventListener('input', function () { saveDraft(cardId, estados); });
+    return editado;
   }
 
   S.question = function (ctx, root, h) {
@@ -300,10 +315,11 @@
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
       if (!h.active()) return;
       limpar();
-      if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.answered)); return; }
+      if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', json.state === 'expired' ? h.L.cardExpired : L.answered)); return; }
       var perguntas = (json.payload && json.payload.questions) || [];
       if (!perguntas.length) { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
       if (json.payload.context) root.appendChild(contexto(h, json.payload.context));
+      root.appendChild(window.GK_UI.cardTiming(h, json));
       var editando = montar(ctx, h, root, cardId, perguntas);
       window.GK_SYNC.watchCard(ctx, h, json, editando);
     }).catch(function (erro) {

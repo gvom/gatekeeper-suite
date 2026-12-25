@@ -101,7 +101,7 @@
           role: { free: 'free', planner: 'planner', executor: 'executor', frontend: 'frontend', backend: 'backend',
                   project: 'project', gatekeeper: 'gatekeeper', local: 'local', production: 'production' } }
   };
-  var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var code = window.GK_LANG || 'en';
   var L = T[String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'];
   var LOCALE = L === T.pt ? 'pt-BR' : 'en-US';
 
@@ -200,7 +200,9 @@
     var texto = tipo === 'reset' ? L.waitingReset : (L[tipo] || L.unknown);
     var fim = tipo === 'idle' && OUTCOME[s.outcome];
     if (fim) { tipo = fim[0]; texto = L[fim[1]]; }
-    var chip = h.el('span', 'chip-activity chip-activity-' + tipo);
+    var espera = tipo === 'waiting' && s.activity === 'waiting';
+    var chip = h.el(espera ? 'button' : 'span', 'chip-activity chip-activity-' + tipo);
+    if (espera) { chip.type = 'button'; chip.onclick = function () { h.go('actions'); }; }
     chip.appendChild(h.el('span', 'dot'));
     chip.appendChild(document.createTextNode(texto));
     return chip;
@@ -644,7 +646,7 @@
     openSheet(h, L.playTitle + ' · ' + sessionTitle(s), function (corpo, fechar) {
       corpo.appendChild(h.el('p', 'muted small', s.activity === 'busy' ? L.playHintBusy : L.playHint));
       var texto = document.createElement('textarea');
-      texto.value = s.outcome === 'completed' || s.activity === 'busy' ? '' : 'continue';
+      texto.value = window.GK_UI.unsentText(s.sessionId) || (s.outcome === 'completed' || s.activity === 'busy' ? '' : 'continue');
       texto.maxLength = 4000;
       texto.rows = 3;
       corpo.appendChild(texto);
@@ -652,7 +654,10 @@
         botao.disabled = true;
         var rota = 'sessions-prompt/' + encodeURIComponent(s.sessionId);
         h.api(ctx, 'POST', rota, { text: texto.value })
-          .then(function () { haptic('success'); fechar(); h.showToast(L.sent, 'success'); })
+          .then(function (r) {
+            haptic('success'); fechar(); h.showToast(L.sent, 'success');
+            window.GK_UI.followDelivery(ctx, s.sessionId, r, texto.value);
+          })
           .catch(function (erro) { botao.disabled = false; failToast(h, erro, L.notIdle); });
       }, fechar));
     });
