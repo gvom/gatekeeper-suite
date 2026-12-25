@@ -318,7 +318,7 @@ class Prompt:
         # mudanca com uma informacao falsa e o oposto do que este painel existe para fazer.
         remote = plan.env.get("GATEKEEPER_REMOTE")
         self.write("  Telegram: " + ("enabled" if remote == "telegram"
-                                     else "disabled" if remote else "preserve existing"))
+                                     else "disabled" if remote is not None else "preserve existing"))
         secret_count = sum(1 for key, value in plan.env.items() if value and _is_secret_key(key))
         if secret_count:
             self.write(f"  Secrets: {secret_count} configured value(s), hidden")
@@ -542,7 +542,9 @@ class VisualPrompt(Prompt):
             margin = plan.env.get("GOVERNOR_SAFETY_MARGIN_MS")
             if margin:
                 table.add_row("Predictive margin", f"{int(margin) // 1000} seconds")
-        table.add_row("Telegram", "enabled" if plan.env.get("GATEKEEPER_REMOTE") == "telegram" else "disabled")
+        remote = plan.env.get("GATEKEEPER_REMOTE")
+        table.add_row("Telegram", "enabled" if remote == "telegram" else "disabled" if remote is not None
+                      else "preserve existing")
         secret_count = sum(1 for key, value in plan.env.items() if value and _is_secret_key(key))
         table.add_row("Secrets", f"{secret_count} configured (hidden)" if secret_count else "none")
         self._console.print(table)
@@ -698,8 +700,9 @@ def run_preflight(
         results.append(CheckResult(
             "Claude OAuth credentials (Governor)",
             False,
-            os.path.isfile(credentials),
-            credentials if os.path.isfile(credentials) else "not found yet",
+            os.path.isfile(credentials) or sys.platform == "darwin",
+            credentials if os.path.isfile(credentials) else (
+                "macOS Keychain (allow access when asked)" if sys.platform == "darwin" else "not found yet"),
             "Run `claude` once and sign in; the Governor will start working after credentials exist.",
         ))
 
@@ -752,17 +755,36 @@ def _set_secret(
         env[key] = existing_env[key]
 
 
+# Without a model nothing looks at medium risk, so it cannot be released on its own.
+NO_MODEL_ENV = {"GATEKEEPER_FAILOPEN_MAX_RISK": "low"}
+GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey"
+OLLAMA_PAGE = "https://ollama.com"
+
+
+def _in_priority_order(prompt: Prompt, names: List[str], current: List[str]) -> List[str]:
+    """The checkbox returns the on-screen order; ask which model is tried first."""
+    pending = sorted(names, key=lambda name: current.index(name) if name in current else len(current))
+    if not getattr(prompt, "visual", False):
+        return names  # the plain list is already typed in priority order
+    ordered: List[str] = []
+    while len(pending) > 1:
+        title = "Which one is tried first?" if not ordered else "And if it fails, which one is next?"
+        ordered.append(pending.pop(prompt.choose(title, pending, default=1) - 1))
+    return ordered + pending
+
+
 def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     existing = existing_env or {}
     labels = [label for _name, label in BACKENDS]
     names = [name for name, _label in BACKENDS]
-    current = tuple(names.index(name) + 1 for name in _existing_backend_chain(existing) if name in names)
+    existing_chain = _existing_backend_chain(existing)
+    current = tuple(names.index(name) + 1 for name in existing_chain if name in names)
     selected_indexes = prompt.choose_many(
         "Select Gatekeeper LLM backends. Their order is the fallback order.",
         labels,
         default=current or (1,),
     )
-    selected = [BACKENDS[index - 1][0] for index in selected_indexes]
+    selected = _in_priority_order(prompt, [BACKENDS[index - 1][0] for index in selected_indexes], existing_chain)
     env: Dict[str, str] = {
         # Fase 3 do plano 2026-08-20: só a CHAIN canonica; deprecadas nao nascem mais.
         "GATEKEEPER_BACKEND_CHAIN": ",".join(selected),
@@ -835,7 +857,7 @@ def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] 
             "Conservative: Autonomous floor, smart review, fail-open through low risk",
             "Custom",
         ),
-        default=1,
+        default=_policy_preset(existing),
     )
     # The `strict` floor was removed on 2026-11-04 (GATE-20261104-03); the preset that only
     # differed from "Balanced" by using it went with it.
@@ -846,25 +868,42 @@ def configure_gatekeeper(prompt: Prompt, existing_env: Optional[Dict[str, str]] 
     else:
         floor = ("balanced", "open")[prompt.choose(
             "Autonomous execution floor",
-            ("Autonomous (balanced)", "Full autonomous (open)"), default=1
+            ("Autonomous (balanced)", "Full autonomous (open)"),
+            default=2 if existing.get("GATEKEEPER_AUTO_FLOOR") == "open" else 1,
         ) - 1]
-        failopen = ("off", "zero", "low", "medium")[prompt.choose(
+        risks = ("off", "zero", "low", "medium")
+        saved_risk = existing.get("GATEKEEPER_FAILOPEN_MAX_RISK", "medium")
+        failopen = risks[prompt.choose(
             "Maximum risk allowed when every LLM backend fails",
             ("off (always ask)", "zero", "low", "medium"),
-            default=4,
+            default=risks.index(saved_risk) + 1 if saved_risk in risks else 4,
         ) - 1]
-        smart = prompt.confirm("Enable smart review?", default=True)
+        smart = prompt.confirm("Enable smart review?", default=_saved_flag(existing, "GATEKEEPER_SMART_REVIEW"))
 
     env["GATEKEEPER_AUTO_FLOOR"] = floor
     env["GATEKEEPER_FAILOPEN_MAX_RISK"] = failopen
     env["GATEKEEPER_SMART_REVIEW"] = str(smart).lower()
     env["GATEKEEPER_THIRD_PARTY_MINIMAL"] = str(
-        prompt.confirm("Redact source-code bodies sent to third-party backends?", default=True)
+        prompt.confirm("Redact source-code bodies sent to third-party backends?",
+                       default=_saved_flag(existing, "GATEKEEPER_THIRD_PARTY_MINIMAL"))
     ).lower()
     env["GATEKEEPER_CLAUDE_HEADLESS"] = str(
-        prompt.confirm("Enable `claude -p` as a final fallback? It consumes your Claude account limit.", default=True)
+        prompt.confirm("Enable `claude -p` as a final fallback? It consumes your Claude account limit.",
+                       default=_saved_flag(existing, "GATEKEEPER_CLAUDE_HEADLESS"))
     ).lower()
     return env
+
+
+def _saved_flag(existing: Dict[str, str], key: str) -> bool:
+    """Current value of an on/off setting; on when it was never saved."""
+    return existing.get(key, "true").strip().lower() in {"", "1", "true", "yes", "on"}
+
+
+def _policy_preset(existing: Dict[str, str]) -> int:
+    """Option that matches what is saved, so that Enter keeps it: balanced, conservative or custom."""
+    saved = (existing.get("GATEKEEPER_AUTO_FLOOR", "balanced"),
+             existing.get("GATEKEEPER_FAILOPEN_MAX_RISK", "medium"), _saved_flag(existing, "GATEKEEPER_SMART_REVIEW"))
+    return {("balanced", "medium", True): 1, ("balanced", "low", True): 2}.get(saved, 3)
 
 
 def governor_preset(name: str) -> Dict[str, str]:
@@ -900,7 +939,22 @@ def governor_preset(name: str) -> Dict[str, str]:
     return dict(presets[name])
 
 
-def configure_governor(prompt: Prompt) -> Dict[str, str]:
+def _saved_governor_preset(existing: Dict[str, str]) -> int:
+    for number, name in enumerate(("recommended", "conservative", "relaxed"), 1):
+        if all(existing.get(key) == value for key, value in governor_preset(name).items()):
+            return number
+    return 4 if any(key in existing for key in governor_preset("recommended")) else 1
+
+
+def configure_governor(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    existing = existing_env or {}
+
+    def saved(key: str, fallback: float, scale: float = 1.0) -> float:
+        try:
+            return float(existing[key]) / scale
+        except (KeyError, ValueError):
+            return fallback
+
     preset = prompt.choose(
         "Choose the Governor preset",
         (
@@ -909,15 +963,18 @@ def configure_governor(prompt: Prompt) -> Dict[str, str]:
             "Relaxed: pause at 97% (5 h) or 98% (weekly), 1-minute predictive margin",
             "Custom",
         ),
-        default=1,
+        default=_saved_governor_preset(existing),
     )
     if preset <= 3:
         return governor_preset(("recommended", "conservative", "relaxed")[preset - 1])
 
-    threshold = prompt.number("Pause threshold (%)", 95, 50, 99.9)
-    resume_available = prompt.number("Minimum free capacity before resume (%)", 50, 1, 100)
-    safety_seconds = prompt.number("Predictive safety margin (seconds)", 120, 0, 3600, integer=True)
-    poll_seconds = prompt.number("Usage polling interval (seconds)", 30, 5, 600, integer=True)
+    threshold = prompt.number("Pause threshold (%)", saved("GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", 95), 50, 99.9)
+    resume_available = prompt.number("Minimum free capacity before resume (%)",
+                                     saved("GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME", 50), 1, 100)
+    safety_seconds = prompt.number("Predictive safety margin (seconds)",
+                                   saved("GOVERNOR_SAFETY_MARGIN_MS", 120, 1000), 0, 3600, integer=True)
+    poll_seconds = prompt.number("Usage polling interval (seconds)",
+                                 saved("GOVERNOR_MONITORING_INTERVAL_MS", 30, 1000), 5, 600, integer=True)
     return {
         "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": f"{threshold:g}",
         "GOVERNOR_MAX_USAGE_FIVE_HOUR": f"{threshold:g}",
@@ -1040,9 +1097,11 @@ def _discover_telegram_chat_id_polling(
         sleep(1.0)
 
 
-def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = None, *,
+                       ask: bool = True) -> Dict[str, str]:
+    """`ask=False` when the person already said they want Telegram."""
     existing = existing_env or {}
-    if not prompt.confirm("Enable Telegram approvals and Governor notifications?",
+    if ask and not prompt.confirm("Enable Telegram approvals and Governor notifications?",
                           default=existing.get("GATEKEEPER_REMOTE") == "telegram"):
         return {
             "GATEKEEPER_REMOTE": "",
@@ -1050,6 +1109,9 @@ def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = 
             "GATEKEEPER_REMOTE_CHAT_ID": "",
         }
     env: Dict[str, str] = {"GATEKEEPER_REMOTE": "telegram"}
+    if not existing.get("GATEKEEPER_REMOTE_TOKEN"):
+        prompt.info("You need your own bot: open https://t.me/BotFather, send /newbot, choose a name, and copy "
+                    "the token it gives you.")
     _set_secret(env, "GATEKEEPER_REMOTE_TOKEN", prompt, "Telegram bot token", existing)
     token = env.get("GATEKEEPER_REMOTE_TOKEN") or existing.get("GATEKEEPER_REMOTE_TOKEN", "")
     chat_default = existing.get("GATEKEEPER_REMOTE_CHAT_ID", "")
@@ -1083,7 +1145,7 @@ def configure_telegram(prompt: Prompt, existing_env: Optional[Dict[str, str]] = 
     try:
         timeout_default = min(3600, max(5, int(existing.get("GATEKEEPER_REMOTE_TIMEOUT", ""))))
     except ValueError:
-        timeout_default = 60
+        timeout_default = 200
     timeout = prompt.number("Remote approval timeout (seconds)", timeout_default, 5, 3600, integer=True)
     env["GATEKEEPER_REMOTE_TIMEOUT"] = str(int(timeout))
     return env
@@ -1188,6 +1250,35 @@ def backend_diagnostics(env: Dict[str, str]) -> List[CheckResult]:
     return results
 
 
+def has_analysis_model(env: Dict[str, str], checks: Sequence[CheckResult],
+                       which: Callable[[str], Optional[str]] = shutil.which) -> bool:
+    """Can anything analyze a command? `claude -p` counts: it uses the Claude account."""
+    return any(check.ok for check in checks) or (
+        _saved_flag({"flag": env.get("GATEKEEPER_CLAUDE_HEADLESS", "false")}, "flag") and bool(which("claude")))
+
+
+def offer_analysis_model(prompt: Prompt, existing_env: Dict[str, str],
+                         which: Callable[[str], Optional[str]] = shutil.which) -> Dict[str, str]:
+    """No model answers: explain what that means and let the person pick a way out."""
+    prompt.warning("No analysis model is available. Known-safe commands still pass and known-dangerous ones "
+                   "still stop, but nothing can judge the rest.")
+    options = [("gemini", f"Use Gemini (free key at {GEMINI_KEY_PAGE})"),
+               ("ollama", f"Use Ollama on this computer (install it from {OLLAMA_PAGE}, then "
+                          "`ollama pull qwen2.5`)")]
+    if which("claude"):
+        options.append(("headless", "Use `claude -p`, which consumes your Claude account limit"))
+    options.append(("none", "Continue without a model: anything above low risk asks you"))
+    choice = options[prompt.choose("How should commands be analyzed?", [text for _name, text in options]) - 1][0]
+    if choice == "gemini":
+        env = {"GATEKEEPER_BACKEND_CHAIN": "gemini", "GATEKEEPER_GEMINI_MODEL": "gemini-flash-latest"}
+        _set_secret(env, "GATEKEEPER_GEMINI_API_KEY", prompt, "Gemini API key", existing_env)
+        return env
+    if choice == "ollama":
+        # Low until the model answers: it may never be installed.
+        return {"GATEKEEPER_BACKEND_CHAIN": "ollama", **NO_MODEL_ENV}
+    return {"GATEKEEPER_CLAUDE_HEADLESS": "true"} if choice == "headless" else dict(NO_MODEL_ENV)
+
+
 def telegram_diagnostic(
     env: Dict[str, str],
     *,
@@ -1265,7 +1356,7 @@ def build_interactive_plan(
         env.update(configure_gatekeeper(prompt, {**(existing_env or {}), **env}))
         saved("governor" if COMPONENT_GOVERNOR in selected else "telegram")
     if COMPONENT_GOVERNOR in selected and position <= 2:
-        env.update(configure_governor(prompt))
+        env.update(configure_governor(prompt, {**(existing_env or {}), **env}))
         saved("telegram")
     if (COMPONENT_GATEKEEPER in selected or COMPONENT_GOVERNOR in selected) and position <= 3:
         env.update(configure_telegram(prompt, {**(existing_env or {}), **env}))

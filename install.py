@@ -12,7 +12,9 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
+from dataclasses import replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from suite_core.diff import InstallationDiff, compute_env_diff
@@ -32,6 +34,7 @@ from installer_wizard import (
     MANAGED_ENV_KEYS,
     VALID_COMPONENTS,
     InstallPlan,
+    NO_MODEL_ENV,
     Prompt,
     UserCancelled,
     VisualUIUnavailable,
@@ -43,6 +46,8 @@ from installer_wizard import (
     configure_gatekeeper,
     configure_governor,
     configure_telegram,
+    has_analysis_model,
+    offer_analysis_model,
     recommended_plan,
     telegram_diagnostic,
     print_preflight,
@@ -178,7 +183,7 @@ def copy_code(
     if COMPONENT_GATEKEEPER in selected:
         dst = os.path.join(hooks_dir, "gatekeeper.py")
         _copy_with_transaction(os.path.join(REPO, "gatekeeper", "gatekeeper.py"), dst, ui, transaction)
-        # Remove runtime package installation and normalize state paths on the installed copy.
+        # Refuses to install a guard that lost one of its guarantees; the transaction rolls back.
         harden_gatekeeper_file(__import__("pathlib").Path(dst))
         copied.append(dst)
         lancador = os.path.join(hooks_dir, GATEKEEPER_LAUNCHER)
@@ -234,12 +239,51 @@ def copy_code(
     return copied
 
 
+def _system_managed() -> bool:
+    return sys.prefix == sys.base_prefix and os.path.isfile(
+        os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED"))
+
+
+def _private_python() -> str:
+    return os.path.join(str(shared_suite_dir()), "venv", "bin", "python")
+
+
+def _keep_private_environment() -> None:
+    """Runs that skip the dependencies (`configure`, `--skip-deps`) must keep the hooks on the same
+    interpreter, or they would lose the packages."""
+    global PY
+    if _system_managed() and os.path.isfile(_private_python()):
+        PY = _private_python()
+
+
+def _private_environment(ui: Prompt) -> bool:
+    """Debian, Fedora and Homebrew refuse `pip install` in the system Python (PEP 668). The suite then
+    gets its own environment, and the hooks run with that interpreter. Returns False if it failed."""
+    global PY
+    if not _system_managed():
+        return True
+    python = _private_python()
+    target = os.path.dirname(os.path.dirname(python))
+    if not os.path.isfile(python):
+        ui.info(f"This Python is managed by the system; using a private environment in {target}")
+        created = subprocess.run([PY, "-m", "venv", target], check=False, capture_output=True, text=True)
+        if created.returncode != 0:
+            shutil.rmtree(target, ignore_errors=True)
+            ui.warning("Could not create it. On Debian/Ubuntu run `sudo apt install python3-venv` and "
+                       "try again, or install the packages yourself and use --skip-deps.")
+            return False
+    PY = python
+    return True
+
+
 def install_deps(prompt: Optional[Prompt] = None) -> bool:
     req = os.path.join(REPO, "requirements.txt")
     if not os.path.exists(req):
         return True
     ui = prompt or Prompt()
     ui.section("Dependencies")
+    if not _private_environment(ui):
+        return False
     try:
         with ui.status("Installing Gatekeeper dependencies..."):
             kwargs = {"check": False}
@@ -1081,7 +1125,7 @@ def review_and_edit_plan(prompt: Prompt, plan: InstallPlan, existing_env: Dict[s
             if COMPONENT_GOVERNOR not in components:
                 prompt.warning("Enable Governor before configuring its limits.")
                 continue
-            env.update(configure_governor(prompt))
+            env.update(configure_governor(prompt, {**existing_env, **env}))
         elif action == 5:
             env.update(configure_telegram(prompt, {**existing_env, **env}))
         plan = InstallPlan(
@@ -1100,6 +1144,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cfg = config_dir()
     hooks_dir = os.path.join(cfg, "hooks")
     interactive = _is_interactive(args)
+    _keep_private_environment()
     if args.accessibility:
         args.ascii = True
         args.no_color = True
@@ -1195,6 +1240,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 selected = parse_components(args.components) if args.components else VALID_COMPONENTS
                 plan = recommended_plan(setup_mode, existing_env=existing_env, components=selected)
                 prompt.info("A complete review is shown before any persistent change.")
+                if existing_env.get("GATEKEEPER_REMOTE") != "telegram" and prompt.confirm(
+                    "Connect Telegram now, to answer permissions, questions and plans from your phone? "
+                    "(takes a minute; `gatekeeper-suite telegram setup` does it later)", default=False,
+                ):
+                    plan = replace(plan, env={**plan.env, **configure_telegram(prompt, existing_env, ask=False)})
             else:
                 components = parse_components(args.components) if args.components else component_selection(prompt)
                 plan = build_interactive_plan(prompt, existing_env=existing_env, components=components, progress=save_progress)
@@ -1223,6 +1273,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         provider_checks = backend_diagnostics(plan.env)
         if provider_checks:
             print_preflight(provider_checks, prompt)
+            if not has_analysis_model(plan.env, provider_checks):
+                if interactive and not args.yes:
+                    choice = offer_analysis_model(prompt, existing_env)
+                else:
+                    choice = NO_MODEL_ENV
+                    prompt.warning("No analysis model is available: anything above low risk will ask you. "
+                                   "Run `configure` to add one.")
+                plan = replace(plan, env={**plan.env, **choice})
         live_provider_checks = args.validate_providers
         if (
             interactive
@@ -1426,8 +1484,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             prompt.info("In Claude Code, run: gk status")
         admin_cli = os.path.join(str(shared_suite_dir()), "suite_cli.py")
         prompt.info(f'Diagnose: "{PY}" "{admin_cli}" doctor')
-        prompt.info("Reconfigure: gatekeeper-suite configure")
-        prompt.info("Rollback: gatekeeper-suite rollback")
+        launcher = "gatekeeper-suite" if shutil.which("gatekeeper-suite") else "npx @gvom/gatekeeper-suite"
+        prompt.info(f"Reconfigure: {launcher} configure")
+        prompt.info(f"Rollback: {launcher} rollback")
+        remote_on = {**existing_env, **plan.env}.get("GATEKEEPER_REMOTE") == "telegram"
+        prompt.info(f"Phone: {launcher} " + ("miniapp setup" if remote_on else "telegram setup"))
         record_event("setup_completed", {
             "durationMs": (time.monotonic() - started_at) * 1000.0,
             "components": list(plan.components),

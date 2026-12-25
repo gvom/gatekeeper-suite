@@ -32,6 +32,7 @@
     "governor_monitor_start.py",
     "governor_inflight_end.py",
     "mods/",
+    "miniapp/web/",
     ".env.example",
     "settings.example.json",
     "README.md",
