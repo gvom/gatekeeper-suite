@@ -49,7 +49,7 @@
           linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.',
           roles: 'Papéis', rolesTitle: 'Quem faz o quê', rolesHint: 'O papel orienta as duas sessões. Ele não dá permissão nenhuma.',
-          rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.',
+          rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.', rolesHere: 'Papéis salvos só aqui: o outro computador não respondeu.', copyFail: 'Não deu para copiar. Selecione o código e copie.',
           productionQ: 'Com produção, toda escrita pedida pela outra sessão passa a depender de você, mesmo no Autônomo total. Continuar?',
           proposed: 'Uma das sessões sugeriu: ', acceptProposal: 'Aceitar sugestão', openRequests: '{n} pedido(s) em aberto',
           role: { free: 'livre', planner: 'planejador', executor: 'executor', frontend: 'frontend', backend: 'backend',
@@ -95,7 +95,7 @@
           linkHow: 'Both sessions get the link_send tool to exchange messages.',
           unlinkQ: 'Unlink this session?', unlinked: 'Link closed.',
           roles: 'Roles', rolesTitle: 'Who does what', rolesHint: 'A role guides both sessions. It grants no permission.',
-          rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.',
+          rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.', rolesHere: 'Roles saved only here: the other computer did not answer.', copyFail: 'Could not copy. Select the code and copy it.',
           productionQ: 'With production, every write asked by the other session depends on you, even in Full autonomous. Continue?',
           proposed: 'One of the sessions suggested: ', acceptProposal: 'Accept suggestion', openRequests: '{n} open request(s)',
           role: { free: 'free', planner: 'planner', executor: 'executor', frontend: 'frontend', backend: 'backend',
@@ -404,7 +404,10 @@
       function gravar(botao, dados) {
         botao.disabled = true;
         h.api(ctx, 'POST', 'links-roles/' + encodeURIComponent(link.id), dados)
-          .then(function () { haptic('success'); fechar(); h.showToast(L.rolesSaved, 'success'); refresh(); })
+          .then(function (r) {
+            haptic('success'); fechar(); refresh();
+            if (r && r.peerNotified === false) h.showToast(L.rolesHere, 'warning'); else h.showToast(L.rolesSaved, 'success');
+          })
           .catch(function (erro) { botao.disabled = false; failToast(h, erro); });
       }
       corpo.appendChild(h.el('p', 'muted small', L.rolesHint));
@@ -554,6 +557,7 @@
       });
     }
     h.api(ctx, 'GET', 'dashboard').then(function (resp) {
+      if (!h.active()) return;
       limpar();
       if (!resp || resp.ok !== true) { h.fallback({ kind: 'server', path: 'sessions' }, function () { h.go('home'); }); return; }
       root.appendChild(lista);
@@ -733,7 +737,8 @@
         var copiar = h.el('button', 'btn-secondary', L.linkCopy);
         copiar.type = 'button';
         copiar.onclick = function () {
-          navigator.clipboard.writeText(r.code).then(function () { h.showToast(L.linkCopied, 'success'); });
+          navigator.clipboard.writeText(r.code).then(function () { h.showToast(L.linkCopied, 'success'); })
+            .catch(function () { h.showToast(L.copyFail, 'warning'); });
         };
         saida.appendChild(copiar);
       }).catch(function (erro) { gerar.disabled = false; failToast(h, erro); });

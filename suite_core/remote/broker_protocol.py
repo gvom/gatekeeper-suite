@@ -18,7 +18,7 @@ implementação:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 from .consumer import is_valid_consumer
 

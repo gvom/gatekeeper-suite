@@ -73,13 +73,16 @@ def _save(link: dict, roles: Dict[str, str], goal: str, *, from_peer: bool = Fal
 
 
 def define(link_id: str, roles: Dict[str, str], *, goal: str = "", post=None) -> dict:
-    """Definição do dono (Mini App ou terminal). Em vínculo remoto, avisa o outro computador."""
+    """Definição do dono (Mini App ou terminal). Em vínculo remoto, avisa o outro computador;
+    `peerMissed` no retorno diz que ele não confirmou e o papel vale só aqui."""
     link = link_or_error(link_id)
     if not _valid(link, roles):
         raise LinkError("bad_roles")
     _save(link, roles, goal)
     if link.get("kind") == "remote" and link.get("active"):
-        post_protocol(link, "role", {"roles": dict(roles), "goal": str(goal)[:MAX_GOAL]}, post=post)
+        resposta = post_protocol(link, "role", {"roles": dict(roles), "goal": str(goal)[:MAX_GOAL]}, post=post)
+        if not (resposta or {}).get("ok"):
+            return {**roles_of(link), "peerMissed": True}
     return roles_of(link)
 
 

@@ -100,6 +100,7 @@ def daemon_restart(verified, body: dict):
 ROUTE_CARDS_PREFIX = ROUTE_PREFIX + "cards/"
 ROUTE_CARDS_ANSWER_PREFIX = ROUTE_PREFIX + "cards-answer/"
 FEEDBACK_MAX = 4000
+PLAN_FEEDBACK_MAX = 12000  # leva as anotacoes exportadas; o mesmo teto em miniapp/web/screens_plan.js
 
 
 def card_get(verified, body: dict, card_id: str):
@@ -168,7 +169,7 @@ def _validate_answer(kind: str, options: list, body: dict, payload=None):
     if kind == "plan":
         valor = str(body.get("value") or "")
         feedback = str(body.get("feedback") or "")
-        if valor not in options or len(feedback) > FEEDBACK_MAX:
+        if valor not in options or len(feedback) > PLAN_FEEDBACK_MAX:
             return None
         from plan_review.edits import parse_edits
         trechos = parse_edits(body.get("edits"))

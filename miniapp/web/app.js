@@ -566,6 +566,7 @@
       return caixa;
     }
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
+      if (!h.active()) return;  // o dono já trocou de tela
       limpar();
       if (json.kind !== 'permission') { root.appendChild(h.el('p', 'err', L.permUnavailable)); return; }
       if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.permAnswered)); return; }
@@ -657,6 +658,7 @@
   SCREENS.session_stopped = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(ctx.card || '')).then(function (card) {
+      if (!h.active()) return;
       limpar();
       root.appendChild(backLink(ctx));
       root.appendChild(h.el('h2', '', L.kindStopped));
@@ -700,6 +702,7 @@
       root.appendChild(barra);
       window.GK_SYNC.watchCard(ctx, h, card, function () { return window.GK_SYNC.hasDraft(root); });
     }).catch(function (erro) {
+      if (!h.active()) return;
       limpar();
       if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(backLink(ctx)); root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
       h.fallback(erro, function () { renderScreen(ctx); });
@@ -807,6 +810,7 @@
       });
     }
     carregar().then(function (versao) {
+      if (!h.active()) return;
       limpar();
       root.appendChild(area);
       window.GK_SYNC.watch(ctx, h, { secao: 'actions', versao: versao, recarregar: carregar });

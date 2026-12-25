@@ -158,10 +158,16 @@ def create_invite(sid: str, public_url: str, *, clock=time.time) -> str:
         raise LinkError("no_public_url", 503)
     agora = clock()
     token = secrets.token_urlsafe(24)
-    convites = _load_invites(agora)
-    convites[hashlib.sha256(token.encode()).hexdigest()] = {"sid": sid, "exp": agora + INVITE_TTL_S}
-    links_dir().mkdir(parents=True, exist_ok=True)
-    atomic_write_json(_invites_path(), convites, mode=0o600)
+    # Mesma trava do consumo: sem ela, este salvamento devolveria um convite já usado.
+    lease = _invite_lease()
+    if not lease.acquire(timeout=5.0):
+        raise LinkError("busy", 503)
+    try:
+        convites = _load_invites(agora)
+        convites[hashlib.sha256(token.encode()).hexdigest()] = {"sid": sid, "exp": agora + INVITE_TTL_S}
+        atomic_write_json(_invites_path(), convites, mode=0o600)
+    finally:
+        lease.release()
     bruto = json.dumps({"u": public_url.rstrip("/"), "t": token}, separators=(",", ":"))
     return base64.urlsafe_b64encode(bruto.encode()).decode().rstrip("=")
 

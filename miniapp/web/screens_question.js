@@ -298,6 +298,7 @@
     var cardId = ctx.card || '';
     var limpar = h.skeleton(root);
     h.api(ctx, 'GET', 'cards/' + encodeURIComponent(cardId)).then(function (json) {
+      if (!h.active()) return;
       limpar();
       if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.answered)); return; }
       var perguntas = (json.payload && json.payload.questions) || [];
@@ -306,6 +307,7 @@
       var editando = montar(ctx, h, root, cardId, perguntas);
       window.GK_SYNC.watchCard(ctx, h, json, editando);
     }).catch(function (erro) {
+      if (!h.active()) return;
       limpar();
       if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
       h.fallback(erro, function () { h.go('question', { card: cardId }); });

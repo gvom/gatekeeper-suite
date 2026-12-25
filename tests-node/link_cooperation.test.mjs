@@ -190,3 +190,11 @@ test('as ferramentas são registradas ao abrir a sessão', async (t) => {
   await a.fire('session.start', { isInteractive: true })
   assert.deepEqual(a.tools, ['link_send', 'link_status', 'link_request', 'link_reply', 'link_file'])
 })
+
+test('outro computador sem rede: a ferramenta diz que não entregou e o pedido não fica aberto', async (t) => {
+  const { a } = await cenario(t, { link: REMOTE, fetch: async () => { throw new Error('ECONNREFUSED') } })
+  for (const [tool, input] of [['link_send', { text: 'x' }], ['link_request', { text: 'x' }]]) {
+    assert.match(await a.call(tool, input), /^Não entregue: o outro computador/)
+  }
+  assert.doesNotMatch(await a.call('link_status'), /Aguardando o par/)
+})

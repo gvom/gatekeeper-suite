@@ -157,8 +157,14 @@ def set_session(sid: str, enabled: bool) -> None:
     _save_flags(dados)
 
 
-def _tool_target(entrada: dict) -> str:
-    """Alvo curto para o cabeçalho `● Tool(alvo)` — primeiro campo reconhecível."""
+def _same(texto: str) -> str:
+    return texto
+
+
+def _tool_target(entrada: dict, redact: Callable[[str], str] = _same) -> str:
+    """Alvo curto para o cabeçalho `● Tool(alvo)` — primeiro campo reconhecível.
+
+    Redige antes de cortar: segredo pela metade não é mais reconhecido como segredo."""
     dados = entrada.get("input")
     if not isinstance(dados, dict):
         return ""
@@ -166,33 +172,36 @@ def _tool_target(entrada: dict) -> str:
                   "query", "skill", "prompt"):
         valor = dados.get(campo)
         if isinstance(valor, str) and valor.strip():
-            alvo = valor.strip().splitlines()[0]
+            alvo = redact(valor.strip().splitlines()[0])
             return alvo[:57] + "…" if len(alvo) > 58 else alvo
     return ""
 
 
-def _tool_result_line(bloco: dict) -> str:
+def _tool_result_line(bloco: dict, redact: Callable[[str], str] = _same) -> str:
     """Primeira linha não vazia de um tool_result, curta (só no live da Mini App)."""
     conteudo = bloco.get("content")
     if isinstance(conteudo, list):
         conteudo = "\n".join(str(c.get("text") or "") for c in conteudo
                              if isinstance(c, dict) and c.get("type") == "text")
     for linha in str(conteudo or "").splitlines():
-        linha = linha.strip()
+        linha = redact(linha.strip())
         if linha:
             return "  ⎿ " + (linha[:117] + "…" if len(linha) > 118 else linha)
     return ""
 
 
-def _tail_parts(caminho: str, *, activity: bool, start: int = START) -> List[str]:
+def _tail_parts(caminho: str, *, activity: bool, start: int = START,
+                redact: Callable[[str], str] = _same) -> List[str]:
     try:
-        return search_tail(caminho, lambda bruto: _parts(bruto, activity=activity), start=start)
+        return search_tail(caminho, lambda bruto: _parts(bruto, activity=activity, redact=redact),
+                           start=start)
     except OSError:
         return []
 
 
 def _subagent_lines(transcript_path: str, *, now: Optional[float] = None,
-                    recent_s: float = 600.0, per_agent: int = 4) -> List[str]:
+                    recent_s: float = 600.0, per_agent: int = 4,
+                    redact: Callable[[str], str] = _same) -> List[str]:
     """Últimas ferramentas dos subagentes ativos (`<sessao>/subagents/*.jsonl` recentes)."""
     pasta = os.path.join(os.path.splitext(transcript_path)[0], "subagents")
     try:
@@ -211,13 +220,13 @@ def _subagent_lines(transcript_path: str, *, now: Optional[float] = None,
             recentes.append((mtime, caminho))
     linhas: List[str] = []
     for _mtime, caminho in sorted(recentes)[-3:]:
-        ferramentas = [l for l in _tail_parts(caminho, activity=False, start=65_536)
+        ferramentas = [l for l in _tail_parts(caminho, activity=False, start=65_536, redact=redact)
                        if l.startswith("● ")][-per_agent:]
         linhas.extend("  ↳ subagente " + l for l in ferramentas)
     return linhas
 
 
-def _parts(bruto: str, *, activity: bool) -> List[str]:
+def _parts(bruto: str, *, activity: bool, redact: Callable[[str], str] = _same) -> List[str]:
     partes: List[str] = []
     for linha in bruto.splitlines():
         linha = linha.strip()
@@ -235,7 +244,7 @@ def _parts(bruto: str, *, activity: bool) -> List[str]:
             if activity and isinstance(conteudo, list):
                 for bloco in conteudo:
                     if isinstance(bloco, dict) and bloco.get("type") == "tool_result":
-                        resumo = _tool_result_line(bloco)
+                        resumo = _tool_result_line(bloco, redact)
                         if resumo:
                             partes.append(resumo)
             continue
@@ -254,7 +263,7 @@ def _parts(bruto: str, *, activity: bool) -> List[str]:
                 partes.append(str(bloco["text"]).strip())
             elif bloco.get("type") == "tool_use":
                 nome = str(bloco.get("name") or "?")
-                alvo = _tool_target(bloco)
+                alvo = _tool_target(bloco, redact)
                 partes.append(f"● {nome}({alvo})" if alvo else f"● {nome}()")
     return partes
 
@@ -273,9 +282,9 @@ def render(transcript_path: str, *, budget: int = BUDGET_CHARS,
     """
     if not transcript_path or not str(transcript_path).lower().endswith(".jsonl"):
         return ""
-    partes = _tail_parts(transcript_path, activity=activity)
+    partes = _tail_parts(transcript_path, activity=activity, redact=redact or _same)
     if activity:
-        partes.extend(_subagent_lines(transcript_path))
+        partes.extend(_subagent_lines(transcript_path, redact=redact or _same))
     texto = "\n".join(partes).strip()
     if not texto:
         return ""

@@ -210,9 +210,14 @@ def sessions_new(verified, body: dict, *, clock=time.monotonic) -> Tuple[int, di
     """Botao + (Rodada 10, Fase 7): abre o Claude Code num Windows Terminal novo, na pasta
     escolhida, com o pedido do dono. Bucket proprio de 3 por minuto, alem do limite de escrita
     geral do servidor."""
-    from .. import session_spawn
     if not isinstance(body, dict):
         return 400, {"ok": False, "code": "bad_body"}
+    with _reabrir_lock:  # dois toques juntos passariam do limite
+        return _open_new(body, clock)
+
+
+def _open_new(body: dict, clock) -> Tuple[int, dict]:
+    from .. import session_spawn
     agora = clock()
     _spawn_recentes[:] = [t for t in _spawn_recentes if agora - t < _SPAWN_JANELA_S]
     if len(_spawn_recentes) >= _SPAWN_LIMITE:
@@ -353,10 +358,10 @@ def links_roles(verified, body: dict, link_id: str) -> Tuple[int, dict]:
         return 400, {"ok": False, "code": "bad_goal"}
     try:
         if corpo.get("accept") is not None:
-            link_roles.accept_proposal(link_id, corpo["accept"])
+            papeis = link_roles.accept_proposal(link_id, corpo["accept"])
         else:
-            link_roles.define(link_id, corpo.get("roles"), goal=objetivo)
-        return 200, {"ok": True, "link": link_context.view(session_links.load(link_id))}
+            papeis = link_roles.define(link_id, corpo.get("roles"), goal=objetivo)
+        return 200, {"ok": True, "peerNotified": not papeis.get("peerMissed"), "link": link_context.view(session_links.load(link_id))}
     except session_links.LinkError as erro:
         return erro.status, {"ok": False, "code": erro.code}
 

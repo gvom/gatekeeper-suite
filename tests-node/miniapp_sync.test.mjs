@@ -260,3 +260,20 @@ test('resposta atrasada de uma tela não mexe na seguinte nem liga consulta nela
   assert.equal(app.texto(), antes)
   assert.equal([...app.timers.values()].filter((t) => t.ms === 3000).length, 1)
 })
+
+test('pergunta que carrega depois da troca de tela não desenha na tela nova', async () => {
+  let soltar
+  const srv = servidor({ pending: ['actions', () => ({ cards: [] })],
+    'cards/c1': ['card', () => card({ kind: 'question', options: [['a']], payload: { questions: [{ question: 'Qual cor?', options: [{ label: 'a' }] }] } })] })
+  const rota = async (url) => {
+    const r = await srv.rota(url)
+    if (/cards\/c1/.test(url)) await new Promise((res) => { soltar = res })
+    return r
+  }
+  const app = abrirMiniApp({ rota, hash: hash('question', '&card=c1') })
+  await app.iniciar()
+  app.doc.getElementById('screen').querySelectorAll('button')[0].onclick()
+  await app.esperar()
+  soltar(); await app.esperar()
+  assert.doesNotMatch(app.texto(), /Qual cor/)
+})

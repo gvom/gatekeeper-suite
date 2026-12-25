@@ -11,7 +11,6 @@ depender do broker nem do lease `telegram-poll` — ela nunca pesca o Telegram.
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess

@@ -7,11 +7,9 @@ cada subida). `cloudflared` e o unico cliente gerido pelo daemon nesta versao; `
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
-import sys
 import time
 from typing import Callable, Optional, Tuple
 
@@ -218,6 +216,14 @@ def _pid_vivo_no_arquivo(base) -> int:
     except (TypeError, ValueError):
         pid = 0
     return pid if (pid and pid_alive(pid) and not pid_reused(pid, base / TUNNEL_FILE)) else 0
+
+
+def stop_tunnel(base_dir=None) -> bool:
+    """Encerra o cloudflared anunciado, se ainda for o mesmo processo."""
+    pid = _pid_vivo_no_arquivo(base_dir or suite_dir())
+    if pid:
+        _kill_pid(pid)
+    return True
 
 
 def ensure_tunnel(base_dir=None, *, port: int, starter: Callable[[], Optional[int]] = None,

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from typing import Optional, Tuple
 
 from ..locks import pid_alive, pid_reused
@@ -25,6 +26,7 @@ from .broker_protocol import (
     ENDPOINT_UPDATES_READ,
     PROTOCOL_VERSION,
     BrokerProtocolError,
+    CursorGap,
     UpdatesReadRequest,
     error_from_code,
 )
@@ -154,8 +156,15 @@ class BrokerClient:
         pedido = UpdatesReadRequest(
             consumer=consumer, offset=int(offset or 0), timeout_s=float(timeout_s or 0.0),
             limit=int(limit), allowed_updates=tuple(allowed_updates or ()))
-        return self._post(ENDPOINT_UPDATES_READ, pedido.to_dict(),
-                          timeout=pedido.timeout_s + 10.0)
+        try:
+            return self._post(ENDPOINT_UPDATES_READ, pedido.to_dict(),
+                              timeout=pedido.timeout_s + 10.0)
+        except CursorGap as erro:
+            if erro.resume_from is None or erro.resume_from <= pedido.offset:
+                raise
+            # A posicao pedida ja saiu do buffer: quem repete o mesmo offset nunca mais le nada.
+            return self._post(ENDPOINT_UPDATES_READ, replace(pedido, offset=erro.resume_from).to_dict(),
+                              timeout=pedido.timeout_s + 10.0)
 
     def shutdown(self, *, timeout: float = 5.0) -> bool:
         try:

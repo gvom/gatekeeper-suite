@@ -228,7 +228,7 @@ class CardRoutesTests(unittest.TestCase):
     def test_answer_plan(self):
         card = self._card(kind="plan", options=["execute", "modify"], payload={})
         self.assertEqual(routes.card_answer(VERIFIED, {"value": "auto_review"}, card.id)[0], 400)
-        self.assertEqual(routes.card_answer(VERIFIED, {"value": "modify", "feedback": "x" * 5000}, card.id)[0], 400)
+        self.assertEqual(routes.card_answer(VERIFIED, {"value": "modify", "feedback": "x" * 12001}, card.id)[0], 400)
         self.assertEqual(routes.card_answer(VERIFIED, {"value": "modify", "feedback": "trocar y"}, card.id)[0], 200)
 
     def test_answer_permission(self):

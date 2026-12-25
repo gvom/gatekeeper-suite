@@ -23,6 +23,7 @@ const TEXTS = {
     published: 'Estado publicado para o par.',
     proposed: 'Papéis propostos. Só o dono define; a proposta espera por ele.',
     no_session: 'no_session: não entregue. A sessão vinculada está fechada.',
+    offline: 'Não entregue: o outro computador não respondeu.',
     turn_limit: 'Não entregue: o par já teve {max} turnos sem o dono. Ele precisa falar com aquela sessão.',
     hops: 'Não entregue: o pedido já passou por {max} saltos. Relate ao dono em vez de repassar.',
     too_large: 'Não entregue: grande demais. Use branch e commit.',
@@ -53,6 +54,7 @@ const TEXTS = {
     published: 'Status published to the peer.',
     proposed: 'Roles proposed. Only the owner sets them; the proposal is waiting.',
     no_session: 'no_session: not delivered. The linked session is closed.',
+    offline: 'Not delivered: the other computer did not answer.',
     turn_limit: 'Not delivered: the peer already had {max} turns without the owner, who must talk to that session.',
     hops: 'Not delivered: the request already went through {max} hops. Report to the owner instead.',
     too_large: 'Not delivered: too large. Use a branch and commit.',
@@ -167,8 +169,11 @@ async function deliverLocal($, ctx, link, text) {
 async function post($, ctx, link, route, body) {
   const text = JSON.stringify(body)
   if (route !== 'file' && new TextEncoder().encode(text).length > MAX_BODY) return 'too_large'
-  const resp = await $.http.fetch(link.peer_url + '/v1/relay/' + route, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: text })
+  let resp
+  try {
+    resp = await $.http.fetch(link.peer_url + '/v1/relay/' + route, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: text })
+  } catch (e) { return 'offline' }
   if (!resp.ok) return 'HTTP ' + resp.status
   let data = {}
   try { data = JSON.parse(resp.text) } catch (e) { data = {} }
