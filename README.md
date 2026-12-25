@@ -4,7 +4,7 @@
 > should run, the other decides **when** — pausing before you hit your usage limit and resuming after reset.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-passing-brightgreen)
+[![Tests](https://github.com/gvom/gatekeeper-suite/actions/workflows/tests.yml/badge.svg)](https://github.com/gvom/gatekeeper-suite/actions/workflows/tests.yml)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 
 ## What is it
@@ -312,7 +312,6 @@ Read [docs/SECURITY.md](docs/SECURITY.md) before using the suite with privileged
 - [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md) — every key with default, accepted values and effect
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — decision chain and barrier internals
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model, fail-open behavior, endpoint disclaimer
-- [docs/BACKLOG_STATUS.md](docs/BACKLOG_STATUS.md) — implementation status for every audited backlog item
 
 ## License and credits
 

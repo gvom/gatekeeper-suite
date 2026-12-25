@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from installer_wizard import MANAGED_ENV_KEYS
+from suite_core.config_registry import SETTINGS
 from suite_core.locks import pid_alive, pid_reused
 from suite_core.paths import atomic_write_json, config_base_dir, hooks_dir, suite_dir
 
@@ -49,6 +50,34 @@ def _strip_blocks(hooks: dict) -> int:
     return removed
 
 
+def _reset_menu_button() -> None:
+    """The bot keeps the Mini App button after the suite is gone; it would open a page with nothing behind."""
+    previous = os.environ.get("GATEKEEPER_MINIAPP_ENABLED")
+    os.environ["GATEKEEPER_MINIAPP_ENABLED"] = "false"
+    try:
+        from governor.config_trigger import register_menu_button
+        if register_menu_button():
+            print("  Telegram menu button: back to the default")
+    except Exception as exc:
+        print(f"  Telegram menu button: not reset ({type(exc).__name__})")
+    finally:
+        os.environ.pop("GATEKEEPER_MINIAPP_ENABLED", None)
+        if previous is not None:
+            os.environ["GATEKEEPER_MINIAPP_ENABLED"] = previous
+
+
+def _remove_compiled(hooks: Path) -> None:
+    """Python leaves the compiled copy of our hooks next to them; other people's copies stay."""
+    cache = hooks / "__pycache__"
+    for script in SCRIPTS:
+        for compiled in cache.glob(f"{Path(script).stem}.*.pyc"):
+            compiled.unlink(missing_ok=True)
+    try:
+        cache.rmdir()
+    except OSError:
+        pass  # not empty, or absent
+
+
 def _stop_monitor(cfg: Path) -> None:
     lock = cfg / "governor" / "monitor.lock"
     try:
@@ -83,13 +112,16 @@ def _stop_services() -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Uninstall gatekeeper-suite managed runtime and hooks.")
     parser.add_argument("--purge-state", action="store_true", help="also remove Governor/runtime state, profiles, logs, and recovery records")
-    parser.add_argument("--purge-config", action="store_true", help="also remove suite-managed environment values from settings.json")
+    parser.add_argument("--purge-config", action="store_true", help="also remove every suite setting from settings.json and restore the Telegram menu button")
+    parser.add_argument("--everything", action="store_true", help="leave nothing behind: --purge-state and --purge-config together, including saved credentials")
     parser.add_argument("-y", "--yes", action="store_true", help="do not ask before purge operations")
     return parser
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.everything:
+        args.purge_state = args.purge_config = True
     cfg = config_base_dir()
     hooks = hooks_dir()
     if (args.purge_state or args.purge_config) and not args.yes and sys.stdin.isatty():
@@ -116,14 +148,20 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(f"[ERROR] {exc}\nNothing was removed. Run the uninstaller as administrator/root.")
         return 1
+    if args.purge_config:
+        _reset_menu_button()
     if data is not None:
         backup = settings.with_suffix(settings.suffix + ".bak")
         shutil.copy2(settings, backup)
         removed = _strip_blocks(data.get("hooks", {})) if isinstance(data.get("hooks"), dict) else 0
+        if removed:
+            data["hooks"] = {event: blocks for event, blocks in data["hooks"].items() if blocks}
         removed_env = 0
         if args.purge_config and isinstance(data.get("env"), dict):
             for key in list(data["env"]):
-                if key in MANAGED_ENV_KEYS:
+                # The prefixes also catch keys of older versions, no longer in the registry.
+                if key in MANAGED_ENV_KEYS or key in SETTINGS or key.startswith(
+                        ("GATEKEEPER_", "GOVERNOR_", "QWEN_GUARDIAN_")):
                     del data["env"][key]
                     removed_env += 1
         atomic_write_json(settings, data)
@@ -136,6 +174,7 @@ def main(argv=None) -> int:
         if path.exists():
             path.unlink()
             print(f"  removed: {script}")
+    _remove_compiled(hooks)
     for directory in (hooks / "governor", hooks / "suite_core", hooks / "plan_review"):
         if directory.is_dir():
             shutil.rmtree(directory, ignore_errors=True)
@@ -171,11 +210,16 @@ def main(argv=None) -> int:
             "gatekeeper.log", "gatekeeper_session.json", "gatekeeper_secret.key",
             "gatekeeper_cb.json", "gatekeeper_failopen.json", "gatekeeper_cache.json",
             "gatekeeper_http_cache.json", "gatekeeper_remote_asks.json",
+            "gatekeeper_config_warned.json", "gatekeeper_plan_notify.json",
+            "gatekeeper_question_answers.json", "gatekeeper_terminal_wait.json",
         ):
             (cfg / name).unlink(missing_ok=True)
         print("  purged runtime state, logs, profiles, transactions, and recovery records")
 
-    print("\n[OK] Uninstalled. Secrets and profiles were preserved unless purge flags were used.")
+    if args.purge_state and args.purge_config:
+        print("\n[OK] Uninstalled. Nothing of the suite was left, except the settings.json backup.")
+    else:
+        print("\n[OK] Uninstalled. What was not purged was kept; use --everything to remove it too.")
     return 0
 
 
