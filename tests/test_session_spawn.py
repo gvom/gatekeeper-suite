@@ -63,7 +63,42 @@ class SpawnTests(_Base):
         self.assertEqual(argv[-1], "x\\; new-tab -d C:\\ cmd /c calc")
         self.assertEqual(sum(1 for a in argv if a == "new-tab"), 1)
         with self.assertRaises(session_spawn.SpawnError):
-            session_spawn.build_argv("C:\\a;b", "oi", wt="wt", claude="claude")
+            session_spawn.build_argv("C:\\a;b", "oi", wt="wt", claude=["claude"])
+
+    def _npm(self, alvo: str) -> str:
+        """Instalação do npm: `claude.cmd` ao lado de `node_modules`."""
+        pacote = self.tmp / "npm" / "node_modules" / "@anthropic-ai" / "claude-code"
+        (pacote / Path(alvo).parent).mkdir(parents=True)
+        (pacote / alvo).write_text("", encoding="utf-8")
+        (pacote / "package.json").write_text(json.dumps({"bin": {"claude": alvo}}), encoding="utf-8")
+        atalho = self.tmp / "npm" / "claude.cmd"
+        atalho.write_text("", encoding="utf-8")
+        return str(atalho)
+
+    def _abre_com(self, claude: str) -> list:
+        bins = {**FAKE_BIN, "claude": claude, "node": "C:\\bin\\node.exe"}
+        session_spawn.spawn(str(self.proj), 'oi" & calc & "', popen=self.popen, which=bins.get)
+        return self.chamadas[0][0]
+
+    def test_atalho_cmd_do_npm_e_trocado_pelo_programa_real(self):
+        # Um .cmd passa pelo cmd.exe, que executa o que vier depois de `&` no texto do pedido.
+        argv = self._abre_com(self._npm("bin/claude.exe"))
+        self.assertTrue(argv[-3].endswith("claude.exe"))
+        self.assertFalse([a for a in argv if a.lower().endswith(".cmd")])
+        self.assertEqual(argv[-1], 'oi" & calc & "')
+
+    def test_atalho_cmd_com_script_usa_o_node(self):
+        argv = self._abre_com(self._npm("cli.js"))
+        self.assertEqual(argv[-4], "C:\\bin\\node.exe")
+        self.assertTrue(argv[-3].endswith("cli.js"))
+
+    def test_atalho_cmd_desconhecido_nao_abre(self):
+        solto = self.tmp / "claude.cmd"
+        solto.write_text("", encoding="utf-8")
+        with self.assertRaises(session_spawn.SpawnError) as ctx:
+            self._abre_com(str(solto))
+        self.assertEqual(ctx.exception.code, "no_claude")
+        self.assertEqual(self.chamadas, [])
 
     def test_flag_desligada_403(self):
         os.environ["GATEKEEPER_MINIAPP_SPAWN"] = "false"

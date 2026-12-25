@@ -114,7 +114,29 @@ def child_env(source: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return {k: v for k, v in origem.items() if k.upper() in permitido}
 
 
-def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str, resume: str = "") -> List[str]:
+def _launcher(claude: str, which) -> List[str]:
+    """Programa real por trás do `claude`. O `.cmd` do npm passaria o pedido pelo cmd.exe, que
+    executa o que vier depois de `&`; por isso o alvo sai do `package.json`, e sem ele não abre."""
+    if Path(claude).suffix.lower() not in (".cmd", ".bat"):
+        return [claude]
+    pacote = Path(claude).parent / "node_modules" / "@anthropic-ai" / "claude-code"
+    try:
+        binario = json.loads((pacote / "package.json").read_text(encoding="utf-8"))["bin"]
+        alvo = (pacote / (binario["claude"] if isinstance(binario, dict) else binario)).resolve()
+        alvo.relative_to(pacote.resolve())
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SpawnError("no_claude", 503)
+    if alvo.is_file() and alvo.suffix.lower() == ".exe":
+        return [str(alvo)]
+    node = which("node")
+    if alvo.is_file() and alvo.suffix.lower() in (".js", ".mjs", ".cjs") and node \
+            and Path(node).suffix.lower() not in (".cmd", ".bat"):
+        return [node, str(alvo)]
+    raise SpawnError("no_claude", 503)
+
+
+def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: List[str],
+               resume: str = "") -> List[str]:
     """Windows Terminal com argv em lista. Sem wt a função fica indisponível: abrir console pelo
     `start` do cmd exigiria passar o pedido por um shell."""
     if not wt:
@@ -125,7 +147,7 @@ def build_argv(cwd: str, prompt: str, *, wt: Optional[str], claude: str, resume:
     if ";" in cwd:
         raise SpawnError("dir_not_allowed")
     return [wt, "-w", "new", "new-tab", "-d", cwd, "--title", "Claude (Mini App)",
-            claude, *(["--resume", resume] if resume else []), "--", prompt.replace(";", "\\;")]
+            *claude, *(["--resume", resume] if resume else []), "--", prompt.replace(";", "\\;")]
 
 
 def validate(cwd: object, prompt: object, live_cwds: Optional[List[str]] = None) -> tuple:
@@ -150,7 +172,7 @@ def spawn(cwd: object, prompt: object, *, live_cwds: Optional[List[str]] = None,
     claude = which("claude")
     if not claude:
         raise SpawnError("no_claude", 503)
-    argv = build_argv(real, texto, wt=which("wt"), claude=claude)
+    argv = build_argv(real, texto, wt=which("wt"), claude=_launcher(claude, which))
     _abrir(popen or subprocess.Popen, argv, real)
     return {"cwd": real}
 
@@ -175,7 +197,8 @@ def reopen(session_id: str, prompt: object, *, popen=None, which=None) -> dict:
     if pasta is None:
         raise SpawnError("no_folder", 409)
     _abrir(popen or subprocess.Popen,
-           build_argv(pasta, texto, wt=which("wt"), claude=claude, resume=session_id), pasta)
+           build_argv(pasta, texto, wt=which("wt"), claude=_launcher(claude, which),
+                      resume=session_id), pasta)
     return {"cwd": pasta}
 
 
