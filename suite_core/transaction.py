@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 import tempfile
 import uuid
 from dataclasses import dataclass, field
@@ -175,6 +176,42 @@ class InstallationTransaction:
         elif not self._closed:
             self.commit()
         return False
+
+
+KEEP_TRANSACTIONS = 5
+_UNFINISHED_GRACE_S = 7 * 86400
+
+
+def prune_transactions(root: Optional[Union[os.PathLike[str], str]] = None, *,
+                       keep: int = KEEP_TRANSACTIONS) -> int:
+    """Drop old installation backups; `rollback` needs only the newest committed one.
+
+    The newest `keep` committed transactions stay, and so does an unfinished one from the last week.
+    A folder without a readable journal is not ours to delete."""
+    tx_root = Path(root) if root else suite_dir() / TRANSACTION_DIRNAME
+    committed, removable = [], []
+    try:
+        folders = sorted((d for d in tx_root.iterdir() if d.is_dir() and not d.is_symlink()), reverse=True)
+    except OSError:
+        return 0
+    for folder in folders:
+        data = load_json(folder / "journal.json", {})
+        status = data.get("status") if isinstance(data, dict) else None
+        if status == "committed":
+            committed.append(folder)
+        elif status == "rolled_back":
+            removable.append(folder)
+        elif status == "pending":
+            try:
+                if time.time() - (folder / "journal.json").stat().st_mtime > _UNFINISHED_GRACE_S:
+                    removable.append(folder)
+            except OSError:
+                pass
+    removed = 0
+    for folder in committed[max(1, keep):] + removable:
+        shutil.rmtree(folder, ignore_errors=True)
+        removed += not folder.exists()
+    return removed
 
 
 def latest_committed_transaction(root: Optional[Union[os.PathLike[str], str]] = None) -> Optional[Path]:

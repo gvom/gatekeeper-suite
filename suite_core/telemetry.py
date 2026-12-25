@@ -6,10 +6,12 @@ contains source code, prompts, commands, API responses, tokens, or file contents
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, Optional
 
 from .paths import secure_permissions, suite_dir
 from .redaction import redact_object
@@ -17,6 +19,72 @@ from .redaction import redact_object
 
 def telemetry_path() -> Path:
     return suite_dir() / "telemetry.jsonl"
+
+
+MAX_BYTES = 8 * 1024 * 1024
+_CHUNK = 256 * 1024
+
+
+def rotated_path(path: Path) -> Path:
+    """The previous file. Only one is kept: two files hold months of decisions."""
+    return path.with_name(path.name + ".1")
+
+
+def _rotate(target: Path) -> None:
+    """Move a full file aside, one process at a time. A failure leaves it to the next event."""
+    try:
+        if target.stat().st_size < MAX_BYTES:
+            return
+    except OSError:
+        return
+    from .locks import FileLease
+    lease = FileLease("telemetry-rotate", directory=target.parent, stale_after=30.0)
+    if not lease.acquire(timeout=0):
+        return
+    try:
+        if target.stat().st_size >= MAX_BYTES:
+            os.replace(target, rotated_path(target))
+    except OSError:
+        pass
+    finally:
+        lease.release()
+
+
+def _lines_backwards(target: Path) -> Iterator[str]:
+    """Lines of the current file and then of the rotated one, newest first, read in chunks."""
+    for path in (target, rotated_path(target)):
+        try:
+            with open(path, "rb") as handle:
+                position, rest = handle.seek(0, os.SEEK_END), b""
+                while position > 0:
+                    step = min(_CHUNK, position)
+                    position -= step
+                    handle.seek(position)
+                    lines = (handle.read(step) + rest).split(b"\n")
+                    rest = lines[0]
+                    for line in reversed(lines[1:]):
+                        if line.strip():
+                            yield line.decode("utf-8", errors="replace")
+                if rest.strip():
+                    yield rest.decode("utf-8", errors="replace")
+        except OSError:
+            continue
+
+
+def last_event(event: str, where: Optional[Callable[[dict], bool]] = None, *,
+               path: Optional[Path] = None) -> Optional[dict]:
+    """The newest event of one kind, however old. Rare events sit behind thousands of decisions."""
+    needle = f'"event":"{event}"'
+    for line in _lines_backwards(Path(path) if path else telemetry_path()):
+        if needle not in line:
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and value.get("event") == event and (where is None or where(value)):
+            return value
+    return None
 
 
 def record_event(event: str, properties: Optional[Dict[str, Any]] = None, *, path: Optional[Path] = None) -> None:
@@ -34,6 +102,7 @@ def record_event(event: str, properties: Optional[Dict[str, Any]] = None, *, pat
     }
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        _rotate(target)
         with open(target, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         secure_permissions(target, 0o600)
@@ -43,12 +112,8 @@ def record_event(event: str, properties: Optional[Dict[str, Any]] = None, *, pat
 
 def read_events(*, limit: int = 5000, path: Optional[Path] = None) -> list[dict]:
     target = Path(path) if path else telemetry_path()
-    try:
-        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, limit):]
-    except OSError:
-        return []
     events = []
-    for line in lines:
+    for line in reversed(list(islice(_lines_backwards(target), max(1, limit)))):
         try:
             value = json.loads(line)
         except ValueError:

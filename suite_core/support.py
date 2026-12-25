@@ -34,6 +34,19 @@ def rotate_log(path: Union[os.PathLike[str], str], max_bytes: int = 2_000_000, b
     return True
 
 
+def append_log(path: Union[os.PathLike[str], str], line: str, *, max_bytes: int = 1_000_000) -> None:
+    """Append one line and rotate first when the file is large. Logging never breaks the caller."""
+    try:
+        rotate_log(path, max_bytes=max_bytes, backups=2)
+    except OSError:
+        pass  # another process holds the file: rotate on a later line
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
 def _safe_read(path: Path, max_chars: int = 200_000) -> Optional[str]:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")

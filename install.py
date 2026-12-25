@@ -22,7 +22,7 @@ from suite_core.paths import atomic_write_json as shared_atomic_write_json, suit
 from suite_core.profiles import ProfileStore
 from suite_core.providers import probe_chain
 from suite_core.secrets import SecretStore, is_secret_name, split_secret_env
-from suite_core.transaction import InstallationTransaction
+from suite_core.transaction import InstallationTransaction, prune_transactions
 from suite_core.telemetry import record_event
 from scripts.harden_gatekeeper import harden_file as harden_gatekeeper_file
 
@@ -1294,6 +1294,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return 1
 
         installed_files: List[str] = []
+        prune_transactions()
         prompt.section("Apply atomically")
         try:
             with InstallationTransaction() as transaction:

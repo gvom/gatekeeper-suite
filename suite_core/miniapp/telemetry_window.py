@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from ..datetime_format import parse
+from ..telemetry import rotated_path
 
 HOURS = 24
 HOUR_S = 3600
@@ -77,6 +78,18 @@ class TelemetryWindow:
         self._desde = primeira[0] if primeira else math.inf
         return dados
 
+    def _anterior(self, corte: float) -> None:
+        """O arquivo que o rodizio guardou: sem ele, o dia do rodizio perderia decisoes."""
+        velho = rotated_path(self._path)
+        try:
+            with open(velho, "rb") as handle:
+                dados = self._cauda(handle, velho.stat().st_size, corte)
+        except OSError:
+            return
+        for bruta in dados.split(b"\n"):
+            if bruta.strip():
+                self._somar(bruta, corte)
+
     def _atualizar(self, corte: float) -> bool:
         try:
             tamanho = self._path.stat().st_size
@@ -91,6 +104,8 @@ class TelemetryWindow:
             if self._offset is None:
                 dados = self._cauda(handle, tamanho, corte)
                 inicio = tamanho - len(dados)
+                if inicio == 0:
+                    self._anterior(corte)
             else:
                 inicio = self._offset
                 handle.seek(inicio)

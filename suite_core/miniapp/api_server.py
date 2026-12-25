@@ -420,12 +420,10 @@ class MiniAppServer:
 
 
 def _log_para_arquivo(caminho) -> Callable[[str], None]:
+    from ..support import append_log
+
     def _log(mensagem: str) -> None:
-        try:
-            with open(caminho, "a", encoding="utf-8") as saida:
-                saida.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
-        except OSError:
-            pass
+        append_log(caminho, f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
     return _log
 
 

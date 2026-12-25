@@ -628,14 +628,11 @@ def main() -> int:
     def _transport(metodo: str, params: dict, timeout: int) -> dict:
         return direct_telegram_api(metodo, params, timeout, token=token)
 
+    from ..support import append_log
     log_path = suite_dir() / "broker.log"
 
     def _log(mensagem: str) -> None:
-        try:
-            with open(log_path, "a", encoding="utf-8") as saida:
-                saida.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
-        except OSError:
-            pass
+        append_log(log_path, f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
 
     return BrokerServer(transport=_transport, chat_id=chat, log=_log).run()
 

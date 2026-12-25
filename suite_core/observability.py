@@ -88,27 +88,17 @@ def _remote_config(dados: dict) -> Tuple[bool, bool]:
     return ligado, (tem_chat and tem_token)
 
 
-def _last_event(nome: str, *, limit: int = 800) -> Optional[dict]:
+def _last_event(nome: str, onde=None) -> Optional[dict]:
     try:
-        from .telemetry import read_events
-        for evento in reversed(read_events(limit=limit)):
-            if evento.get("event") == nome:
-                return evento
+        from .telemetry import last_event
+        return last_event(nome, onde)
     except Exception:
         return None
-    return None
 
 
 def _last_permission_request() -> Optional[dict]:
-    try:
-        from .telemetry import read_events
-        for evento in reversed(read_events(limit=800)):
-            if (evento.get("event") == "gatekeeper_decision"
-                    and str((evento.get("properties") or {}).get("event")) == "PermissionRequest"):
-                return evento
-    except Exception:
-        return None
-    return None
+    return _last_event("gatekeeper_decision",
+                       lambda e: str((e.get("properties") or {}).get("event")) == "PermissionRequest")
 
 
 def _manifests() -> list:
