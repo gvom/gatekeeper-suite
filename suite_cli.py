@@ -1114,6 +1114,22 @@ def command_manifest(args: argparse.Namespace) -> int:
             print("phases still open: none")
         return 0
 
+    if args.manifest_command == "suggest":
+        from suite_core import suggestions
+        alvo = args.session or session
+        if not alvo:
+            print("error: no session id — pass --session or set CLAUDE_SESSION_ID", file=sys.stderr)
+            return 2
+        try:
+            nova = suggestions.add(alvo, title=args.title, why=args.why, impact=args.impact, risk=args.risk,
+                                   priority=args.priority, effort=args.effort, group=args.group)
+        except (ValueError, OSError, RuntimeError) as erro:
+            print(f"error: {erro}", file=sys.stderr)
+            return 2
+        print(json.dumps(nova.to_dict(), ensure_ascii=False, indent=2) if args.json
+              else f"suggestion {nova.status}: {nova.title}")
+        return 0
+
     if args.manifest_command == "sweep":
         report = store.sweep_abandoned(idle_days=args.idle_days, current_session=session,
                                        dry_run=not args.apply)
@@ -1512,6 +1528,13 @@ def build_parser() -> argparse.ArgumentParser:
     manphase.add_argument("--error", default="",
                           help="failure description, for status blocked/failed")
     manphase.add_argument("--json", action="store_true")
+    mansug = mansub.add_parser("suggest", help="record an improvement outside the request; the owner decides")
+    mansug.add_argument("--session", default="", help="session id (defaults to $CLAUDE_SESSION_ID)")
+    mansug.add_argument("--title", required=True, help="what would be done, in one line")
+    mansug.add_argument("--why", default="", help="why it is worth doing")
+    for campo in ("impact", "risk", "priority", "effort", "group"):
+        mansug.add_argument(f"--{campo}", default="")
+    mansug.add_argument("--json", action="store_true")
     manifest.set_defaults(func=command_manifest, manifest_command="list", json=False)
 
     metrics = sub.add_parser("metrics", help="show local privacy-safe usage and reliability metrics")

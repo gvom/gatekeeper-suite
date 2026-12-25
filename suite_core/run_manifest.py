@@ -22,7 +22,7 @@ import hashlib
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple, Union
 
 from .locks import FileLease
 from .paths import atomic_write_json, load_json, suite_dir
@@ -165,10 +165,13 @@ class TestRun:
     exit_code: Optional[int] = None
     summary: str = ""
     at: str = ""
+    # Preenchido quando o resultado foi lido do transcript: o programa que rodou ("pytest").
+    runner: str = ""
 
     def to_dict(self) -> dict:
         return {"command": self.command, "status": self.status,
-                "exitCode": self.exit_code, "summary": self.summary, "at": self.at}
+                "exitCode": self.exit_code, "summary": self.summary, "at": self.at,
+                "runner": self.runner}
 
     @staticmethod
     def from_dict(d: dict) -> "TestRun":
@@ -176,7 +179,8 @@ class TestRun:
         return TestRun(command=str(d.get("command") or ""),
                        status=str(d.get("status") or "not_run"),
                        exit_code=None if codigo is None else int(codigo),
-                       summary=str(d.get("summary") or ""), at=str(d.get("at") or ""))
+                       summary=str(d.get("summary") or ""), at=str(d.get("at") or ""),
+                       runner=str(d.get("runner") or ""))
 
 
 @dataclass(frozen=True)
@@ -434,25 +438,27 @@ class ManifestStore:
         anunciar uma pausa sem contexto. Execução fechada não entra: nomeá-la sugeriria que ela
         voltaria a andar.
         """
+        # Rodada 10: fechamento logico vence fase pendente. Um manifesto COMPLETED/ABANDONED com
+        # uma fase que o parser criou e ninguem concluiu continuava listado como aberto.
+        return [m for m in self.all_runs() if m.pending() and m.lifecycle not in CLOSED_LIFECYCLES]
+
+    def all_runs(self) -> List[RunManifest]:
+        """Todos os manifestos legíveis, mais recentes primeiro."""
         try:
             arquivos = sorted(runs_dir().glob("*.json"), key=lambda p: p.stat().st_mtime,
                               reverse=True)
         except OSError:
             return []
-        abertas = []
+        lidos = []
         for arquivo in arquivos:
             dados = load_json(arquivo, None)
             if not isinstance(dados, dict) or not dados.get("sessionId"):
                 continue
             try:
-                manifesto = RunManifest.from_dict(dados)
+                lidos.append(RunManifest.from_dict(dados))
             except Exception:
                 continue
-            # Rodada 10: fechamento logico vence fase pendente. Um manifesto COMPLETED/ABANDONED com
-            # uma fase que o parser criou e ninguem concluiu continuava listado como aberto.
-            if manifesto.pending() and manifesto.lifecycle not in CLOSED_LIFECYCLES:
-                abertas.append(manifesto)
-        return abertas
+        return lidos
 
     def _lease(self, caminho: Path, *, lease_timeout: float = 5.0) -> FileLease:
         caminho.parent.mkdir(parents=True, exist_ok=True)
@@ -598,7 +604,9 @@ class ManifestStore:
 
     # ── testes ───────────────────────────────────────────────────────────────
     def record_test(self, session_id: str, command: str, *, exit_code: Optional[int],
-                    summary: str = "", status: str = "") -> RunManifest:
+                    summary: str = "", status: str = "", runner: str = "", at: str = "") -> RunManifest:
+        """`runner` marca o resultado lido do transcript: a execução nova do mesmo programa substitui a
+        anterior, e uma falha dele volta como trabalho a fazer em vez de encerrar como FAILED."""
         if not status:
             status = "passed" if exit_code == 0 else "failed"
         if status not in TEST_STATUSES:
@@ -606,7 +614,11 @@ class ManifestStore:
 
         def aplicar(m: RunManifest) -> RunManifest:
             registro = TestRun(command=command, status=status, exit_code=exit_code,
-                               summary=summary, at=_now())
+                               summary=summary, at=at or _now(), runner=runner)
+            if registro in m.tests:
+                return m
+            if runner:
+                return replace(m, tests=tuple(t for t in m.tests if t.runner != runner) + (registro,))
             if m.test(command) is None:
                 # Rodar mais do que o previsto e legitimo.
                 return replace(m, tests=m.tests + (registro,))
@@ -616,6 +628,17 @@ class ManifestStore:
         return self._mutate(session_id, aplicar)
 
     # ── sugestões ────────────────────────────────────────────────────────────
+    def open_notes(self, session_id: str) -> None:
+        """Sessão sem plano nem lista: um manifesto já fechado, só para guardar as sugestões."""
+        caminho = manifest_path(session_id)
+        lease = self._lease(caminho)
+        try:
+            if self.load(session_id) is None:
+                self._persist(RunManifest(session_id=session_id, source="suggestions", state=COMPLETED,
+                                          lifecycle=COMPLETED, created_at=_now(), closed_at=_now()), caminho)
+        finally:
+            lease.release()
+
     def add_suggestion(self, session_id: str, *, title: str, why: str = "",
                        impact: str = "", risk: str = "", priority: str = "",
                        effort: str = "", group: str = "") -> RunManifest:
@@ -632,19 +655,20 @@ class ManifestStore:
 
         return self._mutate(session_id, aplicar)
 
-    def decide_suggestion(self, session_id: str, suggestion_id: str, decision: str, *,
-                          chat_id: str = "") -> RunManifest:
+    def decide_suggestion(self, session_id: str, suggestion_id: Union[str, Sequence[str]], decision: str, *,
+                          chat_id: str = "", only: Sequence[str] = ()) -> RunManifest:
+        """Uma ou varias, todas ou nenhuma. `only`: estados de partida aceitos; fora deles, KeyError."""
+        ids = (suggestion_id,) if isinstance(suggestion_id, str) else tuple(suggestion_id)
         if decision not in SUGGESTION_STATUSES:
             raise ValueError(f"decisao invalida: {decision}")
 
         def aplicar(m: RunManifest) -> RunManifest:
-            alvo = next((s for s in m.suggestions if s.id == suggestion_id), None)
-            if alvo is None:
-                raise KeyError(f"sugestao desconhecida: {suggestion_id}")
-            decidida = replace(alvo, status=decision, authorised=(decision == "approved"),
-                               decided_by=str(chat_id), decided_at=_now())
-            return replace(m, suggestions=tuple(decidida if s.id == suggestion_id else s
-                                                for s in m.suggestions))
+            aceitas = {s.id for s in m.suggestions if not only or s.status in only}
+            if not set(ids) <= aceitas:
+                raise KeyError(f"sugestao desconhecida ou ja decidida: {sorted(set(ids) - aceitas)}")
+            return replace(m, suggestions=tuple(
+                replace(s, status=decision, authorised=(decision == "approved"), decided_by=str(chat_id),
+                        decided_at=_now()) if s.id in ids else s for s in m.suggestions))
 
         return self._mutate(session_id, aplicar)
 
@@ -935,10 +959,11 @@ class ManifestStore:
         abertas = manifesto.open_interactions()
         if abertas:
             return f"{len(abertas)} interacao(oes) aberta(s)"
-        if manifesto.pending_suggestions():
+        aguardando = [s for s in manifesto.suggestions if s.status in ("pending", "deferred")]
+        if aguardando:
             # Sugestao pendente e decisao sua que ainda nao foi tomada. Apagar o arquivo apagaria
             # a pergunta junto.
-            return f"{len(manifesto.pending_suggestions())} sugestao(oes) pendente(s)"
+            return f"{len(aguardando)} sugestao(oes) pendente(s)"
         if manifesto.pending():
             return f"{len(manifesto.pending())} fase(s) ainda aberta(s)"
         return ""

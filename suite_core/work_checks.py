@@ -14,7 +14,7 @@ from .shell_split import Segment, program_name, unwrap, walk
 CODE = re.compile(r"\.(?:py|js|mjs|cjs|jsx|ts|tsx|java|kt|kts|go|rs|c|cc|cpp|h|hpp|cs|rb|php|swift|dart|"
                   r"scala|sh|ps1|sql|vue|svelte|css|scss|html)$", re.IGNORECASE)
 _SCRATCH = re.compile(r"(?:^|/)(?:tmp|temp)/|/\.claude/", re.IGNORECASE)
-_REGISTRO = re.compile(r"\bmanifest\s+(?:phase|test)\b")
+_REGISTRO = re.compile(r"\bmanifest\s+(?:phase|test|suggest)\b")
 _TESTADORES = frozenset("pytest py.test unittest tox nox jest vitest mocha playwright cypress phpunit pest rspec "
                         "ctest tsc vue-tsc ruff flake8 mypy pyright pylint eslint biome clippy".split())
 _GERENTES = frozenset({"npm", "pnpm", "yarn", "bun", "composer", "deno", "make", "rake", "just", "task"})
@@ -40,6 +40,29 @@ _PASSOU = re.compile(r"\b[1-9]\d* (?:passed|passing)\b|^OK(?: \(|$)|BUILD SUCCES
 _COMMIT_FEITO = re.compile(r"^\[[^\]\n]*\b([0-9a-f]{7,40})\]", re.MULTILINE)  # "[master a4a2ac5] texto"
 
 
+_VALOR = frozenset({"-p", "-c", "-o", "-W", "-n", "-r", "--config", "--project", "--maxfail"})
+_FILTRO = re.compile(r"^(?:-k|-m|-t|-g|--grep|--lf|--last-failed|--ff|--sw|-Dtest|-Dit|--tests?|--testNamePattern|"
+                     r"--test-name-pattern|--filter|-run)(?:=|$)")
+
+
+@dataclass(frozen=True)
+class Check:
+    """Uma verificacao: programa, o que ela cobriu e os argumentos, para comparar duas execucoes."""
+    program: str
+    targets: Tuple[str, ...] = ()
+    narrow: bool = False                  # filtrada por nome: nao prova o resto
+    args: Tuple[str, ...] = ()
+
+    def covers(self, outra: "Check") -> bool:
+        """Passar nesta desfaz a falha daquela?"""
+        if self.program != outra.program:
+            return False
+        if self.args == outra.args:
+            return True
+        return not self.narrow and (not self.targets or bool(outra.targets) and all(
+            any(o == t or o.startswith((t.rstrip("/") + "/", t + "::")) for t in self.targets) for o in outra.targets))
+
+
 @dataclass(frozen=True)
 class ShellWork:
     evidence: str = ""                    # texto que pode provar um item; vazio quando nada foi feito
@@ -48,6 +71,10 @@ class ShellWork:
     commit_ids: Tuple[str, ...] = ()
     code_edits: Tuple[str, ...] = ()
     changes: bool = False                 # fez algo alem de olhar
+    runs: Tuple[Check, ...] = ()          # verificacoes que rodaram ("pytest", "npm test")
+    broke: bool = False                   # a saida diz que a verificacao falhou
+    single: bool = False                  # uma verificacao so, e nada mais que imprima resultado
+    masked: bool = False                  # pipe ou comando depois esconde o codigo de saida dela
 
 
 def _trechos(comando: str) -> List[Segment]:
@@ -84,6 +111,33 @@ def _verifica(argv: Tuple[str, ...]) -> bool:
     return False
 
 
+def _checagem(argv: Tuple[str, ...]) -> Check:
+    """`program` e o nome curto, sem caminho nem argumento: e o que vai para o aviso de conclusao."""
+    argv = unwrap(argv)
+    if len(argv) > 2 and argv[0] in ("uv", "poetry", "pdm", "pipenv", "hatch") and argv[1] == "run":
+        argv = argv[2:]
+    if program_name(argv[0]) in _REPASSA:
+        argv = tuple(a for a in argv[1:] if not a.startswith("-")) or argv
+    nome, resto = program_name(argv[0]), list(argv[1:])
+    if _INTERPRETES.match(nome):
+        if "-m" in resto[:3]:
+            i = resto.index("-m") + 1
+            nome, resto = resto[i].split(".")[0], resto[i + 1:]
+        elif nome == "node" and "--test" in resto:
+            nome = "node --test"
+        else:
+            i = next((n for n, a in enumerate(resto) if not a.startswith("-")), -1)
+            nome, resto = (program_name(resto[i]), resto[i + 1:]) if i >= 0 else (nome, resto)
+    elif nome in _GERENTES | _FERRAMENTAS:
+        i = next((n for n, a in enumerate(resto) if _ALVO.match(a.lstrip(":"))), -1)
+        nome, resto = f"{nome} {resto[i].lstrip(':')}", resto[:i] + resto[i + 1:]
+        resto = [a for a in resto if a != "run"]
+    alvos = tuple(a.replace("\\", "/").removeprefix("./") if hasattr(a, "removeprefix") else a.replace("\\", "/")
+                  for n, a in enumerate(resto)
+                  if not a.startswith("-") and not a.isdigit() and a != "." and (not n or resto[n - 1] not in _VALOR))
+    return Check(nome, alvos, any(_FILTRO.match(a) for a in resto), tuple(resto))
+
+
 def _editados(seg: Segment) -> List[str]:
     args = [a for a in seg.argv[1:] if not a.startswith("-")]
     alvos = [w for w in seg.writes if not w.startswith(("&", "<"))]
@@ -114,16 +168,21 @@ def _so_olha(seg: Segment) -> bool:
 def read_shell(comando: str, saida: str = "") -> ShellWork:
     """O que um comando terminado sem erro significa. Registrar fase nunca e trabalho nem prova."""
     comando = str(comando or "")
-    if _REGISTRO.search(comando):
+    todos = _trechos(comando)
+    segs = [s for s in todos if not _REGISTRO.search(" ".join(s.argv))]
+    if not segs:
         return ShellWork()
-    segs = _trechos(comando)
     age = [s for s in segs if not _so_olha(s)]
     falhou = _QUEBROU.search(saida) is not None
-    roda = any(_verifica(s.argv) for s in segs) or (bool(age) and _PASSOU.search(saida) is not None)
+    checagens = [s for s in segs if _verifica(s.argv)]
+    roda = bool(checagens) or (bool(age) and _PASSOU.search(saida) is not None)
     commits = sum(1 for s in segs if program_name((unwrap(s.argv) or ("",))[0]) == "git" and "commit" in s.argv[1:])
     fala = [s for s in segs if s.argv and program_name((unwrap(s.argv) or s.argv)[0]) not in _SO_TEXTO]
-    return ShellWork(evidence="\n".join([" ".join(comando.split()) if len(fala) == len(segs) else ""]
+    return ShellWork(evidence="\n".join([" ".join(comando.split()) if len(fala) == len(todos) else ""]
                                         + [" ".join(s.argv) for s in fala])[:4000] if fala else "",
                      checks=roda and not falhou, commits=commits,
                      commit_ids=tuple(_COMMIT_FEITO.findall(saida)) if commits else (),
-                     code_edits=tuple(e for s in segs for e in _editados(s)), changes=bool(age))
+                     code_edits=tuple(e for s in segs for e in _editados(s)), changes=bool(age),
+                     runs=tuple(_checagem(s.argv) for s in checagens), broke=falhou,
+                     single=len(checagens) == 1 and all(s in checagens or s.piped and _so_olha(s) for s in fala),
+                     masked=bool(checagens) and todos[-1] is not checagens[-1])

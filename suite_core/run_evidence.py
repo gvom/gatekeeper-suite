@@ -9,14 +9,15 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from .datetime_format import parse
-from .work_checks import CODE, read_shell
+from .work_checks import CODE, Check, ShellWork, read_shell
 
 _EDITORES = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 _SHELLS = ("Bash", "PowerShell")
 _AVISO = re.compile(r"<tool-use-id>([\w-]+)</tool-use-id>.*?<status>(\w+)</status>", re.DOTALL)
+_CODIGO = re.compile(r"\s*(?:Error: )?Exit code (\d+)\b")
 _SAIU_MAL = re.compile(r"exit code [1-9]|\bfailed\b", re.IGNORECASE)
 
 
@@ -31,6 +32,8 @@ class RunEvidence:
     commits: int = 0
     actions: int = 0
     commit_ids: Tuple[str, ...] = ()    # os que o git informou ao criar
+    # Ultimo resultado de cada programa de verificacao: (programa, comando, passou, instante).
+    tests: Tuple[Tuple[str, str, bool, float], ...] = ()
 
     def unverified_edit(self) -> bool:
         """Codigo mudou e nada foi verificado depois."""
@@ -93,11 +96,39 @@ def _blocos(arquivo: Path, desde: float) -> Iterator[Tuple[float, dict]]:
                     yield quando, bloco
 
 
+def _resultado(trabalho: ShellWork, erro: bool, saida: str) -> Optional[bool]:
+    """Passou, falhou, ou None quando nao da para saber (negado, interrompido, erro de outra parte).
+
+    Falha so quando a verificacao estava sozinha: com outra no mesmo comando, nao se sabe qual quebrou."""
+    if not erro:
+        if not trabalho.broke or not trabalho.masked:
+            return True  # sem nada depois dela, o codigo de saida 0 e o dela
+        return False if trabalho.single else None
+    codigo = _CODIGO.match(saida)
+    if codigo and trabalho.single and (trabalho.broke or codigo.group(1) in ("1", "2")):
+        return False
+    return None
+
+
+def _ultimos(corridas: List[Tuple[float, Check, str, bool]]) -> Tuple[Tuple[str, str, bool, float], ...]:
+    """Situacao de cada programa. Uma falha so sai quando algo que a cobre passa depois."""
+    fim: Dict[str, Tuple[str, str, bool, float]] = {}
+    falhas: Dict[str, List[Tuple[Check, str, float]]] = {}
+    for quando, check, comando, passou in sorted(corridas, key=lambda c: c[0]):
+        abertas = [f for f in falhas.get(check.program, []) if not (check.covers(f[0]) if passou else f[0] == check)]
+        if not passou:
+            abertas.append((check, comando, quando))
+        falhas[check.program] = abertas
+        ultimo = (abertas[-1][1], False, abertas[-1][2]) if abertas else (comando, True, quando)
+        fim[check.program] = (check.program, *ultimo)
+    return tuple(fim.values())
+
+
 def _texto(bloco: dict) -> str:
     conteudo = bloco.get("content")
     if isinstance(conteudo, list):
         conteudo = "\n".join(str(b.get("text") or "") for b in conteudo if isinstance(b, dict))
-    return str(conteudo or "")[-4000:]
+    return str(conteudo or "")
 
 
 def scan(transcript_path: str, since: float) -> RunEvidence:
@@ -111,6 +142,12 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
     commits, criados = 0, []
     feitos = set()      # acoes distintas: repetir o mesmo comando nao e progresso
     fundo: Dict[str, str] = {}
+    corridas: List[Tuple[float, Check, str, bool]] = []
+
+    def anota(trabalho: ShellWork, comando: str, passou: Optional[bool], quando: float) -> None:
+        if passou is not None:
+            corridas.extend((quando, check, comando, passou) for check in trabalho.runs)
+
     try:
         for arquivo in _arquivos(transcript, since):
             for quando, bloco in _blocos(arquivo, since):
@@ -122,14 +159,24 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
                     achado = _AVISO.search(bloco["text"])
                     comando = fundo.pop(achado.group(1), "") if achado else ""
                     fim = bloco["text"][-400:]
+                    trabalho = read_shell(comando)
                     if comando and achado.group(2) == "completed" and not _SAIU_MAL.search(fim):
-                        if read_shell(comando).checks:
+                        if trabalho.checks:
                             verificacao = max(verificacao, quando)
+                            anota(trabalho, comando, True, quando)
+                    elif comando and trabalho.single and re.search(r"exit code [12]\b", fim, re.IGNORECASE):
+                        anota(trabalho, comando, False, quando)
                     continue
                 uso = abertas.pop(str(bloco.get("tool_use_id")), None) if bloco.get("type") == "tool_result" else None
-                if uso is None or bloco.get("is_error"):
+                if uso is None:
                     continue
                 nome, entrada = str(uso.get("name")), uso.get("input") or {}
+                if bloco.get("is_error"):
+                    if nome in _SHELLS:
+                        comando, saida = str(entrada.get("command") or ""), _texto(bloco)
+                        trabalho = read_shell(comando, saida[-4000:])
+                        anota(trabalho, comando, _resultado(trabalho, True, saida), quando)
+                    continue
                 if nome in _EDITORES:
                     caminho = str(entrada.get(_EDITORES[nome]) or "")
                     editados.append(normal(caminho))
@@ -143,7 +190,7 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
                     feitos.add(comandos[-1])
                 elif nome in _SHELLS:
                     comando = str(entrada.get("command") or "")
-                    trabalho = read_shell(comando, _texto(bloco))
+                    trabalho = read_shell(comando, _texto(bloco)[-4000:])
                     if trabalho.evidence:
                         comandos.append(trabalho.evidence)
                     if trabalho.changes:
@@ -155,9 +202,12 @@ def scan(transcript_path: str, since: float) -> RunEvidence:
                     criados.extend(trabalho.commit_ids)
                     if entrada.get("run_in_background"):
                         fundo[str(uso.get("id"))] = comando
-                    elif trabalho.checks:
-                        verificacao = max(verificacao, quando)
+                    else:
+                        anota(trabalho, comando, _resultado(trabalho, False, ""), quando)
+                        if trabalho.checks:
+                            verificacao = max(verificacao, quando)
     except OSError:
         return RunEvidence()
     return RunEvidence(True, tuple(dict.fromkeys(editados)), edicao, verificacao, tuple(comandos),
-                       tuple(dict.fromkeys(lidos)), commits, len(feitos), tuple(criados))
+                       tuple(dict.fromkeys(lidos)), commits, len(feitos), tuple(criados),
+                       _ultimos(corridas))

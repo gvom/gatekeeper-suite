@@ -57,7 +57,8 @@ def _transcripts() -> list:
 
 
 def _actions(_alvo: dict) -> str:
-    return digest(_abertos(), live_marks())
+    from ..run_manifest import runs_dir
+    return digest(_abertos(), live_marks(), dir_marks(runs_dir()))  # as sugestoes moram nos manifestos
 
 
 def _home(_alvo: dict) -> str:

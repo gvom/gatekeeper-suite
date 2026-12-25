@@ -323,6 +323,7 @@ pre.cmd { font-size: 12px; user-select: all; }
   border-radius: var(--radius-lg); padding: var(--space-3); margin-bottom: var(--space-2); }
 .action-card-permission { border-left-color: var(--warning); }
 .action-card-plan { border-left-color: var(--success); }
+.action-card-suggestion { border-left-color: var(--hint); }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
 .action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .action-title { font-weight: 600; }

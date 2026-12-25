@@ -56,7 +56,7 @@ _STATE_MODULES = re.compile(
     r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
     r"decision_inbox|stopped_card|session_outcome|session_history|session_commands|sessions_ui|miniapp\.routes\w*|routes_sessions|"
     r"link_state|link_protocol|link_roles|link_context|link_files|local_api|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
-    r"import\s+(?:un)?install)\b")
+    r"suggestion_ui|suite_core\.suggestions|import\b[^;\n]*\bsuggestions|import\s+(?:un)?install)\b")
 
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.
 _CLI_READ = {
@@ -72,6 +72,8 @@ _GK_READ = {"validate", "check", "config"}
 _SUITE_SCRIPTS = frozenset({"suite_cli.py", "gatekeeper.py", "install.py", "uninstall.py",
                             "harden_gatekeeper.py", "manifest_bootstrap.py", "stop_verifier.py"})
 _PHASE_FLAGS = frozenset({"--session", "--evidence", "--error", "--reason"})
+_SUGGEST_FLAGS = frozenset({"--session", "--title", "--why", "--impact", "--risk", "--priority", "--effort",
+                            "--group"})
 
 
 def config_relative(value: str, config: str, cwd: str = "") -> Optional[str]:
@@ -158,13 +160,16 @@ def _cli_reads(script: str, args: Sequence[str]) -> bool:
 
 
 def _is_own_phase(args: Sequence[str], session_id: str) -> bool:
-    """`manifest phase <id> <status>` com `--session` igual ao da sessao que esta pedindo."""
-    if [a.lower() for a in args[:2]] != ["manifest", "phase"] or not session_id:
+    """`manifest phase <id> <status>` ou `manifest suggest`, com `--session` da sessao que esta pedindo.
+    Sugerir so registra: decidir sobre a sugestao nao existe na CLI."""
+    verbo = [a.lower() for a in args[:2]]
+    if verbo not in (["manifest", "phase"], ["manifest", "suggest"]) or not session_id:
         return False
+    aceitas = _PHASE_FLAGS if verbo[1] == "phase" else _SUGGEST_FLAGS
     posicionais, sessoes, i = [], [], 2
     while i < len(args):
         nome, sep, valor = args[i].partition("=")
-        if nome in _PHASE_FLAGS:
+        if nome in aceitas:
             if not sep:
                 i += 1
                 valor = args[i] if i < len(args) else ""
@@ -175,7 +180,7 @@ def _is_own_phase(args: Sequence[str], session_id: str) -> bool:
         else:
             return False
         i += 1
-    return len(posicionais) == 2 and sessoes == [session_id]
+    return len(posicionais) == (2 if verbo[1] == "phase" else 0) and sessoes == [session_id]
 
 
 def _is_installed_cli(script: str, config: str, cwd: str) -> bool:

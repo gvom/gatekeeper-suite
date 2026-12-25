@@ -40,6 +40,10 @@
           kindQuestionSub: 'O Claude precisa de uma escolha sua',
           kindPlanSub: 'Um plano aguarda sua aprovação',
           kindStopped: 'Sessão parada', kindStoppedSub: 'Parou e espera você decidir como seguir',
+          kindSuggestion: 'Sugestão', sugRun: 'Executar', sugDefer: 'Adiar', sugReject: 'Recusar', sugDeferred: 'adiada',
+          sugRisk: 'Risco: ', sugEffort: 'Esforço: ', sugImpact: 'Impacto: ', sugConfirm: 'Mandar a sessão fazer isto agora?',
+          sugSent: 'Enviada. A sessão começa em instantes.', sugSaved: 'Decisão guardada.',
+          sugClosed: 'Essa sessão foi fechada no computador. A sugestão continua aqui.', sugDone: 'Esta sugestão já foi decidida.',
           stoppedPending: 'Ainda falta', stoppedText: 'Diga como seguir (opcional)', stoppedGo: 'Continuar', stoppedEnd: 'Parar aqui',
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
@@ -82,6 +86,10 @@
           kindQuestionSub: 'Claude needs a choice from you',
           kindPlanSub: 'A plan is waiting for your approval',
           kindStopped: 'Session stopped', kindStoppedSub: 'It stopped and waits for you to decide how to go on',
+          kindSuggestion: 'Suggestion', sugRun: 'Run', sugDefer: 'Later', sugReject: 'Decline', sugDeferred: 'put off',
+          sugRisk: 'Risk: ', sugEffort: 'Effort: ', sugImpact: 'Impact: ', sugConfirm: 'Have the session do this now?',
+          sugSent: 'Sent. The session starts in a moment.', sugSaved: 'Decision saved.',
+          sugClosed: 'That session was closed on the computer. The suggestion stays here.', sugDone: 'This suggestion was already decided.',
           stoppedPending: 'Still to do', stoppedText: 'Say how to go on (optional)', stoppedGo: 'Continue', stoppedEnd: 'Stop here',
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
@@ -646,7 +654,8 @@
     permission: { icon: 'shield', title: 'kindPermission', sub: 'kindPermissionSub' },
     question: { icon: 'help-circle', title: 'kindQuestion', sub: 'kindQuestionSub' },
     plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' },
-    session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' }
+    session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' },
+    suggestion: { icon: 'edit', title: 'kindSuggestion', sub: '' }
   };
 
   // GATE-20261223-08: a sessão terminou o turno precisando do dono. O texto vai cru para o
@@ -740,19 +749,53 @@
     return barra;
   }
 
+  // Sugestão do agente fora do pedido. O texto aparece inteiro: executar manda exatamente isto à sessão.
+  function suggestionBody(ctx, h, card, textos) {
+    if (card.why) textos.appendChild(h.el('span', 'action-sub', card.why));
+    var dados = [['sugImpact', card.impact], ['sugRisk', card.risk], ['sugEffort', card.effort]]
+      .filter(function (d) { return d[1]; }).map(function (d) { return L[d[0]] + d[1]; });
+    if (dados.length) textos.appendChild(h.el('span', 'action-sub', dados.join(' · ')));
+    var barra = h.el('div', 'action-buttons'), botoes = [];
+    function decidir(valor) {
+      botoes.forEach(function (b) { b.disabled = true; });
+      api(ctx, 'POST', 'suggestions/' + encodeURIComponent(card.sessionId), { id: card.id, value: valor })
+        .then(function () { showToast(valor === 'run' ? L.sugSent : L.sugSaved, 'success'); })
+        .catch(function (erro) {
+          var status = String((erro && erro.message) || '').replace('http_', '');
+          showToast({ no_session: L.sugClosed, not_open: L.sugDone }[erro && erro.code] || L.qSendFail + status + ').', 'danger');
+        })
+        .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
+    }
+    function botao(classe, rotulo, acao) {
+      var b = h.el('button', classe, rotulo);
+      b.type = 'button';
+      b.onclick = acao;
+      botoes.push(b);
+      barra.appendChild(b);
+    }
+    botao('btn-primary', L.sugRun, function () {
+      tg.showConfirm(L.sugConfirm, function (ok) { if (ok) decidir('run'); });
+    });
+    if (!card.deferred) botao('btn-secondary', L.sugDefer, function () { decidir('defer'); });
+    botao('btn-secondary', L.sugReject, function () { decidir('reject'); });
+    return barra;
+  }
+
   function actionCard(ctx, h, card) {
     var meta = KIND_META[card.kind] || { icon: 'alert-triangle', title: card.kind, sub: '' };
     var plano = card.kind === 'plan';
-    var box = h.el(plano ? 'section' : 'button', 'action-card action-card-' + card.kind);
-    if (!plano) box.type = 'button';
+    var sugestao = card.kind === 'suggestion';
+    var box = h.el(plano || sugestao ? 'section' : 'button', 'action-card action-card-' + card.kind);
+    if (!plano && !sugestao) box.type = 'button';
     var marca = h.el('span', 'action-icon');
     marca.appendChild(h.icon(meta.icon));
     box.appendChild(marca);
     var textos = h.el('span', 'action-texts');
-    textos.appendChild(h.el('span', 'action-title', L[meta.title] || meta.title));
+    textos.appendChild(h.el('span', 'action-title', (L[meta.title] || meta.title) + (card.deferred ? ' · ' + L.sugDeferred : '')));
     var sub = card.label || (meta.sub ? L[meta.sub] : '');
     if (sub) textos.appendChild(h.el('span', 'action-sub', sub));
     box.appendChild(textos);
+    if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
     box.appendChild(h.el('span', 'action-open', L.openDecision));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
@@ -799,7 +842,7 @@
           var titulo = (nomes[sessionId] || L.sessionUnknown) + (sessionId ? ' · ' + sessionId.slice(0, 8) : '');
           itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h3', 'group-title', titulo); } });
           porSessao[sessionId].forEach(function (card) {
-            itens.push({ key: 'c-' + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
+            itens.push({ key: 'c-' + sessionId + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
           });
         });
         window.GK_SYNC.reconcile(area, itens);

@@ -313,6 +313,12 @@ class ComandosDaSuite(Base):
             self.assertEqual(self.decide(self.bash(cmd)), "allow", cmd)
             self.assertFalse(self.consultou)
 
+    def test_sugestao_so_e_aceita_na_propria_sessao(self):
+        cli = f"python {(self.suite / 'suite_cli.py').as_posix()} manifest suggest --title 'trocar X' --session"
+        self.assertEqual(self.decide(self.bash(f"{cli} {SID}")), "allow")
+        self.assertFalse(self.consultou)
+        self.assertNotEqual(self.decide(self.bash(f"{cli} outra-sessao")), "allow")
+
     def test_comando_da_mensagem_de_retomada_e_aceito(self):
         import re
         import types

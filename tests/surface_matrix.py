@@ -27,6 +27,8 @@ FEATURES = (
     Feature("Responder permissão, pergunta e plano", bot=("botões do pedido",),
             app=("cards/", "cards-answer/", "cards-action/", "pending", "plan/current", "plan/session/", "plan/changes/"),
             why="no terminal quem pergunta é o próprio Claude Code"),
+    Feature("Decidir sugestões", bot=("botões do pedido",), app=("suggestions/",),
+            why="no terminal basta pedir à sessão"),
     Feature("Ver sessões abertas", ("sessions",), ("status",), ("sessions", "status"), ("sessions", "dashboard")),
     Feature("Pausar e retomar sessão", ("sessions",), (), ("sessions",), ("sessions-pause/", "sessions-resume/"),
             "chat: sessão pausada não lê o que é digitado; no terminal do Claude Code, Esc interrompe"),

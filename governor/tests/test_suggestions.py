@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 if str(ROOT) not in sys.path:
@@ -73,6 +74,14 @@ class SuggestionTestCase(unittest.TestCase):
             {"GATEKEEPER_UI_LANGUAGE": self._lang_anterior})
             if self._lang_anterior else
             os.environ.pop("GATEKEEPER_UI_LANGUAGE", None)))
+        # Executar entrega a sugestão à sessão: aqui ela está aberta e o inbox só anota.
+        self.entregas = []
+        for alvo, nome, falso in (
+                ("suite_core.session_registry", "find", lambda sid: mock.Mock(status="idle")),
+                ("suite_core.session_inbox", "post", lambda *a: self.entregas.append(a))):
+            troca = mock.patch(f"{alvo}.{nome}", side_effect=falso)
+            troca.start()
+            self.addCleanup(troca.stop)
         self.tg = Telegram()
         self.store = rm.ManifestStore()
         self.store.open_run(session_id="s1", goal="entregar a coisa", plan_path="/p/plan.md",
@@ -197,8 +206,8 @@ class DecisionTests(SuggestionTestCase):
     def test_selecting_and_running_the_batch_approves_only_what_was_ticked(self):
         self._sugere("trocar X", "trocar Y", "trocar Z")
         sessao = self._publica()
-        self._clique(f"s:{sessao.nonce}:pick:0", sessao)
-        self._clique(f"s:{sessao.nonce}:pick:2", sessao)
+        self._clique(f"s:{sessao.nonce}:pick:{self._sug(0).id}", sessao)
+        self._clique(f"s:{sessao.nonce}:pick:{self._sug(2).id}", sessao)
         self._clique(f"s:{sessao.nonce}:okall", sessao)
         aprovados = {s.title for s in self.store.load("s1").suggestions
                      if s.status == "approved"}
@@ -207,7 +216,7 @@ class DecisionTests(SuggestionTestCase):
     def test_a_ticked_item_shows_it_is_ticked(self):
         self._sugere("trocar X")
         sessao = self._publica()
-        self._clique(f"s:{sessao.nonce}:pick:0", sessao)
+        self._clique(f"s:{sessao.nonce}:pick:{self._sug(0).id}", sessao)
         self.assertTrue(any("☑" in b.get("text", "") for b in self.tg.botoes()))
 
     def test_closing_decides_nothing(self):
@@ -240,7 +249,7 @@ class AuthorisationTests(SuggestionTestCase):
         # Cenario 24: clique tardio numa mensagem de outra execucao.
         self._sugere("trocar X")
         sessao = self._publica()
-        antigo = f"s:{sessao.nonce}:ok:0"
+        antigo = f"s:{sessao.nonce}:ok:{self._sug(0).id}"
         self._sugere("descobri outra coisa")
         self._publica()                       # nonce novo invalida a tela anterior
         self._clique(antigo)

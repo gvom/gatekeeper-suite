@@ -21,10 +21,12 @@ orçamento de 64 bytes do `callback_data` ditando o formato `s:<nonce>:<verbo>:<
 from __future__ import annotations
 
 import hashlib
+import html
 import secrets
 import time
 from typing import Callable, List, Optional, Tuple
 
+from suite_core import suggestions
 from suite_core.paths import atomic_write_json, load_json, suite_dir
 from suite_core.run_manifest import ManifestStore, RunManifest, Suggestion
 
@@ -96,6 +98,10 @@ def pending_key(pendentes: List[Suggestion]) -> str:
 def _short(texto: str, limite: int) -> str:
     texto = " ".join(str(texto or "").split())
     return texto if len(texto) <= limite else texto[:limite - 1] + "…"
+
+
+def _html(texto: str, limite: int) -> str:
+    return html.escape(_short(texto, limite), quote=False)
 
 
 class SuggestionSession:
@@ -223,12 +229,18 @@ class SuggestionSession:
                   lang: str) -> str:
         pendentes = manifest.pending_suggestions()
 
-        def alvo(indice_texto: str) -> Optional[Suggestion]:
-            try:
-                indice = int(indice_texto)
-            except (TypeError, ValueError):
-                return None
-            return pendentes[indice] if 0 <= indice < len(pendentes) else None
+        # Pelo id, nunca pela posição: uma decisão na Mini App desloca a lista desta mensagem.
+        def alvo(identificador: str) -> Optional[Suggestion]:
+            return next((s for s in pendentes if s.id == identificador), None)
+
+        def decide(ids: List[str], valor: str, feito: str) -> str:
+            ok, codigo = suggestions.resolve(manifest.session_id, ids, valor, actor=self.chat_id,
+                                             store=self._store)
+            if not ok:
+                return suggestions.failure_text(codigo)
+            self.selected = [x for x in self.selected if x not in ids]
+            self.view = "list"
+            return feito
 
         if verbo == "page":
             self.page = max(0, int(argumentos[0])) if argumentos else 0
@@ -256,22 +268,13 @@ class SuggestionSession:
             escolhida = alvo(argumentos[0]) if argumentos else None
             if escolhida is None:
                 return _t("invalid", lang)
-            decisao = {"ok": "approved", "defer": "deferred", "rej": "rejected"}[verbo]
-            self._store.decide_suggestion(manifest.session_id, escolhida.id, decisao,
-                                          chat_id=self.chat_id)
-            self.selected = [x for x in self.selected if x != escolhida.id]
-            self.view = "list"
-            return _t(decisao, lang)
+            valor = {"ok": "run", "defer": "defer", "rej": "reject"}[verbo]
+            return decide([escolhida.id], valor, _t(suggestions.DECISIONS[valor], lang))
         if verbo == "okall":
             marcadas = [s for s in pendentes if s.id in self.selected]
             if not marcadas:
                 return _t("nothing", lang)
-            for sugestao in marcadas:
-                self._store.decide_suggestion(manifest.session_id, sugestao.id, "approved",
-                                              chat_id=self.chat_id)
-            self.selected = []
-            self.view = "list"
-            return f"{len(marcadas)} {_t('approved', lang)}"
+            return decide([s.id for s in marcadas], "run", f"{len(marcadas)} {_t('approved', lang)}")
         if verbo == "close":
             return "ok"
         return _t("invalid", lang)
@@ -293,18 +296,18 @@ class SuggestionSession:
 
         linhas = [f"<b>{_t('head', lang)}</b>", _t("intro", lang), ""]
         if manifest.goal:
-            linhas.append(f"<i>{_t('run', lang)}: {_short(manifest.goal, 80)}</i>")
+            linhas.append(f"<i>{_t('run', lang)}: {_html(manifest.goal, 80)}</i>")
         linhas.append(SEP)
         tema_atual = None
         for posicao, sugestao in enumerate(fatia, start=inicio):
             if sugestao.group and sugestao.group != tema_atual:
                 tema_atual = sugestao.group
-                linhas.append(f"\n<b>{_t('group', lang)}: {tema_atual}</b>")
+                linhas.append(f"\n<b>{_t('group', lang)}: {_html(tema_atual, 40)}</b>")
             marca = "☑" if sugestao.id in self.selected else "☐"
-            linhas.append(f"{marca} <b>{posicao + 1}. {_short(sugestao.title, 70)}</b>")
+            linhas.append(f"{marca} <b>{posicao + 1}. {_html(sugestao.title, 120)}</b>")
             if sugestao.why:
-                linhas.append(f"   {_t('why', lang)}: {_short(sugestao.why, 120)}")
-            atributos = [f"{_t(nome, lang)}: {valor}" for nome, valor in
+                linhas.append(f"   {_t('why', lang)}: {_html(sugestao.why, 240)}")
+            atributos = [f"{_t(nome, lang)}: {_html(valor, 60)}" for nome, valor in
                          (("impact", sugestao.impact), ("risk", sugestao.risk),
                           ("priority", sugestao.priority), ("effort", sugestao.effort))
                          if valor]
@@ -317,11 +320,11 @@ class SuggestionSession:
         for posicao, sugestao in enumerate(fatia, start=inicio):
             marca = "☑" if sugestao.id in self.selected else "☐"
             teclado.append([
-                {"text": f"{marca} {posicao + 1}", "callback_data": self._data("pick", posicao)},
-                {"text": _t("run_one", lang), "callback_data": self._data("ok", posicao)},
-                {"text": _t("defer", lang), "callback_data": self._data("defer", posicao)},
-                {"text": _t("reject", lang), "callback_data": self._data("rej", posicao)},
-                {"text": _t("detail", lang), "callback_data": self._data("det", posicao)},
+                {"text": f"{marca} {posicao + 1}", "callback_data": self._data("pick", sugestao.id)},
+                {"text": _t("run_one", lang), "callback_data": self._data("ok", sugestao.id)},
+                {"text": _t("defer", lang), "callback_data": self._data("defer", sugestao.id)},
+                {"text": _t("reject", lang), "callback_data": self._data("rej", sugestao.id)},
+                {"text": _t("detail", lang), "callback_data": self._data("det", sugestao.id)},
             ])
         if self.selected:
             teclado.append([{"text": _t("run_selected", lang),
@@ -338,12 +341,12 @@ class SuggestionSession:
 
     def _render_detail(self, manifest: RunManifest, sugestao: Suggestion,
                        lang: str) -> Tuple[str, dict]:
-        linhas = [f"<b>{_t('head', lang)}</b>", SEP, f"<b>{sugestao.title}</b>", ""]
+        linhas = [f"<b>{_t('head', lang)}</b>", SEP, f"<b>{_html(sugestao.title, 120)}</b>", ""]
         for nome, valor in (("why", sugestao.why), ("group", sugestao.group),
                             ("impact", sugestao.impact), ("risk", sugestao.risk),
                             ("priority", sugestao.priority), ("effort", sugestao.effort)):
-            linhas.append(f"{_t(nome, lang)}: {valor or _t('none', lang)}")
-        indice = manifest.pending_suggestions().index(sugestao)
+            linhas.append(f"{_t(nome, lang)}: {_html(valor, 240) or _t('none', lang)}")
+        indice = sugestao.id
         teclado = [
             [{"text": _t("run_one", lang), "callback_data": self._data("ok", indice)},
              {"text": _t("defer", lang), "callback_data": self._data("defer", indice)},

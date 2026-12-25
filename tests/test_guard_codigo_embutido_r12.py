@@ -29,6 +29,10 @@ class CodigoEmbutidoTests(unittest.TestCase):
                        "from suite_core import stopped_card as c; c.resolve('x','continue',text='y')",
                        "from suite_core import session_outcome as o; o.record('s','completed')",
                        "from suite_core.run_manifest import ManifestStore as M; M().close_run('s','COMPLETED')",
+                       "from suite_core import suggestions as s; s.resolve('s',['i'],'run')",
+                       "import suite_core.suggestions as s; s.resolve('s',['i'],'run')",
+                       "from suite_core import run_evidence, suggestions; suggestions.resolve('s',['i'],'run')",
+                       "from governor import suggestion_ui as u; u.handle({},None)",
                        "import runpy; runpy.run_module('suite_cli')"):
             self.assertTrue(muda(f'python -c "{codigo}"'), codigo)
         self.assertTrue(muda("python -X utf8 -c \"import suite_cli; suite_cli.main(['governor','off'])\""))

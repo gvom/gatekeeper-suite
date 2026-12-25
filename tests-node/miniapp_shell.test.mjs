@@ -198,6 +198,17 @@ test('os botões de cada sessão seguem o estado dela', async () => {
   }
 })
 
+test('sugestão aparece inteira em Ações e Executar manda à sessão', async () => {
+  const card = { id: 'abc', kind: 'suggestion', sessionId: 's1', label: 'trocar X', why: 'mais simples', risk: 'baixo' }
+  const app = abrirMiniApp({ hash: hash('actions'), rota: backend({ pending: () => ({ status: 200, json: { ok: true, cards: [card, { ...card, id: 'def', label: 'medir Y', deferred: true }] } }) }) })
+  await app.iniciar()
+  for (const t of [/trocar X/, /mais simples/, /Risco: baixo/, /Sugestão · adiada/]) assert.match(app.texto(), t)
+  await app.botao(/Executar/).onclick(); await app.esperar()
+  const envio = app.chamadas.find((c) => c.method === 'POST')
+  assert.match(envio.url, /suggestions\/s1$/)
+  assert.deepEqual(envio.body, { id: 'abc', value: 'run' })
+})
+
 const PARADA = { id: 'z1', kind: 'session_stopped', state: 'open', sessionId: 's1', options: ['continue', 'stop'],
   payload: { reason: 'Uso o banco A ou o banco B?', project: 'projeto', pending: ['criar a tela'] } }
 

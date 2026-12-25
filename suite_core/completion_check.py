@@ -100,6 +100,7 @@ class Evidence:
     unproven: Tuple[Tuple[str, str], ...] = ()
     unverified_edit: bool = False
     actions: int = 0                         # edicoes, commits e chamadas externas desde a abertura
+    tests: Tuple[Tuple[str, str, bool, float], ...] = ()   # ver `run_evidence.RunEvidence.tests`
 
 
 @dataclass(frozen=True)
@@ -220,7 +221,7 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
         return veredito(BLOCKED, tr("fase em estado desconhecido: ",
                                     "phase in unknown state: ") + ", ".join(desconhecidas))
 
-    reprovados = [t for t in manifest.tests if t.status == "failed"]
+    reprovados = [t for t in manifest.tests if t.status == "failed" and not t.runner]
     if reprovados:
         # Vem antes da retomada: empilhar fase nova sobre teste vermelho constrói sobre base
         # quebrada.
@@ -288,7 +289,11 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
                            "edição ainda não foi testada",
                            "run the project's checks: the code changed after the last run, and the latest "
                            "edit is untested"),)
-    if pendentes or nao_rodados:
+    # Falha lida do transcript: o agente conserta e roda de novo; so o que nao anda chega ao dono.
+    falhando = tuple(tr("{programa}: a última execução falhou; corrija e rode de novo",
+                        "{programa}: the last run failed; fix it and run it again", programa=t.runner)
+                     for t in manifest.tests if t.status == "failed" and t.runner)
+    if pendentes or nao_rodados or falhando:
         if not manifest.plan_signature:
             # A assinatura existe para limitar a RETOMADA. Sem nada pendente não há o que limitar,
             # por isso o aviso só aparece aqui — e ele diz que a conferência não pôde ser feita,
@@ -297,21 +302,23 @@ def verify(manifest: Optional[RunManifest], evidence: Evidence, *,
                              "de plano",
                              "the declared scope could not be checked: manifest without a plan "
                              "signature"))
+        a_fazer = nao_rodados + falhando
         if manifest.verify_cycles >= max_run_cycles:
             return veredito(BLOCKED,
                             tr("teto de {n} ciclos de verificação atingido com trabalho ainda "
                                "pendente",
                                "limit of {n} verification cycles reached with work still "
                                "pending", n=max_run_cycles),
-                            pending_phases=pendentes, pending_tests=nao_rodados)
+                            pending_phases=pendentes, pending_tests=a_fazer)
         detalhe = []
         if pendentes:
             detalhe.append(tr("fases ", "phases ") + ", ".join(f"{f.id} ({f.status})" for f in pendentes))
         if nao_rodados:
             detalhe.append(tr("testes não executados ", "tests not run ") + ", ".join(nao_rodados))
+        detalhe.extend(falhando)
         return veredito(PENDING_WORK, tr("trabalho no escopo ainda por fazer: ",
                                          "work in scope still to do: ") + "; ".join(detalhe),
-                        resumable=True, pending_phases=pendentes, pending_tests=nao_rodados)
+                        resumable=True, pending_phases=pendentes, pending_tests=a_fazer)
 
     # ── conclusões ───────────────────────────────────────────────────────────
     aguardando = len(manifest.pending_suggestions())
@@ -523,7 +530,7 @@ def _work_evidence(payload: dict, manifest: Optional[RunManifest], cwd: str, ses
     if feito is None or not feito.readable:
         return {}, None
     return {"unproven": _unproven(manifest, feito, cwd, desde), "unverified_edit": feito.unverified_edit(),
-            "actions": feito.actions + int(feito.last_check)}, feito
+            "actions": feito.actions + int(feito.last_check), "tests": feito.tests}, feito
 
 
 def _peer_waits(session_id: str, now: float) -> Tuple[str, ...]:

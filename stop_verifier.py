@@ -92,7 +92,8 @@ _LABELS = {
         "PENDING_AFTER_RESUME": "⚠️ Retomada tentada — trabalho ainda pendente",
         "resume_head": "A execução não terminou. Falta trabalho dentro do escopo já autorizado:",
         "resume_phases": "Fases pendentes",
-        "resume_tests": "Testes previstos que não foram executados",
+        "resume_tests": "Testes por fazer",
+        "passed": "passou", "failed": "falhou",
         "resume_error": "última falha",
         "resume_rules": (
             "Continue exatamente daqui: não refaça fase já concluída, não desfaça alteração "
@@ -118,7 +119,8 @@ _LABELS = {
         "PENDING_AFTER_RESUME": "⚠️ Resumption attempted — work still pending",
         "resume_head": "The execution is not finished. Work remains inside the authorised scope:",
         "resume_phases": "Pending phases",
-        "resume_tests": "Planned tests that were never run",
+        "resume_tests": "Tests still to do",
+        "passed": "passed", "failed": "failed",
         "resume_error": "last failure",
         "resume_rules": (
             "Continue exactly from here: do not redo a completed phase, do not undo valid "
@@ -201,6 +203,10 @@ def build_message(manifest, verdict, *, lang: str = "", state: str = "") -> str:
         feitas = sum(1 for f in fases if getattr(f, "status", "") == "done")
         linhas.append(f"{_t('session', lang)}: {sessao}")
         linhas.append(f"{_t('phases_done', lang)}: {feitas}/{len(fases)}")
+        # So o nome do programa: o comando pode ter caminho ou nome de cliente.
+        testes = [f"{t.runner} {_t(t.status, lang)}" for t in getattr(manifest, "tests", ()) or () if t.runner]
+        if testes:
+            linhas.append(f"{_t('tests', lang)}: {_lista(testes, 6, lang)}")
         if verdict.warnings:
             linhas.append(f"{_t('warnings', lang)}: {len(verdict.warnings)}")
         if verdict.pending_suggestions:
@@ -217,7 +223,7 @@ def build_message(manifest, verdict, *, lang: str = "", state: str = "") -> str:
                 linhas.append(f"{_t('plan', lang)}: {os.path.basename(manifest.plan_path)}")
             feitas = [f.title or f.id for f in manifest.phases if f.status == "done"]
             linhas.append(f"{_t('changes', lang)}: {_lista(feitas, 8, lang)}")
-            resultados = [f"{t.command} — {t.status}"
+            resultados = [f"{t.runner or t.command} — {_t(t.status, lang)}"
                           + (f" ({t.summary})" if t.summary else "") for t in manifest.tests]
             linhas.append(f"{_t('tests', lang)}: {_lista(resultados, 6, lang)}")
         else:
@@ -384,6 +390,30 @@ def _set_aside(manifest, session_id: str) -> bool:
         return False
 
 
+def _record_tests(store, session_id: str, manifest, evidence):
+    """Leva ao manifesto o ultimo resultado de cada verificacao que rodou nesta execucao."""
+    from datetime import datetime, timezone
+    from suite_core.redaction import redact_text
+    try:
+        for programa, comando, passou, quando in getattr(evidence, "tests", ()):
+            manifest = store.record_test(
+                session_id, redact_text(" ".join(comando.split()))[:200], exit_code=0 if passou else 1,
+                runner=programa, at=datetime.fromtimestamp(quando, timezone.utc).isoformat())
+    except Exception:
+        pass  # sem o registro, vale o que o manifesto ja dizia
+    return manifest
+
+
+def _offer_suggestions(store, session_id: str, publisher: Optional[Callable]) -> None:
+    """Sugestoes ainda sem decisao vao ao chat. No Autonomo total nada pede resposta: ficam na aba Acoes."""
+    try:
+        manifesto = store.load(session_id)
+        if manifesto is not None and manifesto.pending_suggestions() and not _total(session_id):
+            (publisher or _default_publisher)(manifesto)
+    except Exception:
+        pass
+
+
 def _untracked(payload: dict, session_id: str, notifier) -> HookResult:
     """Pedido sem lista nem plano: so a pergunta no fim diz que a sessao espera o dono."""
     from suite_core import stopped_card
@@ -500,10 +530,13 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
 
     store = ManifestStore()
     manifesto = store.load(session_id)
-    if manifesto is None or _closed_before_prompt(manifesto, session_id) \
+    if manifesto is None or manifesto.source == "suggestions" or _closed_before_prompt(manifesto, session_id) \
             or _set_aside(manifesto, session_id):
         # Nada rastreado neste pedido: nada a avisar, e a home diz que nao foi verificado.
-        return _untracked(payload, session_id, notifier)
+        solto = _untracked(payload, session_id, notifier)
+        if not solto.response:
+            _offer_suggestions(store, session_id, publisher)
+        return solto
 
     # Só para a auditoria: quem garante que a sessão termina é o limite de devoluções sem progresso.
     reentrante = bool(payload.get("stop_hook_active"))
@@ -518,6 +551,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
                                              "collection failed: {tipo}: {erro}",
                                              tipo=type(erro).__name__, erro=erro),))
 
+    manifesto = _record_tests(store, session_id, manifesto, evidencia)
     marca = _progress_mark(manifesto, evidencia)
     parado = manifesto.progress == marca
     veredito = cc.verify(manifesto, evidencia,
@@ -607,11 +641,8 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     # A tela de sugestões vem DEPOIS da conclusão: primeiro você fica sabendo que o trabalho
     # autorizado acabou, depois decide sobre o que está fora dele. A ordem inversa faria a
     # pergunta chegar antes da resposta que a motiva.
-    if veredito.state == cc.COMPLETED_PENDING_SUGGESTIONS:
-        try:
-            (publisher or _default_publisher)(store.load(session_id) or manifesto)
-        except Exception:
-            pass
+    if veredito.is_success():
+        _offer_suggestions(store, session_id, publisher)
 
     # Fechamento LÓGICO da execução. Sem isto nada nunca fecha: todo manifesto ficaria `ACTIVE`
     # para sempre, `prune` recusaria removê-lo — corretamente — e os arquivos só acumulariam.

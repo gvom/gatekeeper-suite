@@ -25,6 +25,20 @@ TEXTO = (
 )
 
 
-def session_context() -> str:
+
+def session_context(session_id: str = "") -> str:
     """Texto para o `additionalContext` do `SessionStart`."""
-    return TEXTO
+    if not session_id:
+        return TEXTO
+    from .i18n import tr
+    from .paths import suite_dir
+    return TEXTO + " " + tr(
+        "Melhoria fora do que foi pedido: nao execute nem pergunte em prosa; registre num comando so para "
+        "isso, no maximo tres por pedido e so o que vale a pena: {cli} manifest suggest --session {s} "
+        "--title \"<o que seria feito>\" --why \"<motivo>\" --risk <baixo|medio|alto> --effort <tempo>. O dono "
+        "decide depois, e a aprovacao chega a voce como pedido dele.",
+        "An improvement outside the request: do not do it nor ask about it in prose; record it in a command of "
+        "its own, at most three per request and only what is worth it: {cli} manifest suggest --session {s} "
+        "--title \"<what would be done>\" --why \"<reason>\" --risk <low|medium|high> --effort <time>. The owner "
+        "decides later, and the approval reaches you as their request.",
+        cli=f'python "{(suite_dir() / "suite_cli.py").as_posix()}"', s=session_id)

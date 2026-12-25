@@ -19,12 +19,19 @@ except Exception:
     pass
 
 
-def _linked_context() -> str:
-    """Pares, papéis e pedidos abertos desta sessão; vazio sem vínculo."""
+def _session_id() -> str:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        return str(payload.get("session_id") or "")
+    except Exception:
+        return ""
+
+
+def _linked_context(session_id: str) -> str:
+    """Pares, papéis e pedidos abertos desta sessão; vazio sem vínculo."""
+    try:
         from suite_core.link_context import session_start
-        return session_start(str(payload.get("session_id") or ""))
+        return session_start(session_id)
     except Exception:
         return ""
 
@@ -61,7 +68,8 @@ def main() -> int:
         if unattended():
             return 0  # a instrucao fala com o agente do dono
         from suite_core.instructions import session_context
-        contexto = "\n\n".join(t for t in (session_context(), _linked_context()) if t)
+        sessao = _session_id()
+        contexto = "\n\n".join(t for t in (session_context(sessao), _linked_context(sessao)) if t)
         # `ensure_ascii=True`: este stdout é lido como JSON e o console do Windows é cp1252. O texto
         # da instrução é ASCII de propósito, mas escapar é o que garante que continue saindo caso
         # alguém acrescente um acento depois.

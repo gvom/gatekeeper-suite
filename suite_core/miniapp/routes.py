@@ -241,7 +241,20 @@ def pending(verified, body: dict) -> Tuple[int, dict]:
     abertos = answerable(inbox.list_open())
     cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", ""), "label": c.get("label", "")}
              for c in abertos]
-    return 200, {"ok": True, "cards": cards}
+    from .. import suggestions
+    return 200, {"ok": True, "cards": cards + suggestions.cards()}
+
+
+ROUTE_SUGGESTIONS_PREFIX = ROUTE_PREFIX + "suggestions/"
+
+
+def suggestion_decide(verified, body: dict, session_id: str):
+    """POST suggestions/<sessão>: `{"id", "value": run|defer|reject}`. Executar manda à sessão."""
+    from .. import suggestions
+    ok, codigo = suggestions.resolve(session_id, [str(body.get("id") or "")], str(body.get("value") or ""),
+                                     actor=str(verified.user_id))
+    return (200 if ok else {"bad_answer": 400, "no_key": 503, "write_failed": 503}.get(codigo, 409)), \
+        {"ok": ok, "code": codigo}
 
 
 ROUTE_SESSIONS = ROUTE_PREFIX + "sessions"
@@ -474,6 +487,7 @@ def register_all(server, *, authorized_chat_id: str) -> None:
     server.add_prefix_route("POST", ROUTE_CARDS_ANSWER_PREFIX, card_answer)
     server.add_prefix_route("POST", ROUTE_CARDS_ACTION_PREFIX, card_action)
     server.add_route("GET", ROUTE_PENDING, pending)
+    server.add_prefix_route("POST", ROUTE_SUGGESTIONS_PREFIX, suggestion_decide)
     server.add_route("GET", ROUTE_SESSIONS, sessions)
     server.add_route("GET", ROUTE_DASHBOARD, dashboard)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PAUSE_PREFIX, sessions_pause)
