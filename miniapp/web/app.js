@@ -136,8 +136,6 @@
         { t: 'line', a: { x1: 19, y1: 5, x2: 5, y2: 19 } }],
     'help-circle': [{ t: 'circle', a: { cx: 12, cy: 10, r: 7 } },
                     { t: 'line', a: { x1: 12, y1: 18, x2: 12, y2: 18.01 } }],
-    'arrow-up': [{ t: 'polyline', a: { points: '6,15 12,9 18,15' } },
-                 { t: 'line', a: { x1: 12, y1: 9, x2: 12, y2: 20 } }],
     'arrow-down': [{ t: 'polyline', a: { points: '6,9 12,15 18,9' } },
                    { t: 'line', a: { x1: 12, y1: 4, x2: 12, y2: 15 } }],
     lock: [{ t: 'rect', a: { x: 5, y: 11, width: 14, height: 10, rx: 2 } },
@@ -821,7 +819,6 @@
   // Rodada 5: "home" virou o dashboard de uso/sessoes; "actions" (as decisoes pendentes que
   // costumavam morar na Home) ganha aba propria.
   var NAV_SCREENS = ['home', 'actions', 'status', 'config'];
-  var TABS = ['home', 'actions', 'status', 'config'];
   // Fase 8 do redesign (Rodada 2): icone por aba — status/config reaproveitam icones ja usados
   // em outro contexto (shield no titulo de permission, edit em "Modificar" plano); sempre
   // acompanhados do rotulo (iconLabel), entao a reutilizacao nao gera ambiguidade. Rodada 5:
@@ -849,7 +846,7 @@
     if (NAV_SCREENS.indexOf(activeScreen) === -1) { nav.hidden = true; return; }
     clear(nav);
     nav.hidden = false;
-    TABS.forEach(function (name, i) {
+    NAV_SCREENS.forEach(function (name, i) {
       // Rodada 10: botão central "+" (sessão nova), elevado acima da barra, entre Ações e Status.
       if (i === 2) nav.appendChild(fabButton());
       var btn = iconLabel('button', TAB_ICONS[name] || name, L[name] || name);

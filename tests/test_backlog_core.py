@@ -528,6 +528,27 @@ class UpdateAndMigrationTests(unittest.TestCase):
         self.assertTrue(info.update_available)
         self.assertEqual(info.latest, "2.1.0")
 
+    def test_settings_env_prefers_the_vault_and_exposes_nothing(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import suite_cli
+        from suite_core.miniapp import routes_read
+        from suite_core.secrets import settings_env_with_secrets
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": temp}):
+            path = Path(temp) / "settings.json"
+            self.assertEqual(settings_env_with_secrets(), {})
+            path.write_text(json.dumps({"env": {"OPENAI_API_KEY": "old", "N": 3}}), encoding="utf-8")
+            SecretStore().write({"OPENAI_API_KEY": "from-vault"})
+            before, output = path.read_bytes(), io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                values = settings_env_with_secrets()
+            self.assertEqual(values, {"OPENAI_API_KEY": "from-vault", "N": "3"})
+            self.assertEqual((output.getvalue(), path.read_bytes()), ("", before))
+            self.assertEqual(suite_cli._settings_env(), values)
+            self.assertEqual(routes_read._settings_env(), values)
+
     def test_migration_moves_secrets_out_of_settings(self):
         from pathlib import Path
         from suite_core.migrations import migrate_installation

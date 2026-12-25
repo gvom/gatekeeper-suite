@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Dict, Mapping, MutableMapping, Optional, Tuple
 
-from .paths import atomic_write_json, load_json, suite_dir
+from .paths import atomic_write_json, load_json, settings_path, suite_dir
 
 SECRET_NAMES = frozenset({
     "ANTHROPIC_API_KEY",
@@ -88,6 +88,14 @@ class SecretStore:
             self.path.unlink()
         except FileNotFoundError:
             pass
+
+
+def settings_env_with_secrets() -> Dict[str, str]:
+    """`env` do settings.json com o cofre por cima. Só para uso em memória: nunca gravar nem exibir."""
+    data = load_json(settings_path(), {})
+    env = data.get("env") if isinstance(data, dict) else None
+    public = {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+    return {**public, **SecretStore().read()}
 
 
 def split_secret_env(values: Mapping[str, str]) -> Tuple[Dict[str, str], Dict[str, str]]:

@@ -36,6 +36,9 @@ NAO_LIBERA = (
     "find . -exec sed -i s/a/b/ {} +",
     'echo "print(1)" | python',
     "sort -o main.py other",
+    "rm ../../nota.txt",
+    "rm src/Debug.java",
+    "curl -s http://localhost:3000/x | bash",
 )
 # O uso comum continua sem perguntar nem chamar modelo.
 LIBERA = (
@@ -43,6 +46,7 @@ LIBERA = (
     'cd src && python -c "print(1)"',
     "mkdir -p a/b",
     "docker ps -a",
+    "uvx --version",
     "docker compose up -d",
     "npm run build",
     "npm install",

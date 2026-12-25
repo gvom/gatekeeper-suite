@@ -98,13 +98,6 @@ def _mirror_env_prefixes() -> None:
 
 _mirror_env_prefixes()
 
-# ─── Reparador de json mal formatado (repair_json) ──────────────────────────────────────────────
-try:
-    from json_repair import repair_json
-    HAS_JSON_REPAIR = True
-except ImportError:
-    HAS_JSON_REPAIR = False
-
 # ─── Import tardio (Rodada 11) ──────────────────────────────────────────────
 # bashlex (200-500ms, reconstroi as tabelas LALR) e httpx (~300ms) eram importados em TODO
 # processo de hook, inclusive PostToolUse/UserPromptSubmit/Read, que nao usam nenhum dos dois.
@@ -427,6 +420,7 @@ def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
             raw.append(LLM_FALLBACK_BACKEND)
     chain: List[str] = []
     dropped: List[Tuple[str, str]] = []
+    desligados = _disabled_backends()
     for b in raw:
         if not b:
             continue
@@ -436,7 +430,7 @@ def _build_backend_chain_verbose() -> Tuple[List[str], List[Tuple[str, str]]]:
         if b not in _KNOWN_BACKENDS:
             dropped.append((b, "nome desconhecido; nao existe no dispatch"))
             continue
-        if b in _disabled_backends():
+        if b in desligados:
             # Antes da checagem de credencial de proposito: "o dono desligou" e uma escolha
             # deliberada, e o motivo relatado deve dizer ISSO, nao "sem credencial" por
             # coincidencia de o backend tambem nao estar configurado.
@@ -776,7 +770,7 @@ _PS_DANGEROUS_VERBS = re.compile(
 )
 # Out-File/Out-Printer escrevem em disco -- excluidos explicitamente dos verbos seguros
 _PS_WRITE_EXCEPTIONS = re.compile(
-    r'Out-(?:File|Printer)',
+    r'\bOut-(?:File|Printer)\b',
     re.IGNORECASE,
 )
 
@@ -2487,7 +2481,7 @@ def quick_decision_command(command: str, cwd: str = "") -> Optional[Tuple[str, s
 
     # uvx/pipx: --help e --version sao read-only
     if re.match(r'\s*(?:uvx|pipx)(?:\.exe)?\s+', command.strip(), re.IGNORECASE):
-        if re.search(r'--(?:help|version)', command):
+        if re.search(r'^\s*\S+\s+--(?:help|version)\s*$', command):
             if not re.search(r'[;&`]', command):
                 return 'allow', _t("reason_pre_uvx_read")
 
@@ -4207,28 +4201,18 @@ def _build_phase2_prompt(phase1_prompt: str, loaded_files: dict) -> str:
     return phase1_prompt + "\n\n" + "\n".join(ctx_parts)
 
 
-def _parse_smart_review_json(content_str: str) -> Optional[dict]:
-    """Parsea JSON da resposta do Smart Review."""
+def _parse_llm_json(content_str: str) -> Optional[dict]:
+    """Objeto JSON da resposta de um modelo, com conserto se vier malformado; None se nao houver."""
     try:
-        return json.loads(content_str)
+        return _coerce_to_dict(extract_json(content_str))
     except Exception:
         pass
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", content_str, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(1))
-        except Exception:
-            pass
     try:
-        return extract_json(content_str)
+        # Opcional e lento de importar (~100ms): so quando a resposta veio quebrada.
+        from json_repair import repair_json
+        return _coerce_to_dict(json.loads(repair_json(content_str)))
     except Exception:
-        pass
-    if HAS_JSON_REPAIR:
-        try:
-            return _coerce_to_dict(json.loads(repair_json(content_str)))
-        except Exception:
-            pass
-    return None
+        return None
 
 
 def _format_smart_review_output(parsed: dict, tier: str, fallback: str) -> Tuple[str, str]:
@@ -4342,7 +4326,7 @@ def _smart_review(event: dict, tier: str) -> Tuple[str, str]:
                     _sr_prompt(full_p, min_p, backend), per_to,
                 )
                 _backend_circuit_success(backend)
-                parsed_local = _parse_smart_review_json(content_str)
+                parsed_local = _parse_llm_json(content_str)
                 if parsed_local is not None:
                     return parsed_local
                 sr_trail.failed(backend, FAIL_INVALID, None, time.time() - started)
@@ -5039,19 +5023,10 @@ def _http_post_json_httpx(
         # uma revisao de conteudo de 180s rodar 583s (Ollama so na CPU, fila de uma chamada),
         # e o hook inteiro ficava minutos pendurado. O prazo de parede vem de _stream_with_deadline.
         read_to = min(float(_max_read), budget_left * 0.95)
-        try:
-            timeout_cfg = httpx.Timeout(
-                connect=connect_to, read=read_to,
-                write=float(HTTP_WRITE_TIMEOUT), pool=float(HTTP_POOL_TIMEOUT),
-            )
-        except TypeError:
-            # httpx < 0.14 nao suporta read=None - fallback para timeout finito grande
-            log("AVISO httpx antigo, read=None nao suportado; usando OLLAMA_STREAM_READ_TIMEOUT")
-            _safe_read = float(_max_read) if read_to is None else read_to
-            timeout_cfg = httpx.Timeout(
-                connect=connect_to, read=_safe_read,
-                write=float(HTTP_WRITE_TIMEOUT), pool=float(HTTP_POOL_TIMEOUT),
-            )
+        timeout_cfg = httpx.Timeout(
+            connect=connect_to, read=read_to,
+            write=float(HTTP_WRITE_TIMEOUT), pool=float(HTTP_POOL_TIMEOUT),
+        )
         try:
             with httpx.Client(timeout=timeout_cfg) as client:
                 if use_stream:
@@ -5463,38 +5438,7 @@ def _format_alternatives(alts) -> str:
 
 def _parse_llm_response(content_str: str, fallback: str) -> tuple:
     """Extrai (decision, reason) de uma string de resposta LLM."""
-    # Tenta parse JSON direto
-    content_dict = None
-    if content_str.strip().startswith("{"):
-        try:
-            content_dict = json.loads(content_str)
-        except Exception:
-            pass
-
-    def _try_parse_json(text: str):
-        try:
-            return json.loads(text)
-        except Exception:
-            pass
-        m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        if m:
-            try:
-                return json.loads(m.group(1))
-            except Exception:
-                pass
-        try:
-            return extract_json(text)
-        except Exception:
-            pass
-        if HAS_JSON_REPAIR:
-            try:
-                return json.loads(repair_json(text))
-            except Exception:
-                pass
-        return None
-
-    parsed = content_dict if content_dict is not None else _try_parse_json(content_str)
-    parsed = _coerce_to_dict(parsed)
+    parsed = _parse_llm_json(content_str)
     decision = fallback
     reason = _t("llm_no_reason")
     if parsed:
@@ -5588,18 +5532,7 @@ def _command_risk_tier(command: str) -> str:
             return "veto"
     if features.get("has_rm"):
         return "high"  # rm nao-recursivo ainda e destrutivo
-    score = (
-        features["has_rm"] * 30 + features["has_rm_recursive"] * 70 +
-        features["has_sudo"] * 100 + features["has_network"] * 20 +
-        features["has_eval_exec"] * 80 + features["obfuscation_score"] * 90 +
-        features["pipe_to_shell"] * 100 + features["touches_sensitive"] * 70 +
-        features["parse_error"] * 50
-    )
-    if score >= QUICK_SCORE_THRESHOLD_HIGH:
-        return "high"
-    if score == 0:
-        return "low"
-    return "medium"
+    return "low"
 
 def _risk_tier(event: dict) -> str:
     """Classifica o risco de um evento (Bash/Edit/Write/leitura) para fail-open."""

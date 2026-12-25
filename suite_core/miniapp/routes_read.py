@@ -61,16 +61,8 @@ ROUTE_PROVIDERS_PREFIX = ROUTE_PREFIX + "providers/"
 
 
 def _settings_env() -> dict:
-    """Mesmo monte de `_settings_env()` do CLI (`suite_cli.py`) -- replicado aqui em vez de
-    importado pra nao inverter a direcao de dependencia (suite_cli.py importa de suite_core, nao
-    o contrario)."""
-    from ..paths import load_json, settings_path
-    from ..secrets import SecretStore
-    dados = load_json(settings_path(), {})
-    env = dados.get("env", {}) if isinstance(dados, dict) else {}
-    valores = {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
-    valores.update(SecretStore().read())
-    return valores
+    from ..secrets import settings_env_with_secrets
+    return settings_env_with_secrets()
 
 
 def providers_models(verified, corpo: dict, backend: str) -> Tuple[int, dict]:

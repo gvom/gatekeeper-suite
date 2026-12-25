@@ -112,11 +112,8 @@ def command_rollback(args: argparse.Namespace) -> int:
 
 
 def _settings_env() -> dict[str, str]:
-    data = load_json(settings_path(), {})
-    env = data.get("env", {}) if isinstance(data, dict) else {}
-    values = {str(key): str(value) for key, value in env.items()} if isinstance(env, dict) else {}
-    values.update(SecretStore().read())
-    return values
+    from suite_core.secrets import settings_env_with_secrets
+    return settings_env_with_secrets()
 
 
 def _enabled_components() -> tuple[str, ...]:
