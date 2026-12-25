@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The approval card shows what an edit changes,** in the chat and, in colour, in the Mini App.
+- **Deny sits next to Allow** and needs no confirmation; after a decision the Mini App shows the next requests.
+- **Installation backups, logs and telemetry have a size limit.**
+- **`explain` says what each autonomous mode does;** `decisions` works without `GATEKEEPER_TRACE`.
+- **Governor presets set the 5-hour and weekly limits,** which the old presets did not change.
+- **Secrets are masked in every call to an external model;** an invalid setting or a failed load no longer lets a
+  call through unanalysed; the governor no longer runs `claude update`.
 - **Side panel in Claude Code (`/gatekeeper`).** Home and Settings, native elements, minimized to one line above
   the prompt. It talks to a local API on its own port, signed with the suite key, and changes only notification,
   language and mirroring settings. The reason for a permission also shows above the terminal prompt.

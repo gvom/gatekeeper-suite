@@ -108,3 +108,4 @@ Ler o registro relevante **antes** de mexer na área que ele cobre.
 | GATE-20261223-25 | Resolução de conflito bloqueada | implementado; gate ao vivo pendente | [classificador-GATE-20261223-25-resolucao-de-conflito.md](classificador-GATE-20261223-25-resolucao-de-conflito.md) |
 | GATE-20261223-26 | Bot inalcançável vai direto ao terminal | implementado; gate ao vivo pendente | [remoto-GATE-20261223-26-alcance-do-bot.md](remoto-GATE-20261223-26-alcance-do-bot.md) |
 | GATE-20261223-27 | Autônomo total sem pedidos ao dono | implementado; gate ao vivo pendente | [autonomo-GATE-20261223-27-total-sem-pedidos.md](autonomo-GATE-20261223-27-total-sem-pedidos.md) |
+| GATE-20261225-00 | Auditoria do produto: plano e tickets | em andamento; nada instalado | [auditoria-GATE-20261225-00-plano-e-tickets.md](auditoria-GATE-20261225-00-plano-e-tickets.md) |
