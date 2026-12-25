@@ -10,6 +10,10 @@ from typing import Optional
 from .paths import atomic_write_json, load_json, suite_dir
 
 
+OFF, SOUND, SILENT, HOLD = "off", "sound", "silent", "hold"
+SUGGESTIONS_EVENT = "suggestions"
+
+
 @dataclass(frozen=True)
 class NotificationPreferences:
     pause: bool = True
@@ -84,11 +88,20 @@ class NotificationPreferences:
         return hour >= self.quiet_start or hour < self.quiet_end
 
     def allows(self, event: str, *, critical: bool = False) -> bool:
-        if critical:
-            return True
-        if self.in_quiet_hours():
-            return False
-        return bool(getattr(self, event, True))
+        """O dono quer este aviso? O horário é outra pergunta: ver `delivery`."""
+        return critical or bool(getattr(self, event, True))
+
+    def delivery(self, event: str, *, critical: bool = False, now: Optional[datetime] = None) -> str:
+        """Como entregar: OFF, SOUND, SILENT ou HOLD (guardar para o resumo).
+
+        O que espera resposta (`critical`) nunca é guardado. Silêncio o dia inteiro não tem hora de
+        entregar o resumo, então ali o aviso sai na hora, sem som.
+        """
+        if not self.allows(event, critical=critical):
+            return OFF
+        if not self.in_quiet_hours(now):
+            return SOUND
+        return SILENT if critical or self.quiet_start == self.quiet_end else HOLD
 
 
 _FIELD_OF = {"GATEKEEPER_NOTIFY_QUIET_START": "quietStart", "GATEKEEPER_NOTIFY_QUIET_END": "quietEnd"}
@@ -118,3 +131,10 @@ class NotificationPreferenceStore:
 
     def save(self, preferences: NotificationPreferences) -> None:
         atomic_write_json(self.path, preferences.to_dict(), mode=0o600)
+
+
+def quiet_now() -> bool:
+    try:
+        return NotificationPreferenceStore().load().in_quiet_hours()
+    except Exception:
+        return False

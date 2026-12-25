@@ -811,6 +811,14 @@ class Monitor:
         except Exception as erro:
             _log(self._config, f"[MANIFEST] watchdog de inatividade falhou ({type(erro).__name__})")
 
+    def _send_morning_digest(self) -> None:
+        try:
+            # Relidas a cada volta: o dono muda o horário com o monitor no ar.
+            self._remote.reload_preferences()
+            self._remote.send_digest()
+        except Exception as erro:
+            _log(self._config, f"[DIGEST] resumo falhou ({type(erro).__name__})")
+
     def _clean_up_daily(self) -> None:
         try:
             from suite_core import housekeeping
@@ -854,6 +862,7 @@ class Monitor:
         self._notice_idle_runs()
         self._check_for_updates()
         self._clean_up_daily()
+        self._send_morning_digest()
         if not governor_enabled():
             self._stand_down()
             return

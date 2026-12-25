@@ -197,140 +197,20 @@ class CoreBacklogTest(unittest.TestCase):
         self.assertTrue(bridge.notify("resume", event="resume"))
         self.assertEqual(len(calls), 1)
 
-    # Every anchor the hardener requires must be present: it refuses to patch a drifted
-    # source rather than silently skipping an injection.
-    HARDENER_SOURCE = r'''import os
-def _ensure_httpx():
-    try:
-        import httpx as _h
-        return _h, True
-    except ImportError:
-        pass
-    import subprocess as _sp
-    _sp.run(["pip", "install", "httpx"])
-    return None, False
-httpx, HAS_HTTPX = _ensure_httpx()
-def _gatekeeper_config_dir() -> str:
-    override = os.getenv("CLAUDE_CONFIG_DIR")
-    base = os.path.expanduser(override) if override else os.path.expanduser("~/.claude")
-    return os.path.abspath(base)
-
-
-def _gatekeeper_path(name: str) -> str:
-    return os.path.join(_gatekeeper_config_dir(), name)
-
-
-HOOK_VERSION      = "8.2"
-LOG_FILE = _gatekeeper_path("gatekeeper.log")
-SESSION_FILE = _gatekeeper_path("gatekeeper_session.json")
-CACHE_FILE = _gatekeeper_path("gatekeeper_cache.json")
-REMOTE_ASK_FILE = _gatekeeper_path("gatekeeper_remote_asks.json")
-_FAILOPEN_STATE = _gatekeeper_path("gatekeeper_failopen.json")
-_HTTP_CACHE_PATH = _gatekeeper_path("gatekeeper_http_cache.json")
-_SECRET_KEY_FILE = _gatekeeper_path("gatekeeper_secret.key")
-SENSITIVE_STATE = (
-    re.compile(r'(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb|remote_asks)', re.IGNORECASE),
-)
-GIT_READ_ONLY = {
-    "status",
-    "add",
-}
-def _status_report(event):
-    lines = ["status"]
-    return "\n".join(lines)
-def _is_autonomous(session_id, data=None):
-    if not session_id:
-        return False
-    return True
-def _auto_floor(session_id="", data=None):
-    val = data.get("auto_floor") if isinstance(data, dict) else None
-    return val or "strict"
-def _provider_fixture(body):
-    log(f"Ollama raw (stream): {body[:200]}")
-def smart_review(event):
-    # Sem `backend` no escopo: e exatamente a funcao onde a injecao por backend produzia
-    # NameError, e o fixture existe para provar que o hardener nao a alcanca.
-    def _call_sr(full_p, min_p):
-        try:
-            content_str = _dispatch_backend(LLM_BACKEND, full_p, min_p, 30)
-        except Exception:
-            return None
-def _backend_circuit_is_open(backend: str) -> bool:
-    return False
-def _backend_circuit_success(backend: str) -> None:
-    pass
-def _backend_circuit_failure(backend: str) -> None:
-    pass
-def query_llm(event):
-    chain = ["ollama"]
-    deadline = time.time() + 10
-    _chain = [backend for backend in chain if not _backend_circuit_is_open(backend)]
-    for backend in _chain:
-        _backend_started_at = time.time()
-        remaining = deadline - time.time()
-        try:
-            content_str = "{}"
-            _backend_circuit_success(backend)
-            decision, reason = _parse_llm_response(content_str, _fallback)
-            globals()["_GATEKEEPER_LAST_BACKEND"] = backend
-            return decision, f"[{backend}] {reason}"
-        except Exception:
-            _backend_circuit_failure(backend)
-def main():
-    decision = "allow"
-    try:
-        raw = sys.stdin.buffer.read()
-        event = json.loads(raw.decode("utf-8", errors="replace"))
-    except Exception:
-        sys.exit(0)
-    try:
-        record_decision(event, decision)
-    except Exception:
-        pass
-
-# ─── CLI (toggle mid-sessao, sem stdin) ──────────────────────────────────────
-def _apply_autonomous(sid, sub, floor=None):
-    return "ok"
-'''
-    def test_gatekeeper_hardener_removes_runtime_pip_and_requires_config_dir_paths(self):
-        # The hardener used to rewrite eight `~/.claude/...` literals itself, with blind
-        # `str.replace` calls, so the repo source kept writing to the home directory when
-        # run directly. Resolution now lives in the source and the hardener only verifies it.
-        hardened = harden_text(self.HARDENER_SOURCE)
-        self.assertNotIn('"pip", "install"', hardened)
-        self.assertIn("CLAUDE_CONFIG_DIR", hardened)
-        self.assertEqual(hardened.count("def _gatekeeper_config_dir"), 1)
-        with self.assertRaises(RuntimeError):
-            harden_text(self.HARDENER_SOURCE.replace(
-                '_gatekeeper_path("gatekeeper_cache.json")',
-                'os.path.expanduser("~/.claude/gatekeeper_cache.json")'))
-        self.assertIn("load_secrets_into_environ", hardened)
-        self.assertIn("project_floor", hardened)
-        self.assertNotIn("Ollama raw (stream)", hardened)
-        self.assertIn("ollama stream response received", hardened)
-        self.assertIn("_backend_circuit_is_open", hardened)
-        readonly = hardened.split("GIT_READ_ONLY", 1)[1]
-        self.assertNotIn('"add"', readonly)
-        self.assertEqual(harden_text(hardened), hardened)
-        # The per-backend breaker belongs to the chain loop; _call_sr has no `backend`
-        # variable, so patching it there would raise NameError at runtime.
-        smart_review, chain = hardened.split("def query_llm(", 1)
-        self.assertNotIn("_backend_circuit_success(backend)", smart_review)
-        self.assertIn("_backend_circuit_success(backend)", chain)
-        self.assertIn("_backend_circuit_failure(backend)", chain)
-        # Anchored injections that used to be skipped in silence.
-        self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', hardened)
-        self.assertIn("_gatekeeper_remote_ask_impl = remote_ask", hardened)
-
-    def test_gatekeeper_hardener_fails_loudly_on_a_drifted_anchor(self):
-        # A drifted anchor must raise instead of degrading silently: that is how the
-        # GATEKEEPER_PROJECT_CWD setter went missing from the installed copy.
-        drifted = self.HARDENER_SOURCE.replace(
-            'event = json.loads(raw.decode("utf-8", errors="replace"))',
-            "event = json.loads(raw)",
-        )
-        with self.assertRaises(RuntimeError):
-            harden_text(drifted)
+    def test_installation_refuses_a_guard_that_lost_a_guarantee(self):
+        from scripts.harden_gatekeeper import REQUIRED, STATE_FILES
+        source = (Path(__file__).resolve().parent.parent / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
+        self.assertEqual(harden_text(source), source)
+        for needle, _why in REQUIRED:
+            with self.subTest(needle=needle), self.assertRaises(RuntimeError):
+                harden_text(source.replace(needle, "gone"))
+        for name in STATE_FILES:
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                harden_text(source.replace(f'_gatekeeper_path("{name}")', repr(name)))
+        for bad in ('run(["pip", "install", "x"])', 'log(f"Ollama raw: {body[:200]}")',
+                    'x = os.path.expanduser("~/.claude/a")', 'GIT_READ_ONLY = {"status", "add"}'):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                harden_text(source + "\n" + bad + "\n")
 
 
 if __name__ == "__main__":

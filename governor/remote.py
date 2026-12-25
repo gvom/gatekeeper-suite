@@ -8,9 +8,9 @@ import sys
 import time
 from typing import Callable, Mapping, Optional, Sequence, Tuple
 
-from suite_core.notifications import NotificationPreferenceStore
+from suite_core.notifications import HOLD, OFF, SOUND, SUGGESTIONS_EVENT, NotificationPreferenceStore
 from suite_core.locks import FileLease
-from suite_core import ask_registry, i18n, stale_buttons
+from suite_core import ask_registry, i18n, quiet_digest, stale_buttons
 from suite_core.remote import polls_directly, telegram_api, telegram_consumer
 from suite_core import remote as _remote_pkg
 from .config import GovernorConfig, load_config
@@ -126,6 +126,9 @@ class RemoteInteractionBridge:
     def enabled(self) -> bool:
         return bool(self._enabled and self._chat_id)
 
+    def reload_preferences(self) -> None:
+        self._preferences = NotificationPreferenceStore().load()
+
     def _get_transport(self) -> Optional[Transport]:
         if self._transport is None:
             self._transport = _lazy_transport()
@@ -137,8 +140,50 @@ class RemoteInteractionBridge:
         # mediu 6 de 24 conclusões entregues e zero telemetria — o `except Exception: False`
         # apagava a diferença entre "desligado por escolha" (as duas primeiras saídas, sem
         # traço de propósito) e "quis enviar e não consegui" (as de baixo, agora rastreadas).
-        if not self.enabled or not self._preferences.allows(event, critical=critical):
+        if not self.enabled:
             return False
+        entrega = self._preferences.delivery(event, critical=critical)
+        if entrega == OFF:
+            return False
+        if entrega == HOLD and quiet_digest.add(event, text):
+            return True
+        if entrega == SOUND:
+            self.send_digest()
+        return self._send(text, event, reply_markup)
+
+    def send_digest(self) -> bool:
+        """Entrega o que ficou guardado no silêncio. Chamado fora dele, pelo monitor e por `notify`."""
+        if not self.enabled or self._preferences.in_quiet_hours():
+            return False
+        itens = quiet_digest.take()
+        if not itens:
+            return False
+        cards = [i for i in itens if i.get("event") == SUGGESTIONS_EVENT]
+        avisos = [i for i in itens if i not in cards]
+        if avisos and not self._send(quiet_digest.render(avisos), "digest", miniapp_notify_row("status")):
+            quiet_digest.put_back(itens)
+            return False
+        for card in cards:
+            recente = time.time() - float(card.get("ts") or 0) < 86400
+            if not self._publish_held_suggestions(str(card.get("session") or "")) and recente:
+                quiet_digest.put_back([card])
+        return True
+
+    def _publish_held_suggestions(self, session_id: str) -> bool:
+        """False se não deu para tentar: aí o cartão volta para a fila."""
+        try:
+            from suite_core.run_manifest import ManifestStore
+            from .suggestion_ui import SuggestionSession
+            transporte = self._get_transport()
+            if transporte is not None:
+                loja = ManifestStore()
+                SuggestionSession(self._chat_id, transporte, store=loja).publish(loja.load(session_id))
+                return True
+        except Exception as erro:
+            _trace_notify_failure(SUGGESTIONS_EVENT, type(erro).__name__)
+        return False
+
+    def _send(self, text: str, event: str, reply_markup: Optional[dict]) -> bool:
         transport = self._get_transport()
         if not transport:
             _trace_notify_failure(event, "no_transport")

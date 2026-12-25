@@ -350,11 +350,13 @@ HELP_EN: Dict[str, str] = {
         "out by returning to the terminal. A skill that merely writes the plan file "
         "emits no event: use /plan to guarantee the notice.",
     "GATEKEEPER_NOTIFY_QUIET_END":
-        "Hour (0-23) when the notification quiet window ends. Empty disables the "
-        "window.",
+        "Hour (0-23) when quiet hours end and the summary of what was held arrives. Same as the "
+        "start hour means quiet all day: everything arrives right away, without sound. Empty "
+        "disables it.",
     "GATEKEEPER_NOTIFY_QUIET_START":
-        "Hour (0-23) when the quiet window starts: governor notifications stop being "
-        "sent until the end hour. Empty disables the window.",
+        "Hour (0-23) when quiet hours start. During them, whatever waits for your answer "
+        "(permission, question, plan) arrives without sound, and other notices and suggestions are "
+        "held for a summary at the end hour. Empty disables it.",
     "GATEKEEPER_NOTIFY_RECOVERY":
         "Notifies when an interrupted session can be resumed. Disabling does not lose "
         "the recovery record, only the reminder.",
@@ -404,7 +406,7 @@ HELP_EN: Dict[str, str] = {
         "skipped and the decision move to the next; raising can consume the total "
         "budget before the chain ends.",
     "GATEKEEPER_PROJECT_CWD":
-        "Project directory, injected on every event by the hardener. It is what lets "
+        "Project directory, recorded on every event by the guardian. It is what lets "
         "the per-project policy be read from the right place. Do not edit by hand.",
     "GATEKEEPER_QUESTION_CONTEXT_CHARS":
         "How many characters of the text PRECEDING a multiple-choice question travel "

@@ -26,7 +26,8 @@ import secrets
 import time
 from typing import Callable, List, Optional, Tuple
 
-from suite_core import suggestions
+from suite_core import quiet_digest, suggestions
+from suite_core.notifications import HOLD, SUGGESTIONS_EVENT, NotificationPreferenceStore
 from suite_core.paths import atomic_write_json, load_json, suite_dir
 from suite_core.run_manifest import ManifestStore, RunManifest, Suggestion
 
@@ -175,6 +176,8 @@ class SuggestionSession:
         pendentes = manifest.pending_suggestions()
         if not pendentes:
             return False
+        if self._held(manifest.session_id, len(pendentes)):
+            return False
         chave = pending_key(pendentes)
         if not self._store.claim_notification(manifest.session_id, chave):
             return False
@@ -198,6 +201,12 @@ class SuggestionSession:
         self.message_id = resultado.get("message_id")
         self._save()
         return True
+
+    @staticmethod
+    def _held(session_id: str, quantas: int) -> bool:
+        """No silêncio a tela fica para o resumo; a reivindicação não é gasta."""
+        entrega = NotificationPreferenceStore().load().delivery(SUGGESTIONS_EVENT)
+        return entrega == HOLD and quiet_digest.add(SUGGESTIONS_EVENT, str(quantas), session_id)
 
     # ── callbacks ────────────────────────────────────────────────────────────
     def handle_callback(self, query: dict) -> None:

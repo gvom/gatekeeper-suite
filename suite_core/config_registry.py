@@ -10,7 +10,7 @@ dois pontos medidos:
 
   * `load_secrets_into_environ` usa `setdefault`, então uma chave presente no `env` do
     settings.json **sombreia** o cofre de segredos;
-  * a política de projeto, injetada pelo hardener em `_auto_floor`, **sobrescreve** o piso
+  * a política de projeto, aplicada pelo guardião em `_auto_floor`, **sobrescreve** o piso
     gravado na sessão.
 
 E acima de tudo isso está o ambiente do processo: uma variável exportada no shell vence o
@@ -289,7 +289,7 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GATEKEEPER_REVIEW_CHILD", "guardiao", "text", "",
        "Marcador interno: 1 no processo que a revisão de planos abre.", sensitivity="critical"),
     _s("GATEKEEPER_PROJECT_CWD", "guardiao", "path", "",
-       "Diretório do projeto, injetado pelo hardener a cada evento."),
+       "Diretório do projeto, anotado pelo guardião a cada evento."),
     # Fase 15 do redesign de UX (Rodada 3): era `text` livre -- o dominio real e so estes dois
     # (confirmado por grep: so `bin/gatekeeper-suite.js` grava "npm", o resto le).
     _s("GATEKEEPER_SUITE_LAUNCHED_BY", "guardiao", "enum", "python",
@@ -772,7 +772,7 @@ def effective(key: str, *, cwd: str = "",
     """Valor em vigor e de onde ele vem. `files` evita reler os arquivos a cada chave (`snapshot`).
 
     A ordem reflete o que foi medido, não o que o docstring de cada leitor promete. O piso é
-    o caso especial: o hardener injeta `project_floor` em `_auto_floor` sobrescrevendo a
+    o caso especial: o guardião aplica `project_floor` em `_auto_floor` sobrescrevendo a
     sessão, então a política de projeto vence.
     """
     setting = SETTINGS.get(key)

@@ -9,7 +9,7 @@ Duas medições que a UI precisa respeitar, e que contrariam a intuição:
 
   * `load_secrets_into_environ` usa `setdefault`, então uma chave no `env` do settings.json
     SOMBREIA o cofre de segredos;
-  * a política de projeto, injetada pelo hardener, SOBRESCREVE o piso da sessão.
+  * a política de projeto, aplicada pelo guardião, SOBRESCREVE o piso da sessão.
 """
 from __future__ import annotations
 

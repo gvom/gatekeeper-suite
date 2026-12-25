@@ -399,14 +399,14 @@ class TestEndurecimentoRecusaRegressao(unittest.TestCase):
         cls.fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
 
     def test_o_arquivo_atual_passa(self):
-        self.hg._check_remote_mode_invariants(self.fonte, self.fonte)
+        self.hg._check_remote_mode_invariants(self.fonte)
 
     def test_harden_text_de_fato_chama_a_invariante(self):
         """A invariante so serve se `harden_text` a chamar — e nada provava isso.
 
         Os outros casos desta classe chamam `_check_remote_mode_invariants` direto, e o executor do
         procedimento passa por `harden_text` um fonte que PASSA. Apagar a linha
-        `_check_remote_mode_invariants(source, updated)` de `harden_text` deixava a suite inteira
+        `_check_remote_mode_invariants(source)` de `harden_text` deixava a suite inteira
         verde e a instalacao sem verificacao nenhuma — o mesmo defeito de proxy, um nivel acima.
         """
         with self.assertRaises(RuntimeError) as ctx:
@@ -423,33 +423,33 @@ class TestEndurecimentoRecusaRegressao(unittest.TestCase):
             with self.subTest(modo=modo):
                 with self.assertRaises(RuntimeError) as ctx:
                     self.hg._check_remote_mode_invariants(
-                self.fonte, self._quebrado(modo))
+                self._quebrado(modo))
                 self.assertIn("despacho sem o modo", str(ctx.exception))
 
     def test_recusa_tg_api_sem_os_tres_parametros(self):
         with self.assertRaises(RuntimeError) as ctx:
             self.hg._check_remote_mode_invariants(
-                self.fonte, self._quebrado("def _tg_api(method: str, params: dict, timeout: int,",
+                self._quebrado("def _tg_api(method: str, params: dict, timeout: int,",
                                "def _tg_api(method: str, params: dict = None, timeout: int = 5,"))
         self.assertIn("tres parametros", str(ctx.exception))
 
     def test_recusa_perda_do_legado(self):
         with self.assertRaises(RuntimeError) as ctx:
             self.hg._check_remote_mode_invariants(
-                self.fonte, self._quebrado("def _remote_ask_legacy(", "def _remote_ask_antigo("))
+                self._quebrado("def _remote_ask_legacy(", "def _remote_ask_antigo("))
         self.assertIn("legado", str(ctx.exception))
 
     def test_recusa_default_diferente_de_legacy(self):
         with self.assertRaises(RuntimeError) as ctx:
             self.hg._check_remote_mode_invariants(
-                self.fonte, self._quebrado('REMOTE_MODE = "legacy"', 'REMOTE_MODE = "hybrid"'))
+                self._quebrado('REMOTE_MODE = "legacy"', 'REMOTE_MODE = "hybrid"'))
         self.assertIn("default", str(ctx.exception))
 
     def test_recusa_hibrido_falando_direto_com_a_bot_api(self):
         alvo = 'log("[REMOTE] hibrido com broker indisponivel; decisao fica no terminal")'
         with self.assertRaises(RuntimeError) as ctx:
             self.hg._check_remote_mode_invariants(
-                self.fonte, self._quebrado(alvo, 'url = "https://api.telegram.org/bot"\n    ' + alvo))
+                self._quebrado(alvo, 'url = "https://api.telegram.org/bot"\n    ' + alvo))
         self.assertIn("Bot API", str(ctx.exception))
 
 

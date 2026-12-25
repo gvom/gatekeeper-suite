@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from ..notifications import quiet_now
 from .consumer import current_consumer
 from .mode import needs_broker
 from .telegram_direct import (
@@ -85,6 +86,8 @@ def telegram_api(method: str, params: dict, timeout: int, *,
     Devolve sempre um dict, com o mesmo formato do Telegram nos dois modos. Falha de transporte
     levanta; erro HTTP vem no dict. Ver `telegram_direct` para o contrato completo.
     """
+    if method == "sendMessage" and "disable_notification" not in params and quiet_now():
+        params = {**params, "disable_notification": True}
     if not needs_broker():
         return direct_telegram_api(method, params, timeout,
                                    wall_clock=wall_clock, token=token)
