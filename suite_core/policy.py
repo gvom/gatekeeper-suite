@@ -5,7 +5,7 @@ import importlib.util
 import os
 import re
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -21,6 +21,7 @@ class PolicyExplanation:
     deterministic_stop: bool
     backend_chain: list[str]
     notes: list[str]
+    stops_by_mode: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -49,7 +50,8 @@ def _static_fallback(command: str, floor: str, chain: list[str]) -> PolicyExplan
     # `strict` was removed on 2026-11-04 and reads as `balanced`, like in the hook.
     floor = "open" if floor == "open" else "balanced"
     stopped = bool(set(categories) & blocks[floor])
-    return PolicyExplanation(command, risk, categories, floor, stopped, chain, ["fallback explainer used"])
+    stops = {name: bool(set(categories) & blocks[name]) for name in blocks}
+    return PolicyExplanation(command, risk, categories, floor, stopped, chain, ["fallback explainer used"], stops)
 
 
 def explain_command(command: str, *, floor: str = "balanced", backend_chain: Optional[list[str]] = None) -> PolicyExplanation:
@@ -79,8 +81,9 @@ def explain_command(command: str, *, floor: str = "balanced", backend_chain: Opt
         risk = module._command_risk_tier(command)
         event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.getcwd()}
         categories = sorted(module._floor_categories(event)) if hasattr(module, "_floor_categories") else []
-        stopped = bool(module._floor_hard_stop(event, floor)) if hasattr(module, "_floor_hard_stop") else False
-        return PolicyExplanation(command, risk, categories, floor, stopped, chain, ["using installed Gatekeeper classifier"])
+        stops = {name: bool(module._floor_hard_stop(event, name)) for name in ("balanced", "open")}
+        return PolicyExplanation(command, risk, categories, floor, stops["open" if floor == "open" else "balanced"],
+                                 chain, ["using installed Gatekeeper classifier"], stops)
     except Exception as exc:
         result = _static_fallback(command, floor, chain)
         result.notes.append(f"Gatekeeper classifier unavailable: {type(exc).__name__}")

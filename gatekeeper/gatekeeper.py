@@ -1248,7 +1248,7 @@ def get_session_summary(event: dict) -> str:
 #     defensivamente nos labels/whys da chain — hoje são literais fixos; o redact
 #     protege call site futuro.
 #   * Gravação sempre-on, append best-effort: falha de auditoria NUNCA bloqueia a
-#     decisão. `GATEKEEPER_TRACE` gateia só a EXIBIÇÃO (`suite_cli.py decisions`).
+#     decisão. Leitura: `suite_cli.py decisions`.
 #   * 0o600 no arquivo; no Windows o mode é limitação conhecida (NTFS ignora os
 #     bits POSIX) — declarada aqui, sem mitigação extra.
 DECISIONS_DIR = os.path.join(_gatekeeper_config_dir(), "gatekeeper-suite", "decisions")

@@ -503,15 +503,9 @@ def command_enable(args: argparse.Namespace) -> int:
 def command_decisions(args: argparse.Namespace) -> int:
     """Exibe o log diário de decisões de permissão (P05).
 
-    A GRAVAÇÃO é sempre-on (auditoria retroativa); `GATEKEEPER_TRACE` gateia apenas
-    esta exibição. `--date` é validado com `re.fullmatch` (não `$`, que aceita `\\n`
+    Gravação e exibição são sempre-on. `--date` é validado com `re.fullmatch` (não `$`, que aceita `\\n`
     final) antes de compor o caminho — anti-traversal.
     """
-    trace = os.environ.get("GATEKEEPER_TRACE") or _settings_env().get("GATEKEEPER_TRACE", "")
-    if str(trace).lower() not in ("1", "true", "yes"):
-        print("GATEKEEPER_TRACE is off; recording stays always-on regardless.")
-        print("To display here: set GATEKEEPER_TRACE=true (env or settings.json) and run again.")
-        return 1
     date = args.date or time.strftime("%Y-%m-%d")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         print(f"Invalid date: {date!r} (expected YYYY-MM-DD)", file=sys.stderr)
@@ -553,6 +547,14 @@ def command_explain(args: argparse.Namespace) -> int:
         print(f"Deterministic stop: {'yes' if explanation.deterministic_stop else 'no'}")
         print("Categories:", ", ".join(explanation.categories) or "none")
         print("Backend chain:", ", ".join(explanation.backend_chain) or "none")
+        from suite_core.i18n import tr
+        for floor, label in (("balanced", tr("Autônomo", "Autonomous")),
+                             ("open", tr("Autônomo total", "Fully autonomous"))):
+            print(f"{label}:", tr("parado por regra; nenhum modelo libera",
+                                  "stopped by a rule; no model can clear it")
+                  if explanation.stops_by_mode.get(floor)
+                  else tr("sem parada por regra; segue para a análise",
+                          "no rule stops it; goes to the analysis"))
         for note in explanation.notes:
             print("Note:", note)
     return 0
@@ -1559,7 +1561,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # --set UI_LANGUAGE). Degradar o glifo é melhor que mentir falha.
     for stream in (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(errors="replace")
+            # Redirecionada, a saída sairia em cp1252 e os acentos chegariam quebrados a quem lê UTF-8.
+            if stream.isatty() or os.environ.get("PYTHONIOENCODING"):
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
     args = build_parser().parse_args(argv)

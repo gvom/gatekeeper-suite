@@ -4,7 +4,7 @@ Guardas do plano (docs/plans/programa-20260818/P05-log-diario-permissoes-gc-stor
   * decisão → 1 linha JSONL com `source` correto vindo do call site (teste por fonte);
   * PreToolUse+PermissionRequest do mesmo call → mesma chave de correlação;
   * retenção: arquivo de 8 dias some na próxima escrita;
-  * gravação sempre-on; `decisions` com TRACE off → aviso; TRACE on → lê;
+  * gravação e leitura sempre-on, com ou sem GATEKEEPER_TRACE;
   * redact() ANTES do truncamento: segredo na cauda (>500) não vaza metade;
   * `decisions --date '../../X'` → rejeitado;
   * GC: `pending` órfão velho → `expired` (fila do sweep); recente/expired intactos;
@@ -246,34 +246,20 @@ class TestCLIDecisions(unittest.TestCase):
         import argparse
         return argparse.Namespace(date=date, tail=tail)
 
-    def test_trace_off_avisa_como_ligar(self):
-        os.environ.pop("GATEKEEPER_TRACE", None)
-        rc = self.cli.command_decisions(self._args())
-        self.assertEqual(rc, 1)
-
     def test_date_traversal_rejeitada(self):
-        os.environ["GATEKEEPER_TRACE"] = "true"
-        try:
-            rc = self.cli.command_decisions(self._args(date="../../X"))
-            self.assertEqual(rc, 2)
-            rc = self.cli.command_decisions(self._args(date="2026-08-18\n"))
-            self.assertEqual(rc, 2)
-        finally:
-            os.environ.pop("GATEKEEPER_TRACE", None)
+        rc = self.cli.command_decisions(self._args(date="../../X"))
+        self.assertEqual(rc, 2)
+        rc = self.cli.command_decisions(self._args(date="2026-08-18\n"))
+        self.assertEqual(rc, 2)
 
-    def test_trace_on_le_arquivo_do_dia(self):
+    def test_le_o_arquivo_do_dia_sem_ligar_nada(self):
         from suite_core.paths import config_base_dir
-        os.environ["GATEKEEPER_TRACE"] = "1"
-        try:
-            dia = time.strftime("%Y-%m-%d")
-            pasta = config_base_dir() / "gatekeeper-suite" / "decisions"
-            pasta.mkdir(parents=True, exist_ok=True)
-            alvo = pasta / f"DECISIONS-{dia}.jsonl"
-            alvo.write_text('{"decision": "allow"}\n', encoding="utf-8")
-            rc = self.cli.command_decisions(self._args())
-            self.assertEqual(rc, 0)
-        finally:
-            os.environ.pop("GATEKEEPER_TRACE", None)
+        os.environ.pop("GATEKEEPER_TRACE", None)
+        pasta = config_base_dir() / "gatekeeper-suite" / "decisions"
+        pasta.mkdir(parents=True, exist_ok=True)
+        alvo = pasta / f"DECISIONS-{time.strftime('%Y-%m-%d')}.jsonl"
+        alvo.write_text('{"decision": "allow"}\n', encoding="utf-8")
+        self.assertEqual(self.cli.command_decisions(self._args()), 0)
 
 
 if __name__ == "__main__":
