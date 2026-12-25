@@ -1,47 +1,58 @@
 # GATE-20261224-01 — Revisão de código e simplificação do repositório inteiro
 
-**Estado:** em andamento. **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
+**Estado:** corrigido no código e coberto por testes; pendente de gate ao vivo (reinstalar, celular,
+desinstalação real). **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-plano-e-tickets.md).
 
-## Achados e situação
+## Achados corrigidos
 
-"Editado" = código alterado, mas os testes ainda não rodaram. B1, B4, B5, B6, B7, B10 e E3 estão
-editados. E1 está editado, menos encerrar os processos; em E2 falta `install.py`. D2 e E4 estão
-corrigidos, e os testes do lançador npm passam. O CI passou a compilar `gatekeeper` e `plan_review`.
-Em A3, o ajuste final de `plan_gate.py` também espera nova execução dos testes.
+| # | Onde | Problema |
+|---|---|---|
+| A1 | `run_manifest.open_run` | Plano novo no mesmo arquivo herdava as fases do anterior |
+| A2 | `governor_barrier` | `governor override` não soltava chamada já presa |
+| A3 | `plan_review` | Espera somada passava do teto de 420 s do gancho |
+| A4 | `plan_review/store` | Voltar a um plano já aprovado era negado para sempre |
+| A5 | `plan_review/state_machine` | Painel fora do ar impedia o dono de decidir |
+| A6 | `completion_check` | Permissão aberta em outra sessão mudava o veredito |
+| A7 | `locks`, `governor/monitor` | Lock recém-criado e vazio era tomado |
+| B1 | `gatekeeper.py` (elicitação) | f-string só válida no Python 3.12+ |
+| B2 | `gatekeeper.py` (pré-filtro) | Atalhos liberavam a linha inteira vendo só uma parte |
+| B3 | `gatekeeper.py` (risco) | `bash -c`, `xargs`, `find -delete` contavam como risco baixo |
+| B4 | `gatekeeper.py` (PowerShell) | "Só leitura" aceitava apelidos e `>` |
+| B5 | `guard_policy.writes_state` | Opção antes do `-c` escondia a escrita |
+| B6 | `gatekeeper.py` | `deny` do modelo era descartado como inválido |
+| B7 | `gatekeeper.py` | Caminho sensível só era reconhecido com `/` |
+| B8 | `gatekeeper.py` (whitelist) | `sed -Ei`, `sort -o`, `echo x \| python` |
+| B9 | `content_analysis` | Revisão do corpo liberava o comando inteiro |
+| B10 | `task_intent` | "Não, por ora, faça push" lido como pedido |
+| B11 | `gatekeeper.py` | Falha ao gravar o pedido deixava botões mortos |
+| B12 | `gatekeeper.py` | Reescrita perdia campos; surrogate derrubava o gancho; arquivo temporário fixo; `gk floor` sem conferir |
+| C1 | `production_detect` | `$x = Set-Content` não contava como escrita |
+| C2 | `live_mirror` | Cortava antes de esconder segredo |
+| C3 | `link_roles.define` | Falha ao enviar o papel ao outro computador era ignorada |
+| C4 | broker, convites, sessão nova | `CursorGap` travava; convite revivido; toque duplo |
+| D1 | Mini App | Resposta atrasada desenhava em outra tela |
+| D2 | `bin/gatekeeper-suite.js` | Rodava na pasta do pacote; `python -c` sem `-I` |
+| D3 | Mini App | Pedido de mudança longo sempre falhava; status antigo; salvar sem rede |
+| D4 | mod `links.mjs` (1.2.2) | Envio que lançava erro não era desfeito |
+| E1 | `uninstall.py` | Política gerenciada ficava; ordem errada; monitor, API, túnel e broker seguiam vivos |
+| E2 | `settings_writer`, `install.py` | `settings.json` ilegível era sobrescrito |
+| E3 | `session_mod` | `repair` apagava o mod |
+| E4 | `package.json` | Pacote npm sem arquivos obrigatórios |
+| E5 | `redaction` | Pacote de suporte podia levar segredo |
+| E6 | instalador | Perfil perdia segredos; assistente zerava escolhas; bloco misto; manifesto truncado; silêncio inerte |
+| F | vários | Código morto, imports sem uso e leitura repetida dos arquivos de configuração |
 
-| # | Onde | Problema | Situação |
-|---|---|---|---|
-| A1 | `run_manifest.open_run` | Plano novo no mesmo arquivo herdava as fases do anterior | corrigido |
-| A2 | `governor_barrier` | `governor override` não soltava chamada já presa | corrigido |
-| A3 | `plan_review` | Espera somada passava do teto de 420 s do gancho | corrigido |
-| A4 | `plan_review/store` | Voltar a um plano já aprovado era negado para sempre | corrigido |
-| A5 | `plan_review/state_machine` | Painel fora do ar impedia o dono de decidir | corrigido |
-| A6 | `completion_check` | Permissão aberta em outra sessão mudava o veredito | corrigido |
-| A7 | `locks`, `governor/monitor` | Lock recém-criado e vazio era tomado | corrigido |
-| B1 | `gatekeeper.py` (elicitação) | f-string só válida no Python 3.12+ | pendente |
-| B2 | `gatekeeper.py` (pré-filtro) | Atalhos liberam a linha inteira vendo só uma parte | pendente |
-| B3 | `gatekeeper.py` (risco) | `bash -c`, `xargs`, `find -delete` contam como risco baixo | pendente |
-| B4 | `gatekeeper.py` (PowerShell) | "Só leitura" aceita apelidos e `>` | pendente |
-| B5 | `guard_policy.writes_state` | Opção antes do `-c` esconde a escrita | pendente |
-| B6 | `gatekeeper.py` | `deny` do modelo descartado como inválido | pendente |
-| B7 | `gatekeeper.py` | Caminho sensível só com `/` | pendente |
-| B8 | `gatekeeper.py` (whitelist) | `sed -Ei`, `sort -o`, `echo x \| python` | pendente |
-| B9 | `content_analysis` | Revisão do corpo libera o comando inteiro | pendente |
-| B10 | `task_intent` | "Não, por ora, faça push" lido como pedido | pendente |
-| B11 | `gatekeeper.py` | Falha ao gravar o pedido deixa botões mortos | pendente |
-| B12 | `gatekeeper.py` | Reescrita perde campos; surrogate derruba o gancho; arquivo temporário fixo; `gk floor` sem conferir | pendente |
-| C1 | `production_detect` | `$x = Set-Content` não conta como escrita | pendente |
-| C2 | `live_mirror` | Corta antes de esconder segredo | pendente |
-| C3 | `link_roles.define` | Falha ao enviar o papel ao outro computador é ignorada | pendente |
-| C4 | broker, convites, sessão nova | `CursorGap` trava; convite revivido; toque duplo | pendente |
-| D1 | Mini App | Resposta atrasada desenha em outra tela | pendente |
-| D2 | `bin/gatekeeper-suite.js` | Roda na pasta do pacote; `python -c` sem `-I` | pendente |
-| D3 | Mini App | Pedido de mudança longo sempre falha; status antigo; salvar sem rede | pendente |
-| D4 | mod `links.mjs` | Envio que lança erro não é desfeito | pendente |
-| E1 | `uninstall.py` | Política gerenciada fica; ordem errada; processos vivos | pendente |
-| E2 | `settings_writer`, `install.py` | `settings.json` ilegível é sobrescrito | pendente |
-| E3 | `session_mod` | `repair` apaga o mod | pendente |
-| E4 | `package.json` | Pacote npm sem arquivos obrigatórios | pendente |
-| E5 | `redaction` | Pacote de suporte com segredo | pendente |
-| E6 | instalador | Perfil perde segredos; assistente zera; bloco misto; manifesto; silêncio | pendente |
-| F | vários | Código morto e trabalho repetido | pendente |
+## Limites
+
+- Heredoc sem aspas no delimitador só recebe a liberação por conteúdo quando o corpo não tem `$`,
+  crase nem barra: nesses casos o shell mudaria o texto que foi revisado.
+- O horário de silêncio passa a ser gravado em `notifications.json`, o arquivo que é lido.
+- Não feito: unir as montagens iguais de ambiente em `suite_cli.py` e `routes_read.py`.
+- Não confirmado: `claude.cmd` ao abrir sessão nova. O caminho exige a opção ligada, uma pasta
+  conhecida e o dono autenticado; recusar `.cmd` quebraria quem instalou o Claude Code pelo npm.
+
+## Para o dono decidir
+
+- `GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE` aparece na configuração, mas nada a lê.
+- `cp` e `mv` estão na lista de comandos seguros.
+- `add_suggestion` e `record_test` não têm quem os chame.
