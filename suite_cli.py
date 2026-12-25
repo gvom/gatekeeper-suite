@@ -971,7 +971,7 @@ def _apply_env(env: dict[str, str]) -> bool:
 def _setup_prompt():
     """O mesmo prompt do instalador; None fora de um terminal."""
     from suite_core.i18n import tr
-    if not sys.stdin.isatty():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):  # no Windows, NUL diz que é terminal
         print(tr("Este comando faz perguntas: rode num terminal.",
                  "This command asks questions: run it in a terminal."), file=sys.stderr)
         return None

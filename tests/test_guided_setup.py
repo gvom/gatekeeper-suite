@@ -1,6 +1,9 @@
 """Configuração guiada: assistente, Telegram e Mini App sem editar arquivo."""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -118,3 +121,12 @@ def test_exporta_a_pagina_e_recusa_pasta_com_conteudo(tmp_path):
         connect.export_page(str(destino), ROOT)
     with pytest.raises(FileNotFoundError):
         connect.export_page(str(tmp_path / "x"), tmp_path)
+
+
+@pytest.mark.parametrize("comando", [("telegram", "setup"), ("miniapp", "setup")])
+def test_sem_terminal_sai_em_vez_de_esperar(tmp_path, comando):
+    ambiente = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path)}
+    (tmp_path / "settings.json").write_text('{"env": {"GATEKEEPER_REMOTE": "telegram"}}', encoding="utf-8")
+    saida = subprocess.run([sys.executable, str(ROOT / "suite_cli.py"), *comando], stdin=subprocess.DEVNULL,
+                           capture_output=True, env=ambiente, timeout=30)
+    assert saida.returncode == 2
