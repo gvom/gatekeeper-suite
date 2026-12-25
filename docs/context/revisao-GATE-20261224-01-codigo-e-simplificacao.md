@@ -63,6 +63,12 @@ desinstalação real). **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-pla
 
 ## Para o dono decidir
 
-- `GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE` aparece na configuração, mas nada a lê.
+Nada abaixo foi alterado: a pergunta foi o que cada peça faria, e recurso novo espera o pedido.
+
+- `GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE` aparece na configuração, mas nada a lê. Faria a barreira
+  acordar na hora, em vez de reconsultar a cada 15 s. Recomendação: remover.
+- `add_suggestion`: falta o comando para registrar a sugestão e o início do trabalho ao aprovar; a
+  tela do Telegram já existe. Recomendação: implementar, com a lista também na aba Ações.
+- `record_test`: gravaria comando e resultado de cada teste rodado. Recomendação: só o registro
+  automático, em que uma nova execução com sucesso substitui a falha anterior.
 - `cp` e `mv` estão na lista de comandos seguros.
-- `add_suggestion` e `record_test` não têm quem os chame.
