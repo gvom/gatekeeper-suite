@@ -420,7 +420,8 @@ def harden_file(path: Path) -> bool:
     updated = harden_text(source)
     if updated == source:
         return False
-    path.write_text(updated, encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as saida:  # write_text(newline=) sÃ³ existe no 3.10
+        saida.write(updated)
     return True
 
 

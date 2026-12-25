@@ -354,7 +354,13 @@ class ComandosDaSuite(Base):
             os.symlink(self.repo / "x.py", link)
         except OSError:
             self.skipTest("sem permissao para symlink")
-        self.assertNotEqual(self.decide(self.bash(self._fase(cli=link.as_posix()))), "allow")
+        from suite_core.guard_policy import is_safe_suite_command
+        os.remove(link)
+        os.symlink(self.suite / "suite_cli.py", link)
+        for alvo, esperado in ((self.suite / "suite_cli.py", True), (link, False)):
+            self.assertIs(is_safe_suite_command(
+                self._fase(cli=alvo.as_posix()), session_id=SID, config=str(self.suite.parent),
+                cwd=str(self.repo), is_sensitive=lambda _a: False), esperado, alvo)
 
 
 class ResolucaoDeConflito(Base):

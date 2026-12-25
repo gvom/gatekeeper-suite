@@ -88,7 +88,8 @@ def main() -> int:
             return 0
         print("docs/CONFIG_REFERENCE.md is outdated: run python scripts/gen_config_reference.py")
         return 1
-    DESTINO.write_text(novo, encoding="utf-8", newline="\n")
+    with DESTINO.open("w", encoding="utf-8", newline="\n") as saida:
+        saida.write(novo)
     print(f"{DESTINO.relative_to(ROOT)}: {len(SETTINGS)} settings")
     return 0
 

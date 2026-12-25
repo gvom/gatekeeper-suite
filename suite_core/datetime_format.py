@@ -20,6 +20,7 @@ Uma tabela de doze palavras não tem nenhum desses problemas.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -31,6 +32,8 @@ MONTHS = {
     "en": ("January", "February", "March", "April", "May", "June",
            "July", "August", "September", "October", "November", "December"),
 }
+
+_OFFSET_COLADO = re.compile(r"(T.*[+-]\d{2})(\d{2})$")
 
 UNKNOWN = {"pt": "desconhecido", "en": "unknown"}
 
@@ -47,7 +50,9 @@ def parse(valor: object) -> Optional[datetime]:
         if not valor:
             return None
         try:
-            momento = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+            # Antes do Python 3.11, `fromisoformat` recusa `Z` e `+0000`, que é o que `%z` grava.
+            momento = datetime.fromisoformat(
+                _OFFSET_COLADO.sub(r"\1:\2", str(valor).replace("Z", "+00:00")))
         except (TypeError, ValueError):
             return None
     if momento.tzinfo is None:

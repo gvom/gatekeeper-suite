@@ -21,7 +21,9 @@ como a suíte já faz. O que muda é o ponto de partida: vazio, e não "o que es
 """
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 
 import pytest
@@ -40,8 +42,9 @@ HERDADAS_DO_DONO.update({k: v for k, v in os.environ.items()
                          if k.startswith(_PREFIXOS) or k == "CLAUDE_CONFIG_DIR"})
 for _chave in HERDADAS_DO_DONO:
     os.environ.pop(_chave, None)
-_COLETA = tempfile.TemporaryDirectory(prefix="gk-coleta-", ignore_cleanup_errors=True)
-os.environ["CLAUDE_CONFIG_DIR"] = _COLETA.name
+_COLETA = tempfile.mkdtemp(prefix="gk-coleta-")
+atexit.register(shutil.rmtree, _COLETA, ignore_errors=True)
+os.environ["CLAUDE_CONFIG_DIR"] = _COLETA
 
 
 @pytest.fixture(autouse=True, scope="session")

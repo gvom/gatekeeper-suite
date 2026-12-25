@@ -243,14 +243,11 @@ class Interaction:
         seguro e tratar como velha — presa para sempre e o defeito que se quer evitar."""
         if not self.created_at:
             return float("inf")
-        try:
-            from datetime import datetime, timezone
-            criada = datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
-            if criada.tzinfo is None:
-                criada = criada.replace(tzinfo=timezone.utc)
-            return max(0.0, (time.time() if now is None else now) - criada.timestamp())
-        except (TypeError, ValueError):
+        from .datetime_format import parse
+        criada = parse(self.created_at)
+        if criada is None:
             return float("inf")
+        return max(0.0, (time.time() if now is None else now) - criada.timestamp())
 
     def to_dict(self) -> dict:
         return {"id": self.id, "type": self.type, "status": self.status,

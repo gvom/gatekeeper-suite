@@ -75,7 +75,7 @@ class TelemetryWindowTests(unittest.TestCase):
 
     def test_arquivo_grande_nao_e_lido_inteiro(self):
         velho, novo = linha(200) * 60_000, linha(1) * 300
-        self.arq.write_text(velho + novo, encoding="utf-8", newline="")
+        self.arq.write_bytes((velho + novo).encode("utf-8"))
         j = TelemetryWindow(self.arq)
         foto = j.snapshot(TS)
         self.assertEqual(self.total(foto)["allow"], 300)
@@ -83,7 +83,7 @@ class TelemetryWindowTests(unittest.TestCase):
         self.assertGreater(self.arq.stat().st_size, 8_000_000)
 
     def test_teto_de_leitura_vira_contagem_parcial_declarada(self):
-        self.arq.write_text(linha(20) * 3000 + linha(1) * 3000, encoding="utf-8", newline="")
+        self.arq.write_bytes((linha(20) * 3000 + linha(1) * 3000).encode("utf-8"))
         foto = TelemetryWindow(self.arq, max_bytes=200_000, chunk=50_000).snapshot(TS)
         self.assertFalse(foto["complete"])
         self.assertGreater(self.total(foto)["allow"], 0)

@@ -82,6 +82,13 @@ class TestFuso(unittest.TestCase):
 
 
 class TestRobustez(unittest.TestCase):
+    def test_le_todo_formato_que_a_suite_grava(self):
+        # Antes do Python 3.11 o `+0000` do `%z` era recusado, e sessao inacabada saia como concluida.
+        esperado = datetime(2026, 12, 25, 14, 38, 14, tzinfo=timezone.utc)
+        for texto in ("2026-12-25T14:38:14+0000", "2026-12-25T11:38:14-0300", "2026-12-25T14:38:14Z",
+                      "2026-12-25T14:38:14+00:00", "2026-12-25T14:38:14"):
+            self.assertEqual(df.parse(texto), esperado, texto)
+
     def test_valor_ilegivel_nao_devolve_iso_cru(self):
         # Se o texto existe para ser lido por uma pessoa, carimbo de maquina e ruido.
         self.assertEqual(df.humanize("nao e data"), "unknown")

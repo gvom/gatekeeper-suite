@@ -346,7 +346,7 @@ class StdinEncodingTests(unittest.TestCase):
         hardened = harden_text((ROOT / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="gk-enc-") as temp:
             script = Path(temp) / "gatekeeper.py"
-            script.write_text(hardened, encoding="utf-8", newline="\n")
+            script.write_bytes(hardened.replace("\r\n", "\n").encode("utf-8"))
             environment = {
                 **os.environ,
                 "CLAUDE_CONFIG_DIR": temp,
