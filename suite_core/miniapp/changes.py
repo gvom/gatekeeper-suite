@@ -112,9 +112,17 @@ def _live(alvo: dict) -> str:
                   file_mark(transcript or ""), filhos)
 
 
+def _decisions(_alvo: dict) -> str:
+    from ..paths import suite_dir
+    base = suite_dir()
+    return digest([dir_marks(base / "decisions")],
+                  [file_mark(base / nome) for nome in ("eval-cases.json", "project-rules.json")])
+
+
 _SECOES: Dict[str, Callable[[dict], str]] = {
     "home": lambda alvo: _home(alvo), "actions": lambda alvo: _actions(alvo), "status": _status,
-    "config": _config, "card": _card, "live": _live, "history": _history}
+    "config": _config, "card": _card, "live": _live, "history": _history,
+    "decisions": _decisions}
 
 
 def _versao(secao: str, alvo: dict) -> str:
@@ -154,6 +162,7 @@ def _com_versao(secao: str, alvo_de: Callable[..., dict] = lambda *_s: {}):
 
 
 def register(servidor) -> None:
+    from .routes_decisions import ROUTE_DECISIONS
     from .routes_sessions import ROUTE_LIVE_PREFIX, ROUTE_SESSIONS_HISTORY_PREFIX
     servidor.add_route("GET", ROUTE_CHANGES, changes_handler)
     for rota, secao in ((routes.ROUTE_DASHBOARD, "home"), (routes.ROUTE_PENDING, "actions"),
@@ -161,4 +170,5 @@ def register(servidor) -> None:
         servidor.wrap_route("GET", rota, _com_versao(secao))
     servidor.wrap_route("GET", routes.ROUTE_CARDS_PREFIX, _com_versao("card", lambda sid: {"card": sid}))
     servidor.wrap_route("GET", ROUTE_SESSIONS_HISTORY_PREFIX, _com_versao("history"))
+    servidor.wrap_route("GET", ROUTE_DECISIONS, _com_versao("decisions"))
     servidor.wrap_route("GET", ROUTE_LIVE_PREFIX, _com_versao("live", lambda sid: {"session": sid}))

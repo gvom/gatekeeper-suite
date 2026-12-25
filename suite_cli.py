@@ -506,6 +506,8 @@ def command_decisions(args: argparse.Namespace) -> int:
     Gravação e exibição são sempre-on. `--date` é validado com `re.fullmatch` (não `$`, que aceita `\\n`
     final) antes de compor o caminho — anti-traversal.
     """
+    if getattr(args, "recent", False) or getattr(args, "all", False):
+        return _recent_decisions(getattr(args, "all", False))
     date = args.date or time.strftime("%Y-%m-%d")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         print(f"Invalid date: {date!r} (expected YYYY-MM-DD)", file=sys.stderr)
@@ -518,6 +520,83 @@ def command_decisions(args: argparse.Namespace) -> int:
     if args.tail and args.tail > 0:
         lines = lines[-args.tail:]
     print("\n".join(lines))
+    return 0
+
+
+def _recent_decisions(everything: bool) -> int:
+    from suite_core import decision_log, project_rules
+    from suite_core.i18n import tr
+    marcados = decision_log.marked_ids()
+    lembrados = {rule["exact"] for rule in project_rules.active()}
+    itens = decision_log.recent(blocked_only=not everything)
+    for item in itens:
+        notas = [nota for nota, vale in (
+            (tr("marcada como erro", "marked wrong"), item["id"] in marcados),
+            (tr("lembrada", "remembered"), item["exact"] in lembrados),
+            (tr("pode ser lembrada", "can be remembered"), item["exact"] and item["exact"] not in lembrados),
+        ) if vale]
+        hora = time.strftime("%d/%m %H:%M", time.localtime(item["ts"]))
+        print(f"{item['id']}  {hora}  {item['decision']:<5} {item['project']}  "
+              f"{(item['command'] or item['tool'])[:300]}" + (f"  [{', '.join(notas)}]" if notas else ""))
+    if not itens:
+        print(tr("Nenhuma decisão para mostrar.", "No decision to show."))
+    return 0
+
+
+def command_rules(args: argparse.Namespace) -> int:
+    from suite_core import decision_log, project_rules
+    from suite_core.i18n import tr
+    if args.rules_command == "allow":
+        item = decision_log.find(args.id)
+        if item is None:
+            print(tr("Decisão não encontrada. Veja os códigos em `decisions --recent`.",
+                     "Decision not found. See the ids in `decisions --recent`."), file=sys.stderr)
+            return 1
+        rule = project_rules.allow(item, args.days)
+        if rule is None:
+            print(tr("Esta decisão não pode ser lembrada. Só vale para um comando simples de teste ou "
+                     "tarefa do projeto, como `npm test` ou `python script.py`.",
+                     "This decision cannot be remembered. Only a simple test or task command of the project "
+                     "can, such as `npm test` or `python script.py`."), file=sys.stderr)
+            return 1
+        print(f"[ok] {rule['id']}")
+        return 0
+    if args.rules_command == "revoke":
+        ok = project_rules.revoke(args.id)
+        print("[ok]" if ok else tr("Regra não encontrada.", "Rule not found."))
+        return 0 if ok else 1
+    regras = project_rules.active()
+    for rule in regras:
+        ate = time.strftime("%d/%m/%Y %H:%M", time.localtime(rule["expires"]))
+        print(f"{rule['id']}  {tr('até', 'until')} {ate}  {rule['project']}  {rule['command'][:300]}")
+    if not regras:
+        print(tr("Nenhuma permissão lembrada.", "No remembered permission."))
+    return 0
+
+
+def command_eval(args: argparse.Namespace) -> int:
+    from suite_core import decision_log, model_eval
+    from suite_core.i18n import tr
+    if args.mark or args.unmark:
+        ok = decision_log.mark_wrong(args.mark or args.unmark, wrong=bool(args.mark))
+        print("[ok]" if ok else tr("Decisão não encontrada.", "Decision not found."))
+        return 0 if ok else 1
+    linhas, fora = model_eval.run(args.backend, _settings_env(), args.limit)
+    if args.json:
+        _print_json({"results": linhas, "skipped": fora})
+        return 0 if linhas else 1
+    if not linhas:
+        print(tr("Nenhum modelo configurado.", "No model configured."), file=sys.stderr)
+        return 1
+    print(tr("modelo          casos  liberou errado  bloqueou errado  sem resposta  tempo médio",
+             "model           cases  wrong allow     wrong block      no answer     average"))
+    for linha in linhas:
+        media = "-" if linha["avgMs"] is None else f"{linha['avgMs']} ms"
+        print(f"{linha['backend']:<15} {linha['cases']:<6} {linha['wrongAllow']:<15} "
+              f"{linha['wrongBlock']:<16} {linha['failed']:<13} {media}")
+    if fora:
+        print(tr("{n} caso(s) marcado(s) ficaram de fora: comando cortado no registro ou edição de arquivo.",
+                 "{n} marked case(s) left out: command cut in the log, or a file edit.", n=fora))
     return 0
 
 
@@ -877,9 +956,121 @@ def command_broker(args: argparse.Namespace) -> int:
     return 1
 
 
+def _apply_env(env: dict[str, str]) -> bool:
+    """Grava as chaves pelo canal certo e diz o que falhou."""
+    falhas = []
+    for key, value in env.items():
+        ok, detail = _configure_route(key, value, advanced=True)
+        if not ok:
+            falhas.append(f"{key}: {detail}")
+    for falha in falhas:
+        print(f"[error] {falha}", file=sys.stderr)
+    return not falhas
+
+
+def _setup_prompt():
+    """O mesmo prompt do instalador; None fora de um terminal."""
+    from suite_core.i18n import tr
+    if not sys.stdin.isatty():
+        print(tr("Este comando faz perguntas: rode num terminal.",
+                 "This command asks questions: run it in a terminal."), file=sys.stderr)
+        return None
+    from installer_wizard import Prompt
+    return Prompt()
+
+
+def command_telegram(args: argparse.Namespace) -> int:
+    from installer_wizard import UserCancelled, configure_telegram, telegram_diagnostic
+    from suite_core.i18n import tr
+    prompt = _setup_prompt()
+    if prompt is None:
+        return 2
+    try:
+        env = configure_telegram(prompt, _settings_env(), ask=False)
+        if not _apply_env(env):
+            return 1
+        check = telegram_diagnostic(_settings_env())
+        if not check.ok:
+            prompt.error(f"{check.detail}. {check.remediation}")
+            return 1
+        prompt.success(tr("Telegram conectado.", "Telegram connected."))
+        if prompt.confirm(tr("Enviar uma permissão de teste para você tocar agora?",
+                             "Send a test permission for you to tap now?")):
+            args.remote_command, args.timeout, args.json = "confirm", 300.0, False
+            return command_remote(args)
+    except UserCancelled:
+        return 130
+    return 0
+
+
+def _restart_daemon() -> bool:
+    try:
+        from governor.monitor import spawn_detached, stop_running_monitor
+    except ImportError:
+        return False
+    stop_running_monitor()
+    return bool(spawn_detached())
+
+
+def _miniapp_setup(args: argparse.Namespace) -> int:
+    from installer_wizard import UserCancelled
+    from suite_core import connect
+    from suite_core.i18n import tr
+    from suite_core.miniapp import tunnel
+    if _settings_env().get("GATEKEEPER_REMOTE") != "telegram":
+        print(tr("Conecte o Telegram primeiro: gatekeeper-suite telegram setup",
+                 "Connect Telegram first: gatekeeper-suite telegram setup"), file=sys.stderr)
+        return 1
+    prompt = _setup_prompt()
+    if prompt is None:
+        return 2
+    try:
+        env = connect.plan(prompt, page_url=args.page_url or "", api_url=args.api_url or "")
+    except UserCancelled:
+        return 130
+    except ValueError as erro:
+        print(tr("Endereço inválido, use https: {u}", "Invalid address, use https: {u}", u=erro), file=sys.stderr)
+        return 2
+    if not _apply_env(env):
+        return 1
+    if not _restart_daemon():
+        prompt.warning(tr("O serviço em segundo plano não subiu agora; ele sobe na próxima sessão do Claude Code.",
+                          "The background service did not start now; it starts with the next Claude Code session."))
+        return 1
+    prompt.info(tr("Esperando a Mini App ficar no ar (até 90 s)...", "Waiting for the Mini App to come up (up to 90 s)..."))
+    if connect.wait_public(tunnel.public_url, tunnel.probe_public):
+        prompt.success(tr("Pronto. Abra o chat do seu bot e toque no botão de menu.",
+                          "Done. Open the chat with your bot and tap the menu button."))
+        return 0
+    prompt.warning(tr("Gravado, mas o endereço público ainda não respondeu. Confira com: gatekeeper-suite miniapp status",
+                      "Saved, but the public address has not answered yet. Check with: gatekeeper-suite miniapp status"))
+    return 1
+
+
+def _miniapp_export(args: argparse.Namespace) -> int:
+    from suite_core import connect
+    from suite_core.i18n import tr
+    try:
+        total = connect.export_page(args.directory, Path(__file__).resolve().parent)
+    except FileExistsError as erro:
+        print(tr("A pasta não está vazia: {p}", "The folder is not empty: {p}", p=erro), file=sys.stderr)
+        return 1
+    except FileNotFoundError:
+        print(tr("A página não acompanha esta cópia. Use: npx @gvom/gatekeeper-suite miniapp export <pasta>",
+                 "This copy does not carry the page. Use: npx @gvom/gatekeeper-suite miniapp export <folder>"),
+              file=sys.stderr)
+        return 1
+    print(f"[ok] {total} -> {args.directory}")
+    return 0
+
+
 def command_miniapp(args: argparse.Namespace) -> int:
     """`miniapp status|stop` — Arco C. Sem --hold: o daemon ressuscita a API no ciclo seguinte
     enquanto GATEKEEPER_MINIAPP_ENABLED=true; para parar de verdade, desligue a chave."""
+    if args.miniapp_command == "setup":
+        return _miniapp_setup(args)
+    if args.miniapp_command == "export":
+        return _miniapp_export(args)
     from suite_core.miniapp import api_process as ap
     from suite_core.miniapp import tunnel as tn
 
@@ -1361,7 +1552,28 @@ def build_parser() -> argparse.ArgumentParser:
     decisions = sub.add_parser("decisions", help="show the daily permission-decision audit log")
     decisions.add_argument("--date", help="day to read (YYYY-MM-DD; default: today)")
     decisions.add_argument("--tail", type=int, default=50, help="show only the last N lines (default: 50; 0 = all)")
+    decisions.add_argument("--recent", action="store_true",
+                           help="list what interrupted you today and yesterday, with ids")
+    decisions.add_argument("--all", action="store_true", help="like --recent, automatic approvals included")
     decisions.set_defaults(func=command_decisions)
+
+    rules = sub.add_parser("rules", help="remembered permissions: one exact command, one folder, with a deadline")
+    rules_sub = rules.add_subparsers(dest="rules_command", required=True)
+    rules_sub.add_parser("list", help="show the active ones")
+    rules_allow = rules_sub.add_parser("allow", help="remember the exact call of a decision")
+    rules_allow.add_argument("id", help="id from `decisions --recent`")
+    rules_allow.add_argument("--days", type=int, default=7, help="deadline in days (1 to 30; default: 7)")
+    rules_revoke = rules_sub.add_parser("revoke", help="ask again from now on")
+    rules_revoke.add_argument("id", help="id from `rules list`")
+    rules.set_defaults(func=command_rules)
+
+    evaluation = sub.add_parser("eval", help="compare the analysis models on cases with a known answer")
+    evaluation.add_argument("--backend", action="append", help="model to test (repeatable; default: the whole chain)")
+    evaluation.add_argument("--limit", type=int, default=0, help="use only the first N cases")
+    evaluation.add_argument("--json", action="store_true")
+    evaluation.add_argument("--mark", metavar="ID", help="add a wrong decision to the cases (id from `decisions --recent`)")
+    evaluation.add_argument("--unmark", metavar="ID", help="take a decision out of the cases")
+    evaluation.set_defaults(func=command_eval)
 
     bundle = sub.add_parser("support-bundle", help="create a redacted diagnostic bundle")
     bundle.add_argument("--output")
@@ -1490,9 +1702,19 @@ def build_parser() -> argparse.ArgumentParser:
     brsub.add_parser("resume", help="remove the pause so the daemon can bring the broker back")
     broker.set_defaults(func=command_broker, broker_command="status", hold=None, yes=False)
 
-    miniapp = sub.add_parser("miniapp", help="inspect and stop the Telegram Mini App API")
+    telegram = sub.add_parser("telegram", help="connect a Telegram bot to answer from your phone")
+    telegram_sub = telegram.add_subparsers(dest="telegram_command", required=True)
+    telegram_sub.add_parser("setup", help="bot, chat and a test permission, step by step")
+    telegram.set_defaults(func=command_telegram)
+
+    miniapp = sub.add_parser("miniapp", help="set up, inspect and stop the Telegram Mini App")
     masub = miniapp.add_subparsers(dest="miniapp_command")
     masub.add_parser("status", help="announced/alive/health, port, public url")
+    masetup = masub.add_parser("setup", help="turn the Mini App on, step by step")
+    masetup.add_argument("--page-url", help="address of your own copy of the page (https)")
+    masetup.add_argument("--api-url", help="fixed https address that points to this computer's API port")
+    maexport = masub.add_parser("export", help="copy the page files to host them yourself")
+    maexport.add_argument("directory")
     mastop = masub.add_parser("stop", help="terminate the Mini App API process")
     mastop.add_argument("-y", "--yes", action="store_true")
     miniapp.set_defaults(func=command_miniapp, miniapp_command="status", yes=False)

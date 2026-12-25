@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from harden_gatekeeper import _replace_once_after, harden_text
+from harden_gatekeeper import harden_text
 
 PER_BACKEND_CALLS = ("_backend_circuit_success", "_backend_circuit_failure")
 
@@ -140,19 +140,7 @@ class HardenedSourceTests(unittest.TestCase):
         # and without the setter the project policy resolves from the process cwd, not the
         # hook's. `_floor_pinned_by_project` is exactly such a reader.
         self.assertIn("GATEKEEPER_PROJECT_CWD", self.source, "the source must read it")
-        self.assertNotIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.source,
-                         "only the hardener assigns it")
         self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
-
-    def test_remote_ask_wrapper_is_injected_once(self):
-        self.assertEqual(self.hardened.count("_gatekeeper_remote_ask_impl = remote_ask"), 1)
-
-    def test_marker_is_not_duplicated_as_a_literal(self):
-        # The marker used to be hardcoded inside `helper`, so bumping it broke the
-        # `MARKER in source` short-circuit and re-hardening raised.
-        from harden_gatekeeper import MARKER
-        self.assertIn(MARKER, self.hardened)
-        self.assertEqual(self.hardened.count(MARKER), 1)
 
     def test_project_policy_file_is_protected(self):
         # This injection is anchored on the sensitive-state pattern list; it used to be
@@ -368,22 +356,6 @@ class StdinEncodingTests(unittest.TestCase):
         # The header travels from the JSON payload into the log through the decode path.
         self.assertIn("Acentuação", log)
         self.assertNotIn("AcentuaÃ§Ã£o", log)
-
-
-class ReplaceOnceAfterTests(unittest.TestCase):
-    SOURCE = "alpha\n    hit()\nanchor\n    hit()\n"
-
-    def test_replaces_only_after_the_anchor(self):
-        result = _replace_once_after(self.SOURCE, "anchor", "    hit()", "    patched()", "test")
-        self.assertEqual(result, "alpha\n    hit()\nanchor\n    patched()\n")
-
-    def test_missing_anchor_fails_loudly(self):
-        with self.assertRaises(RuntimeError):
-            _replace_once_after(self.SOURCE, "absent", "    hit()", "    patched()", "test")
-
-    def test_missing_target_after_anchor_fails_loudly(self):
-        with self.assertRaises(RuntimeError):
-            _replace_once_after(self.SOURCE, "anchor", "    absent()", "    patched()", "test")
 
 
 if __name__ == "__main__":

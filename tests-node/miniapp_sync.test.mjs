@@ -277,3 +277,24 @@ test('pergunta que carrega depois da troca de tela não desenha na tela nova', a
   soltar(); await app.esperar()
   assert.doesNotMatch(app.texto(), /Qual cor/)
 })
+
+test('salvar várias configurações termina com um resumo do que gravou e do que falhou', async () => {
+  const srv = servidor({ config: ['config', () => ({ ...config('true'), categories: ['A'], settings: config('true').settings.map((s) => ({ ...s, category: 'A' })) })] })
+  const respostas = { GATEKEEPER_X: { status: 200, json: { ok: true, needs_restart: true } }, GATEKEEPER_Y: { status: 400, json: { ok: false } } }
+  const rota = async (url, opts = {}) => (opts.method === 'POST' && respostas[url.split('/config/')[1]]) || srv.rota(url, opts)
+  const app = abrirMiniApp({ rota, hash: hash('config') })
+  const perguntas = []
+  app.tg.showConfirm = (t, cb) => { perguntas.push(t); cb(false) }
+  await app.iniciar()
+  const mudar = async () => {
+    app.tela().querySelector('.edit-toggle').onclick()
+    app.tela().querySelectorAll('.switch').forEach((c) => { c.checked = false; c.onchange() })
+    app.tela().querySelector('.edit-toggle').onclick(); await app.esperar()
+  }
+  await mudar()
+  assert.equal(perguntas.length, 1, 'uma pergunta só, no fim')
+  assert.match(perguntas[0], /1 salvas\. Não salvas: Y/)
+  respostas.GATEKEEPER_X = respostas.GATEKEEPER_Y = { status: 200, json: { ok: true } }
+  await mudar()
+  assert.match(app.doc.getElementById('toast').textContent, /^2 salvas\.$/)
+})

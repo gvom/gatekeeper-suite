@@ -12,6 +12,7 @@
           shadowed: 'valor vindo do ambiente do processo; gravar não teria efeito', none: 'nenhum',
           undo: 'Desfazer última', restartQ: 'Reiniciar o daemon agora?',
           save: 'Salvar', cancel: 'Cancelar', emptyValue: '(vazio)',
+          savedN: '{n} salvas.', notSaved: 'Não salvas: {k}',
           edit: 'Editar',
           decrease: 'Diminuir', increase: 'Aumentar',
           invalidHour: 'Hora inválida -- use 0 a 23, ou deixe vazio pra desligar.',
@@ -28,6 +29,7 @@
           shadowed: 'value comes from the process environment; writing would have no effect', none: 'none',
           undo: 'Undo last', restartQ: 'Restart the daemon now?',
           save: 'Save', cancel: 'Cancel', emptyValue: '(empty)',
+          savedN: '{n} saved.', notSaved: 'Not saved: {k}',
           edit: 'Edit',
           decrease: 'Decrease', increase: 'Increase',
           invalidHour: 'Invalid hour -- use 0 to 23, or leave empty to disable.',
@@ -112,14 +114,20 @@
     return apiRaw(ctx, 'POST', 'config/' + encodeURIComponent(key), body);
   }
 
+  function askRestart(ctx, msg, h) {
+    var tg = window.Telegram && window.Telegram.WebApp;
+    var t = T[pickLang(tg)];
+    return new Promise(function (res) { tg.showConfirm(msg + '\n' + t.restartQ, res); })
+      .then(function (ok) { return ok ? apiRaw(ctx, 'POST', 'daemon/restart', {}) : null; })
+      .then(function (r) { if (r && r.status !== 200 && h) h.showToast(r.status ? 'HTTP ' + r.status : t.offline, 'danger'); });
+  }
+
   function handleWriteResult(ctx, status, json, onDone, h) {
     var tg = window.Telegram && window.Telegram.WebApp;
     var t = T[pickLang(tg)];
     var msg = (json && json.detail) ? json.detail : status ? ('HTTP ' + status) : t.offline;
     if (status === 200 && json && json.ok && json.needs_restart) {
-      new Promise(function (res) { tg.showConfirm(msg + '\n' + t.restartQ, res); })
-        .then(function (ok) { return ok ? apiRaw(ctx, 'POST', 'daemon/restart', {}) : null; })
-        .then(function (r) { if (r && r.status !== 200 && h) h.showToast(r.status ? 'HTTP ' + r.status : t.offline, 'danger'); });
+      askRestart(ctx, msg, h);
     } else if (h && h.showToast) {
       // Fase 10 do redesign (Rodada 2): toast proprio no lugar de tg.showAlert -- sucesso e
       // falha de escrita de config nao devem parecer o Telegram falando com o dono.
@@ -134,19 +142,21 @@
   // controle. Antes so o branch enum tratava confirm_required (409) — bool gravava direto e uma
   // chave critica do tipo bool falharia silenciosamente em vez de pedir confirmacao.
   function writeSetting(ctx, item, value, onDone, h) {
+    writeOnce(ctx, item, value).then(function (r) {
+      if (!r) { if (onDone) onDone(); return; }
+      handleWriteResult(ctx, r.status, r.json, onDone, h);
+    });
+  }
+
+  // Grava e devolve a resposta; null quando o dono recusou o aviso de chave crítica.
+  function writeOnce(ctx, item, value) {
     var tg = window.Telegram && window.Telegram.WebApp;
-    setConfig(ctx, item.key, value, false).then(function (r) {
-      if (r.status === 409 && r.json && r.json.code === 'confirm_required') {
-        new Promise(function (res) {
-          var partes = { key: item.key, from: r.json.current || '?', to: value };
-          tg.showConfirm(T[pickLang(tg)].criticalConfirm.replace(/\{(\w+)\}/g, function (_, k) { return partes[k]; }), res);
-        }).then(function (ok) {
-          if (!ok) { if (onDone) onDone(); return; }
-          setConfig(ctx, item.key, value, true).then(function (r2) { handleWriteResult(ctx, r2.status, r2.json, onDone, h); });
-        });
-      } else {
-        handleWriteResult(ctx, r.status, r.json, onDone, h);
-      }
+    return setConfig(ctx, item.key, value, false).then(function (r) {
+      if (r.status !== 409 || !r.json || r.json.code !== 'confirm_required') return r;
+      return new Promise(function (res) {
+        var partes = { key: item.key, from: r.json.current || '?', to: value };
+        tg.showConfirm(T[pickLang(tg)].criticalConfirm.replace(/\{(\w+)\}/g, function (_, k) { return partes[k]; }), res);
+      }).then(function (ok) { return ok ? setConfig(ctx, item.key, value, true) : null; });
     });
   }
 
@@ -158,13 +168,22 @@
     if (!chaves.length) { if (onDone) onDone(); return; }
     var porChave = {};
     itens.forEach(function (s) { porChave[s.key] = s; });
-    var i = 0;
-    function proxima() {
-      if (i >= chaves.length) { if (onDone) onDone(); return; }
-      var chave = chaves[i++];
-      writeSetting(ctx, porChave[chave], pendencias[chave], proxima, h);
-    }
-    proxima();
+    if (chaves.length === 1) { writeSetting(ctx, porChave[chaves[0]], pendencias[chaves[0]], onDone, h); return; }
+    // Várias: um resumo só no fim. Um aviso por chave cobria o anterior, e a falha passava despercebida.
+    var salvas = 0, falhas = [], reiniciar = false;
+    chaves.reduce(function (fila, chave) {
+      return fila.then(function () { return writeOnce(ctx, porChave[chave], pendencias[chave]); }).then(function (r) {
+        var ok = !!r && r.status === 200 && !!r.json && r.json.ok;
+        if (ok) { salvas++; reiniciar = reiniciar || !!r.json.needs_restart; }
+        else falhas.push(chave.replace(/^(GATEKEEPER|GOVERNOR)_/, ''));
+      });
+    }, Promise.resolve()).then(function () {
+      var t = T[pickLang(window.Telegram && window.Telegram.WebApp)];
+      var resumo = t.savedN.replace('{n}', salvas) + (falhas.length ? ' ' + t.notSaved.replace('{k}', falhas.join(', ')) : '');
+      if (reiniciar) askRestart(ctx, resumo, h);
+      else h.showToast(resumo, falhas.length ? 'danger' : 'success');
+      if (onDone) onDone();
+    });
   }
 
   var SMART_REVIEW_TIERS_CONHECIDOS = ['safe', 'project', 'suspicious'];

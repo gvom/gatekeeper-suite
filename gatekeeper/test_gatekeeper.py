@@ -4213,6 +4213,9 @@ print("\n── PermissionRequest apos allow em cache ──")
 _ev_nat = {"hook_event_name": "PermissionRequest", "tool_name": "Bash",
            "tool_input": {"command": "curl --version"}, "session_id": _FULL,
            "cwd": _os.getcwd(), "permission_mode": "auto"}
+# `main()` anota a pasta do projeto, que entra na chave; sem isto o cache nunca acertava e o teste
+# dependia de um modelo responder.
+_os.environ["GATEKEEPER_PROJECT_CWD"] = _ev_nat["cwd"]
 _k_nat = qg.make_cache_key(_ev_nat)
 qg.cache_set(qg._decision_cache_key(_ev_nat, _k_nat), "allow", "comando de leitura")
 chk("cache devolve allow antes da correcao", qg.cache_get(qg._decision_cache_key(_ev_nat, _k_nat))[0], "allow")

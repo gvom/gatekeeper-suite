@@ -137,19 +137,10 @@ except ImportError:
 
 # ─── httpx (HTTP client com streaming e timeouts segmentados) ─────────────────
 def _ensure_httpx():
-    # Tardio (Rodada 11): instalado -> proxy, importado so na primeira chamada HTTP.
+    """Lazy httpx if installed; never invoke pip from a Claude Code hook."""
     if _module_available("httpx"):
         return _LazyModule("httpx"), True
-    try:
-        import subprocess as _sp
-        _sp.run(
-            [sys.executable, "-m", "pip", "install", "httpx", "-q"],
-            check=False, timeout=60, capture_output=True,
-        )
-        import httpx as _h
-        return _h, True
-    except Exception:
-        return None, False
+    return None, False
 
 httpx, HAS_HTTPX = _ensure_httpx()
 
@@ -243,6 +234,13 @@ def _env_number(name, default, cast):
           file=sys.stderr)
     return cast(default)
 
+
+# Load secrets kept outside settings.json before module-level configuration is read.
+try:
+    from suite_core.secrets import load_secrets_into_environ as _gk_load_secrets
+    _gk_load_secrets()
+except Exception:
+    pass
 
 HOOK_VERSION      = "8.3"
 OLLAMA_URL        = os.getenv("GATEKEEPER_OLLAMA_URL",  "http://localhost:11434/api/chat")
@@ -703,7 +701,6 @@ GIT_READ_ONLY = {
     "rev-parse", "rev-list", "describe", "shortlog", "whatchanged",
     "cherry", "format-patch", "reflog", "fsck", "count-objects",
     "var", "name-rev", "symbolic-ref", "for-each-ref", "check-ignore",
-    "add",
 }
 GIT_AMBIGUOUS = {
     "branch", "tag", "stash", "config", "remote", "submodule",
@@ -747,6 +744,7 @@ SENSITIVE_PATH_PATTERNS = [
     # Protege o toggle do modo autonomo, o segredo HMAC e o contador de fail-open.
     # Protege ambos os prefixos: gatekeeper_* (atual) e qwen_guardian_* (legado,
     # arquivos de estado remanescentes de antes do rename).
+    re.compile(r'(?:^|/)\.gatekeeper-suite\.json$', re.IGNORECASE),
     re.compile(r'(?:gatekeeper|qwen_guardian)_(?:session|secret|failopen|cache|http_cache|cb|remote_asks)', re.IGNORECASE),
     # CODIGO do proprio guardian, pela mesma razao do estado logo acima — e o buraco que o modo
     # hardened deixou aberto. A politica em `Program Files` fixa QUAL script roda, e nao o que ele
@@ -1123,6 +1121,13 @@ def _autonomous_sig(session_id: str) -> str:
 
 def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
     """True se o modo autônomo está ativo e válido (assinatura + TTL) p/ a sessão."""
+    try:
+        from suite_core.project_policy import load_project_policy as _gk_load_project_policy
+        _project_policy = _gk_load_project_policy(os.getenv("GATEKEEPER_PROJECT_CWD"))
+    except Exception:
+        _project_policy = None
+    if _project_policy is not None and _project_policy.autonomous is not None:
+        return bool(_project_policy.autonomous)
     if not session_id:
         return False
     # Rodada 10: estado por sessao. Sem registro desta sessao, cai no formato antigo abaixo.
@@ -1384,6 +1389,11 @@ def _audit_decision(event: dict, hook_event: str, decision: str, reason: str,
         "falha_leitura": globals().get("_AUDIT_READ_FAIL"),
         "chain": _audit_chain_snapshot(),
     }
+    if decision != "allow" or source == "remoto":
+        try:
+            entry["exact"] = _exact_call(event)
+        except Exception as e:
+            log(f"AVISO impressao da chamada: {type(e).__name__}: {e}")
     day = time.strftime("%Y-%m-%d")
     path = _decisions_path(day)
     primeira_do_dia = not os.path.exists(path)
@@ -5289,7 +5299,7 @@ def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int, *,
             )
             if not body:
                 raise ValueError("Ollama non-stream: content vazio")
-        log(f"Ollama raw (stream): {body[:200]}")
+        log("[LLM] ollama stream response received")
         return body
     result = json.loads(body)
     content_raw = None
@@ -5306,9 +5316,9 @@ def _call_ollama_adapter(system_prompt: str, user_prompt: str, timeout: int, *,
     if content_raw is None:
         raise ValueError(f"estrutura Ollama inesperada: {str(result)[:200]}")
     if isinstance(content_raw, dict):
-        log(f"Ollama raw (dict): {str(content_raw)[:200]}")
+        log("[LLM] ollama structured response received")
         return json.dumps(content_raw)
-    log(f"Ollama raw: {str(content_raw)[:200]}")
+    log("[LLM] ollama response received")
     return str(content_raw)
 
 
@@ -5368,7 +5378,7 @@ def _call_openai_compat(
             )
             if not body:
                 raise ValueError("OpenAI-compat non-stream: content vazio")
-        log(f"OpenAI-compat raw (stream): {body[:200]}")
+        log("[LLM] openai-compatible stream response received")
         return body
     result = json.loads(body)
     if not isinstance(result, dict):
@@ -5381,7 +5391,7 @@ def _call_openai_compat(
         raise ValueError(
             f"OpenAI-compat: content vazio (finish_reason={choices[0].get('finish_reason')}, "
             f"model={result.get('model')}): {str(result)[:200]}")
-    log(f"OpenAI-compat raw: {text[:200]}")
+    log("[LLM] openai-compatible response received")
     return text
 
 
@@ -5414,7 +5424,7 @@ def _call_anthropic(
     if was_streamed:
         if not body:
             raise ValueError("Anthropic streaming: content vazio")
-        log(f"Anthropic raw (stream): {body[:200]}")
+        log("[LLM] anthropic stream response received")
         return body
     result = json.loads(body)
     blocks = result.get("content", [])
@@ -5423,7 +5433,7 @@ def _call_anthropic(
     text = blocks[0].get("text", "")
     if not text:
         raise ValueError(f"Anthropic: text vazio: {str(result)[:200]}")
-    log(f"Anthropic raw: {text[:200]}")
+    log("[LLM] anthropic response received")
     return text
 
 
@@ -6227,7 +6237,14 @@ def _auto_floor(session_id: str = "", data: Optional[dict] = None) -> str:
         except Exception:
             data = None
     data = _session_auto_floor_merge(session_id, data)
+    try:
+        from suite_core.project_policy import project_floor as _gk_project_floor
+        _project_floor = _gk_project_floor(os.getenv("GATEKEEPER_PROJECT_CWD"))
+    except Exception:
+        _project_floor = None
     val = data.get("auto_floor") if isinstance(data, dict) else None
+    if _project_floor:
+        val = _project_floor
     if not val:
         val = os.getenv("GATEKEEPER_AUTO_FLOOR")
     return _normalize_floor(val)
@@ -6471,18 +6488,116 @@ def _decision_inputs(event: dict) -> str:
     """O que muda o veredito sem mudar o texto do pedido: as configuracoes e os arquivos citados.
     `python x.py` liberado e depois reescrito e outro pedido."""
     _tn, ti = _resolve_tool_info(event)
-    ti = ti if isinstance(ti, dict) else {}
     partes = [f"{k}={v}" for k, v in sorted(os.environ.items())
               if k.startswith(("GATEKEEPER_", "QWEN_GUARDIAN_"))]
+    return "\n".join(partes + _cited_files(ti if isinstance(ti, dict) else {}, event.get("cwd") or ""))
+
+
+def _cited_files(ti: dict, cwd: str) -> List[str]:
+    """Data e tamanho de cada arquivo citado no pedido."""
+    partes = []
     citados = re.split(r"[\s'\"=;|&()<>]+", str(ti.get("command") or "")[:4000])[:60]
     for nome in citados + [str(ti.get("file_path") or "")]:
         try:
-            info = os.stat(os.path.join(event.get("cwd") or "", nome)) if nome else None
+            info = os.stat(os.path.join(cwd, nome)) if nome else None
         except (OSError, ValueError):
             continue
         if info and stat.S_ISREG(info.st_mode):
             partes.append(f"{nome}:{info.st_mtime_ns}:{info.st_size}")
-    return "\n".join(partes)
+    return partes
+
+
+# O que o dono pode mandar lembrar: um comando so, sem nada que o shell expanda, encadeie ou
+# redirecione, de um executor de testes e tarefas. Lista fechada: `crontab -r`, `sed -i` e `pkill`
+# tambem saem com risco baixo, e uma lista de proibicoes sempre esquece algum.
+_REMEMBER_CAP = 300   # o que as telas mostram inteiro: o dono nao aprova o que nao ve
+_REMEMBER_FORM = re.compile(r"[\w./:=@,+ -]+")
+_REMEMBER_REFUSED = re.compile(
+    r"(?i)(?<![a-z])(?:deploy|publish|release|prod|production|push|upload|install|uninstall|clean|clear|reset|drop|"
+    r"destroy|delete|remove|rm|prune|purge|wipe|migrate|migration|migrations|seed)(?![a-z])"
+    r"|\.\.|(?:^|[ =:,])(?:/|[a-z]:/)")
+_REMEMBER_MODULES = frozenset({"pytest", "unittest", "mypy", "ruff", "black", "flake8", "compileall"})
+_REMEMBER_INTERPRETERS = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py|node|ruby|php)")
+_REMEMBER_TOOLS = {
+    **{nome: None for nome in ("pytest", "jest", "vitest", "tsc", "eslint", "ruff", "mypy", "rspec", "phpunit",
+                               "mvn", "gradle", "make")},
+    **{nome: frozenset({"test", "run"}) for nome in ("npm", "pnpm", "yarn")},
+    **{nome: frozenset({"test", "build", "check", "clippy", "vet", "run"}) for nome in ("cargo", "go", "dotnet")},
+}
+# Dizem o que `npm test` ou `make x` fazem de verdade.
+_REMEMBER_MANIFESTS = ("package.json", "Makefile", "makefile", "GNUmakefile", "pyproject.toml", "setup.cfg",
+                       "tox.ini", "pytest.ini", "conftest.py", "pom.xml", "build.gradle", "build.gradle.kts",
+                       "Cargo.toml", "go.mod")
+_REMEMBER_FILE_MAX = 4 * 1024 * 1024
+
+
+def _is_rememberable(comando: str, cwd: str) -> bool:
+    if (len(comando) > _REMEMBER_CAP or not _REMEMBER_FORM.fullmatch(comando)
+            or _REMEMBER_REFUSED.search(comando)):
+        return False
+    programa, *args = comando.split()
+    if _REMEMBER_INTERPRETERS.fullmatch(programa):
+        if args[:1] == ["-m"]:
+            return len(args) > 1 and args[1] in _REMEMBER_MODULES
+        return bool(args) and not args[0].startswith("-") and os.path.isfile(os.path.join(cwd, args[0]))
+    if "/" in programa:  # script do proprio projeto
+        return "=" not in programa and os.path.isfile(os.path.join(cwd, programa))
+    if programa not in _REMEMBER_TOOLS:
+        return False
+    verbos = _REMEMBER_TOOLS[programa]
+    return verbos is None or (bool(args) and args[0] in verbos)
+
+
+def _remembered_files(comando: str, cwd: str) -> Optional[List[str]]:
+    """Conteudo dos arquivos citados e dos que definem as tarefas; None se um deles e grande demais."""
+    partes = []
+    for nome in dict.fromkeys([*re.split(r"[ =,:]+", comando), *_REMEMBER_MANIFESTS]):
+        caminho = os.path.join(cwd, nome)
+        if not nome or not os.path.isfile(caminho):
+            continue
+        if os.path.getsize(caminho) > _REMEMBER_FILE_MAX:
+            return None
+        with open(caminho, "rb") as f:
+            partes.append(f"{nome}:{hashlib.sha256(f.read()).hexdigest()}")
+    return partes
+
+
+def _exact_call(event: dict) -> str:
+    """Impressao digital de um comando que o dono pode mandar lembrar neste projeto; '' se nunca pode.
+
+    Fica de fora tudo que tem consequencia fora da pasta ou sem volta: o que `_is_rememberable` nao
+    conhece, risco acima de baixo, qualquer categoria do piso, producao, publicacao e git/gh.
+    """
+    tn, ti = _resolve_tool_info(event)
+    cwd = str(event.get("cwd") or "")
+    comando = str(ti.get("command") or "") if isinstance(ti, dict) else ""
+    if tn != "Bash" or not cwd or not comando.strip() or not _is_cacheable(event):
+        return ""
+    if not _is_rememberable(comando, cwd):
+        return ""
+    alvo = {**event, "tool_name": tn, "tool_input": ti}
+    if _risk_tier(alvo) != "low" or _floor_categories(alvo) or _irreversible_action(alvo):
+        return ""
+    from suite_core.production_detect import production_bash
+    if production_bash(comando, cwd):
+        return ""
+    arquivos = _remembered_files(comando, cwd)
+    if arquivos is None:
+        return ""
+    # `description` e texto livre do agente, nao muda o que roda.
+    pedido = {k: v for k, v in ti.items() if k != "description"}
+    return hashlib.sha256(json.dumps([tn, pedido, os.path.normcase(cwd), arquivos],
+                                     sort_keys=True).encode("utf-8", "replace")).hexdigest()
+
+
+def _remembered(event: dict) -> bool:
+    """O dono mandou lembrar exatamente esta chamada, nesta pasta, e o prazo nao venceu?"""
+    try:
+        from suite_core import project_rules
+        return project_rules.exists() and project_rules.match(_exact_call(event)) is not None
+    except Exception as e:
+        log(f"AVISO regra lembrada: {type(e).__name__}: {e}")
+        return False
 
 
 def _decision_cache_key(event: dict, key: str) -> str:
@@ -7641,6 +7756,7 @@ _FALLBACK_PT = {
     "reason_plan_approved": "Plano aprovado por você para execução",
     "reason_delivery": "[Entrega] {kind}: passo normal da tarefa, sem force, merge ou branch protegida",
     "reason_ticket_cited": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
+    "reason_remembered": "[Regra] você mandou lembrar este comando neste projeto",
     "reason_suite_cli": "[Suite] consulta ou registro de fase da própria sessão",
     "reason_irreversible_force": "Push que reescreve o histórico remoto ({target}): precisa de um pedido explícito",
     "reason_irreversible_protected": "Push direto em branch protegida ou destino externo ({target}): precisa de um pedido explícito",
@@ -10829,8 +10945,7 @@ def _prev_floor(current) -> Optional[str]:
 def _floor_pinned_by_project() -> bool:
     """True quando `.gatekeeper-suite.json` fixa o piso.
 
-    Na copia instalada o hardener injeta `project_floor` em `_auto_floor` SOBRESCREVENDO o
-    piso da sessao. Com o piso fixado, gravar `auto_floor` no session file nao muda nada —
+    `_auto_floor` poe o `project_floor` ACIMA do piso da sessao. Com o piso fixado, gravar `auto_floor` no session file nao muda nada —
     oferecer "subir nivel" ali seria prometer o que nao acontece.
     """
     try:
@@ -10970,13 +11085,12 @@ _PROMPT_CMD_RE = re.compile(
 def _fetch_oauth_usage(timeout: int = 10) -> dict:
     """Busca o uso da janela via endpoint OAuth do Claude Code. Fail-safe.
 
-    Le o token de ~/.claude/.credentials.json e faz GET em /api/oauth/usage
+    Le o token do Claude Code (arquivo, ou Keychain no macOS) e faz GET em /api/oauth/usage
     (endpoint interno nao-documentado). NUNCA loga o token. Retorna o JSON ou
     {'error': ...}."""
     try:
-        cfg = _gatekeeper_config_dir()
-        with open(os.path.join(cfg, ".credentials.json"), encoding="utf-8") as f:
-            tok = (json.load(f).get("claudeAiOauth") or {}).get("accessToken")
+        from suite_core.claude_credentials import read_credentials
+        tok = (read_credentials().get("claudeAiOauth") or {}).get("accessToken")
         if not tok:
             return {"error": _t("usage_no_token")}
         req = urllib.request.Request(
@@ -11052,6 +11166,15 @@ def _status_report(event: dict, usage: Optional[dict] = None) -> str:
     lines.append(_t("gk_status_auto",
                     estado=_mode_label(sid) + (_auto_since(sid) if _is_autonomous(sid) else ""),
                     floor=fl, legend=_floor_legend(fl)))
+    try:
+        from suite_core.health import build_health_report as _gk_build_health
+        _health = _gk_build_health()
+        for _key in ("governor_daemon", "governor_state", "fail_open", "circuit_breaker", "recovery"):
+            _item = _health.item(_key)
+            if _item is not None:
+                lines.append(f"  {_key}: {_item.summary}")
+    except Exception:
+        pass
     return "\n".join(lines)
 
 # ─── Modo live (P11): espelho do terminal no Telegram, 1 mensagem por sessão ──
@@ -11307,6 +11430,8 @@ def _run_hook() -> None:
         # acentos em perguntas, caminhos e comandos.
         raw = sys.stdin.buffer.read()
         event = json.loads(raw.decode("utf-8", errors="replace"))
+        if isinstance(event, dict) and event.get("cwd"):
+            os.environ["GATEKEEPER_PROJECT_CWD"] = str(event.get("cwd"))
     except Exception as e:
         log(f"ERRO ao ler stdin: {e}")
         sys.exit(0)
@@ -11414,6 +11539,15 @@ def _run_hook() -> None:
         sys.exit(0)
 
     key = make_cache_key(event)
+    if _remembered(event):
+        reason = _t("reason_remembered")
+        log("[REGRA] permissao lembrada pelo dono neste projeto")
+        try:
+            _audit_decision(event, hook_event, "allow", reason, key, source="regra", tier="low", cached=False)
+        except Exception as e:
+            log(f"AVISO auditoria de decisao: {type(e).__name__}: {e}")
+        print(json.dumps(build_output(hook_event, "allow", reason, None), ensure_ascii=True))
+        sys.exit(0)
     ctx_key = _decision_cache_key(event, key)
     _cacheavel = _is_cacheable(event)
     cached = cache_get(ctx_key) if _cacheavel else None
@@ -11586,6 +11720,20 @@ def _run_hook() -> None:
         )))
 
     log(f"← {decision} | {reason}")
+
+    try:
+        from suite_core.telemetry import record_event as _gk_record_event
+        _gk_record_event("gatekeeper_decision", {
+            "decision": decision,
+            "event": hook_event,
+            "tool": _tn if "_tn" in locals() else tool_name,
+            "risk": tier if "tier" in locals() else None,
+            "floor": _auto_floor(event.get("session_id", "")),
+            "backend": globals().get("_GATEKEEPER_LAST_BACKEND") or (reason.split("]", 1)[0].lstrip("[") if str(reason).startswith("[") else None),
+            "latencyMs": globals().get("_GATEKEEPER_LAST_BACKEND_LATENCY_MS"),
+        })
+    except Exception:
+        pass
 
     try:
         record_decision(event, decision)

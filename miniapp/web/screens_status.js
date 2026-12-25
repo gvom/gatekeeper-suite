@@ -45,6 +45,7 @@
       decisions: 'Decisões nas últimas 24 h', allow: 'permitidas', deny: 'negadas', ask: 'perguntadas',
       allow1: 'permitida', deny1: 'negada', ask1: 'perguntada',
       perHour: 'Decisões por hora. ', tapHour: 'Toque numa hora para ver os números.', table: 'Ver em tabela', hour: 'Hora',
+      seeDecisions: 'Ver decisões e permissões lembradas',
       noDecisions: 'Nenhuma decisão nas últimas 24 h.', partial: 'Contagem parcial: o registro é grande e só a parte recente foi lida.',
       corrupt: 'Linhas ilegíveis fora da conta: ',
       llm: 'Modelos de análise', noBackends: 'Nenhum modelo configurado.', avg: '{ms} ms em média ({n} em 24 h), pior {max} ms',
@@ -95,6 +96,7 @@
       decisions: 'Decisions in the last 24 h', allow: 'allowed', deny: 'denied', ask: 'asked',
       allow1: 'allowed', deny1: 'denied', ask1: 'asked',
       perHour: 'Decisions per hour. ', tapHour: 'Tap an hour to see its numbers.', table: 'View as a table', hour: 'Hour',
+      seeDecisions: 'See decisions and remembered permissions',
       noDecisions: 'No decisions in the last 24 h.', partial: 'Partial count: the log is large and only its recent part was read.',
       corrupt: 'Unreadable lines left out: ',
       llm: 'Analysis models', noBackends: 'No model configured.', avg: '{ms} ms on average ({n} in 24 h), worst {max} ms',
@@ -289,6 +291,10 @@
     }
     if (!dado.complete) s.appendChild(h.el('p', 'warn small', L.partial));
     if (dado.corrupt) s.appendChild(h.el('p', 'muted small', L.corrupt + dado.corrupt));
+    var ver = h.el('button', 'btn-secondary', L.seeDecisions);
+    ver.type = 'button';
+    ver.onclick = function () { h.go('decisions'); };
+    s.appendChild(ver);
     return s;
   }
 

@@ -539,10 +539,12 @@
       openBlockSheet(h, bloco, anotar(bloco), editavel ? { atual: editou(bloco.id) } : null);
     });
     selectionNote(h, nos, blocos, function (trecho) { openBlockSheet(h, trecho, anotar(trecho), null); });
-    root.appendChild(generalBox(h, estado, salvar));
+    var geral = generalBox(h, estado, salvar);
+    root.appendChild(geral);
     root.appendChild(painel);
     root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado, editavel));
     redesenhar();
+    if (ctx.writeNote) geral.querySelector('textarea').focus();
     window.GK_SYNC.watchCard(ctx, h, card, function () {
       return estado.anns.length > 0 || window.GK_SYNC.hasDraft(root);
     });

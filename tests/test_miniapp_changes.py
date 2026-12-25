@@ -148,7 +148,8 @@ class RegistroTests(Base):
         routes_read.register(s)
         routes.register_all(s, authorized_chat_id="1")
         overview.register(s)
-        from suite_core.miniapp import routes_sessions
+        from suite_core.miniapp import routes_decisions, routes_sessions
+        routes_decisions.register(s)
         routes_sessions.register_all(s)
         changes.register(s)
         for rota, secao in ((routes.ROUTE_PENDING, "actions"), (routes_read.ROUTE_CONFIG, "config"),

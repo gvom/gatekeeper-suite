@@ -21,7 +21,7 @@ function backend(extra = {}) {
 const hash = (screen, card = '', api = HOST) => '#screen=' + screen + '&card=' + card + '&api=' + encodeURIComponent(api)
 
 test('index.html carrega os scripts da página na ordem', () => {
-  assert.deepEqual(scriptsDoIndex(), ['app.js', 'live_sync.js', 'screens_read.js', 'screens_status.js', 'screens_sessions.js', 'screens_history.js', 'screens_plan.js', 'screens_question.js'])
+  assert.deepEqual(scriptsDoIndex(), ['app.js', 'live_sync.js', 'screens_read.js', 'screens_status.js', 'screens_sessions.js', 'screens_history.js', 'screens_decisions.js', 'screens_plan.js', 'screens_question.js'])
 })
 
 test('plano com card aberto mostra os botões de decisão', async () => {
@@ -56,6 +56,7 @@ test('Modificar em Ações abre a tela do plano', async () => {
   await app.iniciar()
   await app.botao(/Modificar/).onclick(); await app.esperar()
   assert.ok(app.tela().querySelector('.plan-doc'))
+  assert.equal(app.doc.activeElement, app.tela().querySelector('.general-box').querySelector('textarea'), 'já no campo do que mudar')
 })
 
 test('defeito de tela não é relatado como falta de conexão', async () => {

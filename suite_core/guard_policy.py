@@ -56,6 +56,7 @@ _STATE_MODULES = re.compile(
     r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
     r"decision_inbox|stopped_card|session_outcome|session_history|session_commands|sessions_ui|miniapp\.routes\w*|routes_sessions|"
     r"link_state|link_protocol|link_roles|link_context|link_files|local_api|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
+    r"project_rules|decision_log|quiet_digest|suite_core\.connect|import\b[^;\n]*\bconnect|"
     r"suggestion_ui|suite_core\.suggestions|import\b[^;\n]*\bsuggestions|import\s+(?:un)?install)\b")
 
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.
@@ -64,7 +65,7 @@ _CLI_READ = {
     "doctor": None, "policy": {"show"}, "notifications": {"show"}, "secrets": {"list"},
     "providers": {"list"}, "profile": {"list", "show"}, "recovery": {"list", "show", "commands"},
     "governor": {"status"}, "broker": {"status"}, "miniapp": {"status"}, "manifest": {"list"},
-    "sessions": {"list"}, "link": {"list"},
+    "sessions": {"list"}, "link": {"list"}, "rules": {"list"},
     "configure": {"--list", "--find"}, "--help": None, "-h": None, "--version": None,
 }
 _CLI_MUTATING_FLAGS = ("--repair", "--set", "--unset", "--preset", "--apply", "--fix")

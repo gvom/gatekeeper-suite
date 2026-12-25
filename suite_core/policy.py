@@ -4,7 +4,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
-import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -54,30 +53,25 @@ def _static_fallback(command: str, floor: str, chain: list[str]) -> PolicyExplan
     return PolicyExplanation(command, risk, categories, floor, stopped, chain, ["fallback explainer used"], stops)
 
 
+def load_guard():
+    """O guardião instalado (ou o do repositório) como módulo, sem ler stdin."""
+    path = hooks_dir() / "gatekeeper.py"
+    local = Path(__file__).resolve().parent.parent / "gatekeeper" / "gatekeeper.py"
+    if not path.is_file() and local.is_file():
+        path = local
+    spec = importlib.util.spec_from_file_location("gatekeeper_explain", path)
+    if not spec or not spec.loader:
+        raise ImportError("loader unavailable")
+    module = importlib.util.module_from_spec(spec)
+    os.environ.setdefault("GATEKEEPER_USE_HTTPX", "false")
+    spec.loader.exec_module(module)
+    return module
+
+
 def explain_command(command: str, *, floor: str = "balanced", backend_chain: Optional[list[str]] = None) -> PolicyExplanation:
     chain = backend_chain or []
-    gatekeeper_path = hooks_dir() / "gatekeeper.py"
-    temporary_path: Optional[Path] = None
-    if not gatekeeper_path.is_file():
-        local = Path(__file__).resolve().parent.parent / "gatekeeper" / "gatekeeper.py"
-        if local.is_file():
-            # The repository keeps a portable single-file source. Import only a hardened
-            # temporary copy so policy explanation can never trigger dependency installation.
-            from scripts.harden_gatekeeper import harden_text
-            handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix="-gatekeeper.py", delete=False)
-            try:
-                handle.write(harden_text(local.read_text(encoding="utf-8")))
-                temporary_path = Path(handle.name)
-            finally:
-                handle.close()
-            gatekeeper_path = temporary_path
     try:
-        spec = importlib.util.spec_from_file_location("gatekeeper_explain", gatekeeper_path)
-        if not spec or not spec.loader:
-            raise ImportError("loader unavailable")
-        module = importlib.util.module_from_spec(spec)
-        os.environ.setdefault("GATEKEEPER_USE_HTTPX", "false")
-        spec.loader.exec_module(module)
+        module = load_guard()
         risk = module._command_risk_tier(command)
         event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.getcwd()}
         categories = sorted(module._floor_categories(event)) if hasattr(module, "_floor_categories") else []
@@ -88,6 +82,3 @@ def explain_command(command: str, *, floor: str = "balanced", backend_chain: Opt
         result = _static_fallback(command, floor, chain)
         result.notes.append(f"Gatekeeper classifier unavailable: {type(exc).__name__}")
         return result
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)

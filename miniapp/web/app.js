@@ -831,12 +831,14 @@
   }
 
   function planActions(ctx, h, card) {
-    var abrir = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: 'plan', card: card.id }); };
+    var abrir = function (escrever) {
+      renderScreen({ api: ctx.api, who: ctx.who, screen: 'plan', card: card.id, writeNote: escrever === true });
+    };
     var barra = h.el('div', 'action-buttons');
     var executar = h.el('button', 'btn-primary', L.planExecute);
     executar.onclick = function () { return executePlan(ctx, card, executar, abrir); };
     var modificar = h.el('button', 'btn-secondary', L.planModify);
-    modificar.onclick = abrir;
+    modificar.onclick = function () { abrir(true); };  // já no campo do que mudar
     var ver = h.el('button', 'btn-secondary', L.openDecision);
     ver.onclick = abrir;
     [executar, modificar, ver].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });

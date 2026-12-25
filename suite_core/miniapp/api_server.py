@@ -497,6 +497,8 @@ def main() -> int:
     _register_all(servidor, authorized_chat_id=chat)
     from .routes_sessions import register_all as _register_sessions
     _register_sessions(servidor)
+    from .routes_decisions import register as _register_decisions
+    _register_decisions(servidor)
     from .overview import register as _register_overview
     _register_overview(servidor)
     from .changes import register as _register_changes

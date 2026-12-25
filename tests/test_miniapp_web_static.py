@@ -142,7 +142,7 @@ class WebStaticTests(unittest.TestCase):
         self.assertNotIn("permFloorUp", js)
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=42", html)
+        self.assertIn("app.js?v=43", html)
 
     def test_tres_modos_num_controle_so(self):
         # GATE-20261104-03: Manual / Autonomo / Autonomo total no lugar de liga/desliga + piso.

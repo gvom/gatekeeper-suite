@@ -301,6 +301,9 @@ GATEKEEPER = {
         "pt": "[Entrega] atualiza {ticket}, citado por você nesta sessão",
         "en": "[Delivery] updates {ticket}, which you named in this session",
     },
+    "reason_remembered": {
+        "pt": "[Regra] você mandou lembrar este comando neste projeto",
+        "en": "[Rule] you asked to remember this command in this project"},
     "reason_suite_cli": {
         "pt": "[Suite] consulta ou registro de fase da própria sessão",
         "en": "[Suite] read-only query or phase record of this session",
