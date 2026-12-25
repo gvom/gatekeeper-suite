@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterator, Tuple
 
+from .datetime_format import parse
 from .work_checks import CODE, read_shell
 
 _EDITORES = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
@@ -57,11 +57,8 @@ def _has(caminhos: Tuple[str, ...], caminho: str) -> bool:
 
 
 def _instante(bruto: object) -> float:
-    try:
-        lido = datetime.fromisoformat(str(bruto).replace("Z", "+00:00"))
-    except ValueError:
-        return 0.0
-    return (lido if lido.tzinfo else lido.replace(tzinfo=timezone.utc)).timestamp()
+    lido = parse(bruto)
+    return lido.timestamp() if lido else 0.0
 
 
 def _arquivos(transcript: Path, desde: float) -> Iterator[Path]:

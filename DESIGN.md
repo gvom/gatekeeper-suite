@@ -210,9 +210,9 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
 
 ### Buttons
 - **Shape:** raio médio (10px), largura 100% do container (largura auto só no link de "Voltar").
-- **Primary (`.btn-neutral`, default do elemento `button`):** fundo `--btn`/`--card` conforme o
-  contexto, texto de contraste.
-- **Success / Danger (`.btn-success` / `.btn-danger`):** fundo sólido `--success`/`--danger`,
+- **Primary (`.btn-primary`, igual ao default do elemento `button`):** fundo `--btn`, texto de
+  contraste.
+- **Success / Danger (`.tone-success` / `.tone-danger`):** fundo sólido `--success`/`--danger`,
   texto branco — reservados à decisão final de uma tela (Allow, Deny).
 - **Estado (`.state-actions button`):** fundo transparente, borda neutra 1px, sem cor
   semântica — ações reversíveis (autônomo on/off, piso).

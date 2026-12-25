@@ -10,9 +10,9 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timezone
 from typing import Callable, Dict, Optional, Tuple
 
+from ..datetime_format import parse
 from .api_server import ROUTE_PREFIX
 from .fingerprint import digest, dir_marks, file_mark, live, live_marks
 from .fingerprint import reset_cache as _reset_marcas
@@ -61,11 +61,8 @@ def _numero(valor) -> Optional[float]:
 
 
 def _epoch(valor) -> Optional[float]:
-    try:
-        quando = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return (quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)).timestamp()
+    quando = parse(valor)
+    return quando.timestamp() if quando else None
 
 
 def _env() -> dict:

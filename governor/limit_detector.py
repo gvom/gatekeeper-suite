@@ -30,7 +30,6 @@ from .config import GovernorConfig, load_config
 TAIL_BYTES = 96_000
 MAX_AGE_S = 6 * 3600.0
 SYNTHETIC_MODEL = "<synthetic>"
-REASON = "observed_limit_message"
 
 _LIMIT_TEXT = re.compile(r"hit your (?:session|usage|weekly) limit", re.IGNORECASE)
 # "resets 9pm (America/Sao_Paulo)", "resets 2:10am (America/Sao_Paulo)" and the weekly form

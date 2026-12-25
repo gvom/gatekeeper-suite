@@ -107,7 +107,7 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("sessions-prompt/", sessoes)         # play
         self.assertIn("sessions-auto/", sessoes)           # autonomo/piso por sessao
         self.assertIn("'links'", sessoes)                  # vincular
-        self.assertIn("clearInterval", js)                 # polling para ao trocar de tela
+        self.assertIn("screenTimers.forEach(clearTimeout)", js)  # polling para ao trocar de tela
 
     def test_rodada10_plannotator_botao_dividido_e_anotacao(self):
         js = (WEB / "app.js").read_text(encoding="utf-8")

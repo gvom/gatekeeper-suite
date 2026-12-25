@@ -34,9 +34,6 @@ from typing import List, Optional, Tuple
 # Limite real da API. O restante é margem para o cabeçalho, as tags e o aviso de continuação.
 TELEGRAM_LIMIT = 4096
 SAFETY_MARGIN = 220
-# Acima disto o comando vai em continuação em vez de inflar a primeira mensagem. Escolhido para o
-# caso comum (heredoc de algumas centenas de linhas) caber inteiro na primeira.
-FIRST_BUDGET = TELEGRAM_LIMIT - SAFETY_MARGIN
 MAX_CONTINUATIONS = 4
 
 

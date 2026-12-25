@@ -40,7 +40,6 @@ COMPLETED = "COMPLETED"
 CANCELLED = "CANCELLED"
 ABANDONED = "ABANDONED"
 EXPIRED = "EXPIRED"
-LIFECYCLES = (ACTIVE, COMPLETED, CANCELLED, ABANDONED, EXPIRED)
 CLOSED_LIFECYCLES = (COMPLETED, CANCELLED, ABANDONED, EXPIRED)
 PHASE_STATUSES = ("planned", "running", "waiting_user", "done", "blocked", "skipped")
 # `waiting_user` conta como ABERTO: uma fase esperando decisao sua tem trabalho por fazer, e

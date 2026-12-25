@@ -172,8 +172,6 @@ class GlobalPauseStateStore:
         try:
             with open(self._path, encoding="utf-8") as handle:
                 data = json.load(handle)
-        except FileNotFoundError:
-            return _fail_open()
         except (OSError, ValueError):
             return _fail_open()
         if not isinstance(data, dict):

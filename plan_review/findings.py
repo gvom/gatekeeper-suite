@@ -16,7 +16,7 @@ bloqueante contestado vai para o árbitro; maioria decide o que não bloqueia.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Dict, List, Sequence, Tuple
 
 BLOCKING = "blocking"
@@ -224,9 +224,3 @@ def corrections(votes: Sequence[CriterionVote], *, limit: int = 12) -> List[str]
             if len(linhas) >= limit:
                 return linhas
     return linhas
-
-
-def with_reviewer(result: ReviewResult, reviewer: str) -> ReviewResult:
-    """Reetiqueta o resultado e seus achados. Usado quando o nome vem do orquestrador."""
-    return replace(result, reviewer=reviewer,
-                   findings=tuple(replace(a, reviewer=reviewer) for a in result.findings))

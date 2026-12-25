@@ -69,11 +69,3 @@ def load_json(path: Union[os.PathLike[str], str], default: Any = None) -> Any:
             return json.load(handle)
     except (OSError, ValueError, TypeError):
         return default
-
-
-def relative_to_config(path: Union[os.PathLike[str], str], env: Optional[dict] = None) -> str:
-    target = Path(path)
-    try:
-        return str(target.relative_to(config_base_dir(env)))
-    except ValueError:
-        return str(target)

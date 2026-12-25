@@ -70,16 +70,8 @@ def read_floor(*, cwd: str = "") -> Tuple[str, str]:
 
 def _guard_module():
     """Módulo do guardião, por import tardio (~800ms medidos). Levanta se indisponível."""
-    import importlib
-    import os
-    import sys
-
-    for candidato in (os.path.join(os.path.expanduser("~"), ".claude", "hooks"),
-                      os.path.join(os.path.dirname(os.path.dirname(
-                          os.path.abspath(__file__))), "gatekeeper")):
-        if candidato not in sys.path and os.path.isdir(candidato):
-            sys.path.append(candidato)
-    return importlib.import_module("gatekeeper")
+    from .backends import _load_gatekeeper
+    return _load_gatekeeper()
 
 
 def session_floor(session_id: str, *, cwd: str = "") -> Tuple[str, str]:

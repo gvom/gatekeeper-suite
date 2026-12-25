@@ -757,16 +757,21 @@ def _settings_env() -> Dict[str, str]:
     return {str(k): str(v) for k, v in bloco.items()} if isinstance(bloco, dict) else {}
 
 
-def _secret_value(key: str) -> Optional[str]:
+def _secret_values() -> Dict[str, str]:
     try:
         from .secrets import SecretStore
-        return SecretStore().read().get(key)
+        return SecretStore().read()
     except Exception:
-        return None
+        return {}
 
 
-def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
-    """Valor em vigor e de onde ele vem.
+def _read_files() -> Tuple[Dict[str, str], Dict[str, str]]:
+    return _settings_env(), _secret_values()
+
+
+def effective(key: str, *, cwd: str = "",
+              files: Optional[Tuple[Dict[str, str], Dict[str, str]]] = None) -> Tuple[str, str]:
+    """Valor em vigor e de onde ele vem. `files` evita reler os arquivos a cada chave (`snapshot`).
 
     A ordem reflete o que foi medido, não o que o docstring de cada leitor promete. O piso é
     o caso especial: o hardener injeta `project_floor` em `_auto_floor` sobrescrevendo a
@@ -794,9 +799,9 @@ def effective(key: str, *, cwd: str = "") -> Tuple[str, str]:
             if campo in dados:
                 return stored_text(dados[campo]), "notifications.json"
 
-    arquivo = _settings_env()
+    arquivo, cofre = files or _read_files()
     do_processo = os.environ.get(key)
-    segredo = _secret_value(key)
+    segredo = cofre.get(key)
     # `load_secrets_into_environ` copia o cofre para `os.environ` no import de
     # `governor/config.py`, entao um segredo aparece no ambiente do processo sem ter sido
     # exportado por ninguem. Sem está comparacao a origem seria atribuida ao shell.
@@ -852,7 +857,8 @@ def _from_file_env(key: str, value: object) -> bool:
         return False
 
 
-def shadowed_by_process_env(key: str) -> bool:
+def shadowed_by_process_env(key: str, *,
+                            files: Optional[Tuple[Dict[str, str], Dict[str, str]]] = None) -> bool:
     """True quando uma variável do processo impede que a gravação tenha efeito.
 
     Valor que veio do proprio arquivo NAO sombreia: avisar ali faria a tela dizer "gravar aqui nao
@@ -861,18 +867,20 @@ def shadowed_by_process_env(key: str) -> bool:
     do_processo = os.environ.get(key)
     if do_processo is None:
         return False
-    if do_processo == _secret_value(key):
-        return False        # veio do cofre pelo nosso proprio loader, nao do shell
+    arquivo, cofre = files or _read_files()
+    if do_processo == cofre.get(key):
+        return False       # veio do cofre pelo nosso proprio loader, nao do shell
     if _from_file_env(key, do_processo):
         return False        # e a copia do arquivo, entregue no inicio da sessao
-    return do_processo != _settings_env().get(key)
+    return do_processo != arquivo.get(key)
 
 
 def snapshot(*, cwd: str = "") -> List[dict]:
     """Inventário completo, pronto para exibir. Nenhum segredo íntegro sai daqui."""
     linhas = []
+    files = _read_files()
     for setting in _INVENTORY:
-        valor, origem = effective(setting.key, cwd=cwd)
+        valor, origem = effective(setting.key, cwd=cwd, files=files)
         linhas.append({
             "key": setting.key,
             "category": setting.category,
@@ -884,7 +892,7 @@ def snapshot(*, cwd: str = "") -> List[dict]:
             "needsRestart": setting.needs_restart,
             "sensitivity": setting.sensitivity,
             "target": setting.target,
-            "shadowed": shadowed_by_process_env(setting.key),
+            "shadowed": shadowed_by_process_env(setting.key, files=files),
             "choices": list(setting.choices),
             "ladder": list(setting.ladder),
             "description": setting.description,

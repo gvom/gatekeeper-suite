@@ -41,10 +41,9 @@ ALL_STATES: FrozenSet[str] = frozenset({
 
 # Estados de espera: o trabalho não avançou, mas também não parou por definitivo.
 _ESPERA = frozenset({WAITING_TOOL, WAITING_SUBAGENT, WAITING_USER})
+
 # A pausa pode acontecer a qualquer momento — inclusive no meio da verificação, que é uma corrida
 # real e não hipotética.
-_PAUSAVEL = frozenset({RUNNING, VERIFYING_COMPLETION, PENDING_AUTOMATIC_WORK}) | _ESPERA
-
 TRANSITIONS: Dict[str, FrozenSet[str]] = {
     PLANNED: frozenset({RUNNING, PAUSING, FAILED, BLOCKED}),
     RUNNING: frozenset(_ESPERA | {PAUSING, VERIFYING_COMPLETION, BLOCKED, FAILED}),

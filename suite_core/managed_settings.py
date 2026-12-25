@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,16 +53,6 @@ def platform_key() -> str:
     if sys.platform == "darwin":
         return "macos"
     return "linux"
-
-
-def is_wsl() -> bool:
-    """WSL lê a política do lado Windows quando `wslInheritsWindowsSettings` está ligado."""
-    if sys.platform != "linux":
-        return False
-    try:
-        return "microsoft" in platform.uname().release.lower()
-    except Exception:
-        return False
 
 
 def policy_root(*, override: Optional[str] = None) -> Path:

@@ -101,29 +101,21 @@ _T = {
     "pt": {
         "title": "Configuração", "choose": "Escolha uma área:", "back": "Voltar",
         "close": "Fechar", "value": "atual", "default": "padrão", "source": "origem",
-        "accepts": "aceita", "range": "faixa", "readonly": "somente leitura pelo Telegram",
+        "range": "faixa", "readonly": "somente leitura pelo Telegram",
         "shadowed": "fixado por variável de ambiente do processo; gravar aqui não teria efeito",
         "confirm_title": "Confirmação necessária", "confirm_body": "Esta chave é crítica.",
-        "confirm_btn": "Confirmar", "restart": "Reiniciar o daemon",
-        "closed": "Configuração encerrada.", "expired": "tela expirada — mande /config",
-        "on": "ligado", "off": "desligado", "applied": "aplicado", "page": "pág.",
-        "invalid": "comando inválido", "unknown": "comando desconhecido",
-        "nokey": "índice fora do inventário", "confirm_ask": "confirme",
-        "lang_changed": "Idioma alterado.",
+        "confirm_btn": "Confirmar", "on": "ligado", "off": "desligado", "page": "pág.",
+        "invalid": "comando inválido", "nokey": "índice fora do inventário",
         "essentials": "Essenciais",
     },
     "en": {
         "title": "Settings", "choose": "Pick an area:", "back": "Back",
         "close": "Close", "value": "current", "default": "default", "source": "source",
-        "accepts": "accepts", "range": "range", "readonly": "read-only from Telegram",
+        "range": "range", "readonly": "read-only from Telegram",
         "shadowed": "pinned by a process environment variable; writing here would do nothing",
         "confirm_title": "Confirmation required", "confirm_body": "This key is critical.",
-        "confirm_btn": "Confirm", "restart": "Restart the daemon",
-        "closed": "Settings closed.", "expired": "screen expired — send /config",
-        "on": "on", "off": "off", "applied": "applied", "page": "page",
-        "invalid": "invalid command", "unknown": "unknown command",
-        "nokey": "index outside the inventory", "confirm_ask": "confirm",
-        "lang_changed": "Language changed.",
+        "confirm_btn": "Confirm", "on": "on", "off": "off", "page": "page",
+        "invalid": "invalid command", "nokey": "index outside the inventory",
         "essentials": "Essentials",
     },
 }
@@ -390,8 +382,6 @@ class ConfigSession:
             return self._set(argumentos[0], ":".join(argumentos[1:]), confirmed=False)
         if verbo == "yes":
             return self._set(argumentos[0], ":".join(argumentos[1:]), confirmed=True)
-        if verbo == "undo":
-            return self._undo(argumentos[0])
         if verbo == "restart":
             return self._restart()
         if verbo == "close":
@@ -424,7 +414,7 @@ class ConfigSession:
         if self.view == "ess" or (key is not None
                                   and getattr(self, "_origem_key", "") == "ess"):
             return f"⚙ <b>{_t('title', lang)}</b> › ⭐ {_t('essentials', lang)}"
-        if self.view == "search" or (key is None and self.view == "search"):
+        if self.view == "search":
             return f"⚙ <b>{_t('title', lang)}</b> › 🔍 “{self.query}”"
         categoria = (registry.SETTINGS[key].category if key
                      else self._current_items()[0])
@@ -475,17 +465,6 @@ class ConfigSession:
             self.view = "result"
             aviso = f"\n♻ {reiniciou}"
         return ("✅ " if resultado.ok else "✖ ") + resultado.detail[:180] + aviso
-
-    def _undo(self, indice: object) -> str:
-        recentes = writer.recent(limit=PAGE_SIZE)
-        try:
-            entrada = recentes[int(indice)]
-        except (TypeError, ValueError, IndexError):
-            return "entrada inexistente"
-        resultado = writer.undo(entrada, chat_id=self.chat_id, authorized_chat_id=self.chat_id)
-        self.view = "result"
-        self._result = resultado
-        return ("✅ " if resultado.ok else "✖ ") + resultado.detail[:180]
 
     def _restart(self) -> str:
         try:
@@ -741,8 +720,7 @@ class ConfigSession:
             setting.choices or setting.ladder)
         atual: list = []
         for opcao in opcoes:
-            marca = "🟢" if (setting.kind == "bool" and _is_on(opcao) == _is_on(valor)) else (
-                "●" if str(valor) == str(opcao) else "○")
+            marca = "●" if str(valor) == str(opcao) else "○"
             rotulo = opcao or "(vazio)"
             if setting.kind == "bool":
                 rotulo = _t("on" if _is_on(opcao) else "off", lang)
@@ -798,20 +776,4 @@ class ConfigSession:
         if resultado.ok and resultado.needs_restart and not resultado.shadowed:
             rows.append([self._b("🔄 Reiniciar o daemon", "restart")])
         rows.append(self._footer(voltar="cat"))
-        return "\n".join(linhas), {"inline_keyboard": rows}
-
-    def _render_recent(self) -> Tuple[str, dict]:
-        entradas = writer.recent(limit=PAGE_SIZE)
-        linhas = ["⚙ <b>Configuração</b> › Recentes", ""]
-        if not entradas:
-            linhas.append("nenhuma alteracao registrada.")
-        rows = []
-        for i, entrada in enumerate(entradas):
-            marca = "✅" if entrada.get("ok") else "✖"
-            linhas.append(f"{marca} <b>{entrada.get('key')}</b>  "
-                          f"{entrada.get('from')} → {entrada.get('to')}"
-                          f"\n    {str(entrada.get('ts'))[:19]}")
-            if entrada.get("ok"):
-                rows.append([self._b(f"↩ desfazer {entrada.get('key')}"[:40], "undo", i)])
-        rows.append([self._b("⬅ Voltar", "home"), self._b("✖ Fechar", "close")])
         return "\n".join(linhas), {"inline_keyboard": rows}

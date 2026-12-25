@@ -786,14 +786,10 @@ def _local(stamp: Optional[str]) -> str:
     misread."""
     if not stamp:
         return "-"
-    from datetime import datetime, timezone
-    try:
-        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
+    from suite_core.datetime_format import to_local
+    local = to_local(stamp)
+    if local is None:
         return str(stamp)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    local = parsed.astimezone()
     # `%Z` on Windows expands to "Hora oficial do Brasil"; the numeric offset is compact and
     # unambiguous, which is what matters when comparing against Claude Code's "9pm".
     offset = local.strftime("%z")

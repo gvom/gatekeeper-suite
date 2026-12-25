@@ -130,8 +130,6 @@
     // auto-intersectante, por isso nao aparecia nada).
     edit: [{ t: 'polygon', a: { points: '16.73,2.73 5.73,13.73 4,18 8.27,16.27 19.27,5.27',
                               fill: 'currentColor', stroke: 'none' } }],
-    search: [{ t: 'circle', a: { cx: 10, cy: 10, r: 6 } },
-             { t: 'line', a: { x1: 21, y1: 21, x2: 15, y2: 15 } }],
     shield: [{ t: 'polygon', a: { points: '12,2 20,6 20,12 12,22 4,12 4,6' } }],
     check: [{ t: 'polyline', a: { points: '4,12 9,17 20,6' } }],
     x: [{ t: 'line', a: { x1: 5, y1: 5, x2: 19, y2: 19 } },
@@ -872,7 +870,6 @@
     var fallback = function (erro, tentar) { if (ativa()) showFallback(erro, tentar); };
     return { el: el, clear: clear, api: api, L: L, fallback: fallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
-             every: function (ms, fn) { screenTimers.push(setInterval(fn, ms)); },
              // Resposta lenta que chega depois da troca de tela não liga timer na tela nova.
              active: ativa, svgEl: svgEl,
              poll: function (ms, fn, opcoes) { if (ativa()) poll(ms, fn, opcoes); },
@@ -891,7 +888,7 @@
   var screenToken = 0;
   function stopTimers() {
     screenToken += 1;
-    screenTimers.forEach(function (id) { clearInterval(id); clearTimeout(id); });
+    screenTimers.forEach(clearTimeout);
     screenTimers = [];
     var limpezas = screenCleanups;
     screenCleanups = [];

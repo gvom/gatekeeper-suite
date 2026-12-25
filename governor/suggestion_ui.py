@@ -261,7 +261,7 @@ class SuggestionSession:
                                           chat_id=self.chat_id)
             self.selected = [x for x in self.selected if x != escolhida.id]
             self.view = "list"
-            return _t({"ok": "approved", "defer": "deferred", "rej": "rejected"}[verbo], lang)
+            return _t(decisao, lang)
         if verbo == "okall":
             marcadas = [s for s in pendentes if s.id in self.selected]
             if not marcadas:

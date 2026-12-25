@@ -103,9 +103,8 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
             orcamento.check()
             bruto = run_lens(lente, panel, orcamento.call_deadline())
             orcamento.charge_call(lente)
-            resultados.append(fd.with_reviewer(
-                fd.parse_review(lente, bruto, max_findings=orcamento.limits.max_findings),
-                lente))
+            resultados.append(
+                fd.parse_review(lente, bruto, max_findings=orcamento.limits.max_findings))
         except (BudgetExceeded, Cancelled) as erro:
             return _infra(orcamento, tr("orçamento: {erro}", "budget: {erro}", erro=erro))
         except fd.FindingError as erro:
@@ -176,8 +175,6 @@ def review(panel: PanelInput, *, run_lens: Callable, run_arbiter: Optional[Calla
     if mantidos:
         motivos.append(tr("achado(s) bloqueante(s) confirmado(s): ",
                           "confirmed blocking finding(s): ") + ", ".join(sorted(mantidos)))
-    if not validado:
-        pass          # o motivo já foi acrescentado acima
     if current_hash is not None:
         try:
             atual = str(current_hash() or "")

@@ -299,10 +299,7 @@ class Panel:
         erros = []
         for caller in self._callers:
             headless = caller is self._headless
-            try:
-                self._budget.charge_call(reviewer, headless=headless)
-            except Exception:
-                raise
+            self._budget.charge_call(reviewer, headless=headless)
             try:
                 resultado = caller(prompt, schema, deadline_s)
             except subprocess.TimeoutExpired:

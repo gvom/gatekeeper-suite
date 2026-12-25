@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import math
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from ..datetime_format import parse
 
 HOURS = 24
 HOUR_S = 3600
@@ -20,11 +21,8 @@ EVENT = "gatekeeper_decision"
 
 
 def _instante(registro: dict) -> Optional[float]:
-    try:
-        quando = datetime.fromisoformat(str(registro["timestamp"]).replace("Z", "+00:00"))
-    except (KeyError, ValueError):
-        return None
-    return (quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)).timestamp()
+    quando = parse(registro.get("timestamp"))
+    return quando.timestamp() if quando else None
 
 
 def _ler_linha(bruta: bytes):
