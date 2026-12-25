@@ -55,7 +55,7 @@
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
           permNoteFor: 'Nota para ', send: 'Enviar', backToMenu: 'Voltar',
-          moreOptions: 'Mais opções' },
+          moreOptions: 'Mais opções', sentNext: 'Enviado. Ainda há pedidos esperando você.' },
     en: { connecting: 'Connecting…',
           errOffline: 'Your phone is offline. This screen comes back on its own when the connection returns.',
           errUnreachable: 'Your computer did not respond: it may be off, asleep or offline. I keep trying. Meanwhile, you can only answer in the terminal.',
@@ -101,7 +101,7 @@
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
           permDenyNote: 'Deny with a reason…', permTerminal: 'Decide in the terminal',
           permNoteFor: 'Note for ', send: 'Send', backToMenu: 'Back',
-          moreOptions: 'More options' }
+          moreOptions: 'More options', sentNext: 'Sent. Other requests are still waiting for you.' }
   };
 
   function lang() {
@@ -431,7 +431,7 @@
   // Rodada 10 (plannotator, DecisionControl): ação primária à esquerda + seta que abre um menu;
   // escolher "com nota" transforma o MESMO elemento no compositor da nota. `itens` =
   // [{code, label, note, tone}]; `enviar(code, nota)` devolve Promise.
-  function decisionControl(h, primario, itens, enviar) {
+  function decisionControl(h, primario, itens, enviar, secundario) {
     var caixa = h.el('div', 'decision');
     var linha = h.el('div', 'decision-split');
     var principal = iconLabel('button', 'check', primario.label);
@@ -442,6 +442,14 @@
     seta.className = 'decision-caret tone-' + (primario.tone || 'success');
     seta.setAttribute('aria-label', L.moreOptions);
     seta.appendChild(icon('chevron-down'));
+    // Negar é tão alcançável quanto permitir, e sem confirmação: negar por engano não executa nada.
+    if (secundario) {
+      var negar = iconLabel('button', 'x', secundario.label);
+      negar.type = 'button';
+      negar.className = 'decision-deny tone-' + secundario.tone;
+      negar.onclick = function () { enviar(secundario.code, ''); };
+      linha.appendChild(negar);
+    }
     linha.appendChild(principal);
     linha.appendChild(seta);
     caixa.appendChild(linha);
@@ -492,17 +500,32 @@
     nota.focus();
   }
 
-  // Decisão sem nota pede confirmação (toque acidental custa caro); com nota, o compositor já é
+  // Permitir sem nota pede confirmação (toque acidental custa caro); com nota, o compositor já é
   // o gesto deliberado. A resposta segue pelo mesmo CAS do chat (`cards-answer`).
+  // Decisão enviada: havendo outro pedido esperando, mostra a lista; senão, fecha.
+  // Sessão parada e sugestão não seguram a tela: ficam na lista por horas.
+  function afterDecision(ctx) {
+    return api(ctx, 'GET', 'pending').then(function (r) {
+      return ((r && r.cards) || []).some(function (c) {
+        return c.id !== ctx.card && ['permission', 'question', 'plan'].indexOf(c.kind) >= 0;
+      });
+    }).catch(function () { return false; }).then(function (falta) {
+      if (!falta) { tg.close(); return; }
+      if (currentCtx !== ctx) return;
+      renderScreen({ api: ctx.api, who: ctx.who, screen: 'actions', card: '', session: '' });
+      showToast(L.sentNext, 'success');
+    });
+  }
+
   function permissionSend(ctx, cardId, rotulos) {
     return function enviar(code, nota) {
-      var pronto = nota ? Promise.resolve(true) : new Promise(function (res) {
+      var pronto = nota || code === 'd' ? Promise.resolve(true) : new Promise(function (res) {
         tg.showConfirm(L.planConfirm + ' ' + rotulos[code] + '?', res);
       });
       return pronto.then(function (ok) {
         if (!ok) return;
         return api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { decision: code, feedback: nota })
-          .then(function () { tg.HapticFeedback.notificationOccurred('success'); tg.close(); })
+          .then(function () { tg.HapticFeedback.notificationOccurred('success'); return afterDecision(ctx); })
           .catch(function (erro) {
             var status = String((erro && erro.message) || '').replace('http_', '');
             showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
@@ -512,7 +535,7 @@
   }
 
   // Componentes compartilhados com screens_plan.js (mesmo controle de decisão nas duas telas).
-  window.GK_UI = { decisionControl: decisionControl, backLink: backLink, api: api,
+  window.GK_UI = { decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
                    showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
   function permissionDecision(ctx, h, cardId, opcoes) {
@@ -521,10 +544,10 @@
     var tem = function (c) { return opcoes.indexOf(c) >= 0; };
     var itens = [];
     if (tem('a')) itens.push({ code: 'a', label: L.permWithNote, note: true, tone: 'success' });
-    if (tem('d')) itens.push({ code: 'd', label: L.permDenyNow, tone: 'danger' });
     if (tem('d')) itens.push({ code: 'd', label: L.permDenyNote, note: true, tone: 'danger' });
     if (tem('l')) itens.push({ code: 'l', label: L.permTerminal, tone: 'neutral' });
-    return decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar);
+    return decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar,
+      tem('d') ? { code: 'd', label: L.permDenyNow, tone: 'danger' } : null);
   }
 
   SCREENS.permission = function (ctx, root, h) {

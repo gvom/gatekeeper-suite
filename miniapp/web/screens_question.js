@@ -208,7 +208,7 @@
     h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), corpoDaResposta(perguntas, estados))
       .then(function () {
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
-        if (tg) tg.close();
+        return window.GK_UI.afterDecision(ctx);
       })
       .catch(function (erro) {
         var st = httpStatus(erro);

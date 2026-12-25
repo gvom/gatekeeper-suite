@@ -151,7 +151,7 @@ textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px sol
    fundo/faixa do card inteiro). Fase 13 (Rodada 3): reposicionado pro topo (era acima da barra de
    navegacao) -- fica logo abaixo do cabecalho, z-index alto pra sobrepor qualquer conteudo. */
 #toast { position: fixed; left: 16px; right: 16px; top: max(56px, env(safe-area-inset-top) + 44px);
-  z-index: 20; background: var(--card); color: var(--fg); border: 1px solid var(--border);
+  z-index: 70; background: var(--card); color: var(--fg); border: 1px solid var(--border);
   border-radius: var(--radius-md); padding: var(--space-3); font-size: var(--font-sm);
   display: flex; align-items: center; gap: var(--space-2); }
 .toast-icon-success { color: var(--success); flex: 0 0 auto; }
@@ -351,6 +351,7 @@ section.action-card { flex-wrap: wrap; }
 .decision { margin: var(--space-3) 0; }
 .decision-split { display: flex; gap: 2px; }
 .decision-primary { flex: 1 1 auto; border-radius: 12px 4px 4px 12px; font-weight: 600; min-height: 48px; }
+.decision-deny { flex: 1 1 auto; border-radius: 12px; font-weight: 600; min-height: 48px; margin-right: 6px; }
 .decision-caret { width: 52px; flex: 0 0 52px; border-radius: 4px 12px 12px 4px; padding: 0;
   display: flex; align-items: center; justify-content: center; }
 .tone-success { background: var(--success); color: var(--success-fg); }
@@ -422,7 +423,7 @@ section.action-card { flex-wrap: wrap; }
 .ann-note { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
 /* `display:flex` do #tabs vencia o atributo `hidden`: nas telas contextuais (plano, permissão,
    live) sobrava uma faixa fixa vazia cobrindo o fim do conteúdo. */
-#tabs[hidden], [hidden].sheet-backdrop, .decision-panel[hidden], .perm-floor[hidden], .selection-note[hidden] { display: none; }
+[hidden] { display: none !important; }
 
 /* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
 .q-context { margin: var(--space-2) 0; color: var(--hint); font-size: var(--font-sm); }

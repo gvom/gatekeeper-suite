@@ -358,7 +358,7 @@
       .then(function () {
         clearDraft(hash);
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
-        tg.close();
+        return ui.afterDecision(ctx);
       })
       .catch(function (erro) {
         var st = String((erro && erro.message) || '').replace('http_', '');
