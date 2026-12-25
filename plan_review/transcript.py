@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 # Fontes que representam você. `system` é texto injetado por hook — não é intenção sua.
 HUMAN_SOURCES = ("typed", "suggestion_accepted", None)

@@ -1,19 +1,13 @@
 """Unified, redacted health report for the suite."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
-import signal
-import socket
-import subprocess
-import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Optional
 
 from .backend_health import BackendCircuitStore
 from .constants import TELEGRAM_CHAT_ID_REGEX

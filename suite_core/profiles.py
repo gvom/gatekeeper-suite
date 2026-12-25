@@ -1,7 +1,6 @@
 """Versioned reusable configuration profiles without secrets."""
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field

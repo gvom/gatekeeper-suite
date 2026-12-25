@@ -80,6 +80,19 @@ class OverrideTests(GovernorTestCase):
         self.assertEqual(result, 0)
         self.assertEqual(calls["slept"], 0, "the barrier must not block during an override")
 
+    def test_an_override_releases_a_call_the_barrier_already_holds(self):
+        import governor_barrier as barrier
+        self._pause()
+        slept = []
+
+        def sleep(_s):
+            slept.append(1)
+            self.assertLess(len(slept), 3, "the held call never noticed the override")
+            self.store.set_override(iso(600), reason="janela manual")
+        self.assertEqual(barrier.run({"session_id": "s", "cwd": self.tmpdir, "tool_name": "Read"},
+                                     env={}, store=self.store, config=self.cfg, sleep_fn=sleep), 0)
+        self.assertEqual(len(slept), 1)
+
     def test_a_resume_clears_a_leftover_override(self):
         # Otherwise an override written during one pause silently pre-authorises the next.
         self._pause()

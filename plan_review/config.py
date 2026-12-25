@@ -34,6 +34,8 @@ class ConfigError(RuntimeError):
 # O hook tem 420s de teto no `settings.json`. O prazo da decisão fica abaixo disso com folga:
 # estourar o teto do hook faria o Claude Code matar o processo, e um gate morto **libera**.
 MAX_DECISION_TIMEOUT_S = 330.0
+# Botões, texto da mudança e painel somados: tudo o que o gancho pode esperar.
+GATE_BUDGET_S = 390.0
 DEFAULT_DECISION_TIMEOUT_S = 300.0
 # Medido numa chamada headless real: ~US$ 0,42, dominados por ~43k tokens de criação de cache — o
 # subprocesso carrega o ambiente inteiro. Um painel completo (4 lentes + árbitro + validador) custa

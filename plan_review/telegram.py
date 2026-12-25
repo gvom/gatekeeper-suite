@@ -91,7 +91,9 @@ class PlanDecisionChannel:
 
     def __init__(self, bridge=None, *, timeout_s: float = 300.0,
                  clock: Callable[[], float] = time.time,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 budget_s: Optional[float] = None):
+        self._limit = None if budget_s is None else clock() + float(budget_s)
         self._bridge = bridge
         self._timeout = max(5.0, float(timeout_s))
         self._clock = clock
@@ -103,6 +105,10 @@ class PlanDecisionChannel:
             from governor.remote import RemoteInteractionBridge
             self._bridge = RemoteInteractionBridge(timeout=int(self._timeout))
         return self._bridge
+
+    def remaining(self) -> Optional[float]:
+        """Segundos que o gancho ainda tem; `None` quando não há teto."""
+        return None if self._limit is None else max(0.0, self._limit - self._clock())
 
     def beside_dialog(self, wait, answer) -> None:
         """O diálogo do terminal está aberto ao lado: registra a espera e larga se ele responder."""
@@ -158,7 +164,9 @@ class PlanDecisionChannel:
                 return Answer(kind=escolha)
             if card_id and str(do_card.get("value") or "") == MODIFY:
                 return Answer(kind=MODIFY, feedback=str(do_card.get("feedback") or ""))
-            texto = self.ask_text(_t("pr_modify_prompt"), timeout_s=min(self._timeout, TEXT_WAIT_S))
+            resta = self.remaining()
+            espera = min(self._timeout, TEXT_WAIT_S if resta is None else resta)
+            texto = self.ask_text(_t("pr_modify_prompt"), timeout_s=espera) if espera >= 10 else ""
             # Sem o texto não há correção a entregar, mas a intenção de modificar já foi registrada:
             # devolver `modify` sem feedback ainda mantém o plano preso, que é o certo.
             return Answer(kind=MODIFY, feedback=texto or "")

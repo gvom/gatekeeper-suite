@@ -17,7 +17,7 @@ bloqueante contestado vai para o árbitro; maioria decide o que não bloqueia.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 BLOCKING = "blocking"
 MAJOR = "major"

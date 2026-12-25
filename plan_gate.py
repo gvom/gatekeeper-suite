@@ -103,7 +103,6 @@ def resolve(request, *, store, on_undecided: str = "defer", channel=None,
     com o hash do plano que está na mesa.
     """
     from plan_review import protocol
-    from plan_review.normalize import revision_hash
     from plan_review.store import StoreError
 
     try:
@@ -322,8 +321,8 @@ def main(stdin_text=None) -> int:
             canal = None
         painel = None
         try:
-            painel = build_panel_runner(configuracao, store=loja,
-                                        session_id=pedido.session_id)
+            painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id,
+                                        time_left=getattr(canal, "remaining", None))
         except Exception:
             painel = None
         sem_decisao = configuracao.on_undecided
@@ -380,7 +379,8 @@ def _so_botoes(configuracao, stdin_text: Optional[str]) -> int:
         if papel == "hand_over":
             decisao = resolve(pedido, store=loja, on_undecided="defer")
             return _emit(protocol.to_hook_output(decisao))
-        painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id)
+        painel = build_panel_runner(configuracao, store=loja, session_id=pedido.session_id,
+                                    time_left=getattr(canal, "remaining", None))
         decisao = resolve(pedido, store=loja, on_undecided="defer", channel=canal,
                           panel_available=painel is not None, run_panel=painel)
         if decisao.kind == protocol.PENDING:

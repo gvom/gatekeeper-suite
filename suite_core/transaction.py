@@ -1,7 +1,6 @@
 """Journaled installation transaction with rollback support."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile

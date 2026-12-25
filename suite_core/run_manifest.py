@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -522,7 +522,10 @@ class ManifestStore:
         """
         assinatura = _signature(f"{plan_path}|{'|'.join(p.get('id', '') for p in phases)}")
         atual = self.load(session_id)
-        if atual is not None and atual.plan_signature == assinatura:
+        # O arquivo e os ids ("fase-1") se repetem entre planos: objetivo e títulos dizem se é o mesmo.
+        titulos = [str(p.get("title") or p.get("id")) for p in phases]
+        if (atual is not None and atual.plan_signature == assinatura and atual.goal == goal
+                and [f.title for f in atual.phases] == titulos):
             # Mesmo plano: o progresso fica. A chave da aprovação é gravada se ainda faltava —
             # manifesto aberto à mão não tem chave, e sem ela o bootstrap reabriria a cada evento.
             if approval_key and atual.approval_key != approval_key:

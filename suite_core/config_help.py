@@ -13,7 +13,7 @@ guardião, e não deve carregar quilos de texto que só a tela usa. Há teste af
 """
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict
 
 # ── guardião ────────────────────────────────────────────────────────────────
 _GUARDIAO = {

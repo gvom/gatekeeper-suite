@@ -156,16 +156,15 @@ class PlanReviewStore:
                 raise StoreError(f"ciclo {identificador[:12]} esta {ciclo.state}: "
                                  "uma decisao sua nao e revivida por reenvio")
 
-            existente = self._conexao.execute(
-                "SELECT * FROM plan_revision WHERE cycle_id = ? AND revision_hash = ?",
-                (identificador, hash_atual)).fetchone()
             atual = self.current_revision(identificador)
-            if existente is not None and atual is not None and \
-                    atual.revision_hash == hash_atual:
+            if atual is not None and atual.revision_hash == hash_atual:
                 # Mesmo plano, de novo. Nada avança.
                 self._conexao.execute("COMMIT")
-                return self.cycle(identificador), self.current_revision(identificador), False
+                return ciclo, atual, False
 
+            # Texto que voltou depois de outro: a decisão antiga não vale para esta rodada.
+            self._conexao.execute("DELETE FROM approval WHERE cycle_id = ? AND revision_hash = ?",
+                                  (identificador, hash_atual))
             rodada = int(ciclo.round) + 1
             self._conexao.execute(
                 "INSERT OR REPLACE INTO plan_revision (cycle_id, revision_hash, round,"

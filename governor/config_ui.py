@@ -16,8 +16,6 @@ O orçamento de 64 bytes do `callback_data` é o que dita o formato compacto
 """
 from __future__ import annotations
 
-import json
-import os
 import secrets
 import time
 from typing import Callable, List, Optional, Tuple

@@ -24,8 +24,8 @@ import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from dataclasses import asdict, dataclass
+from typing import Callable, List, Mapping, Optional, Tuple
 
 from .i18n import tr
 from .locks import FileLease

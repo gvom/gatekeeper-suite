@@ -463,8 +463,8 @@ def _looks_like_path(texto: str) -> bool:
     return "/" in texto or "\\" in texto or bool(Path(texto).suffix)
 
 
-def _pending_permission(now: float) -> str:
-    """Pedido de permissão ainda aberto, se houver. Ausência de arquivo não é erro.
+def _pending_permission(now: float, session_id: str = "") -> str:
+    """Pedido de permissão desta sessão ainda aberto, se houver. Ausência de arquivo não é erro.
 
     O registro real do guardião guarda `state`, `ts`, `attempts`, `message_id`, `cache_key` e
     `text` — **não** guarda o nome da ferramenta, então o rótulo sai de `text`. O corte de idade
@@ -478,6 +478,9 @@ def _pending_permission(now: float) -> str:
         return ""
     for entrada in (dados.get("asks") or {}).values():
         if not isinstance(entrada, dict) or entrada.get("state") != "pending":
+            continue
+        dona = entrada.get("session_id")
+        if dona and session_id and dona != session_id:
             continue
         try:
             idade = now - float(entrada.get("ts") or 0.0)
@@ -599,6 +602,6 @@ def collect(*, payload: dict, manifest: Optional[RunManifest],
         session_crons=_ids((payload or {}).get("session_crons")) + _peer_waits(sessao, agora),
         missing_files=tuple(ausentes),
         governor_paused=pausado, governor_reason=motivo, governor_reset_at=reset,
-        pending_permission=_pending_permission(agora),
+        pending_permission=_pending_permission(agora, sessao),
         subagent_detection_reliable=False, **provas,
     )

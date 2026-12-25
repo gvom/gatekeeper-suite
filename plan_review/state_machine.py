@@ -58,7 +58,8 @@ TRANSITIONS: Dict[str, FrozenSet[str]] = {
     # novo a partir de uma captura nova, não um passo para trás com aprovação na mão.
     APPROVED: frozenset({EXECUTION_AUTHORIZED, BLOCKED_INFRA}) | _RECAPTURA | _FIM,
     EXECUTION_AUTHORIZED: _RECAPTURA | _FIM,
-    BLOCKED_INFRA: _RECAPTURA | _FIM,
+    # O painel falhou; o dono ainda pode decidir o mesmo plano.
+    BLOCKED_INFRA: frozenset({WAITING_USER}) | _RECAPTURA | _FIM,
     CANCELLED: frozenset(),
     EXPIRED: _RECAPTURA,
 }

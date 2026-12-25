@@ -118,6 +118,14 @@ def pid_reused(pid: int, written_file) -> bool:
         return False
 
 
+def just_created(path) -> bool:
+    """Lock sem dono legivel, mas novo: quem o criou ainda vai gravar o pid."""
+    try:
+        return time.time() - os.stat(path).st_mtime < 5.0
+    except OSError:
+        return False
+
+
 class FileLease(AbstractContextManager):
     """Exclusive, stale-recoverable lock implemented with O_EXCL.
 
@@ -151,7 +159,7 @@ class FileLease(AbstractContextManager):
             pid = int(data.get("pid", 0) or 0)
             created = float(data.get("createdAt", 0) or 0)
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            return True
+            return not just_created(self.path)
         return (self.clock() - created) >= self.stale_after or not _pid_alive(pid)
 
     def _try_once(self) -> bool:

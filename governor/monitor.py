@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from dataclasses import replace
 from typing import Dict, Optional
 
-from suite_core.locks import pid_alive as _pid_alive, pid_reused as _pid_reused
+from suite_core.locks import just_created as _just_created, pid_alive as _pid_alive, pid_reused as _pid_reused
 from suite_core.i18n import tr
 from suite_core.support import rotate_log
 from .burn_rate import UsageBurnRateCalculator, UsageLimitPredictor
@@ -135,7 +135,8 @@ class SingleInstanceLock:
         try:
             fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            if self.is_another_instance_running():
+            if self.is_another_instance_running() or (
+                    self.existing_pid() is None and _just_created(self._path)):
                 return False
             try:
                 os.unlink(self._path)

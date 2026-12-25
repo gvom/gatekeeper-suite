@@ -170,12 +170,15 @@ def _actor(channel) -> str:
 def build_channel(config, *, bridge=None) -> Optional[object]:
     """Canal configurado, ou `None` quando a decisão remota está desligada."""
     from .telegram import PlanDecisionChannel
-    return PlanDecisionChannel(bridge, timeout_s=config.decision_timeout_s)
+    from .config import GATE_BUDGET_S
+    return PlanDecisionChannel(bridge, timeout_s=config.decision_timeout_s, budget_s=GATE_BUDGET_S)
 
 
 def build_panel_runner(config, *, store, callers=(), session_id: str = "",
-                       authority=None) -> Optional[callable]:
+                       authority=None, time_left=None) -> Optional[callable]:
     """Fecha o painel automático sobre a configuração, ou `None` quando ele está desligado.
+
+    `time_left()` diz quantos segundos o gancho ainda tem; o painel usa só o que resta.
 
     O painel é opt-in porque custa dinheiro medido: ~US$ 0,42 por chamada, ~US$ 2,50 por revisão
     completa. Ligá-lo por padrão gastaria sem você pedir.
@@ -196,7 +199,13 @@ def build_panel_runner(config, *, store, callers=(), session_id: str = "",
         poder = authority if authority is not None else autonomy.panel_authority(
             session_id or request.session_id, cwd=request.cwd)
         intencao = extract_intent(request.transcript_path, request.prompt_id)
-        orcamento = Budget(limits=Limits(max_cost_usd=config.max_cost_usd))
+        limites = Limits(max_cost_usd=config.max_cost_usd)
+        resta = time_left() if time_left is not None else None
+        if resta is not None:
+            prazo = max(1.0, min(limites.global_deadline_s, resta))
+            limites = _replace(limites, global_deadline_s=prazo,
+                               backend_deadline_s=min(limites.backend_deadline_s, prazo))
+        orcamento = Budget(limits=limites)
         # Cascata de §14: os backends que voce configurou primeiro, headless como rede de
         # seguranca no fim. `callers` explicito (teste) desliga a montagem automatica.
         if callers:

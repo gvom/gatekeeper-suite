@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Callable, Mapping, Optional, Sequence, Tuple
 
-from suite_core.notifications import NotificationPreferenceStore, NotificationPreferences
+from suite_core.notifications import NotificationPreferenceStore
 from suite_core.locks import FileLease
 from suite_core import ask_registry, i18n, stale_buttons
 from suite_core.remote import polls_directly, telegram_api, telegram_consumer

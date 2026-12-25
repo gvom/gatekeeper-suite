@@ -32,7 +32,7 @@ import platform
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 # Nome com prefixo numérico: `managed-settings.d` é lido em ordem, e um prefixo mantém a suite
 # previsível no meio de outras políticas.

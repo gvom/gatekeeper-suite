@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from typing import Callable, Optional
 
 HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -169,7 +168,7 @@ def run(data: dict, *, env: Optional[dict] = None, store=None, config=None, reco
     interval = max(0.001, config.reset_check_interval_ms / 1000.0)
     cap = config.hook_wait_timeout_ms / 1000.0
     started = clock()
-    while state.is_paused() or _session_paused_now():
+    while (state.is_paused() and not state.override_active()) or _session_paused_now():
         if clock() - started >= cap:
             try:
                 if recovery:

@@ -3,16 +3,15 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Union
+from typing import Optional, Union
 
 from .health import build_health_report
 from .manifest import ManifestStore
-from .paths import config_base_dir, load_json, settings_path, suite_dir
+from .paths import config_base_dir, load_json, settings_path
 from .redaction import redact_object, redact_value
 from .recovery_journal import RecoveryJournal
 from .telemetry import read_events, summarize
