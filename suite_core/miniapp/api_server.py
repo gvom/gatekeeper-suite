@@ -45,6 +45,7 @@ ANON_LIMIT_PER_MIN = 30
 AUTH_READ_LIMIT_PER_MIN = 120
 AUTH_WRITE_LIMIT_PER_MIN = 20
 _TARPIT_S = 0.5
+MAX_CONNECTIONS = 64  # cada conexao ocupa uma thread; acima disso, fecha na hora
 TARPIT_SLOTS = 4  # esperas de castigo ao mesmo tempo; acima disso o 429 sai na hora
 
 Handler = Callable[[VerifiedInitData, dict], Tuple[int, dict]]
@@ -85,6 +86,26 @@ class _ServidorSilencioso(ThreadingHTTPServer):
     allow_reuse_address = False
     _miniapp_log = staticmethod(lambda _m: None)
 
+    def __init__(self, *args, **kwargs) -> None:
+        self._vagas = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):  # noqa: D102
+        if not self._vagas.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._vagas.release()
+            raise
+
+    def process_request_thread(self, request, client_address):  # noqa: D102
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._vagas.release()
+
     def handle_error(self, request, client_address):  # noqa: D102
         try:
             erro = sys.exc_info()[1]
@@ -115,6 +136,7 @@ class MiniAppServer:
         self._prefixos: Dict[Tuple[str, str], PrefixHandler] = {}
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._anon = _Bucket(ANON_LIMIT_PER_MIN, clock)
+        self._origem = _Bucket(ANON_LIMIT_PER_MIN, clock)
         self._castigo = threading.BoundedSemaphore(TARPIT_SLOTS)
         self._leitura = _Bucket(AUTH_READ_LIMIT_PER_MIN, clock)
         self._escrita = _Bucket(AUTH_WRITE_LIMIT_PER_MIN, clock)
@@ -148,7 +170,8 @@ class MiniAppServer:
         self._prefixos[(method.upper(), prefix)] = handler
 
     def _whoami(self, verified: VerifiedInitData, _corpo: dict) -> Tuple[int, dict]:
-        return 200, {"ok": True, "api_url": str(self._public_url() or ""),
+        from ..i18n import language
+        return 200, {"ok": True, "api_url": str(self._public_url() or ""), "language": language(),
                      "protocol_version": PROTOCOL_VERSION}
 
     # ── ciclo de vida ────────────────────────────────────────────────────────
@@ -358,8 +381,11 @@ class MiniAppServer:
             def _despachar(self, metodo: str) -> None:
                 # 1. Origin exata, antes de ler qualquer coisa.
                 if str(self.headers.get("Origin") or "").rstrip("/") != servidor._origin:
-                    self._vazio(403)
-                    self._registrar(403, "origin")
+                    if servidor._origem.permitir():
+                        self._vazio(403)
+                        self._registrar(403, "origin")
+                    else:  # sem log: quem insiste nao pode encher o disco
+                        self._vazio(429)
                     return
                 # 2. initData.
                 bruto = str(self.headers.get(HEADER_INIT_DATA) or "")

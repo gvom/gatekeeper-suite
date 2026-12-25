@@ -6,7 +6,7 @@ aparece inteiro nas duas telas: o dono aprova exatamente o que a sessão vai rec
 from __future__ import annotations
 
 import unicodedata
-from typing import List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from .i18n import tr
 from .run_manifest import ManifestStore, ManifestWriteError, RunManifest, Suggestion
@@ -56,7 +56,8 @@ def _pedido(alvos: Sequence[Suggestion]) -> str:
 
 
 def resolve(session_id: str, ids: Sequence[str], decision: str, *, actor: str = "",
-            store: Optional[ManifestStore] = None) -> Tuple[bool, str]:
+            store: Optional[ManifestStore] = None,
+            on_sent: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str]:
     """Decisão do dono, uma vez por sugestão. `(True, status)` ou `(False, motivo)`."""
     from . import session_inbox, session_registry
     loja = store or ManifestStore()
@@ -77,13 +78,15 @@ def resolve(session_id: str, ids: Sequence[str], decision: str, *, actor: str = 
         return False, "write_failed"
     if status == "approved":
         try:
-            session_inbox.post(session_id, "play", _pedido(alvos))
+            recibo = session_inbox.post(session_id, "play", _pedido(alvos))
         except (session_inbox.InboxError, OSError) as erro:
             try:
                 loja.decide_suggestion(session_id, [s.id for s in alvos], "pending")
             except ManifestWriteError:
                 pass  # o motivo da falha ainda chega ao dono
             return False, getattr(erro, "code", "write_failed")
+        if on_sent:
+            on_sent(recibo)
     return True, status
 
 

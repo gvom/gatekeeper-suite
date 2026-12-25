@@ -356,7 +356,9 @@ class PendingRouteTests(unittest.TestCase):
         card = inbox.post_card("permission", {}, ["a", "d", "l"], 300.0)
         status, corpo = routes.pending(VERIFIED, {})
         self.assertEqual(status, 200)
-        self.assertEqual(corpo["cards"], [{"id": card.id, "kind": "permission", "sessionId": "", "label": ""}])
+        [item] = corpo["cards"]
+        self.assertEqual({k: item[k] for k in ("id", "kind", "sessionId", "label")},
+                         {"id": card.id, "kind": "permission", "sessionId": "", "label": ""})
 
     def test_com_varios_cards_abertos_devolve_todos(self):
         # Fase 11 do redesign de UX (Rodada 2): Home lista TODAS as decisoes pendentes, nao so a

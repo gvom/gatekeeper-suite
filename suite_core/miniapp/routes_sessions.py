@@ -180,7 +180,17 @@ def sessions_prompt(verified, body: dict, session_id: str) -> Tuple[int, dict]:
                                                 "sha256": registro["sha256"]})
     except Exception:
         pass
-    return 200, {"ok": True, "queued": True}
+    return 200, {"ok": True, "queued": True, "receipt": {"nonce": registro["nonce"], "ts": registro["ts"]}}
+
+
+def sessions_prompt_state(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """Recibo do que foi mandado à sessão: `queued`, `delivered` ou `unconfirmed`."""
+    from .. import session_inbox
+    try:
+        estado = session_inbox.delivery(session_id, body.get("nonce"), float(body.get("ts")))
+    except (session_inbox.InboxError, TypeError, ValueError):
+        return 400, {"ok": False, "code": "bad_receipt"}
+    return 200, {"ok": True, "state": estado}
 
 
 ROUTE_SESSIONS_NEW = ROUTE_PREFIX + "sessions-new"
@@ -387,6 +397,7 @@ def register_all(server) -> None:
     server.add_prefix_route("GET", ROUTE_SESSIONS_HISTORY_PREFIX, sessions_history)
     server.add_prefix_route("POST", ROUTE_SESSIONS_REOPEN_PREFIX, sessions_reopen)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)
+    server.add_prefix_route("GET", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt_state)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)
     server.add_prefix_route("GET", ROUTE_LIVE_PREFIX, live_get)

@@ -27,7 +27,7 @@
           no_transcript: 'The record of this session no longer exists on the computer.', no_folder: 'The folder of this session no longer exists.',
           rate_limited: 'Too many in a row. Wait a minute.', fail: 'Did not work now (' }
   };
-  var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var code = window.GK_LANG || 'en';
   var PT = String(code).toLowerCase().indexOf('pt') === 0;
   var L = PT ? T.pt : T.en;
   var FILTERS = ['all', 'unfinished', 'completed'];

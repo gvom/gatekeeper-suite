@@ -109,7 +109,7 @@
       unreadable: 'I could not read this part right now.', no_data: 'There is no record to show here yet.'
     }
   };
-  var codigo = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var codigo = window.GK_LANG || 'en';
   var PT = String(codigo).toLowerCase().indexOf('pt') === 0;
   var L = T[PT ? 'pt' : 'en'];
   var LOCALE = PT ? 'pt-BR' : 'en';

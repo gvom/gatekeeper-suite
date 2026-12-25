@@ -110,5 +110,16 @@ def post(session_id: str, kind: str, text: str, *, extra: Optional[dict] = None,
     pasta.mkdir(parents=True, exist_ok=True)
     _gc(pasta, agora)
     atomic_write_json(pasta / f"{entrada['nonce']}.json", entrada, mode=0o600)
-    return {"nonce": entrada["nonce"], "kind": kind, "length": len(entrada["text"]),
+    return {"nonce": entrada["nonce"], "ts": entrada["ts"], "kind": kind, "length": len(entrada["text"]),
             "sha256": hashlib.sha256(entrada["text"].encode("utf-8")).hexdigest()[:16]}
+
+
+def delivery(session_id: str, nonce: object, ts_ms: float, *, clock=time.time) -> str:
+    """`queued`, `delivered` ou `unconfirmed`. O mod apaga a entrada só depois de entregar; passado o
+    prazo, sumir também pode ser limpeza, então nada mais prova a entrega."""
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,128}", session_id or "") or \
+            not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        raise InboxError("bad_receipt")
+    if float(clock()) - ts_ms / 1000 > MAX_AGE_S:
+        return "unconfirmed"
+    return "queued" if (inbox_dir(session_id) / f"{nonce}.json").exists() else "delivered"

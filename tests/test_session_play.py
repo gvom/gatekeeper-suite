@@ -53,7 +53,7 @@ class RotaTests(_Base):
     def test_sessao_ociosa_recebe_entrada_assinada(self):
         registra_viva(self.tmp, "s1", "idle")
         st, corpo = routes_sessions.sessions_prompt(VERIFIED, {"text": "continue"}, "s1")
-        self.assertEqual((st, corpo), (200, {"ok": True, "queued": True}))
+        self.assertEqual((st, corpo["ok"], corpo["queued"]), (200, True, True))
         [entrada] = self.entradas("s1")
         self.assertEqual((entrada["kind"], entrada["text"], entrada["sid"]), ("play", "continue", "s1"))
         self.assertEqual(entrada["mac"], session_inbox.sign(CHAVE, entrada))

@@ -6,6 +6,9 @@
   'use strict';
 
   var tg = window.Telegram && window.Telegram.WebApp;
+  // Idioma configurado no computador (guardado do último `whoami`); antes disso, o do Telegram.
+  try { window.GK_LANG = window.localStorage.getItem('gk-lang') || ''; } catch (e) { window.GK_LANG = ''; }
+  window.GK_LANG = window.GK_LANG || (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
   var PROTOCOL_VERSION = 1;
   var HOST_ALLOW = [/\.trycloudflare\.com$/i, /\.ngrok-free\.app$/i, /\.ngrok\.app$/i, /\.ts\.net$/i];
 
@@ -28,7 +31,6 @@
           planConfirm: 'Confirmar:',
           permUnavailable: 'Pedido indisponível — decida pelo chat.', permAnswered: 'Este pedido já foi decidido.',
           permAllow: 'Permitir',
-          permAlreadyChat: 'Já decidido pelo chat.',
           permAutoOn: 'Ativar automático', permAutoOff: 'Desligar automático',
           permFloorNow: 'Modo atual: piso ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
           permApplying: 'Aplicando…',
@@ -49,12 +51,17 @@
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
           stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
           stoppedWorking: 'Essa sessão já voltou a trabalhar.',
-          stoppedConflict: 'A sessão foi fechada no computador ou o pedido já foi resolvido.',
           openDecision: 'Abrir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
           permNoteFor: 'Nota para ', send: 'Enviar', backToMenu: 'Voltar',
+          cardExpired: 'O prazo deste pedido passou. Se ele ainda estiver aberto, responda no terminal.',
+          cardDone: 'Este pedido já foi resolvido (no chat, no terminal ou em outro aparelho).',
+          ageNow: 'agora', ageMin: 'há {n} min', ageHour: 'há {n} h', leftMin: 'responda em {n} min', leftNow: 'menos de 1 min para responder',
+          tier_low: 'risco baixo', tier_medium: 'risco médio', tier_high: 'risco alto', tier_critical: 'risco crítico',
+          delivered: 'A sessão recebeu a mensagem.',
+          undelivered: 'A sessão não confirmou o recebimento. Confira no computador antes de reenviar: o texto ficou guardado aqui.',
           moreOptions: 'Mais opções', sentNext: 'Enviado. Ainda há pedidos esperando você.' },
     en: { connecting: 'Connecting…',
           errOffline: 'Your phone is offline. This screen comes back on its own when the connection returns.',
@@ -74,7 +81,6 @@
           planConfirm: 'Confirm:',
           permUnavailable: 'Request unavailable — decide in chat.', permAnswered: 'This request was already decided.',
           permAllow: 'Allow',
-          permAlreadyChat: 'Already decided in chat.',
           permAutoOn: 'Turn autonomous on', permAutoOff: 'Turn autonomous off',
           permFloorNow: 'Current mode: floor ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
           permApplying: 'Applying…',
@@ -95,17 +101,22 @@
           stoppedDone: 'This request was already resolved or has expired.',
           stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
           stoppedWorking: 'That session is already working again.',
-          stoppedConflict: 'The session was closed on the computer, or the request was already resolved.',
           openDecision: 'Open', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
           permDenyNote: 'Deny with a reason…', permTerminal: 'Decide in the terminal',
           permNoteFor: 'Note for ', send: 'Send', backToMenu: 'Back',
+          cardExpired: 'The time to answer this request is over. If it is still open, answer in the terminal.',
+          cardDone: 'This request was already resolved (in chat, in the terminal or on another device).',
+          ageNow: 'just now', ageMin: '{n} min ago', ageHour: '{n} h ago', leftMin: 'answer within {n} min', leftNow: 'less than 1 min to answer',
+          tier_low: 'low risk', tier_medium: 'medium risk', tier_high: 'high risk', tier_critical: 'critical risk',
+          delivered: 'The session received the message.',
+          undelivered: 'The session did not confirm the message. Check the computer before sending again: the text was kept here.',
           moreOptions: 'More options', sentNext: 'Sent. Other requests are still waiting for you.' }
   };
 
   function lang() {
-    var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+    var code = window.GK_LANG;
     return String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
   var L = T[lang()];
@@ -380,6 +391,60 @@
     btn.onclick = function () { if (tg) tg.close(); };
   }
 
+  // Por que o envio não valeu: um só mapa para todas as telas de decisão.
+  function answerError(erro, proprios) {
+    var codigo = (erro && erro.code) || '';
+    var status = String((erro && erro.message) || '').replace('http_', '');
+    var motivos = { expired: L.cardExpired, not_open: L.cardDone, no_card: L.cardDone };
+    if (proprios && proprios[codigo]) return proprios[codigo];
+    if (motivos[codigo]) return motivos[codigo];
+    if (status === '409') return L.cardDone;
+    if (status === 'network' || (erro && erro.kind === 'expired')) return L[ERROR_TEXT[erro.kind]];
+    return L.qSendFail + status + ').';
+  }
+
+  // Recibo do que foi mandado à sessão: vale mesmo depois de trocar de tela. O texto de um envio
+  // sem confirmação volta preenchido na próxima vez, para reenviar sem digitar de novo.
+  var unsentText = {};
+  function followDelivery(ctx, sessionId, resposta, texto) {
+    var recibo = resposta && resposta.receipt;
+    delete unsentText[sessionId];
+    if (!recibo || !sessionId) return;
+    var rota = 'sessions-prompt/' + encodeURIComponent(sessionId) + '?nonce=' + recibo.nonce + '&ts=' + recibo.ts;
+    var falhas = 0;
+    function consultar() {
+      api(ctx, 'GET', rota).then(function (r) {
+        falhas = 0;
+        if (r.state === 'delivered') { showToast(L.delivered, 'success'); return; }
+        if (r.state !== 'queued') { unsentText[sessionId] = texto || ''; showToast(L.undelivered, 'danger'); return; }
+        setTimeout(consultar, 4000);
+      }).catch(function () { falhas += 1; if (falhas < 5) setTimeout(consultar, 8000); });
+    }
+    setTimeout(consultar, 4000);
+  }
+
+  function ageText(ts) {
+    var min = Math.floor((Date.now() / 1000 - ts) / 60);
+    if (min < 1) return L.ageNow;
+    return min < 60 ? L.ageMin.replace('{n}', min) : L.ageHour.replace('{n}', Math.floor(min / 60));
+  }
+
+  // Idade e, na última hora, quanto falta para o pedido voltar ao terminal.
+  function cardTiming(h, card) {
+    var linha = h.el('span', 'action-time');
+    function escrever() {
+      var falta = card.deadline ? card.deadline - Date.now() / 1000 : Infinity;
+      var partes = card.ts ? [ageText(card.ts)] : [];
+      if (falta <= 3600) partes.push(falta < 60 ? L.leftNow : L.leftMin.replace('{n}', Math.floor(falta / 60)));
+      linha.textContent = partes.join(' · ');
+      linha.classList.toggle('action-time-short', falta < 120);
+    }
+    escrever();
+    var relogio = setInterval(escrever, 15000);
+    h.onLeave(function () { clearInterval(relogio); });
+    return linha;
+  }
+
   function setBadge(text) {
     var b = document.getElementById('badge'); b.textContent = text || ''; b.hidden = !text;
   }
@@ -523,7 +588,10 @@
   }
 
   function permissionSend(ctx, cardId, rotulos) {
+    var enviando = false;
     return function enviar(code, nota) {
+      if (enviando) return undefined;
+      enviando = true;
       var pronto = nota || code === 'd' ? Promise.resolve(true) : new Promise(function (res) {
         tg.showConfirm(L.planConfirm + ' ' + rotulos[code] + '?', res);
       });
@@ -532,15 +600,15 @@
         return api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { decision: code, feedback: nota })
           .then(function () { tg.HapticFeedback.notificationOccurred('success'); return afterDecision(ctx); })
           .catch(function (erro) {
-            var status = String((erro && erro.message) || '').replace('http_', '');
-            showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
+            showToast(answerError(erro), 'danger');
           });
-      });
+      }).then(function () { enviando = false; });
     };
   }
 
   // Componentes compartilhados com screens_plan.js (mesmo controle de decisão nas duas telas).
-  window.GK_UI = { decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
+  window.GK_UI = { answerError: answerError, followDelivery: followDelivery, cardTiming: cardTiming,
+                   unsentText: function (sid) { return unsentText[sid] || ''; }, decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
                    showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
   function permissionDecision(ctx, h, cardId, opcoes) {
@@ -601,9 +669,10 @@
       if (!h.active()) return;  // o dono já trocou de tela
       limpar();
       if (json.kind !== 'permission') { root.appendChild(h.el('p', 'err', L.permUnavailable)); return; }
-      if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', L.permAnswered)); return; }
+      if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', json.state === 'expired' ? L.cardExpired : L.permAnswered)); return; }
       var payload = json.payload || {};
       root.appendChild(permissionHeader(h, payload));
+      root.appendChild(cardTiming(h, json));
       root.appendChild(permissionDecision(ctx, h, cardId, json.options || []));
       window.GK_SYNC.watchCard(ctx, h, json, function () { return window.GK_SYNC.hasDraft(root); });
 
@@ -717,16 +786,14 @@
       function enviar(valor) {
         continuar.disabled = parar.disabled = true;
         h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: valor, text: valor === 'continue' ? campo.value : '' })
-          .then(function () {
+          .then(function (r) {
+            followDelivery(ctx, card.sessionId, r, campo.value);
             showToast(valor === 'continue' ? L.stoppedSent : L.stoppedEnded, 'success');
             if (currentCtx === ctx) goBack(ctx);
           })
           .catch(function (erro) {
-            var status = String((erro && erro.message) || '').replace('http_', '');
             continuar.disabled = parar.disabled = false;
-            var motivo = { no_session: L.stoppedClosed, working: L.stoppedWorking, not_open: L.stoppedDone }[erro && erro.code] ||
-              (status === '409' ? L.stoppedConflict : L.qSendFail + status + ').');
-            showToast(motivo, 'danger');
+            showToast(answerError(erro, { no_session: L.stoppedClosed, working: L.stoppedWorking, not_open: L.stoppedDone }), 'danger');
           });
       }
       continuar.onclick = function () { enviar('continue'); };
@@ -745,8 +812,7 @@
   // Aprova sem fechar o app: outros pedidos podem estar esperando na mesma aba.
   function executePlan(ctx, card, botao, abrir) {
     function avisaFalha(erro) {
-      var status = String((erro && erro.message) || '').replace('http_', '');
-      showToast(status === '409' ? L.permAlreadyChat : L.qSendFail + status + ').', 'danger');
+      showToast(answerError(erro), 'danger');
     }
     botao.disabled = true;
     return api(ctx, 'GET', 'cards/' + encodeURIComponent(card.id)).then(function (dados) {
@@ -787,10 +853,9 @@
     function decidir(valor) {
       botoes.forEach(function (b) { b.disabled = true; });
       api(ctx, 'POST', 'suggestions/' + encodeURIComponent(card.sessionId), { id: card.id, value: valor })
-        .then(function () { showToast(valor === 'run' ? L.sugSent : L.sugSaved, 'success'); })
+        .then(function (r) { followDelivery(ctx, card.sessionId, r, ''); showToast(valor === 'run' ? L.sugSent : L.sugSaved, 'success'); })
         .catch(function (erro) {
-          var status = String((erro && erro.message) || '').replace('http_', '');
-          showToast({ no_session: L.sugClosed, not_open: L.sugDone }[erro && erro.code] || L.qSendFail + status + ').', 'danger');
+          showToast(answerError(erro, { no_session: L.sugClosed, not_open: L.sugDone }), 'danger');
         })
         .then(function () { if (currentCtx === ctx) renderScreen(ctx); });
     }
@@ -821,7 +886,10 @@
     var textos = h.el('span', 'action-texts');
     textos.appendChild(h.el('span', 'action-title', (L[meta.title] || meta.title) + (card.deferred ? ' · ' + L.sugDeferred : '')));
     var sub = card.label || (meta.sub ? L[meta.sub] : '');
+    if (card.tool) sub = [card.tool, L['tier_' + card.tier]].filter(Boolean).join(' · ');
     if (sub) textos.appendChild(h.el('span', 'action-sub', sub));
+    if (card.detail) textos.appendChild(h.el('code', 'action-detail', card.detail));
+    if (card.ts) textos.appendChild(cardTiming(h, card));
     box.appendChild(textos);
     if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
@@ -1028,6 +1096,7 @@
     s.classList.add('fading');
     clear(s);
     renderTabs(ctx.screen);
+    setBadge(L[ctx.screen] || '');
     var fn = SCREENS[ctx.screen];
     if (typeof fn === 'function') { fn(ctx, s, helpers(ctx)); }
     else {
@@ -1055,6 +1124,7 @@
     if (!apiOk(ctx.api)) { showFallback(L.badApi); return; }
     api(ctx, 'GET', 'whoami').then(function (who) {
       if (!who || who.ok !== true) throw apiError('server', 'whoami', 'whoami');
+      try { if (who.language) window.localStorage.setItem('gk-lang', who.language); } catch (e) { /* opcional */ }
       if (who.protocol_version !== PROTOCOL_VERSION) { showFallback(L.proto); return; }
       // Cruzamento: o servidor diz qual host publico acredita ser. Divergencia = aborta.
       if (who.api_url && who.api_url.replace(/\/$/, '') !== ctx.api.replace(/\/$/, '')) {
@@ -1064,7 +1134,6 @@
       // Fase 1 do redesign: Menu Button abre sem #screen — a Home passa a ser o destino default
       // em vez do antigo texto morto "Mini App conectada.".
       if (!ctx.screen) ctx.screen = 'home';
-      setBadge(L[ctx.screen] || '');
       renderScreen(ctx);
     }).catch(function (erro) { showFallback(erro, boot); });
   }

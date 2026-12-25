@@ -109,8 +109,9 @@ def card_get(verified, body: dict, card_id: str):
     if dados is None:
         return 404, {"ok": False, "code": "no_card"}
     return 200, {"ok": True, "id": dados["id"], "kind": dados.get("kind"), "payload": dados.get("payload") or {},
-                 "options": dados.get("options") or [], "state": dados.get("state"),
+                 "options": dados.get("options") or [], "state": "expired" if inbox.expired(dados) else dados.get("state"),
                  "pending_state_action": dados.get("pending_state_action"),
+                 "deadline": inbox.deadline(dados),
                  "sessionId": str(dados.get("session_id") or "")}
 
 
@@ -188,6 +189,10 @@ def _validate_answer(kind: str, options: list, body: dict, payload=None):
     return None
 
 
+def _receipt(recibos: list) -> dict:
+    return {"receipt": {"nonce": recibos[0]["nonce"], "ts": recibos[0]["ts"]}} if recibos else {}
+
+
 def card_answer(verified, body: dict, card_id: str):
     from . import decision_inbox as inbox
     dados = inbox.read(card_id)
@@ -195,11 +200,15 @@ def card_answer(verified, body: dict, card_id: str):
         return 404, {"ok": False, "code": "no_card"}
     if dados.get("state") != inbox.OPEN:
         return 409, {"ok": False, "code": "not_open"}
+    if inbox.expired(dados):
+        return 409, {"ok": False, "code": "expired"}
     if dados.get("kind") == "session_stopped":
         from .. import stopped_card
+        recibos: list = []
         ok, codigo = stopped_card.resolve(card_id, str(body.get("value") or ""), text=body.get("text") or "",
-                                          actor=str(verified.user_id))
-        return (200 if ok else {"bad_answer": 400, "no_key": 503}.get(codigo, 409)), {"ok": ok, "code": codigo}
+                                          actor=str(verified.user_id), on_sent=recibos.append)
+        return (200 if ok else {"bad_answer": 400, "no_key": 503}.get(codigo, 409)), \
+            {"ok": ok, "code": codigo, **_receipt(recibos)}
     carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body,
                              dados.get("payload"))
     if carga is None:
@@ -239,8 +248,8 @@ def pending(verified, body: dict) -> Tuple[int, dict]:
     from . import decision_inbox as inbox
     from ..stopped_card import answerable
     abertos = answerable(inbox.list_open())
-    cards = [{"id": c["id"], "kind": c["kind"], "sessionId": c.get("sessionId", ""), "label": c.get("label", "")}
-             for c in abertos]
+    campos = ("id", "kind", "sessionId", "label", "ts", "deadline", "tool", "tier", "detail")
+    cards = [{campo: c[campo] for campo in campos} for c in abertos]
     from .. import suggestions
     return 200, {"ok": True, "cards": cards + suggestions.cards()}
 
@@ -251,10 +260,11 @@ ROUTE_SUGGESTIONS_PREFIX = ROUTE_PREFIX + "suggestions/"
 def suggestion_decide(verified, body: dict, session_id: str):
     """POST suggestions/<sessão>: `{"id", "value": run|defer|reject}`. Executar manda à sessão."""
     from .. import suggestions
+    recibos: list = []
     ok, codigo = suggestions.resolve(session_id, [str(body.get("id") or "")], str(body.get("value") or ""),
-                                     actor=str(verified.user_id))
+                                     actor=str(verified.user_id), on_sent=recibos.append)
     return (200 if ok else {"bad_answer": 400, "no_key": 503, "write_failed": 503}.get(codigo, 409)), \
-        {"ok": ok, "code": codigo}
+        {"ok": ok, "code": codigo, **_receipt(recibos)}
 
 
 ROUTE_SESSIONS = ROUTE_PREFIX + "sessions"

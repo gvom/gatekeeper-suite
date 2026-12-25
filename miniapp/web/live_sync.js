@@ -12,7 +12,7 @@
     en: { news: 'There is something new on this screen. It updates when you finish editing.',
           decided: 'This request was already decided elsewhere. Your draft is still here.', see: 'Update' }
   };
-  var idioma = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+  var idioma = window.GK_LANG || 'en';
   var L = T[String(idioma).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'];
 
   // Endereço cujo servidor não tem a rota: não pergunta de novo até a página ser recarregada.

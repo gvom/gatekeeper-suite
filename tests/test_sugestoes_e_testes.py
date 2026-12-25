@@ -125,7 +125,7 @@ class Sugestoes(_Caso):
         self.entregas, self.viva, self.publicadas = [], True, []
         for alvo, nome, falso in (
                 (session_registry, "find", lambda sid: mock.Mock(status="idle") if self.viva else None),
-                (session_inbox, "post", lambda sid, tipo, texto: self.entregas.append((sid, tipo, texto)))):
+                (session_inbox, "post", lambda sid, tipo, texto: self.entregas.append((sid, tipo, texto)) or {"nonce": "n", "ts": 1})):
             p = mock.patch.object(alvo, nome, side_effect=falso)
             p.start()
             self.addCleanup(p.stop)

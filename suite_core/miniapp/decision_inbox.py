@@ -61,6 +61,21 @@ def _vencido(dados: dict, agora: float) -> bool:
     return agora - float(dados.get("ts") or 0.0) > float(dados.get("ttl") or 0.0)
 
 
+def deadline(dados: dict) -> float:
+    return float(dados.get("ts") or 0.0) + float(dados.get("ttl") or 0.0)
+
+
+def expired(dados: dict) -> bool:
+    """Ainda `open`, mas quem esperava ja desistiu."""
+    return dados.get("state") == OPEN and _vencido(dados, time.time())
+
+
+def _resumo(dados: dict) -> dict:
+    """O que identifica uma permissao na lista: ferramenta, risco e comeco do comando (ja redigido)."""
+    payload = dados.get("payload") or {}
+    return {campo: str(payload.get(campo) or "")[:120] for campo in ("tool", "tier", "detail")}
+
+
 def _rotulo(dados: dict) -> str:
     """Nome do arquivo do plano: distingue dois planos da mesma sessao sem expor o texto."""
     caminho = str((dados.get("payload") or {}).get("plan_file_path") or "")
@@ -115,7 +130,8 @@ def list_open(base_dir=None, *, clock: Callable[[], float] = time.time) -> list:
         if _vencido(dados, agora):
             continue
         achados.append({"id": dados["id"], "kind": dados.get("kind"), "ts": float(dados.get("ts") or 0.0),
-                        "sessionId": str(dados.get("session_id") or ""), "label": _rotulo(dados)})
+                        "sessionId": str(dados.get("session_id") or ""), "label": _rotulo(dados),
+                        "deadline": deadline(dados), **_resumo(dados)})
     achados.sort(key=lambda c: c["ts"], reverse=True)
     return achados
 

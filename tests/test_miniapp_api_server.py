@@ -59,6 +59,36 @@ class ServerTests(unittest.TestCase):
     def _auth(self, init=None):
         return {"Origin": ORIGIN, srv.HEADER_INIT_DATA: init or _init()}
 
+    def test_origem_errada_tem_teto_e_para_de_escrever_no_log(self):
+        for _ in range(srv.ANON_LIMIT_PER_MIN):
+            self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI)[0], 403)
+        linhas = len(self.logs)
+        self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI)[0], 429)
+        self.assertEqual(len(self.logs), linhas)
+        self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI, headers=self._auth())[0], 200)
+
+    def test_conexoes_paradas_nao_acumulam_threads(self):
+        import socket
+        import time
+        abertas = [socket.create_connection(("127.0.0.1", self.port)) for _ in range(srv.MAX_CONNECTIONS)]
+        self.addCleanup(lambda: [s.close() for s in abertas])
+        extra = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(extra.close)
+        try:
+            self.assertEqual(extra.recv(1), b"")  # recusada na hora
+        except ConnectionError:
+            pass
+        for s in abertas:
+            s.close()
+        fim = time.time() + 5
+        while time.time() < fim:
+            try:
+                if self._req("GET", srv.ROUTE_HEALTH)[0] == 200:
+                    return
+            except OSError:
+                time.sleep(0.05)
+        self.fail("as vagas nao voltaram")
+
     def test_health_sem_auth(self):
         status, _h, corpo = self._req("GET", srv.ROUTE_HEALTH)
         self.assertEqual((status, corpo), (200, {"ok": True}))

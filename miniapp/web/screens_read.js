@@ -58,7 +58,7 @@
   var categoryOpenState = {};
 
   function pickLang(tg) {
-    var code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || 'en';
+    var code = window.GK_LANG || 'en';
     return String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
 

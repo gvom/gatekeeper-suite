@@ -327,6 +327,10 @@ pre.cmd { font-size: 12px; user-select: all; }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
 .action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .action-title { font-weight: 600; }
+.action-detail { font-size: var(--font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.action-time { color: var(--hint); font-size: var(--font-sm); }
+.action-time-short { color: var(--warning); font-weight: 600; }
+button.chip-activity { width: auto; margin: 0; border: 0; cursor: pointer; min-height: 32px; }
 .action-sub { color: var(--hint); font-size: var(--font-sm); }
 .action-open { color: var(--link); font-size: var(--font-sm); font-weight: 600; flex: 0 0 auto; }
 section.action-card { flex-wrap: wrap; }

@@ -165,7 +165,8 @@ def _default_notifier(text: str, **opcoes) -> bool:
     return RemoteInteractionBridge().notify(text, **opcoes)
 
 
-def resolve(card_id: str, value: str, *, text: str = "", actor: str = "") -> Tuple[bool, str]:
+def resolve(card_id: str, value: str, *, text: str = "", actor: str = "",
+            on_sent: Optional[Callable[[dict], None]] = None) -> Tuple[bool, str]:
     """Resposta do dono. `(True, "continued"|"stopped")` ou `(False, motivo)`; vale uma vez so."""
     from . import session_inbox, session_registry
     dados = decision_inbox.read(card_id)
@@ -200,11 +201,13 @@ def resolve(card_id: str, value: str, *, text: str = "", actor: str = "") -> Tup
     except Exception:
         pass  # sem isto a sessao segue igual; so deixa de ser cobrada pela lista
     try:
-        session_inbox.post(sessao, "play", text.strip() or "continue")
+        recibo = session_inbox.post(sessao, "play", text.strip() or "continue")
     except (session_inbox.InboxError, OSError) as erro:
         # Nada foi entregue: reabre o pedido, para o dono poder tentar de novo.
         decision_inbox.post_card(KIND, dados.get("payload") or {}, list(OPTIONS), TTL_S, session_id=sessao)
         return False, getattr(erro, "code", "write_failed")
+    if on_sent:
+        on_sent(recibo)
     return True, "continued"
 
 
