@@ -37,7 +37,7 @@ top of those primitives:
 - **It avoids a single model dependency.** Gatekeeper can use an ordered local/cloud backend chain and
   skip unavailable or unconfigured providers.
 - **It can keep source code local.** Ollama and custom self-hosted endpoints receive full context;
-  third-party providers use a minimal/redacted payload by default.
+  third-party providers get a reduced, secret-masked payload by default (see [what is sent](docs/SECURITY.md#provider-privacy)).
 - **It remains operable when integrations fail.** Atomic state, a single-instance monitor, fail-open
   behavior, and assisted `claude --resume` recovery reduce the chance of a stuck session.
 

@@ -4125,6 +4125,18 @@ def _edit_diff(velho: str, novo: str) -> str:
     return texto or "(nenhuma diferenca visivel depois de mascarar segredos)"
 
 
+def _edit_preview(tool_input: dict) -> str:
+    """O que a edicao faz, para o dono ver antes de aprovar."""
+    edits = tool_input.get("edits")
+    trocas = [e for e in edits if isinstance(e, dict)] if isinstance(edits, list) else [tool_input]
+    partes = [_edit_diff(str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+              for e in trocas if e.get("old_string") or e.get("new_string")]
+    novo = tool_input.get("content") or tool_input.get("new_source")
+    if novo:
+        partes.append(_edit_diff("", str(novo)))
+    return _marked_cut("\n".join(partes))
+
+
 def _build_phase1_prompt(
     event: dict,
     patterns: str,
@@ -5380,7 +5392,11 @@ def _dispatch_backend(
 
     `keep_system` so muda o caminho local, unico que substitui o prompt de sistema. Default `False`
     mantem o comportamento de todos os chamadores existentes.
+
+    Unica saida para modelos externos: a mascara de segredos vale aqui para todo chamador.
     """
+    if backend in THIRD_PARTY_BACKENDS or backend == "custom":
+        user_prompt = redact(user_prompt)
     if backend == "claude":
         if not ANTHROPIC_API_KEY:
             raise ValueError("ANTHROPIC_API_KEY nao configurada")
@@ -5905,10 +5921,9 @@ def query_llm(
         nonlocal _prompt_minimal
         if THIRD_PARTY_MINIMAL and backend in THIRD_PARTY_BACKENDS:
             if _prompt_minimal is None:
-                try:
-                    _prompt_minimal = build_prompt(event, nonce, minimal=True)
-                except Exception:
-                    _prompt_minimal = prompt  # falha segura: usa o completo
+                # Se falhar, este backend conta como falha e a cadeia segue; o prompt completo
+                # entregaria o codigo que a opcao promete nao mandar.
+                _prompt_minimal = build_prompt(event, nonce, minimal=True)
             return _prompt_minimal
         return prompt
 
@@ -6249,7 +6264,9 @@ def _floor_hard_stop(event: dict, floor: str) -> Optional[str]:
 _RESOLVER_DEFAULT_STEER = "auto_default_steer"  # chave do catalogo
 _RESOLVER_COMMAND_CAP = 6000
 _RESOLVER_FIELD_CAP = 1200
-_RESOLVER_EDIT_CAP = 4000
+# Arquivo novo inteiro: cortado em 1.200, o revisor negava pelo proprio corte.
+_RESOLVER_CONTENT_CAP = 6000
+_RESOLVER_EDIT_CAP = 8000
 _RESOLVER_GOAL_CAP = 800
 
 
@@ -6313,7 +6330,9 @@ def _resolver_edit_excerpt(tool_input: dict) -> str:
 
     _troca("", tool_input)
     for nome in ("content", "new_source"):
-        _campo(nome, tool_input.get(nome))
+        texto = redact(str(tool_input.get(nome) or ""))
+        if texto:
+            partes.append(f"[{nome}]\n{_marked_cut(texto, _RESOLVER_CONTENT_CAP)}")
     edits = tool_input.get("edits")
     if isinstance(edits, list):
         for i, edit in enumerate(edits):
@@ -9977,6 +9996,9 @@ def _remote_ask_legacy(event: dict, tool_name: str, tool_input: dict,
         if tool_input and (tool_name.startswith("mcp__") or not detail):
             # Sem isto o dono aprovaria sem ver o que vai rodar.
             detail = redact(json.dumps(tool_input, ensure_ascii=False))
+        elif tool_name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+            previa = _edit_preview(tool_input)
+            detail = f"{detail}\n\n{previa}" if previa else detail
     else:
         detail = ""
 

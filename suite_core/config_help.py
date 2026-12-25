@@ -72,8 +72,9 @@ _GUARDIAO = {
         "Score do pre-filtro a partir do qual o risco é alto, antes de qualquer LLM. Baixar faz "
         "mais comandos serem tratados como alto risco sem custo de inferência.",
     "GATEKEEPER_THIRD_PARTY_MINIMAL":
-        "Envia apenas metadados a backends de terceiros, nunca corpo de código. Desligar melhora a "
-        "análise e faz o seu código sair da máquina. Mude com consciência.",
+        "Na análise de risco, envia a backends de terceiros só metadados e linhas suspeitas, não o "
+        "arquivo inteiro. O autônomo e a revisão de plano ainda enviam o trecho julgado, com segredos "
+        "mascarados. Desligar melhora a análise e envia mais código para fora.",
     "GATEKEEPER_CONTENT_ANALYSIS":
         "Analisa o conteúdo de scripts inline e arquivos do projeto para julgar o que o código FAZ. "
         "`off` desliga; `local` (padrão) usa só backend local; `all` usa qualquer backend, redigindo "

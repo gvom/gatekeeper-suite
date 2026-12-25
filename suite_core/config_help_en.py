@@ -469,9 +469,10 @@ HELP_EN: Dict[str, str] = {
         "Deadline for deciding an edit classified as suspicious. Higher than the normal "
         "edit one, because here it is worth spending more time before deciding.",
     "GATEKEEPER_THIRD_PARTY_MINIMAL":
-        "Sends only metadata to third-party backends, never code bodies. Disabling "
-        "improves the analysis and makes your code leave the machine. Change "
-        "consciously.",
+        "In the risk analysis, sends third-party backends only metadata and suspicious "
+        "lines, not the whole file. The autonomous resolver and plan review still send "
+        "the text being judged, with secrets masked. Disabling improves the analysis and "
+        "sends more code out.",
     "GATEKEEPER_TIMEOUT":
         "Total time the guardian may spend deciding one call. Blown, it falls to the "
         "fallback. Raising gives the backend chain more chance to answer; lowering "

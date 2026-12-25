@@ -54,7 +54,11 @@ or process with access to the same account.
 ## Provider privacy
 
 Local Ollama and owner-controlled custom endpoints may receive the full context needed for a decision.
-Third-party providers receive a minimal/redacted payload by default. Provider validation uses model-list
+By default (`GATEKEEPER_THIRD_PARTY_MINIMAL=true`) the risk analysis sends third-party providers metadata
+and the lines that matched a risk pattern, not whole files. Three flows need the text itself and send it with
+known secret formats masked: the command being judged, the autonomous resolver (up to 8,000 characters of an
+edit) and plan review (the plan and its project excerpts). To keep all of it on the machine, use only local
+backends (`gatekeeper-suite configure --preset private`). Provider validation uses model-list
 or metadata endpoints and intentionally does not submit source code, commands, or inference prompts.
 
 ## Runtime dependency safety

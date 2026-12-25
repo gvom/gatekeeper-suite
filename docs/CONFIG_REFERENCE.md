@@ -346,7 +346,7 @@ Prazo para decidir uma edição classificada como suspeita. Maior que o de ediç
 
 ### `GATEKEEPER_THIRD_PARTY_MINIMAL`
 
-Envia apenas metadados a backends de terceiros, nunca corpo de código. Desligar melhora a análise e faz o seu código sair da máquina. Mude com consciência.
+Na análise de risco, envia a backends de terceiros só metadados e linhas suspeitas, não o arquivo inteiro. O autônomo e a revisão de plano ainda enviam o trecho julgado, com segredos mascarados. Desligar melhora a análise e envia mais código para fora.
 
 - **Padrão:** `true`
 - **Valores:** `true` ou `false`
