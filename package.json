@@ -41,8 +41,10 @@
     "docs/ARCHITECTURE.md",
     "docs/CONFIGURATION.md",
     "docs/CONFIG_REFERENCE.md",
+    "docs/CONFIG_REFERENCE.en.md",
     "docs/INSTALL.md",
     "docs/MANUAL.md",
+    "docs/MANUAL.en.md",
     "docs/NPM.md",
     "docs/OPERATIONS.md",
     "docs/SECURITY.md"
