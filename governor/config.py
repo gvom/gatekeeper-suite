@@ -88,7 +88,6 @@ class GovernorConfig:
     checkpoint_path: str
     lock_file_path: str
     log_file_path: str
-    state_change_notification_mode: str
 
 
 def load_config() -> GovernorConfig:
@@ -131,7 +130,6 @@ def load_config() -> GovernorConfig:
         checkpoint_path=_env_path("GOVERNOR_CHECKPOINT_PATH", "checkpoint.json"),
         lock_file_path=_env_path("GOVERNOR_LOCK_FILE_PATH", "monitor.lock"),
         log_file_path=_env_path("GOVERNOR_LOG_FILE_PATH", "governor.log"),
-        state_change_notification_mode=os.getenv("GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE", "polling"),
     )
 
 

@@ -85,7 +85,7 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
     ("governor", r"^GOVERNOR_(PAUSE_MIN_DWELL_MS|RESET_MIN_|HEARTBEAT_INTERVAL_MS)", "pausa"),
     ("governor", r"^GOVERNOR_(HOOK_WAIT_TIMEOUT_MS|RESET_CHECK_INTERVAL_MS|INFLIGHT_TTL_MS)$",
      "barreira"),
-    ("governor", r"^GOVERNOR_(MONITORING_INTERVAL_MS|METRICS_|STATE_CHANGE_NOTIFICATION_MODE)",
+    ("governor", r"^GOVERNOR_(MONITORING_INTERVAL_MS|METRICS_)",
      "metricas"),
     # ── remoto ──────────────────────────────────────────────────────────────
     # `remoto` era a categoria pequena que nao valia subdividir: quatro chaves. Com o modo e os

@@ -494,8 +494,6 @@ _INVENTORY: Tuple[Setting, ...] = (
     _s("GOVERNOR_METRICS_FAILOPEN_AFTER_MS", "governor", "duration_ms", "1800000",
        "Tempo sem métricas após o qual uma pausa é liberada.",
        minimum=0, maximum=86400000, sensitivity="critical", needs_restart=True),
-    _s("GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE", "governor", "enum", "polling",
-       "Como mudanças de estado são propagadas.", choices=("polling",), needs_restart=True, remote_editable=True),
     _s("GOVERNOR_STATE_FILE_PATH", "governor", "path", "state.json",
        "Arquivo de estado do governor."),
     _s("GOVERNOR_CHECKPOINT_PATH", "governor", "path", "checkpoint.json",

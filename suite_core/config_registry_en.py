@@ -169,7 +169,6 @@ DESCRIPTIONS_EN: Dict[str, str] = {
     "GOVERNOR_RESET_MIN_UTILIZATION_DROP": "Usage drop that characterizes a reset.",
     "GOVERNOR_RESUME_HORIZON_FACTOR": "Multiple of the margin required to release a predictive pause.",
     "GOVERNOR_SAFETY_MARGIN_MS": "Floor of the safety margin; poll interval and reading age add up.",
-    "GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE": "How state changes are propagated.",
     "GOVERNOR_STATE_FILE_PATH": "Governor state file.",
     "GOVERNOR_USAGE_HYSTERESIS": "How far usage must fall below the ceiling to resume.",
 }

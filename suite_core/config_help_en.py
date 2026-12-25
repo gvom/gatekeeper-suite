@@ -568,9 +568,6 @@ HELP_EN: Dict[str, str] = {
     "GOVERNOR_SAFETY_MARGIN_MS":
         "Floor of the safety margin before the limit. It is what turns 'about to blow' "
         "into a pause before the blowout. Higher pauses earlier and wastes capacity.",
-    "GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE":
-        "How state changes are propagated to the barrier. `polling` is the verified "
-        "mode; change only with a reason.",
     "GOVERNOR_STATE_FILE_PATH":
         "File where the governor state is written. Moving it requires the barrier and "
         "the daemon to agree on the path, otherwise one pauses and the other does not "

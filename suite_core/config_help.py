@@ -354,9 +354,6 @@ _GOVERNOR = {
     "GOVERNOR_METRICS_FAILOPEN_AFTER_MS":
         "Tempo sem métricas após o qual uma pausa é liberada. Sem isto, API de uso fora do ar "
         "manteria a suíte pausada indefinidamente. Menor libera mais rápido, com menos proteção.",
-    "GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE":
-        "Como mudanças de estado são propagadas para a barreira. `polling` e o modo verificado; "
-        "altere apenas com motivo.",
     "GOVERNOR_STATE_FILE_PATH":
         "Arquivo onde o estado do governor é gravado. Mover exige que a barreira e o daemon "
         "concordem no caminho, senão um pausa e o outro não ve.",

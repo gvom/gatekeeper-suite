@@ -2,7 +2,7 @@
 
 Arquivo gerado por `scripts/gen_config_reference.py`; não edite à mão. Para escolher por objetivo, leia o [Manual](MANUAL.md).
 
-São 162 chaves. **Essencial**: as que valem a pena conhecer. **Crítica**: muda a segurança ou o canal de aprovação, e pede confirmação.
+São 161 chaves. **Essencial**: as que valem a pena conhecer. **Crítica**: muda a segurança ou o canal de aprovação, e pede confirmação.
 
 ## Interface
 
@@ -1314,15 +1314,6 @@ Piso da margem de segurança antes do limite. E o que transforma 'vai estourar' 
 
 - **Padrão:** `120000`
 - **Valores:** milissegundos, de 0 a 1.8e+06
-- **Onde mudar:** Telegram, Mini App e computador
-- **Vale:** depois de reiniciar o daemon (`gatekeeper-suite governor restart`)
-
-### `GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE`
-
-Como mudanças de estado são propagadas para a barreira. `polling` e o modo verificado; altere apenas com motivo.
-
-- **Padrão:** `polling`
-- **Valores:** `polling`
 - **Onde mudar:** Telegram, Mini App e computador
 - **Vale:** depois de reiniciar o daemon (`gatekeeper-suite governor restart`)
 
