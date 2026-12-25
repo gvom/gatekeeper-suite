@@ -164,11 +164,18 @@ Digite `/gatekeeper`. Abre o painel ao lado da conversa, na tela Início: uso, s
 - Quando o pedido de permissão também está no Telegram, o motivo do Gatekeeper aparece acima do pedido no terminal.
 - Duas sessões que editam o mesmo arquivo em 30 minutos geram um aviso no terminal e no Telegram. Worktrees diferentes não contam.
 
+### Sugestões e testes no fim do trabalho
+
+Quando o Claude vê uma melhoria fora do que você pediu, ele anota em vez de fazer. No fim do turno, a lista chega ao Telegram e fica na aba **Ações** da Mini App. **Executar** manda a sugestão para a sessão, que precisa estar aberta. **Adiar** a mantém na aba Ações. **Recusar** a retira. No Autônomo total, nada vai ao chat: a lista fica só na aba Ações.
+
+Em trabalho com plano ou lista de itens, o aviso de conclusão mostra os testes que rodaram, por exemplo "Testes: pytest passou". Se o último teste falhou, a sessão volta para corrigir em vez de concluir.
+
 ## Onde fazer cada coisa
 
 | Função | Terminal | Chat do Claude Code | Bot | Mini App |
 |---|---|---|---|---|
 | Responder pedidos e planos | na própria janela | na própria janela | sim | sim, com edição do plano |
+| Decidir sugestões | — | peça à sessão | sim | Ações |
 | Ver sessões | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | tela inicial |
 | Pausar e retomar | `sessions pause`, `sessions resume` | — | `/sessions` | tela inicial |
 | Trocar o modo | `sessions mode` | `gk auto` | `/mode` | tela inicial |

@@ -61,14 +61,28 @@ desinstalação real). **Pai:** [GATE-20261223-00](rodada12-GATE-20261223-00-pla
 - **Ambiente com segredos:** `secrets.settings_env_with_secrets`, usado pela CLI e pela Mini App, com
   teste de precedência e de que nada é exibido nem gravado.
 
+## Terceira passada: as três peças sem uso (decisão do dono)
+
+- **`GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE` removida.** Só aceitava `polling` e nada a lia. Valor já
+  gravado no `settings.json` é ignorado.
+- **Sugestões (`suite_core/suggestions.py`).** O agente registra com `manifest suggest`; o texto do
+  início da sessão ensina o comando, e a trava só o aceita com o id da própria sessão. A CLI não decide.
+  - Fim do turno: a lista vai ao Telegram. No Autônomo total nada vai ao chat; fica na aba Ações.
+  - Executar envia o texto à sessão pelo inbox assinado, uma vez só. Sessão fechada ou entrega com
+    falha: a sugestão continua aguardando. Adiar mantém na aba Ações; recusar tira.
+  - O título (120) e o motivo (240) aparecem inteiros nas duas telas, porque são o que a sessão recebe.
+  - Os botões do Telegram apontam para o id da sugestão. Pela posição, uma decisão na Mini App faria o
+    botão antigo aprovar outra.
+  - Sessão sem plano nem lista ganha um manifesto já fechado (`source: suggestions`), que não é cobrado.
+- **Testes automáticos.** O resultado sai do transcript, sem gancho novo, em execuções com plano ou lista.
+  - Uma falha só sai quando passa depois algo que a cobre: o mesmo comando, a pasta ou o programa
+    inteiro. Outro arquivo, um filtro (`-k`) ou outro programa não a apagam.
+  - Falha volta à sessão como trabalho a fazer; só chega ao dono quando as devoluções não andam.
+  - Comando negado, interrompido ou com erro de outra parte não conta como falha de teste.
+  - O aviso de conclusão leva só o nome do programa, sem caminho.
+  - Com duas verificações no mesmo comando, a falha não é registrada: não se sabe qual quebrou.
+  - Limite: sugestão aprovada com a sessão aberta mas sem o mod carregado expira no inbox em 120 s.
+
 ## Para o dono decidir
 
-Nada abaixo foi alterado: a pergunta foi o que cada peça faria, e recurso novo espera o pedido.
-
-- `GOVERNOR_STATE_CHANGE_NOTIFICATION_MODE` aparece na configuração, mas nada a lê. Faria a barreira
-  acordar na hora, em vez de reconsultar a cada 15 s. Recomendação: remover.
-- `add_suggestion`: falta o comando para registrar a sugestão e o início do trabalho ao aprovar; a
-  tela do Telegram já existe. Recomendação: implementar, com a lista também na aba Ações.
-- `record_test`: gravaria comando e resultado de cada teste rodado. Recomendação: só o registro
-  automático, em que uma nova execução com sucesso substitui a falha anterior.
 - `cp` e `mv` estão na lista de comandos seguros.
