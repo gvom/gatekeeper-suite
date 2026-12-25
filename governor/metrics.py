@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -160,19 +158,6 @@ def read_mod_usage(*, max_age_s: float = MOD_USAGE_MAX_AGE_S,
                          datetime.fromtimestamp(float(dados["at"]) / 1000.0, timezone.utc))
 
 
-def _claude_binary() -> Optional[str]:
-    found = shutil.which("claude")
-    if found:
-        return found
-    appdata = os.getenv("APPDATA")
-    if appdata:
-        for name in ("claude.cmd", "claude.exe"):
-            candidate = os.path.join(appdata, "npm", name)
-            if os.path.exists(candidate):
-                return candidate
-    return None
-
-
 class UsageMetricsProvider:
     def __init__(self, config: Optional[GovernorConfig] = None, user_agent: Optional[str] = None):
         self._config = config or load_config()
@@ -208,19 +193,6 @@ class UsageMetricsProvider:
         with urllib.request.urlopen(request, timeout=self._config.metrics_http_timeout_ms / 1000.0) as response:
             return json.loads(response.read().decode("utf-8"))
 
-    def _refresh_token(self) -> None:
-        binary = _claude_binary()
-        if not binary:
-            raise MetricsUnavailable("claude binary not found for token refresh")
-        try:
-            from suite_core.no_window import run_kwargs
-            result = subprocess.run([binary, "update"], capture_output=True, timeout=120,
-                                    check=False, **run_kwargs())
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise MetricsUnavailable(f"token refresh failed: {type(exc).__name__}") from exc
-        if result.returncode != 0:
-            raise MetricsUnavailable(f"token refresh failed: exit {result.returncode}")
-
     def fetch_usage(self, force: bool = False) -> UsageSnapshot:
         now = time.monotonic()
         if not force and self._cache:
@@ -241,9 +213,11 @@ class UsageMetricsProvider:
                 break
             except urllib.error.HTTPError as exc:
                 if exc.code == 401 and not refreshed:
-                    self._refresh_token()
-                    token = read_access_token()
-                    refreshed = True
+                    # Quem renova a credencial e o proprio Claude Code, em qualquer sessao ativa.
+                    renewed = read_access_token()
+                    if renewed == token:
+                        raise MetricsUnavailable("access token expired; any active session renews it") from exc
+                    token, refreshed = renewed, True
                     continue
                 retry = exc.headers.get("Retry-After") if exc.code == 429 and exc.headers else None
                 raise MetricsUnavailable(f"http {exc.code}" + (f", retry-after={retry}" if retry else "")) from exc
