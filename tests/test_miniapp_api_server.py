@@ -62,6 +62,7 @@ class ServerTests(unittest.TestCase):
     def test_origem_errada_tem_teto_e_para_de_escrever_no_log(self):
         for _ in range(srv.ANON_LIMIT_PER_MIN):
             self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI)[0], 403)
+        threading.Event().wait(0.3)  # a linha da última resposta é escrita depois que ela sai
         linhas = len(self.logs)
         self.assertEqual(self._req("GET", srv.ROUTE_WHOAMI)[0], 429)
         self.assertEqual(len(self.logs), linhas)

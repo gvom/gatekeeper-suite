@@ -391,9 +391,18 @@ class PollLoopTests(unittest.TestCase):
         # `self.base`, não `suite_dir()`: o lease agora nasce no base_dir do servidor. A versão
         # anterior lia do suite_dir() REAL e só passava porque o bug de isolamento existia.
         caminho = self.base / "telegram-poll.lock"
-        primeiro = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
+
+        def _criado():
+            for _ in range(20):  # no Windows, ler no instante da troca atômica dá acesso negado
+                try:
+                    return json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
+                except PermissionError:
+                    time.sleep(0.02)
+            self.fail("lease ilegível")
+
+        primeiro = _criado()
         time.sleep(1.4)
-        segundo = json.loads(caminho.read_text(encoding="utf-8"))["createdAt"]
+        segundo = _criado()
         self.assertGreater(segundo, primeiro, "o lease de vida nao foi renovado no ciclo")
 
     def test_lease_nasce_no_base_dir_e_nunca_no_suite_dir(self):
