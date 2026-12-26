@@ -12,7 +12,7 @@
           shadowed: 'valor vindo do ambiente do processo; gravar não teria efeito', none: 'nenhum',
           undo: 'Desfazer última', restartQ: 'Reiniciar o daemon agora?',
           save: 'Salvar', cancel: 'Cancelar', emptyValue: '(vazio)',
-          savedN: '{n} salvas.', notSaved: 'Não salvas: {k}',
+          saved1: 'Salvo.', savedN: '{n} salvas.', notSaved: 'Não salvas: {k}',
           edit: 'Editar',
           decrease: 'Diminuir', increase: 'Aumentar',
           invalidHour: 'Hora inválida -- use 0 a 23, ou deixe vazio pra desligar.',
@@ -20,8 +20,7 @@
           modelProbeLoading: 'Buscando modelos reais do provedor...',
           moveUp: 'Mover pra cima', moveDown: 'Mover pra baixo', removeItem: 'Remover',
           addItem: 'Adicionar',
-          offline: 'Sem conexão com o computador. Nada foi confirmado; tente de novo.',
-          criticalConfirm: 'Chave crítica. Trocar {key} de {from} para {to}?' },
+          criticalConfirm: 'Configuração crítica. Trocar {key} de {from} para {to}?' },
     en: { state: 'State', session: 'Session', inflight: 'Tools in flight', subagents: 'Subagents',
           indicative: 'indicative', goal: 'Goal', phase: 'Phase', open: 'Open phases',
           waiting: 'Waiting', activity: 'Last activity', notes: 'Notes', failures: 'Failures',
@@ -29,7 +28,7 @@
           shadowed: 'value comes from the process environment; writing would have no effect', none: 'none',
           undo: 'Undo last', restartQ: 'Restart the daemon now?',
           save: 'Save', cancel: 'Cancel', emptyValue: '(empty)',
-          savedN: '{n} saved.', notSaved: 'Not saved: {k}',
+          saved1: 'Saved.', savedN: '{n} saved.', notSaved: 'Not saved: {k}',
           edit: 'Edit',
           decrease: 'Decrease', increase: 'Increase',
           invalidHour: 'Invalid hour -- use 0 to 23, or leave empty to disable.',
@@ -37,9 +36,21 @@
           modelProbeLoading: 'Looking up the real models from the provider...',
           moveUp: 'Move up', moveDown: 'Move down', removeItem: 'Remove',
           addItem: 'Add',
-          offline: 'No connection to the computer. Nothing was confirmed; try again.',
-          criticalConfirm: 'Critical key. Change {key} from {from} to {to}?' }
+          criticalConfirm: 'Critical setting. Change {key} from {from} to {to}?' }
   };
+
+  // Nome que a tela mostra; PC antigo não manda `title`, e fica a chave sem o prefixo.
+  function rotulo(item) { return item.title || String(item.key).replace(/^(GATEKEEPER|GOVERNOR)_/, ''); }
+
+  function comUnidade(item, valor) {
+    if (!item.unit || valor === '') return String(valor);
+    return valor + (item.unit === '%' ? '%' : ' ' + item.unit);
+  }
+
+  // Uma escrita que não valeu fala como as outras telas.
+  function falha(status) {
+    return window.GK_UI.failText(status ? { message: 'http_' + status } : { kind: 'unreachable' });
+  }
 
   function row(h, k, v) {
     var r = h.el('div', 'row'); r.appendChild(h.el('span', 'k', k)); r.appendChild(h.el('span', 'v', v)); return r;
@@ -119,13 +130,13 @@
     var t = T[pickLang(tg)];
     return new Promise(function (res) { tg.showConfirm(msg + '\n' + t.restartQ, res); })
       .then(function (ok) { return ok ? apiRaw(ctx, 'POST', 'daemon/restart', {}) : null; })
-      .then(function (r) { if (r && r.status !== 200 && h) h.showToast(r.status ? 'HTTP ' + r.status : t.offline, 'danger'); });
+      .then(function (r) { if (r && r.status !== 200 && h) h.showToast(falha(r.status), 'danger'); });
   }
 
   function handleWriteResult(ctx, status, json, onDone, h) {
     var tg = window.Telegram && window.Telegram.WebApp;
-    var t = T[pickLang(tg)];
-    var msg = (json && json.detail) ? json.detail : status ? ('HTTP ' + status) : t.offline;
+    var gravou = status === 200 && json && json.ok;
+    var msg = (json && json.detail) || (gravou ? T[pickLang(tg)].saved1 : falha(status));
     if (status === 200 && json && json.ok && json.needs_restart) {
       askRestart(ctx, msg, h);
     } else if (h && h.showToast) {
@@ -154,7 +165,7 @@
     return setConfig(ctx, item.key, value, false).then(function (r) {
       if (r.status !== 409 || !r.json || r.json.code !== 'confirm_required') return r;
       return new Promise(function (res) {
-        var partes = { key: item.key, from: r.json.current || '?', to: value };
+        var partes = { key: rotulo(item), from: r.json.current || '?', to: value };
         tg.showConfirm(T[pickLang(tg)].criticalConfirm.replace(/\{(\w+)\}/g, function (_, k) { return partes[k]; }), res);
       }).then(function (ok) { return ok ? setConfig(ctx, item.key, value, true) : null; });
     });
@@ -175,7 +186,7 @@
       return fila.then(function () { return writeOnce(ctx, porChave[chave], pendencias[chave]); }).then(function (r) {
         var ok = !!r && r.status === 200 && !!r.json && r.json.ok;
         if (ok) { salvas++; reiniciar = reiniciar || !!r.json.needs_restart; }
-        else falhas.push(chave.replace(/^(GATEKEEPER|GOVERNOR)_/, ''));
+        else falhas.push(rotulo(porChave[chave]));
       });
     }, Promise.resolve()).then(function () {
       var t = T[pickLang(window.Telegram && window.Telegram.WebApp)];
@@ -259,11 +270,17 @@
     return erroHora;
   }
 
+  function rotulaGrupo(no, item) {
+    no.setAttribute('role', 'group');
+    no.setAttribute('aria-label', rotulo(item));
+  }
+
   function attachTiersChips(item, t, h, pendencias, row) {
     var atuais = (item.value || '').split(',').map(function (v) { return v.trim(); }).filter(Boolean);
     var selecionados = atuais.slice();
     var wrapTiers = document.createElement('div');
     wrapTiers.className = 'chip-group row-control';
+    rotulaGrupo(wrapTiers, item);
     var chipsEls = [];
     SMART_REVIEW_TIERS_CONHECIDOS.forEach(function (tierNome) {
       var chipTier = document.createElement('button');
@@ -303,6 +320,7 @@
     var ativados = BACKEND_CHAIN_CONHECIDOS.filter(function (nome) { return desativados.indexOf(nome) === -1; });
     var wrap = document.createElement('div');
     wrap.className = 'chip-group row-control';
+    rotulaGrupo(wrap, item);
     var chipsEls = [];
     BACKEND_CHAIN_CONHECIDOS.forEach(function (nome) {
       var chip = document.createElement('button');
@@ -344,10 +362,12 @@
     var travado = true;
     var wrap = document.createElement('div');
     wrap.className = 'chain-editor row-control';
+    rotulaGrupo(wrap, item);
     var listaEl = document.createElement('div');
     listaEl.className = 'chain-list';
     var selectAdd = document.createElement('select');
     selectAdd.className = 'row-control';
+    selectAdd.setAttribute('aria-label', t.addItem);
     var botaoAdd = document.createElement('button');
     botaoAdd.type = 'button';
     botaoAdd.textContent = t.addItem;
@@ -362,7 +382,7 @@
         linha.appendChild(h.el('span', 'chain-nome', nome));
         var subir = document.createElement('button');
         subir.type = 'button'; subir.className = 'stepper-btn';
-        subir.textContent = '▲'; subir.setAttribute('aria-label', t.moveUp);
+        subir.textContent = '▲'; subir.setAttribute('aria-label', t.moveUp + ': ' + nome);
         subir.disabled = travado || indice === 0;
         subir.onclick = function () {
           var tmp = atuais[indice - 1]; atuais[indice - 1] = atuais[indice]; atuais[indice] = tmp;
@@ -370,7 +390,7 @@
         };
         var descer = document.createElement('button');
         descer.type = 'button'; descer.className = 'stepper-btn';
-        descer.textContent = '▼'; descer.setAttribute('aria-label', t.moveDown);
+        descer.textContent = '▼'; descer.setAttribute('aria-label', t.moveDown + ': ' + nome);
         descer.disabled = travado || indice === atuais.length - 1;
         descer.onclick = function () {
           var tmp = atuais[indice + 1]; atuais[indice + 1] = atuais[indice]; atuais[indice] = tmp;
@@ -378,7 +398,7 @@
         };
         var remover = document.createElement('button');
         remover.type = 'button'; remover.className = 'stepper-btn';
-        remover.textContent = '✕'; remover.setAttribute('aria-label', t.removeItem);
+        remover.textContent = '✕'; remover.setAttribute('aria-label', t.removeItem + ': ' + nome);
         remover.disabled = travado;
         remover.onclick = function () {
           atuais.splice(indice, 1);
@@ -437,6 +457,7 @@
       var chk = document.createElement('input');
       chk.type = 'checkbox';
       chk.className = 'switch';
+      chk.setAttribute('aria-label', rotulo(item));
       chk.checked = item.value === 'true';
       chk.disabled = true;  // Fase 13 do redesign (Rodada 3): card nasce travado.
       // Fase 14 (achado no gate): so acumula em `pendencias` -- quem grava e o "Salvar" do card.
@@ -449,6 +470,7 @@
       // proprio elemento ja mostra a opcao atual, sem precisar de marcador ('●') ao lado.
       var sel = document.createElement('select');
       sel.className = 'row-control';
+      sel.setAttribute('aria-label', rotulo(item));
       item.choices.forEach(function (choice) {
         var opt = document.createElement('option');
         opt.value = choice; opt.textContent = choice;
@@ -478,24 +500,29 @@
       wrap.className = 'stepper-wrap row-control';
       var menos = document.createElement('button');
       menos.type = 'button'; menos.className = 'stepper-btn';
-      menos.textContent = '−'; menos.setAttribute('aria-label', t.decrease);
+      menos.textContent = '−'; menos.setAttribute('aria-label', t.decrease + ': ' + rotulo(item));
       var mais = document.createElement('button');
       mais.type = 'button'; mais.className = 'stepper-btn';
-      mais.textContent = '+'; mais.setAttribute('aria-label', t.increase);
+      mais.textContent = '+'; mais.setAttribute('aria-label', t.increase + ': ' + rotulo(item));
       if (temIntervalo) {
         // Fase 9 do redesign (Rodada 2): range com rotulo ao vivo -- unico jeito de ver o
         // numero exato durante o arraste, entao nao e redundante com o proprio slider.
         var range = document.createElement('input');
         range.type = 'range';
+        range.setAttribute('aria-label', rotulo(item));
         range.min = String(item.minimum);
         range.max = String(item.maximum);
         range.step = passo;
         range.value = item.value;
         var val = document.createElement('span');
         val.className = 'range-val';
-        val.textContent = item.value;
+        var mostra = function (v) {
+          val.textContent = comUnidade(item, v);
+          range.setAttribute('aria-valuetext', val.textContent);
+        };
+        mostra(item.value);
         range.disabled = true;  // Fase 13 do redesign (Rodada 3): card nasce travado.
-        range.oninput = function () { val.textContent = range.value; };
+        range.oninput = function () { mostra(range.value); };
         // Fase 14 (achado no gate): so acumula em `pendencias` -- quem grava e o "Salvar" do card.
         range.onchange = function () { pendencias[item.key] = range.value; };
         var atualizaLimites = function () {
@@ -505,13 +532,13 @@
         };
         menos.onclick = function () {
           var novo = Math.max(item.minimum, parseFloat(range.value) - incremento);
-          range.value = novo; val.textContent = String(novo);
+          range.value = novo; mostra(novo);
           atualizaLimites();
           pendencias[item.key] = String(novo);
         };
         mais.onclick = function () {
           var novo = Math.min(item.maximum, parseFloat(range.value) + incremento);
-          range.value = novo; val.textContent = String(novo);
+          range.value = novo; mostra(novo);
           atualizaLimites();
           pendencias[item.key] = String(novo);
         };
@@ -523,6 +550,7 @@
       } else {
         var num = document.createElement('input');
         num.type = 'number';
+        num.setAttribute('aria-label', rotulo(item) + (item.unit ? ' (' + item.unit + ')' : ''));
         num.step = passo;
         num.value = item.value;
         num.disabled = true;  // Fase 13 do redesign (Rodada 3): card nasce travado.
@@ -550,15 +578,21 @@
       var chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'row-control chip';
-      chip.textContent = item.value || t.emptyValue;
+      var mostraChip = function (v) {
+        chip.textContent = v || t.emptyValue;
+        chip.setAttribute('aria-label', rotulo(item) + ': ' + chip.textContent);
+      };
+      mostraChip(item.value);
       chip.disabled = true;  // Fase 13 do redesign (Rodada 3): card nasce travado.
       chip.onclick = function () {
         var dlg = document.createElement('dialog');
         dlg.className = 'gk-dialog';
         var lbl = document.createElement('label');
-        lbl.textContent = item.key;
+        lbl.textContent = rotulo(item);
+        lbl.htmlFor = 'config-text';
         var inp = document.createElement('input');
         inp.type = 'text';
+        inp.id = 'config-text';
         // Fase 14 (achado no gate): reabrir o dialogo mostra o valor ja pendente nesta sessao de
         // edicao (se houver), nao o valor antigo do servidor.
         inp.value = pendencias[item.key] !== undefined ? pendencias[item.key] : item.value;
@@ -575,7 +609,7 @@
         // Fase 14 (achado no gate): so acumula em `pendencias` -- quem grava e o "Salvar" do card.
         salvar.onclick = function () {
           dlg.close();
-          chip.textContent = inp.value || t.emptyValue;
+          mostraChip(inp.value);
           pendencias[item.key] = inp.value;
         };
         acoes.appendChild(cancelar);
@@ -595,6 +629,7 @@
           dlg.appendChild(avisoModelo);
           buscaSelectDeModelos(ctx, h, backendModelo, inp.value).then(function (sel) {
             inp.replaceWith(sel);
+            sel.id = 'config-text';
             inp = sel;
             avisoModelo.remove();
           }).catch(function () { avisoModelo.textContent = t.modelProbeFailed; });
@@ -672,7 +707,7 @@
       det.open = !!categoryOpenState[cat];
       det.addEventListener('toggle', function () { categoryOpenState[cat] = det.open; });
       var sum = document.createElement('summary');
-      sum.appendChild(h.el('span', null, cat));
+      sum.appendChild(h.el('span', null, (resp.categoryLabels || {})[cat] || cat));
       var chevron = h.icon('arrow-down');
       chevron.classList.add('details-chevron');
       sum.appendChild(chevron);
@@ -711,7 +746,10 @@
     var pendencias = {};
     itens.forEach(function (s) {
       var r = h.el('div', 'row');
-      var k = h.el('span', 'k', s.key.replace(/^(GATEKEEPER|GOVERNOR)_/, ''));
+      // Nome para ler; a chave, usada na linha de comando, fica menor embaixo.
+      var k = h.el('span', 'k');
+      k.appendChild(h.el('span', 'k-name', rotulo(s)));
+      if (s.title) k.appendChild(h.el('span', 'k-key', s.key));
       // Fase 9 do redesign (Rodada 2): quando o proprio controle ja demonstra o valor (switch
       // pro bool, select pro enum, range com min/max pro numerico com intervalo -- o range tem
       // rotulo ao vivo proprio, so o number puro sem intervalo mantem `.v` pra nao virar
@@ -722,7 +760,7 @@
         s.kind === 'text' || s.kind === 'path' ||
         (['int', 'float', 'duration_s', 'duration_ms'].indexOf(s.kind) !== -1 &&
          s.minimum !== null && s.minimum !== undefined && s.maximum !== null && s.maximum !== undefined));
-      var v = h.el('span', 'v', valorRedundante ? '' : String(s.value));
+      var v = h.el('span', 'v', valorRedundante ? '' : comUnidade(s, s.value));
       if (!s.editable) v.appendChild(h.icon('lock'));
       if (s.shadowed) { v.appendChild(h.icon('alert-triangle')); v.title = t.shadowed; }
       r.appendChild(k); r.appendChild(v);
@@ -740,9 +778,11 @@
         var desc = h.el('p', 'muted help-desc', ajuda);
         desc.hidden = true;
         k.className = 'k k-help';
-        k.setAttribute('role', 'button');
-        k.setAttribute('tabindex', '0');
-        k.onclick = function () { desc.hidden = !desc.hidden; };
+        k.setAttribute('aria-expanded', 'false');
+        h.asButton(k, function () {
+          desc.hidden = !desc.hidden;
+          k.setAttribute('aria-expanded', String(!desc.hidden));
+        });
         body.appendChild(desc);
       }
     });

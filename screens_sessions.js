@@ -21,15 +21,15 @@
           sendNow: 'Enviar pedido', playHintBusy: 'A sessão está trabalhando: o texto entra no trabalho em andamento.',
           history: 'Histórico de sessões', play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
-          modeManual: 'Manual — você decide cada pedido',
-          modeAuto: 'Autônomo — decide sozinho, nega se a análise falhar',
-          modeTotal: 'Autônomo total — decide tudo, libera se a análise se esgotar',
+          modeManual: 'Manual', modeAuto: 'Autônomo', modeTotal: 'Autônomo total',
+          modeHint: { manual: 'Você decide cada pedido.', auto: 'Decide sozinho e nega se a análise falhar.',
+                      total: 'Decide tudo e libera se a análise se esgotar.' },
           modeAutoQ: 'Ligar o Autônomo nesta sessão?',
           modeTotalQ: 'Ligar o Autônomo total nesta sessão? Ele libera até o que a análise não conseguir avaliar.',
           playTitle: 'Próximo prompt', playHint: 'Vai como se você tivesse digitado no terminal desta sessão.',
           send: 'Enviar', cancel: 'Cancelar', sent: 'Enviado. A sessão começa em instantes.',
           notIdle: 'A sessão voltou a trabalhar; espere ela parar.',
-          fail: 'Não deu certo agora (', failEnd: '). Tente de novo.',
+          more: 'Mais', links1: '1 vínculo', linksN: '{n} vínculos', close: 'Fechar',
           liveTitle: 'Live', liveOff: 'O live desta sessão está desligado.', liveEmpty: 'Nada no terminal ainda.',
           liveUpdated: 'atualizado ',
           newTitle: 'Nova sessão', newFolder: 'Pasta do projeto', newPrompt: 'O que a sessão deve fazer?',
@@ -67,15 +67,15 @@
           sendNow: 'Send request', playHintBusy: 'The session is working: the text joins the work in progress.',
           history: 'Session history', play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
-          modeManual: 'Manual — you decide each request',
-          modeAuto: 'Autonomous — decides alone, denies if the analysis fails',
-          modeTotal: 'Full autonomous — decides everything, allows if the analysis is exhausted',
+          modeManual: 'Manual', modeAuto: 'Autonomous', modeTotal: 'Full autonomous',
+          modeHint: { manual: 'You decide each request.', auto: 'Decides alone and denies if the analysis fails.',
+                      total: 'Decides everything and allows if the analysis is exhausted.' },
           modeAutoQ: 'Turn Autonomous on for this session?',
           modeTotalQ: 'Turn Full autonomous on for this session? It allows even what the analysis could not assess.',
           playTitle: 'Next prompt', playHint: 'Sent as if you had typed it in this session terminal.',
           send: 'Send', cancel: 'Cancel', sent: 'Sent. The session starts in a moment.',
           notIdle: 'The session is working again; wait for it to stop.',
-          fail: 'Did not work now (', failEnd: '). Try again.',
+          more: 'More', links1: '1 link', linksN: '{n} links', close: 'Close',
           liveTitle: 'Live', liveOff: 'Live is off for this session.', liveEmpty: 'Nothing in the terminal yet.',
           liveUpdated: 'updated ',
           newTitle: 'New session', newFolder: 'Project folder', newPrompt: 'What should the session do?',
@@ -129,7 +129,6 @@
     if (isNaN(d.getTime())) return '';
     return d.toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' });
   }
-  function httpStatus(erro) { return String((erro && erro.message) || '').replace('http_', ''); }
   function haptic(kind) {
     try { tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* opcional */ }
   }
@@ -146,7 +145,14 @@
     painel.setAttribute('role', 'dialog');
     painel.setAttribute('aria-modal', 'true');
     painel.appendChild(h.el('div', 'sheet-grip'));
-    painel.appendChild(h.el('h2', 'sheet-title', titulo));
+    var topo = h.el('div', 'sheet-head');
+    topo.appendChild(h.el('h2', 'sheet-title', titulo));
+    var sair = h.iconLabel('button', 'x', L.close);
+    sair.type = 'button';
+    sair.className = 'btn-text sheet-close';
+    sair.onclick = function () { fechar(); };
+    topo.appendChild(sair);
+    painel.appendChild(topo);
     painel.setAttribute('aria-label', titulo);
     painel.tabIndex = -1;
     var corpo = h.el('div', 'sheet-body');
@@ -158,17 +164,32 @@
       if (antes && antes.focus) antes.focus();
       if (fundo.parentNode) fundo.parentNode.removeChild(fundo);
       window.__gkSheetOpen = false;
+      window.GK_CLOSE_SHEET = null;
+      window.GK_UI.nativeBack();
     }
     fundo.onclick = function (ev) { if (ev.target === fundo) fechar(); };
     fundo.appendChild(painel);
     document.body.appendChild(fundo);
     window.__gkSheetOpen = true;
+    window.GK_CLOSE_SHEET = fechar;  // Voltar do Telegram e troca de tela
+    window.GK_UI.nativeBack();
     montar(corpo, fechar);
     document.addEventListener('keydown', tecla);
     if (painel.focus) painel.focus();
     return fechar;
   }
   window.GK_SHEET = openSheet;
+
+  // Rótulo ligado ao campo: o toque no texto foca, e o leitor de tela diz o nome.
+  var fieldSeq = 0;
+  function appendField(h, corpo, texto, campo) {
+    fieldSeq += 1;
+    campo.id = 'field-' + fieldSeq;
+    var rotulo = h.el('label', 'field-label', texto);
+    rotulo.htmlFor = campo.id;
+    corpo.appendChild(rotulo);
+    corpo.appendChild(campo);
+  }
 
   function usageCard(h, titulo, janela) {
     var card = h.el('div', 'card usage-card');
@@ -248,8 +269,15 @@
     return para === 'total' ? L.modeTotalQ : L.modeAutoQ;
   }
 
+  // Troca o modo mostrado e a explicação embaixo dele.
+  function setMode(sel, modo) {
+    sel.value = modo;
+    if (sel.gkHint) sel.gkHint.textContent = L.modeHint[modo] || '';
+  }
+
   function modeSelect(h, auto, aoMudar) {
     auto = auto || {};
+    var caixa = h.el('div', 'mode-row');
     var linha = h.el('label', 'control-row');
     var textos = h.el('span', 'control-text');
     textos.appendChild(h.el('span', 'control-label', L.mode));
@@ -268,17 +296,21 @@
       op.textContent = par[1];
       sel.appendChild(op);
     });
-    sel.value = modeOf(auto);
+    sel.gkHint = h.el('p', 'control-detail', '');
+    setMode(sel, modeOf(auto));
     sel.disabled = travado;
-    sel.onchange = function () { aoMudar(sel.value, sel); };
+    sel.onchange = function () { setMode(sel, sel.value); aoMudar(sel.value, sel); };
     linha.appendChild(sel);
-    return linha;
+    caixa.appendChild(linha);
+    caixa.appendChild(sel.gkHint);
+    return caixa;
   }
 
   // Rodada 11: a tela de decisão (app.js) usa o mesmo controle e a mesma confirmação.
   // Soma ao registro de app.js: trocar o objeto apagava `decisionControl` e quebrava a tela de plano.
   window.GK_UI = Object.assign(window.GK_UI || {}, {
     modeSelect: modeSelect,
+    setMode: setMode,
     modeOf: modeOf,
     modeBody: modeBody,
     modeQuestion: modeQuestion,
@@ -288,18 +320,18 @@
   function postAuto(ctx, h, s, corpo, rollback) {
     return h.api(ctx, 'POST', 'sessions-auto/' + encodeURIComponent(s.sessionId), corpo)
       .then(function (r) { s.auto = r.auto; haptic('success'); })
-      .catch(function (erro) { rollback(); h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger'); });
+      .catch(function (erro) { rollback(); h.showToast(window.GK_UI.failText(erro), 'danger'); });
   }
 
   function modeControl(ctx, h, s, auto) {
     return modeSelect(h, auto, function (modo, sel) {
       var anterior = modeOf(s.auto || auto);
       var aplicar = function () {
-        postAuto(ctx, h, s, modeBody(modo, s.auto || auto), function () { sel.value = anterior; });
+        postAuto(ctx, h, s, modeBody(modo, s.auto || auto), function () { setMode(sel, anterior); });
       };
       var pergunta = modeQuestion(anterior, modo);
       if (!pergunta) { aplicar(); return; }
-      confirmar(pergunta).then(function (ok) { if (ok) aplicar(); else sel.value = anterior; });
+      confirmar(pergunta).then(function (ok) { if (ok) aplicar(); else setMode(sel, anterior); });
     });
   }
 
@@ -312,16 +344,29 @@
         })
         .catch(function (erro) {
           sw.checked = !ligado;
-          h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger');
+          h.showToast(window.GK_UI.failText(erro), 'danger');
         });
     });
   }
 
-  function autoControls(ctx, h, s, redraw) {
-    var caixa = h.el('div', 'session-controls');
-    var auto = s.auto || { enabled: false, floor: 'balanced' };
-    caixa.appendChild(modeControl(ctx, h, s, auto));
-    caixa.appendChild(liveSwitch(ctx, h, s, redraw));
+  // O que se usa de vez em quando fica recolhido; aberto continua aberto quando o card se redesenha.
+  var moreOpen = {};
+  function moreBox(ctx, h, s, refresh) {
+    var caixa = h.el('details', 'session-more');
+    var n = (s.links || []).length;
+    caixa.appendChild(h.el('summary', null,
+      L.more + (n ? ' · ' + (n === 1 ? L.links1 : L.linksN.replace('{n}', n)) : '')));
+    caixa.open = !!moreOpen[s.sessionId];
+    caixa.ontoggle = function () { moreOpen[s.sessionId] = caixa.open; };
+    var acoes = extraActions(ctx, h, s, refresh);
+    caixa.appendChild(liveSwitch(ctx, h, s, function () {
+      // Só a barra: "Ver live" aparece na hora, sem esperar a próxima consulta nem roubar o foco.
+      var nova = extraActions(ctx, h, s, refresh);
+      caixa.replaceChild(nova, acoes);
+      acoes = nova;
+    }));
+    (s.links || []).forEach(function (l) { caixa.appendChild(linkRow(ctx, h, s, l, refresh)); });
+    caixa.appendChild(acoes);
     return caixa;
   }
 
@@ -366,7 +411,7 @@
         return refresh();
       }).catch(function (erro) {
         b.disabled = false;
-        h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger');
+        h.showToast(window.GK_UI.failText(erro), 'danger');
       });
     });
     return b;
@@ -384,6 +429,11 @@
       barra.appendChild(actionButton(h, 'play', L.sendNow, '', function () { openPlaySheet(ctx, h, s); }));
     }
     if (!parada && s.status !== 'waiting_reset') barra.appendChild(pauseToggle(ctx, h, s, refresh));
+    return barra;
+  }
+
+  function extraActions(ctx, h, s, refresh) {
+    var barra = h.el('div', 'session-actions');
     if (s.live) {
       barra.appendChild(actionButton(h, 'eye', L.openLive, '', function () {
         h.go('live', { session: s.sessionId });
@@ -410,11 +460,13 @@
   function openRolesSheet(ctx, h, s, link, refresh) {
     var outro = otherMember(s, link);
     var par = function (roles) { return [roles[s.sessionId] || 'free', roles[outro] || 'free']; };
+    var rascunho = 'papeis-' + link.id;
     openSheet(h, L.rolesTitle, function (corpo, fechar) {
       function gravar(botao, dados) {
         botao.disabled = true;
         h.api(ctx, 'POST', 'links-roles/' + encodeURIComponent(link.id), dados)
           .then(function (r) {
+            window.GK_UI.dropDraft(rascunho);
             haptic('success'); fechar(); refresh();
             if (r && r.peerNotified === false) h.showToast(L.rolesHere, 'warning'); else h.showToast(L.rolesSaved, 'success');
           })
@@ -438,14 +490,15 @@
         escolha.appendChild(op);
       });
       escolha.value = atual;
+      escolha.setAttribute('aria-label', L.rolesTitle);
       corpo.appendChild(escolha);
-      corpo.appendChild(h.el('label', 'field-label', L.goal));
       var objetivo = document.createElement('textarea');
       objetivo.rows = 2;
       objetivo.maxLength = 300;
       // O objetivo que veio do outro computador só é mostrado: salvar os papéis não o torna do dono.
       objetivo.value = link.goalFromPeer ? '' : link.goal || '';
-      corpo.appendChild(objetivo);
+      window.GK_UI.keepDraft(objetivo, rascunho);
+      appendField(h, corpo, L.goal, objetivo);
       if (link.goalFromPeer && link.goal) corpo.appendChild(h.el('p', 'muted small', L.peerGoal + link.goal));
       corpo.appendChild(sheetButtons(h, L.save, function (botao) {
         var p = escolha.value.split('/'), roles = {};
@@ -454,7 +507,7 @@
         var enviar = function () { gravar(botao, { roles: roles, goal: objetivo.value }); };
         if (p.indexOf('production') < 0 || escolha.value === atual) { enviar(); return; }
         confirmar(L.productionQ).then(function (ok) { if (ok) enviar(); });
-      }, fechar));
+      }, descartar(rascunho, fechar)));
     });
   }
 
@@ -480,7 +533,7 @@
         if (!ok) return;
         h.api(ctx, 'POST', 'links-close/' + encodeURIComponent(link.id), {})
           .then(function () { h.showToast(L.unlinked, 'success'); refresh(); })
-          .catch(function (erro) { h.showToast(L.fail + httpStatus(erro) + L.failEnd, 'danger'); });
+          .catch(function (erro) { h.showToast(window.GK_UI.failText(erro), 'danger'); });
       });
     };
     linha.appendChild(sair);
@@ -498,16 +551,12 @@
       card.appendChild(h.el('p', 'session-phase', L.missing + s.outcomePending.slice(0, 3).join('; ') + (resto > 0 ? ' (+' + resto + ')' : '')));
     }
     card.appendChild(sessionMeta(h, s));
+    var controles = h.el('div', 'session-controls');
+    controles.appendChild(modeControl(ctx, h, s, s.auto || { enabled: false, floor: 'balanced' }));
+    card.appendChild(controles);
     var acoes = sessionActions(ctx, h, s, refresh);
-    // Redesenha só a barra de ações deste card (ex.: "Ver live" ao ligar o live), sem esperar o
-    // próximo polling nem roubar o foco dos outros controles.
-    card.appendChild(autoControls(ctx, h, s, function () {
-      var nova = sessionActions(ctx, h, s, refresh);
-      card.replaceChild(nova, acoes);
-      acoes = nova;
-    }));
-    (s.links || []).forEach(function (l) { card.appendChild(linkRow(ctx, h, s, l, refresh)); });
-    card.appendChild(acoes);
+    if (acoes.firstChild) card.appendChild(acoes);
+    card.appendChild(moreBox(ctx, h, s, refresh));
     return card;
   }
 
@@ -607,9 +656,8 @@
     partes.tela.textContent = L.liveEmpty;
     function atualizar() {
       return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
-        var st = httpStatus(erro);
-        if (st === '409') partes.tela.textContent = L.liveOff;
-        else partes.rodape.textContent = L.fail + st + L.failEnd;
+        if (erro && erro.message === 'http_409') partes.tela.textContent = L.liveOff;
+        else partes.rodape.textContent = window.GK_UI.failText(erro);
         throw erro;
       });
     }
@@ -635,9 +683,14 @@
     return barra;
   }
 
+  // Cancelar joga o rascunho fora; sair por engano, não.
+  function descartar(chave, fechar) {
+    return function () { window.GK_UI.dropDraft(chave); fechar(); };
+  }
+
   function failToast(h, erro, mensagem409) {
-    var st = httpStatus(erro);
-    h.showToast(st === '409' && mensagem409 ? mensagem409 : (L.fail + st + L.failEnd), 'danger');
+    var recusa = !!erro && erro.message === 'http_409' && mensagem409;
+    h.showToast(recusa || window.GK_UI.failText(erro), 'danger');
   }
 
   // Play: o texto vai cru para o servidor, que limpa controles e limita o tamanho; quem entrega
@@ -649,17 +702,21 @@
       texto.value = window.GK_UI.unsentText(s.sessionId) || (s.outcome === 'completed' || s.activity === 'busy' ? '' : 'continue');
       texto.maxLength = 4000;
       texto.rows = 3;
+      texto.setAttribute('aria-label', L.playTitle);
+      var rascunho = 'prompt-' + s.sessionId;
+      window.GK_UI.keepDraft(texto, rascunho);
       corpo.appendChild(texto);
       corpo.appendChild(sheetButtons(h, L.send, function (botao) {
         botao.disabled = true;
         var rota = 'sessions-prompt/' + encodeURIComponent(s.sessionId);
         h.api(ctx, 'POST', rota, { text: texto.value })
           .then(function (r) {
+            window.GK_UI.dropDraft(rascunho);
             haptic('success'); fechar(); h.showToast(L.sent, 'success');
             window.GK_UI.followDelivery(ctx, s.sessionId, r, texto.value);
           })
           .catch(function (erro) { botao.disabled = false; failToast(h, erro, L.notIdle); });
-      }, fechar));
+      }, descartar(rascunho, fechar)));
     });
   }
 
@@ -682,20 +739,23 @@
 
   function newSessionForm(ctx, h, corpo, fechar, dirs) {
     var pasta = folderSelect(h, dirs);
-    corpo.appendChild(h.el('label', 'field-label', L.newFolder));
-    corpo.appendChild(pasta);
-    corpo.appendChild(h.el('label', 'field-label', L.newPrompt));
+    var rascunho = 'sessao-nova';
+    appendField(h, corpo, L.newFolder, pasta);
     var pedido = document.createElement('textarea');
     pedido.maxLength = 4000;
     pedido.rows = 4;
-    corpo.appendChild(pedido);
+    window.GK_UI.keepDraft(pedido, rascunho);
+    appendField(h, corpo, L.newPrompt, pedido);
     corpo.appendChild(h.el('p', 'muted small', L.newManual));
     corpo.appendChild(sheetButtons(h, L.newOpen, function (botao) {
       botao.disabled = true;
       h.api(ctx, 'POST', 'sessions-new', { cwd: pasta.value, prompt: pedido.value })
-        .then(function () { haptic('success'); fechar(); h.showToast(L.newOpened, 'success'); })
+        .then(function () {
+          window.GK_UI.dropDraft(rascunho);
+          haptic('success'); fechar(); h.showToast(L.newOpened, 'success');
+        })
         .catch(function (erro) { botao.disabled = false; failToast(h, erro); });
-    }, fechar));
+    }, descartar(rascunho, fechar)));
   }
 
   // Botão "+" central da barra (app.js chama isto). A lista de pastas vem do servidor: só as
@@ -709,7 +769,7 @@
         if (!r.enabled) { newSessionDisabled(h, corpo); return; }
         if (!(r.dirs || []).length) { corpo.appendChild(h.el('p', 'muted', L.newNoDirs)); return; }
         newSessionForm(ctx, h, corpo, fechar, r.dirs);
-      }).catch(function (erro) { h.clear(corpo); corpo.appendChild(h.el('p', 'err', L.fail + httpStatus(erro) + L.failEnd)); });
+      }).catch(function (erro) { h.clear(corpo); corpo.appendChild(h.el('p', 'err', window.GK_UI.failText(erro))); });
     });
   };
 
@@ -718,6 +778,7 @@
     if (!outras.length) { corpo.appendChild(h.el('p', 'muted small', L.linkNone)); return; }
     var escolha = document.createElement('select');
     escolha.className = 'row-control field';
+    escolha.setAttribute('aria-label', L.linkLocal);
     outras.forEach(function (o) {
       var op = document.createElement('option');
       op.value = o.sessionId;
@@ -766,6 +827,7 @@
     codigo.rows = 2;
     codigo.maxLength = 2000;
     codigo.placeholder = L.linkAcceptPlaceholder;
+    codigo.setAttribute('aria-label', L.linkAcceptPlaceholder);
     corpo.appendChild(codigo);
     var aceitar = h.el('button', 'btn-secondary', L.linkAccept);
     aceitar.type = 'button';

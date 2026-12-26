@@ -48,13 +48,15 @@ button:active { transform: scale(.97); }
 /* Sem `padding` proprio aqui, o `.tab` herdava os 12px do `button` generico (linha ~157) --
    inflava o rodape bem alem do que `#screen` reserva no padding-bottom e escondia o final do
    conteudo atras da barra. Padding compacto de barra de navegacao, nao de botao de acao. */
-#tabs .tab { width: auto; flex: 1; display: flex; flex-direction: column; align-items: center;
+#tabs .tab { width: auto; flex: 1; min-height: 48px; justify-content: center; display: flex; flex-direction: column; align-items: center;
   gap: 2px; padding: 4px 2px; background: transparent; color: var(--fg); border: 0;
   font-weight: 500; font-size: var(--font-sm); }
-#tabs .tab-active { color: var(--btn); }
+#tabs .tab-active { color: var(--link); }
 #tabs .tab { position: relative; }
 .tab-count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--danger); color: var(--danger-fg); font-size: 11px; font-weight: 700; line-height: 18px; }
+/* O foco chega aqui por código, ao trocar de tela: contornar a página inteira não ajuda ninguém. */
+#screen:focus, .decision-result h1:focus { outline: none; }
 #screen { padding: 8px 16px calc(76px + env(safe-area-inset-bottom)); }
 #foot { padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
 /* Fase 9 do redesign (Rodada 2): switch nativo pra config booleana -- `appearance:none` tira a
@@ -64,6 +66,8 @@ button:active { transform: scale(.97); }
 .switch { appearance: none; -webkit-appearance: none; width: 44px; height: 24px; min-width: 44px;
   border-radius: 999px; background: var(--border); position: relative; cursor: pointer;
   transition: background var(--transition-fast); flex: 0 0 auto; }
+/* Alvo de toque de 44px sem engordar o desenho. */
+.switch::after { content: ''; position: absolute; inset: -10px 0; }
 .switch:checked { background: var(--btn); }
 .switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
   border-radius: 50%; background: #ffffff; transition: transform var(--transition-fast); }
@@ -79,19 +83,19 @@ button:active { transform: scale(.97); }
    junto dos botoes -/+, `.row-control` ficou so no wrapper. */
 select.row-control { background: var(--card); color: var(--fg);
   border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 16px; }
-select.row-control:disabled, .chip:disabled { opacity: .55; }
+/* Travado continua legível: a tela de Configuração nasce toda assim. */
+select.row-control:disabled, input[type="number"]:disabled { color: var(--hint); opacity: 1; }
 .range-val { flex: 1 1 100%; text-align: right; color: var(--hint); font-size: var(--font-sm); }
 /* Fase 14 do redesign (Rodada 3): stepper -/+ ao lado de number/range -- o wrapper carrega o
    `row-control` (cai pra propria linha quando o `.row` externo quebra), os filhos so precisam
    dividir espaco entre si (sem wrap interno: os botoes ficam de tamanho fixo, o input cresce). */
 .stepper-wrap { display: flex; align-items: center; gap: var(--space-2); }
-.stepper-btn { width: 36px; min-width: 36px; flex: 0 0 auto; padding: 6px; font-size: 18px;
+.stepper-btn { width: 44px; min-width: 44px; flex: 0 0 auto; padding: 6px; font-size: 18px;
   line-height: 1; }
 .stepper-wrap input[type="number"], .stepper-wrap input[type="range"] {
   flex: 1 1 auto; min-width: 0; width: auto; }
 input[type="number"] { background: var(--card); color: var(--fg); border: 1px solid var(--border);
   border-radius: 10px; padding: 8px 12px; font-size: 16px; }
-input[type="number"]:disabled { opacity: .55; }
 input[type="range"] { accent-color: var(--btn); }
 input[type="range"]:disabled { accent-color: var(--hint); opacity: .6; }
 /* Fase 12 do redesign (Rodada 2): <textarea> (feedback de plan, anotacao de permission) nao
@@ -111,7 +115,8 @@ textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px sol
 .tier-chip { width: auto; flex: 0 1 auto; background: transparent; color: var(--fg);
   border: 1px solid var(--border); padding: 6px 12px; font-size: var(--font-sm); }
 .tier-chip.selected { background: var(--btn); color: var(--btn-fg); border-color: var(--btn); }
-.tier-chip:disabled { opacity: .55; }
+.tier-chip:disabled { background: transparent; color: var(--hint); }
+.tier-chip.selected:disabled { background: var(--border); color: var(--fg); border-color: var(--border); }
 /* Fase 17 do redesign (Rodada 3): editor de GATEKEEPER_BACKEND_CHAIN -- lista com botoes de
    reordenar/remover por linha, select+botao de adicionar embaixo. Largura total (ocupa a linha
    inteira), diferente dos outros controles que ficam lado a lado com a chave. */
@@ -162,6 +167,9 @@ textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px sol
 .toast-icon-warning { color: var(--warning); flex: 0 0 auto; }
 button { width: 100%; padding: 12px; border: 0; border-radius: 10px;
   background: var(--btn); color: var(--btn-fg); font-size: 16px; }
+button, select, input:not([type="checkbox"]) { font-family: inherit; min-height: 44px; }
+/* Travado ou enviando: sem o acento, qualquer que seja o tom do botão (Regra do Controle Cinza). */
+button:disabled { background: var(--border); color: var(--hint); border-color: var(--border); cursor: default; }
 /* Fase 6 do redesign (Rodada 2): controle dentro de `.row` (toggle booleano, escolhas de enum) —
    `width:100%` da regra global forcava cada um a tentar ocupar a linha inteira mesmo dividindo
    espaco com `.k`/`.v`. `flex:1 1 100%` cai pra propria linha quando o row quebra, sem impor
@@ -186,11 +194,14 @@ button { width: 100%; padding: 12px; border: 0; border-radius: 10px;
   border-bottom: 1px solid var(--border); }
 .row:last-child { border-bottom: 0; }
 .k { color: var(--hint); min-width: 0; overflow-wrap: break-word; flex: 1 1 160px; }
-.k-help { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.k-name { display: block; color: var(--fg); }
+.k-key { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.k-help { cursor: pointer; min-height: 44px; }
+.k-help .k-name { text-decoration: underline dotted; text-underline-offset: 3px; }
 .help-desc { font-size: var(--font-sm); margin: -2px 0 var(--space-2); }
 .v { text-align: right; word-break: break-word; min-width: 0; flex: 0 1 auto; }
 .muted { color: var(--hint); }
-.err { color: #c0392b; }
+.err { color: #f28b82; }
 .state-actions { margin-top: 16px; }
 .state-actions button { background: transparent; border: 1px solid var(--border);
   color: var(--fg); margin-top: 8px; }
@@ -256,10 +267,13 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 @keyframes gk-sheet-in { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
 .sheet-grip { width: 40px; height: 4px; border-radius: 999px; background: var(--border);
   margin: 4px auto var(--space-3); }
-.sheet-title { margin: 0 0 var(--space-3); font-size: var(--font-lg); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  margin-bottom: var(--space-2); }
+.sheet-title { margin: 0; font-size: var(--font-lg); min-width: 0; overflow-wrap: anywhere; }
+.sheet-close { flex: 0 0 auto; }
 .sheet-section { font-size: 15px; margin: var(--space-4) 0 var(--space-2); }
 .sheet-quote { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3);
-  border-left: 3px solid var(--btn); background: var(--bg); border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--bg); border-radius: var(--radius-sm);
   color: var(--hint); font-size: var(--font-sm); }
 .sheet-actions, .decision-composer-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
 .sheet-actions button, .decision-composer-actions button { flex: 1; }
@@ -306,6 +320,12 @@ pre.cmd { font-size: 12px; user-select: all; }
 .control-label { font-size: 15px; }
 .control-detail { color: var(--hint); font-size: 12px; }
 .compact-select { flex: 0 1 58%; max-width: 58%; min-width: 0; font-size: 14px; padding: 6px 10px; }
+.mode-row { padding-bottom: var(--space-1); }
+.mode-row .control-row { border-bottom: 0; padding-bottom: var(--space-1); }
+.mode-row > .control-detail { margin: 0; }
+.session-more { margin-top: var(--space-3); border-top: 1px solid var(--border); }
+.session-more summary { min-height: 44px; padding: 12px 0; cursor: pointer; color: var(--link);
+  font-size: var(--font-sm); font-weight: 600; }
 .session-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .link-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   padding: 8px 0; border-bottom: 1px solid var(--border); font-size: var(--font-sm); color: var(--hint); }
@@ -322,23 +342,32 @@ pre.cmd { font-size: 12px; user-select: all; }
 .group-title { font-size: var(--font-sm); color: var(--hint); font-weight: 600; text-transform: uppercase;
   letter-spacing: .04em; margin: var(--space-4) 0 var(--space-2); }
 .action-card { display: flex; align-items: center; gap: var(--space-3); text-align: left;
-  background: var(--card); color: var(--fg); border: 1px solid var(--border); border-left: 3px solid var(--btn);
+  background: var(--card); color: var(--fg); border: 1px solid var(--border);
   border-radius: var(--radius-lg); padding: var(--space-3); margin-bottom: var(--space-2); }
-.action-card-permission { border-left-color: var(--warning); }
-.action-card-plan { border-left-color: var(--success); }
-.action-card-suggestion { border-left-color: var(--hint); }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
+.action-card-permission .action-icon { color: var(--warning); }
 .action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
 .action-title { font-weight: 600; }
 .action-detail { font-size: var(--font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .action-time { color: var(--hint); font-size: var(--font-sm); }
 .action-time-short { color: var(--warning); font-weight: 600; }
-button.chip-activity { width: auto; margin: 0; border: 0; cursor: pointer; min-height: 32px; }
+/* O desenho segue o de uma etiqueta; o alvo de toque chega a 44px pelo ::after. */
+button.chip-activity { position: relative; width: auto; min-height: 0; margin: 0; border: 0; cursor: pointer; }
+button.chip-activity::after { content: ''; position: absolute; inset: -10px 0; }
 .action-sub { color: var(--hint); font-size: var(--font-sm); }
 .action-open { color: var(--link); font-size: var(--font-sm); font-weight: 600; flex: 0 0 auto; }
 section.action-card { flex-wrap: wrap; }
 .action-buttons { display: flex; gap: var(--space-2); flex: 1 0 100%; }
 .action-buttons button { flex: 1; margin: 0; padding: 10px 6px; }
+.action-buttons-plan { flex-wrap: wrap; }
+.action-buttons-plan .btn-primary { flex: 1 0 100%; }
+
+/* De onde vem o pedido; desde quando os dados estão parados; o que valeu depois de decidir. */
+.card-origin { margin: 0 0 var(--space-2); font-weight: 600; overflow-wrap: anywhere; }
+#stale { position: sticky; top: 0; z-index: 6; margin: 0; padding: var(--space-2) var(--space-4);
+  background: var(--card); border-bottom: 1px solid var(--border); color: var(--warning); font-size: var(--font-sm); }
+.decision-result { padding: 48px 0; text-align: center; }
+.decision-result h1 { font-size: 20px; margin: 0; }
 
 /* Permissão (PermissionCard do plannotator) */
 .perm-card { border: 1px solid rgba(210, 153, 34, .45); background: rgba(210, 153, 34, .06);
@@ -348,7 +377,7 @@ section.action-card { flex-wrap: wrap; }
 .perm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-2); }
 .perm-chip { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border);
   font-size: 12px; font-weight: 600; }
-.perm-risk-high, .perm-risk-critical { color: var(--danger); border-color: rgba(240, 72, 62, .5); }
+.perm-risk-high, .perm-risk-critical, .perm-risk-veto { color: var(--danger); border-color: rgba(240, 72, 62, .5); }
 .perm-risk-medium { color: var(--warning); border-color: rgba(210, 153, 34, .5); }
 .perm-reason { margin: 0 0 var(--space-2); font-size: 15px; line-height: 1.5; }
 .perm-command { margin: 0; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -359,6 +388,7 @@ section.action-card { flex-wrap: wrap; }
 .decision-split { display: flex; gap: 2px; }
 .decision-primary { flex: 1 1 auto; border-radius: 12px 4px 4px 12px; font-weight: 600; min-height: 48px; }
 .decision-deny { flex: 1 1 auto; border-radius: 12px; font-weight: 600; min-height: 48px; margin-right: 6px; }
+.decision-alone { border-radius: 12px; }
 .decision-caret { width: 52px; flex: 0 0 52px; border-radius: 4px 12px 12px 4px; padding: 0;
   display: flex; align-items: center; justify-content: center; }
 .tone-success { background: var(--success); color: var(--success-fg); }
@@ -382,9 +412,9 @@ section.action-card { flex-wrap: wrap; }
 .tap-hint { margin: 0 0 var(--space-2); }
 .plan-doc { background: var(--card); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3); }
-.plan-block { position: relative; margin: 0; padding: 6px 8px; border-radius: var(--radius-sm);
+.plan-block { position: relative; min-height: 44px; margin: 0; padding: 10px 8px; border-radius: var(--radius-sm);
   cursor: pointer; line-height: 1.55; overflow-wrap: anywhere; transition: background var(--transition-fast); }
-.plan-block:active, .plan-block:focus-visible { background: rgba(109, 94, 248, .12); outline: none; }
+.plan-block:active, .plan-block:focus-visible { background: rgba(109, 94, 248, .12); }
 .plan-heading { font-weight: 700; margin-top: var(--space-2); }
 .plan-h1 { font-size: 19px; } .plan-h2 { font-size: 17px; } .plan-h3, .plan-h4 { font-size: 15px; }
 .plan-item::before { content: '•'; color: var(--hint); position: absolute; margin-left: -12px; }
@@ -406,9 +436,9 @@ section.action-card { flex-wrap: wrap; }
 .diff-same, .diff-gap { color: var(--hint); }
 .decision-fixed { position: sticky; bottom: 0; z-index: 5; margin: 0; padding: var(--space-2) 0; background: var(--bg); }
 .selection-note { position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; z-index: 20; width: auto; }
-.plan-block.annotated { background: rgba(210, 153, 34, .14); box-shadow: inset 3px 0 0 var(--warning); }
+.plan-block.annotated { background: rgba(210, 153, 34, .14); }
 .plan-block.deleted { text-decoration: line-through; text-decoration-color: var(--danger);
-  color: var(--hint); background: rgba(240, 72, 62, .10); box-shadow: inset 3px 0 0 var(--danger); }
+  color: var(--hint); background: rgba(240, 72, 62, .10); }
 .ann-badge { position: absolute; top: 4px; right: 4px; min-width: 20px; height: 20px; padding: 0 6px;
   border-radius: 999px; background: var(--btn); color: var(--btn-fg); font-size: 11px; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
@@ -438,7 +468,7 @@ section.action-card { flex-wrap: wrap; }
 
 /* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
 .q-context { margin: var(--space-2) 0; color: var(--hint); font-size: var(--font-sm); }
-.q-context summary { cursor: pointer; padding: var(--space-1) 0; }
+.q-context summary { cursor: pointer; min-height: 44px; padding: 12px 0; }
 .q-tabs { display: flex; gap: var(--space-2); align-items: center; overflow-x: auto;
   padding: var(--space-1) 0 var(--space-2); scrollbar-width: none; }
 .q-progress { flex: 0 0 auto; color: var(--hint); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -473,7 +503,7 @@ section.action-card { flex-wrap: wrap; }
 .q-textarea { display: block; width: 100%; margin-top: var(--space-2); padding: var(--space-3);
   border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg);
   color: var(--fg); font: inherit; font-size: 15px; resize: vertical; }
-.q-textarea:focus { outline: none; border-color: var(--btn); }
+.q-textarea:focus { border-color: var(--btn); }
 .q-note-toggle { margin-top: var(--space-3); display: inline-flex; align-items: center; gap: 6px; }
 .q-preview { margin-top: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md);
   overflow: hidden; }

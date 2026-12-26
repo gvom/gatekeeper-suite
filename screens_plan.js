@@ -18,7 +18,7 @@
           execute: 'Executar', modify: 'Pedir mudanças', modifyNote: 'Pedir mudanças com nota…',
           autoReview: 'Auto revisar', discardQ: 'Executar descarta {n} anotação(ões). Continuar?',
           needFeedback: 'Anote um trecho ou escreva o que deve mudar.',
-          confirm: 'Confirmar: ', decided: 'Este pedido já foi decidido.', fail: 'Não foi possível enviar (HTTP ',
+          confirm: 'Confirmar: ', decided: 'Este pedido já foi decidido.', askedChanges: 'Mudanças pedidas.', askedReview: 'Revisão automática pedida.',
           changed: 'O plano mudou desde que o pedido foi feito. Decida pelo chat.',
           edit: 'Editar', editHint: 'Texto em Markdown. Apague tudo para tirar o trecho.', edited: 'Editado',
           noteSel: 'Anotar seleção', fbReplace: 'Trocar isto', fbBy: 'por', tooBig: 'Edições grandes demais. Peça as mudanças por texto.',
@@ -36,7 +36,7 @@
           execute: 'Execute', modify: 'Request changes', modifyNote: 'Request changes with a note…',
           autoReview: 'Auto review', discardQ: 'Executing discards {n} annotation(s). Continue?',
           needFeedback: 'Annotate a passage or write what should change.',
-          confirm: 'Confirm: ', decided: 'This request was already decided.', fail: 'Could not send (HTTP ',
+          confirm: 'Confirm: ', decided: 'This request was already decided.', askedChanges: 'Changes requested.', askedReview: 'Auto review requested.',
           changed: 'The plan changed since the request. Decide in chat.',
           edit: 'Edit', editHint: 'Markdown text. Clear it to drop the passage.', edited: 'Edited',
           noteSel: 'Annotate selection', fbReplace: 'Replace this', fbBy: 'with', tooBig: 'Edits are too large. Ask for the changes in words.',
@@ -214,8 +214,6 @@
     if (bloco.type === 'heading') no.classList.add('plan-h' + Math.min(4, bloco.level));
     if (bloco.type === 'item') no.style.paddingLeft = (12 + 16 * (bloco.depth || 0)) + 'px';
     no.setAttribute('data-block', bloco.id);
-    no.setAttribute('role', 'button');
-    no.tabIndex = 0;
     return no;
   }
 
@@ -245,18 +243,23 @@
   }
 
   // Compositor do comentário dentro do próprio sheet (mesmo gesto do plannotator).
-  function commentComposer(h, corpo, bloco, adicionar, fechar) {
+  // Sair sem querer guarda o rascunho; Cancelar joga fora.
+  function commentComposer(h, corpo, bloco, adicionar, fechar, chave) {
+    var ui = window.GK_UI, rascunho = 'comentario-' + chave;
     h.clear(corpo);
     corpo.appendChild(h.el('blockquote', 'sheet-quote', snippet(bloco.text, 240)));
     var nota = document.createElement('textarea');
     nota.rows = 3;
     nota.maxLength = 2000;
     nota.placeholder = L.note;
+    nota.setAttribute('aria-label', L.note);
+    ui.keepDraft(nota, rascunho);
     corpo.appendChild(nota);
     var barra = h.el('div', 'sheet-actions');
-    barra.appendChild(sheetButton(h, L.cancel, 'btn-secondary', fechar));
+    barra.appendChild(sheetButton(h, L.cancel, 'btn-secondary', function () { ui.dropDraft(rascunho); fechar(); }));
     barra.appendChild(sheetButton(h, L.save, 'btn-primary', function () {
       if (!nota.value.trim()) { nota.focus(); return; }
+      ui.dropDraft(rascunho);
       adicionar({ kind: 'comment', note: nota.value.trim() });
     }));
     corpo.appendChild(barra);
@@ -264,18 +267,22 @@
   }
 
   // Edita o Markdown das linhas do bloco. Texto igual ao original desfaz a edição.
-  function editComposer(h, corpo, bloco, atual, adicionar, fechar) {
+  function editComposer(h, corpo, bloco, atual, adicionar, fechar, chave) {
+    var ui = window.GK_UI, rascunho = 'edicao-' + chave;
     h.clear(corpo);
     var campo = document.createElement('textarea');
     campo.rows = Math.min(12, bloco.source.split('\n').length + 2);
     campo.maxLength = 8000;
     campo.className = 'plan-edit';
     campo.value = atual ? atual.note : bloco.source;
+    campo.setAttribute('aria-label', L.edit);
+    ui.keepDraft(campo, rascunho);
     corpo.appendChild(campo);
     corpo.appendChild(h.el('p', 'muted small', L.editHint));
     var barra = h.el('div', 'sheet-actions');
-    barra.appendChild(sheetButton(h, L.cancel, 'btn-secondary', fechar));
+    barra.appendChild(sheetButton(h, L.cancel, 'btn-secondary', function () { ui.dropDraft(rascunho); fechar(); }));
     barra.appendChild(sheetButton(h, L.save, 'btn-primary', function () {
+      ui.dropDraft(rascunho);
       adicionar({ kind: 'edit', note: campo.value.trim() ? campo.value : '', from: bloco.from, to: bloco.to });
     }));
     corpo.appendChild(barra);
@@ -292,14 +299,14 @@
     return grupo;
   }
 
-  function blockActions(h, corpo, bloco, add, fechar, edicao) {
+  function blockActions(h, corpo, bloco, add, fechar, edicao, chave) {
     var acoes = h.el('div', 'block-actions');
     if (edicao) {
       acoes.appendChild(sheetButton(h, '✏ ' + L.edit, 'btn-secondary',
-        function () { editComposer(h, corpo, bloco, edicao.atual, add, fechar); }));
+        function () { editComposer(h, corpo, bloco, edicao.atual, add, fechar, chave); }));
     }
     acoes.appendChild(sheetButton(h, '💬 ' + L.comment, 'btn-secondary',
-      function () { commentComposer(h, corpo, bloco, add, fechar); }));
+      function () { commentComposer(h, corpo, bloco, add, fechar, chave); }));
     acoes.appendChild(sheetButton(h, '✂ ' + L.remove, 'btn-secondary tone-text-danger',
       function () { add({ kind: 'delete' }); }));
     acoes.appendChild(sheetButton(h, '👍 ' + L.good, 'btn-secondary',
@@ -308,7 +315,7 @@
   }
 
   // `edicao` = {atual}: presente só quando este PC sabe gravar a edição e o toque foi no bloco todo.
-  function openBlockSheet(h, bloco, adicionar, edicao) {
+  function openBlockSheet(h, bloco, adicionar, edicao, hash) {
     window.GK_SHEET(h, snippet(bloco.text, 60), function (corpo, fechar) {
       var add = function (a) {
         a.block = bloco.id;
@@ -316,7 +323,8 @@
         adicionar(a); fechar();
       };
       corpo.appendChild(h.el('blockquote', 'sheet-quote', snippet(bloco.text, 240)));
-      corpo.appendChild(blockActions(h, corpo, bloco, add, fechar, edicao));
+      corpo.appendChild(blockActions(h, corpo, bloco, add, fechar, edicao,
+        hash + '-' + bloco.id + '-' + bloco.text));  // o texto separa dois trechos do mesmo bloco
       corpo.appendChild(h.el('p', 'field-label', L.labels));
       corpo.appendChild(labelChips(h, add));
     });
@@ -350,17 +358,20 @@
     painel.appendChild(lista);
   }
 
-  function postDecision(ctx, cardId, hash, valor, feedback, edicoes) {
+  function postDecision(ctx, cardId, hash, valor, feedback, edicoes, ocupar) {
     var ui = window.GK_UI;
+    ocupar(true);
     var corpo = { value: valor, feedback: feedback };
     if (edicoes && edicoes.length) corpo.edits = edicoes;
     return ui.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), corpo)
       .then(function () {
         clearDraft(hash);
+        ui.dropDraft('nota-' + cardId + '-modify');
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
-        return ui.afterDecision(ctx);
+        return ui.afterDecision(ctx, { execute: ui.L.planSent, modify: L.askedChanges }[valor] || L.askedReview);
       })
       .catch(function (erro) {
+        ocupar(false);
         ui.showToast(ui.answerError(erro), 'danger');
       });
   }
@@ -373,7 +384,7 @@
   var FEEDBACK_MAX = 12000;  // idem (suite_core/miniapp/routes.py)
 
   // Executar leva as edições e o comentário geral quando o PC sabe aplicá-los; as anotações, não.
-  function executePlan(ctx, cardId, hash, estado, editavel) {
+  function executePlan(ctx, cardId, hash, estado, editavel, ocupar) {
     var edicoes = editavel ? estado.anns.filter(function (a) { return a.kind === 'edit'; })
       .map(function (a) { return { from: a.from, to: a.to, text: a.note }; }) : [];
     var nota = editavel ? estado.general.trim() : '';
@@ -384,34 +395,33 @@
     var aviso = edicoes.length || nota
       ? fmt(L.execEdits, { n: edicoes.length }) + (fora ? fmt(L.discardExtra, { n: fora }) : '')
       : fora ? fmt(L.discardQ, { n: fora }) : L.confirm + L.execute + '?';
-    confirmThen(aviso, function () { postDecision(ctx, cardId, hash, 'execute', nota, edicoes); });
+    confirmThen(aviso, function () { postDecision(ctx, cardId, hash, 'execute', nota, edicoes, ocupar); });
   }
 
   // Executar com anotações pendentes avisa que elas não vão junto (ConfirmDialog do plannotator).
   // Pedir mudanças leva o feedback exportado; sem anotação nem comentário geral, pede a nota.
-  function planDecision(ctx, h, cardId, hash, opcoes, estado, editavel) {
-    var enviar = function (valor, nota) {
+  function planDecision(ctx, h, cardId, hash, opcoes, estado, editavel, pedirTexto) {
+    var enviar = function (valor, nota, ocupar) {
       if (valor === 'execute') {
-        executePlan(ctx, cardId, hash, estado, editavel);
+        executePlan(ctx, cardId, hash, estado, editavel, ocupar);
         return;
       }
       if (valor === 'modify') {
         var geral = [estado.general, nota].filter(function (t) { return t && t.trim(); }).join('\n\n');
         var fb = exportFeedback({ anns: estado.anns, general: geral });
-        if (!estado.anns.length && !geral.trim()) { window.GK_UI.showToast(L.needFeedback, 'warning'); return; }
+        if (!estado.anns.length && !geral.trim()) { window.GK_UI.showToast(L.needFeedback, 'warning'); pedirTexto(); return; }
         if (fb.length > FEEDBACK_MAX) { window.GK_UI.showToast(L.tooLong, 'warning'); return; }
-        postDecision(ctx, cardId, hash, 'modify', fb);
+        postDecision(ctx, cardId, hash, 'modify', fb, null, ocupar);
         return;
       }
-      confirmThen(L.confirm + L.autoReview + '?', function () { postDecision(ctx, cardId, hash, valor, ''); });
+      confirmThen(L.confirm + L.autoReview + '?', function () { postDecision(ctx, cardId, hash, valor, '', null, ocupar); });
     };
     var itens = [];
-    if (opcoes.indexOf('modify') >= 0) {
-      itens.push({ code: 'modify', label: L.modify, tone: 'neutral' });
-      itens.push({ code: 'modify', label: L.modifyNote, note: true, tone: 'neutral' });
-    }
+    var mudancas = opcoes.indexOf('modify') >= 0;
+    if (mudancas) itens.push({ code: 'modify', label: L.modifyNote, note: true, tone: 'neutral' });
     if (opcoes.indexOf('auto_review') >= 0) itens.push({ code: 'auto_review', label: L.autoReview, tone: 'neutral' });
-    var barra = window.GK_UI.decisionControl(h, { code: 'execute', label: L.execute, tone: 'success' }, itens, enviar);
+    var barra = window.GK_UI.decisionControl(h, { code: 'execute', label: L.execute, tone: 'success' }, itens, enviar,
+      mudancas ? { code: 'modify', label: L.modify, tone: 'neutral', icon: 'edit' } : null, 'nota-' + cardId);
     barra.classList.add('decision-fixed');
     return barra;
   }
@@ -431,8 +441,11 @@
 
   function generalBox(h, estado, salvar) {
     var caixa = h.el('div', 'general-box');
-    caixa.appendChild(h.el('label', 'field-label', L.general));
+    var rotulo = h.el('label', 'field-label', L.general);
+    rotulo.htmlFor = 'plan-general';
+    caixa.appendChild(rotulo);
     var campo = document.createElement('textarea');
+    campo.id = 'plan-general';
     campo.rows = 2;
     campo.maxLength = 4000;
     campo.placeholder = L.generalHint;
@@ -448,7 +461,7 @@
     var nos = {};
     blocos.forEach(function (b) {
       var no = blockNode(h, b);
-      if (aoTocar) no.onclick = function () { aoTocar(b); };
+      if (aoTocar) h.asButton(no, function () { aoTocar(b); });
       nos[b.id] = no;
       artigo.appendChild(no);
     });
@@ -475,9 +488,9 @@
         });
         if (!(r.lines || []).length) corpo.textContent = L.diffSame;
       }, function (erro) {
-        var st = String((erro && erro.message) || '').replace('http_', '');
-        if (st !== '404') pedido = false;
-        corpo.textContent = st === '404' ? L.diffNone : L.fail + st + ').';
+        var semVersao = !!erro && erro.message === 'http_404' && erro.kind !== 'expired';
+        if (!semVersao) pedido = false;
+        corpo.textContent = semVersao ? L.diffNone : window.GK_UI.failText(erro);
       });
     };
     return caixa;
@@ -536,13 +549,14 @@
     nos = renderDocument(h, root, blocos, function (bloco) {
       var sel = typeof window.getSelection === 'function' && window.getSelection();
       if (sel && !sel.isCollapsed) return;  // o toque terminou uma seleção
-      openBlockSheet(h, bloco, anotar(bloco), editavel ? { atual: editou(bloco.id) } : null);
+      openBlockSheet(h, bloco, anotar(bloco), editavel ? { atual: editou(bloco.id) } : null, plano.hash);
     });
-    selectionNote(h, nos, blocos, function (trecho) { openBlockSheet(h, trecho, anotar(trecho), null); });
+    selectionNote(h, nos, blocos, function (trecho) { openBlockSheet(h, trecho, anotar(trecho), null, plano.hash); });
     var geral = generalBox(h, estado, salvar);
     root.appendChild(geral);
     root.appendChild(painel);
-    root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado, editavel));
+    root.appendChild(planDecision(ctx, h, card.id, plano.hash, card.options || [], estado, editavel,
+      function () { geral.querySelector('textarea').focus(); }));
     redesenhar();
     if (ctx.writeNote) geral.querySelector('textarea').focus();
     window.GK_SYNC.watchCard(ctx, h, card, function () {
@@ -556,6 +570,8 @@
     loadPlan(ctx, h).then(function (r) {
       if (!h.active()) return;
       limpar();
+      var origem = r.card && window.GK_UI.originLine(h, r.card);
+      if (origem) root.appendChild(origem);
       if (r.card && r.card.state !== 'open') root.appendChild(h.el('p', 'muted', L.decided));
       if (!r.plan) return;
       root.appendChild(planMeta(h, r.plan));

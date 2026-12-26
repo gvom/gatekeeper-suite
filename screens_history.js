@@ -15,7 +15,7 @@
           old: 'Este computador ainda não tem o histórico. Reinstale a suíte nele.',
           session_open: 'Esta sessão já está aberta.', already_completed: 'Esta sessão já foi concluída.',
           no_transcript: 'O registro desta sessão não existe mais no computador.', no_folder: 'A pasta desta sessão não existe mais.',
-          rate_limited: 'Muitas aberturas seguidas. Espere um minuto.', fail: 'Não deu certo agora (' },
+          rate_limited: 'Muitas aberturas seguidas. Espere um minuto.' },
     en: { title: 'Session history', all: 'All', unfinished: 'Not finished', completed: 'Finished',
           open: 'Open now', st_completed: 'Finished', st_incomplete: 'Work left', st_needs_user: 'Stopped waiting for you',
           st_unverified: 'Closed (not verified)', st_interrupted: 'Interrupted midway', untitled: 'Untitled',
@@ -25,7 +25,7 @@
           old: 'This computer does not have the history yet. Reinstall the suite there.',
           session_open: 'This session is already open.', already_completed: 'This session is already finished.',
           no_transcript: 'The record of this session no longer exists on the computer.', no_folder: 'The folder of this session no longer exists.',
-          rate_limited: 'Too many in a row. Wait a minute.', fail: 'Did not work now (' }
+          rate_limited: 'Too many in a row. Wait a minute.' }
   };
   var code = window.GK_LANG || 'en';
   var PT = String(code).toLowerCase().indexOf('pt') === 0;
@@ -47,8 +47,8 @@
         depois();
       }).catch(function (erro) {
         botao.disabled = false;
-        var st = String((erro && erro.message) || '').replace('http_', '');
-        h.showToast(L[erro && erro.code] || (st === '429' ? L.rate_limited : L.fail + st + ').'), 'danger');
+        var limite = !!erro && erro.message === 'http_429' && L.rate_limited;
+        h.showToast(L[erro && erro.code] || limite || window.GK_UI.failText(erro), 'danger');
         depois();
       });
     });
