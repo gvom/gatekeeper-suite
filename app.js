@@ -49,6 +49,7 @@
           stoppedPending: 'Ainda falta', stoppedText: 'Diga como seguir (opcional)', stoppedGo: 'Continuar', stoppedEnd: 'Parar aqui',
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
+          waitingN: ' esperando você',
           stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
           stoppedWorking: 'Essa sessão já voltou a trabalhar.',
           openDecision: 'Abrir', sessionUnknown: 'Sessão',
@@ -99,6 +100,7 @@
           stoppedPending: 'Still to do', stoppedText: 'Say how to go on (optional)', stoppedGo: 'Continue', stoppedEnd: 'Stop here',
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
+          waitingN: ' waiting for you',
           stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
           stoppedWorking: 'That session is already working again.',
           openDecision: 'Open', sessionUnknown: 'Session',
@@ -920,6 +922,7 @@
       });
     }
     function desenhar(cards) {
+      setWaiting(cards);
       if (!cards.length) {
         window.GK_SYNC.reconcile(area, [{ key: 'vazio', build: function () { return emptyActions(h); } }]);
         return Promise.resolve();
@@ -981,6 +984,19 @@
     return fab;
   }
 
+  // Quantos pedidos esperam o dono, na aba Ações. O que ele já adiou não conta.
+  var actionsTab = null, waiting = 0;
+  function showWaiting() {
+    var antigo = actionsTab.querySelector('.tab-count');
+    if (antigo) actionsTab.removeChild(antigo);
+    actionsTab.setAttribute('aria-label', L.actions + (waiting ? ', ' + waiting + L.waitingN : ''));
+    if (waiting) actionsTab.appendChild(el('span', 'tab-count', waiting > 99 ? '99+' : String(waiting)));
+  }
+  function setWaiting(cards) {
+    waiting = cards.filter(function (c) { return !c.deferred; }).length;
+    if (actionsTab) showWaiting();
+  }
+
   function renderTabs(activeScreen) {
     var nav = document.getElementById('tabs');
     if (!nav) return;
@@ -993,6 +1009,7 @@
       var btn = iconLabel('button', TAB_ICONS[name] || name, L[name] || name);
       btn.type = 'button';
       btn.className = 'tab' + (name === activeScreen ? ' tab-active' : '');
+      if (name === 'actions') { actionsTab = btn; showWaiting(); }
       btn.onclick = function () {
         if (name === activeScreen || !currentCtx) return;
         renderScreen({ api: currentCtx.api, who: currentCtx.who, screen: name, card: '' });
@@ -1099,6 +1116,12 @@
     clear(s);
     renderTabs(ctx.screen);
     setBadge(L[ctx.screen] || '');
+    // A aba Ações já lê a lista e atualiza o número; nas outras telas ele vem daqui.
+    if (NAV_SCREENS.indexOf(ctx.screen) !== -1 && ctx.screen !== 'actions') {
+      poll(15000, function () {
+        return api(ctx, 'GET', 'pending').then(function (r) { setWaiting((r && r.cards) || []); });
+      }, { immediate: true });
+    }
     var fn = SCREENS[ctx.screen];
     if (typeof fn === 'function') { fn(ctx, s, helpers(ctx)); }
     else {

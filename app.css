@@ -52,6 +52,9 @@ button:active { transform: scale(.97); }
   gap: 2px; padding: 4px 2px; background: transparent; color: var(--fg); border: 0;
   font-weight: 500; font-size: var(--font-sm); }
 #tabs .tab-active { color: var(--btn); }
+#tabs .tab { position: relative; }
+.tab-count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--danger); color: var(--danger-fg); font-size: 11px; font-weight: 700; line-height: 18px; }
 #screen { padding: 8px 16px calc(76px + env(safe-area-inset-bottom)); }
 #foot { padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
 /* Fase 9 do redesign (Rodada 2): switch nativo pra config booleana -- `appearance:none` tira a
