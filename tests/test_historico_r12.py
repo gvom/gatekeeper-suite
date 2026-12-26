@@ -36,7 +36,9 @@ class Base(unittest.TestCase):
         self.proj.mkdir()
         self.vivas = []
         self.abertos = []
-        for p in (mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp), "CLAUDE_CODE_ENTRYPOINT": "cli"}),
+        real = session_spawn.terminal_argv  # os casos conferem a linha do Windows em qualquer sistema
+        for p in (mock.patch.object(session_spawn, "terminal_argv", lambda *a, **k: real(*a, platform="win32", **k)),
+                  mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp), "CLAUDE_CODE_ENTRYPOINT": "cli"}),
                   mock.patch.object(session_registry, "live_sessions",
                                     lambda **_k: [SimpleNamespace(session_id=s, cwd="") for s in self.vivas]),
                   mock.patch.object(session_spawn, "enabled", lambda: True),

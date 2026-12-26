@@ -28,6 +28,11 @@ import tempfile
 
 import pytest
 
+# O temporário pode chegar por um apelido (`RUNNER~1` no Windows, `/var` no macOS), e o produto resolve
+# o caminho: sem isto, comparar os dois reprovava em máquinas em que tudo funciona.
+tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
+os.environ.update({nome: tempfile.tempdir for nome in ("TEMP", "TMP", "TMPDIR")})
+
 _PREFIXOS = ("GATEKEEPER_", "QWEN_GUARDIAN_", "GOVERNOR_")
 
 # O que veio do ambiente de quem chamou o `pytest`, para `tests/test_isolamento_da_suite.py` poder
