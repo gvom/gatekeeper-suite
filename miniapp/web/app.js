@@ -36,6 +36,7 @@
           permApplying: 'Aplicando…',
           permStateFail: 'Não foi possível aplicar agora — tente de novo.', retry: 'Tentar de novo',
           actions: 'Ações', emptyActions: 'Nada pendente por aqui agora.',
+          emptyActionsHint: 'Os pedidos enviados ao celular aparecem aqui.',
           newSession: 'Nova sessão',
           kindPermission: 'Permissão', kindQuestion: 'Pergunta', kindPlan: 'Plano',
           kindPermissionSub: 'Uma ferramenta espera sua autorização',
@@ -98,6 +99,7 @@
           permApplying: 'Applying…',
           permStateFail: 'Could not apply now — try again.', retry: 'Try again',
           actions: 'Actions', emptyActions: 'Nothing pending here right now.',
+          emptyActionsHint: 'Requests sent to the phone show up here.',
           newSession: 'New session',
           kindPermission: 'Permission', kindQuestion: 'Question', kindPlan: 'Plan',
           kindPermissionSub: 'A tool is waiting for your authorization',
@@ -769,7 +771,7 @@
   window.GK_UI = { L: L, nativeBack: function () { nativeBack(); }, answerError: answerError, failText: failText, keepDraft: keepDraft, dropDraft: dropDraft,
                    originLine: originLine, deadlineNote: deadlineNote, followDelivery: followDelivery, cardTiming: cardTiming,
                    unsentText: function (sid) { return unsentText[sid] || ''; }, decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
-                   showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
+                   emptyState: emptyState, showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
   function permissionDecision(ctx, h, card) {
     var opcoes = card.options || [];
@@ -1068,14 +1070,27 @@
     return box;
   }
 
-  function emptyActions(h) {
+  // Tela vazia: o que falta, o que vai aparecer ali e, se houver, uma saída que funciona agora.
+  function emptyState(h, titulo, dica, rotulo, acao) {
     var vazio = h.el('div', 'empty-state');
+    vazio.appendChild(h.el('h2', 'empty-title', titulo));
+    if (dica) vazio.appendChild(h.el('p', 'muted', dica));
+    if (rotulo) {
+      var b = h.el('button', 'btn-secondary', rotulo);
+      b.type = 'button';
+      b.onclick = acao;
+      vazio.appendChild(b);
+    }
+    return vazio;
+  }
+
+  function emptyActions(h) {
+    var vazio = emptyState(h, L.emptyActions, L.emptyActionsHint);
     var img = document.createElement('img');
     img.src = 'empty.svg';
     img.alt = '';
     img.setAttribute('aria-hidden', 'true');
-    vazio.appendChild(img);
-    vazio.appendChild(h.el('p', 'muted', L.emptyActions));
+    vazio.insertBefore(img, vazio.firstChild);
     return vazio;
   }
 

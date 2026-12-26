@@ -11,7 +11,8 @@
     pt: { resumedContinuing: 'Sessão retomada e continuando de onde parou.', usage5h: 'Janela de 5 horas', usageWeek: 'Janela semanal', resetsAt: 'reinicia ',
           governorOff: 'Governor desligado: as sessões não pausam antes de o limite de uso estourar.',
           noUsage: 'Sem dados de uso agora.', noSessions: 'Nenhuma sessão aberta agora.',
-          noSessionsHint: 'Abra o Claude Code num terminal ou toque em + para começar uma.',
+          noSessionsHint: 'Abra o Claude Code num terminal do computador. A sessão aparece aqui sozinha, para você acompanhar e responder.',
+          howToSpawn: 'Como abrir pelo celular',
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
           paused: 'Pausada', waitingReset: 'Esperando reset do limite',
           mode: 'Modo', live: 'Live',
@@ -58,7 +59,8 @@
     en: { resumedContinuing: 'Session resumed and continuing where it stopped.', usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
           governorOff: 'Governor is off: sessions do not pause before the usage limit is hit.',
           noUsage: 'No usage data right now.', noSessions: 'No session open right now.',
-          noSessionsHint: 'Open Claude Code in a terminal or tap + to start one.',
+          noSessionsHint: 'Open Claude Code in a terminal on the computer. The session shows up here by itself, for you to follow and answer.',
+          howToSpawn: 'How to open one from the phone',
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
           paused: 'Paused', waitingReset: 'Waiting for limit reset',
           mode: 'Mode', live: 'Live',
@@ -594,10 +596,17 @@
     return card;
   }
 
-  function emptySessions(h) {
-    var vazio = h.el('div', 'empty-state');
-    vazio.appendChild(h.el('h2', 'empty-title', L.noSessions));
-    vazio.appendChild(h.el('p', 'muted', L.noSessionsHint));
+  // Abrir pelo celular vem desligado: o botão só entra depois de saber o que este computador permite.
+  function emptySessions(ctx, h) {
+    var vazio = window.GK_UI.emptyState(h, L.noSessions, L.noSessionsHint);
+    h.api(ctx, 'GET', 'sessions-new-dirs').then(function (r) {
+      var pode = r.enabled && (r.dirs || []).length;
+      if (r.enabled && !pode) return;  // sem pasta conhecida, o caminho é o terminal, que o texto já diz
+      var b = h.el('button', pode ? 'btn-primary' : 'btn-secondary', pode ? L.newTitle : L.howToSpawn);
+      b.type = 'button';
+      b.onclick = function () { window.GK_NEW_SESSION(ctx, h); };
+      vazio.appendChild(b);
+    }).catch(function () { /* o texto acima vale sem a resposta */ });
     return vazio;
   }
 
@@ -623,7 +632,7 @@
             return janelas;
           } }];
       var sessoes = byAttention(resp.sessions || []);
-      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(h); } });
+      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(ctx, h); } });
       sessoes.forEach(function (s) {
         itens.push({ key: 's-' + s.sessionId, data: sessionData(s), build: function () { return sessionCard(ctx, h, s, carregar); } });
       });

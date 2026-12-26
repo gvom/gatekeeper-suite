@@ -244,6 +244,8 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .empty-state { display: flex; flex-direction: column; align-items: center;
   justify-content: center; text-align: center; padding: 48px var(--space-4); gap: var(--space-3); }
 .empty-state img { width: 180px; max-width: 80%; height: auto; }
+.empty-state p { margin: 0; max-width: 34ch; }
+.empty-state button { width: auto; padding: 12px 24px; margin-top: var(--space-2); }
 
 /* ─── Rodada 10: sessões, live, sheet, decisão e plano anotável ─────────────────────────────
    Mesmos tokens do Console Soberano. Cor semântica só no que carrega o dado (chip de atividade,

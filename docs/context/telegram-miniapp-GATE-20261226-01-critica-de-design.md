@@ -34,9 +34,16 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Ações:** permissão e pergunta têm o mesmo destaque do plano. A sugestão perdeu o destaque.
 - **Pendente:** Ações ainda agrupa por sessão. Um pedido urgente pode ficar abaixo de outro menos urgente de uma sessão que já apareceu. Proposta: agrupar em "Esperando você", "Sessões paradas" e "Sugestões", com o nome da sessão em cada cartão. Mantive como está porque a trava negou a edição e pediu a decisão do dono.
 
+### Primeiro uso e telas vazias (auditoria de 26/12/2026)
+
+- **Início vazio:** não manda mais tocar em "+", que vem desligado. Diz para abrir o Claude Code no computador e oferece **Nova sessão** se o computador permitir, ou **Como abrir pelo celular** se não.
+- **Ações, Histórico e Decisões:** dizem o que vai aparecer ali. Filtro sem resultado oferece **Ver todas**. Se a troca de filtro falhar, um aviso explica.
+- **Status:** instalação padrão, sem cadeia escolhida, mostrava "Nenhum modelo configurado", embora o Ollama analise. Agora mostra o Ollama. Sem nenhum modelo de verdade, **Escolher modelos** leva à Configuração.
+- Sem tour nem tela de boas-vindas: quem usa já conhece o Claude Code.
+
 ## Testes
 
-`tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 
@@ -48,6 +55,7 @@ Os campos novos da API (`project`, `ts`, `title`, `unit`, `categoryLabels`) são
 - [x] Capturas em 390×844 das telas Permissão, Início, Plano, Configuração e Ações, com dados fictícios.
 - [ ] (gate) Decidir uma permissão de risco alto no celular e ver a confirmação e o resultado.
 - [ ] (gate) Tocar em **Decidir** no Início com um pedido aberto e cair direto nele.
+- [ ] (gate) Abrir o Início sem sessão aberta e seguir o botão oferecido.
 - [ ] (gate) Voltar pelo botão do Telegram, com e sem painel aberto.
 - [ ] (gate) Desligar a rede do computador e ver a faixa de conexão.
 - [ ] (gate) Digitar um comentário, fechar o painel e reabrir.

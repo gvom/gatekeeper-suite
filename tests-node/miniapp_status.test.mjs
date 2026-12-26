@@ -121,3 +121,12 @@ test('inglês completo', async () => {
   assert.match(app.texto(), /All healthy/)
   assert.doesNotMatch(app.texto(), /saudável|Janela|permitidas|Conexões|undefined/)
 })
+
+test('sem modelo configurado, o Status leva à Configuração', async () => {
+  const corpo = base()
+  corpo.llm.backends = []
+  const app = await abrir(corpo)
+  assert.match(app.texto(), /Nenhum modelo configurado/)
+  await app.botao(/Escolher modelos/).onclick(); await app.esperar()
+  assert.equal(app.doc.getElementById('badge').textContent, 'Configuração')
+})

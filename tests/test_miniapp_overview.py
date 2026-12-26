@@ -214,6 +214,16 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(por["gemini"]["openForS"], 40)
         self.assertIn("llm_open", c["verdict"]["reasons"])
 
+    def test_instalacao_padrao_analisa_com_o_ollama(self):
+        # Sem cadeia escolhida o Gatekeeper usa o Ollama; o Status dizia que nao havia modelo.
+        c = self.corpo()
+        self.assertEqual([b["name"] for b in c["llm"]["backends"]], ["ollama"])
+        self.assertNotIn("llm_none", c["verdict"]["reasons"])
+
+    def test_todos_os_backends_desativados_e_sem_modelo(self):
+        self.config({"GATEKEEPER_BACKEND_DISABLED": "ollama"})
+        self.assertIn("llm_none", self.corpo()["verdict"]["reasons"])
+
     def test_sessoes_vivas_com_fases_e_sem_caminho_completo(self):
         from suite_core.run_manifest import ManifestStore
         loja = ManifestStore()

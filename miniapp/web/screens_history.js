@@ -10,6 +10,7 @@
           open: 'Aberta agora', st_completed: 'Concluída', st_incomplete: 'Falta trabalho', st_needs_user: 'Parou esperando você',
           st_unverified: 'Encerrada (não verificada)', st_interrupted: 'Interrompida no meio', untitled: 'Sem título',
           missing: 'Falta: ', reopen: 'Retomar', more: 'Mostrar mais', none: 'Nenhuma sessão aqui nos últimos 30 dias.',
+          noneHint: 'As sessões que você abrir no computador ficam listadas aqui, com o estado de cada uma e o que faltou.', seeAll: 'Ver todas',
           reopenQ: 'Abrir um terminal no computador e continuar esta sessão?', reopened: 'Terminal aberto. A sessão continua de onde parou.',
           off: 'Retomar pelo celular está desligado. Ligue no computador com:',
           old: 'Este computador ainda não tem o histórico. Reinstale a suíte nele.',
@@ -20,6 +21,7 @@
           open: 'Open now', st_completed: 'Finished', st_incomplete: 'Work left', st_needs_user: 'Stopped waiting for you',
           st_unverified: 'Closed (not verified)', st_interrupted: 'Interrupted midway', untitled: 'Untitled',
           missing: 'Left: ', reopen: 'Resume', more: 'Show more', none: 'No session here in the last 30 days.',
+          noneHint: 'Sessions you open on the computer are listed here, with the status of each one and what was left.', seeAll: 'See all',
           reopenQ: 'Open a terminal on the computer and continue this session?', reopened: 'Terminal opened. The session continues where it stopped.',
           off: 'Resuming from the phone is off. Turn it on at the computer with:',
           old: 'This computer does not have the history yet. Reinstall the suite there.',
@@ -82,13 +84,19 @@
       var c = h.el('button', 'tier-chip', L[f]);
       c.type = 'button';
       c.setAttribute('aria-pressed', String(f === filtro));
-      c.onclick = function () {
-        filtro = f; paginas = 1;
-        chips.childNodes.forEach(function (n, i) { n.setAttribute('aria-pressed', String(FILTERS[i] === f)); });
-        recarregar();
-      };
+      c.onclick = function () { return filtrar(f); };
       chips.appendChild(c);
     });
+    function filtrar(f) {
+      filtro = f; paginas = 1;
+      chips.childNodes.forEach(function (n, i) { n.setAttribute('aria-pressed', String(FILTERS[i] === f)); });
+      return recarregar().catch(function (erro) { h.showToast(window.GK_UI.failText(erro), 'danger'); });
+    }
+    function vazio() {
+      if (filtro === 'all') return window.GK_UI.emptyState(h, L.none, L.noneHint);
+      // O botão some com a troca: o foco vai para o filtro que passou a valer.
+      return window.GK_UI.emptyState(h, L.none, '', L.seeAll, function () { chips.firstChild.focus(); return filtrar('all'); });
+    }
     root.appendChild(chips);
     root.appendChild(area);
 
@@ -96,7 +104,7 @@
       var itens = r.items.map(function (i) {
         return { key: i.sessionId, data: [i, r.enabled], build: function () { return historyCard(ctx, h, i, r.enabled, recarregar); } };
       });
-      if (!itens.length) itens.push({ key: 'vazio', build: function () { return h.el('p', 'muted', L.none); } });
+      if (!itens.length) itens.push({ key: 'vazio', data: filtro, build: vazio });
       if (!r.enabled && r.items.some(function (i) { return i.canReopen; })) {
         itens.unshift({ key: 'desligado', build: function () {
           var aviso = h.el('div', 'card warn');

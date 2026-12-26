@@ -202,8 +202,11 @@ def _decisions(foto: dict) -> dict:
 
 def _llm(agora: float, latencia: Optional[dict]) -> dict:
     from ..backend_health import BackendCircuitStore
+    from ..config_registry import SETTINGS
     from ..providers import configured_chain
     env = _env()
+    # Sem escolha gravada vale o padrao do registro, o mesmo que a decisao usa.
+    env = {**env, "GATEKEEPER_BACKEND": env.get("GATEKEEPER_BACKEND") or SETTINGS["GATEKEEPER_BACKEND"].default}
     circuitos = BackendCircuitStore().read()
     itens = []
     for nome in configured_chain(env):
