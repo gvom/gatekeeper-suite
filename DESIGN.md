@@ -167,9 +167,11 @@ num botão de 36px).
 ## Layout
 
 Coluna única, largura de conteúdo real do dispositivo até um teto de 480px (`body { max-width:
-480px; margin: 0 auto; }`) — no celular a viewport já é mais estreita que isso e a regra não tem
-efeito nenhum; ela só existe para não deixar o conteúdo esticar até a largura de uma janela do
-Telegram Desktop. Espaçamento em escala de 4px (`--space-1` a `--space-4`: 4/8/12/16px),
+480px; margin: 0 auto; }`, em `--page`) — no celular em pé a viewport já é mais estreita que isso;
+a regra existe para não deixar o conteúdo esticar até a largura de uma janela do Telegram Desktop.
+A barra de navegação e o painel alinham pelo mesmo `--page`. Com o celular deitado (560px ou mais
+de largura e até 480px de altura), `--page` vai a 720px e as barras ficam mais baixas. Até 360px,
+o estado da sessão desce para baixo do nome. Espaçamento em escala de 4px (`--space-1` a `--space-4`: 4/8/12/16px),
 aplicada de forma crescente conforme o peso do elemento (linha de config usa `--space-2`, seção
 usa `--space-4`). Sem grid — layout é sempre de fluxo vertical simples, refletindo que cada tela
 é uma decisão ou uma lista, nunca um dashboard denso.

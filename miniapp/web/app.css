@@ -16,6 +16,7 @@
   --radius-sm: 8px; --radius-md: 10px; --radius-lg: 12px;
   --font-sm: 13px; --font-lg: 17px;
   --transition-fast: 120ms ease;
+  --page: 480px; /* teto do conteudo; a barra de navegacao e o painel alinham por ele */
 
   /* Papeis semanticos de cor — mesma linguagem que o chat ja usa via `style` da Bot API
      (success/danger/primary). Todos fixos agora (paleta unica, sem tema do cliente). --danger
@@ -30,7 +31,8 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
   font: 16px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
 /* Fase 3 do redesign: largura maxima so limita o Telegram Desktop (janela larga) — no celular a
    viewport ja e mais estreita que isso e a regra nao tem efeito nenhum. */
-body { max-width: 480px; margin: 0 auto; }
+body { max-width: var(--page); margin: 0 auto;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 #screen { transition: opacity var(--transition-fast); }
 #screen.fading { opacity: 0; }
 button { transition: transform var(--transition-fast); }
@@ -42,7 +44,8 @@ button:active { transform: scale(.97); }
 /* Fase 8 do redesign (Rodada 2): barra de navegacao vira rodape fixo (padrao de app nativo
    mobile) — mantem a posicao no DOM (entre #topbar e #screen em index.html), so a posicao visual
    muda. `#screen` ganha padding-bottom equivalente pra nenhum conteudo ficar escondido atras. */
-#tabs { display: flex; gap: 8px; padding: 8px 16px max(8px, env(safe-area-inset-bottom));
+#tabs { display: flex; gap: 8px;
+  padding: 8px max(16px, calc(50% - var(--page) / 2 + 16px)) max(8px, env(safe-area-inset-bottom));
   position: fixed; left: 0; right: 0; bottom: 0; background: var(--card);
   border-top: 1px solid var(--border); z-index: 10; }
 /* Sem `padding` proprio aqui, o `.tab` herdava os 12px do `button` generico (linha ~157) --
@@ -262,7 +265,7 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 /* Bottom sheet */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .55);
   display: flex; align-items: flex-end; justify-content: center; }
-.sheet { width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto; background: var(--card);
+.sheet { width: 100%; max-width: var(--page); max-height: 88vh; overflow-y: auto; background: var(--card);
   border-radius: 18px 18px 0 0; padding: var(--space-2) var(--space-4)
   calc(var(--space-4) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   animation: gk-sheet-in 180ms ease-out; }
@@ -423,7 +426,7 @@ section.action-card, .action-card-permission, .action-card-question { flex-wrap:
 .plan-quote { border-left: 3px solid var(--border); color: var(--hint); margin: 4px 0; }
 .plan-code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--bg); }
 .plan-table { overflow-x: auto; }
-.plan-table table { border-collapse: collapse; font-size: 14px; }
+.plan-table table { border-collapse: collapse; font-size: 14px; overflow-wrap: normal; }
 .plan-table th, .plan-table td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
 .plan-doc code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--bg);
   border-radius: 4px; padding: 1px 4px; }
@@ -589,3 +592,25 @@ section.action-card, .action-card-permission, .action-card-question { flex-wrap:
 .diag-item:last-child { border-bottom: 0; }
 .diag-key { font-size: var(--font-sm); font-weight: 600; }
 .diag-warning .diag-key, .diag-error .diag-key { color: var(--warning); }
+
+/* ─── Adaptação: celular estreito, deitado e Telegram no computador ─────────────────────── */
+@media (max-width: 360px) {
+  .compact-select { flex-basis: 72%; max-width: 72%; }
+  .session-card-head { flex-wrap: wrap; }
+}
+/* A largura mínima separa o celular deitado do celular em pé com o teclado aberto. */
+@media (min-width: 560px) and (max-height: 480px) {
+  :root { --page: 720px; }
+  #topbar { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 0; }
+  #tabs { padding-top: 2px; padding-bottom: max(2px, env(safe-area-inset-bottom)); align-items: center; }
+  #tabs .tab { flex-direction: row; gap: 6px; min-height: 44px; }
+  #tabs .tab-count { position: static; }
+  #tabs .tab-fab { width: 44px; height: 44px; flex-basis: 44px; margin-top: 0; border: 0; box-shadow: none; }
+  #screen { padding-top: 0; padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+  .decision-fixed { padding: var(--space-1) 0; }
+  .live-terminal { height: calc(100vh - 150px); min-height: 160px; }
+}
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled) { cursor: pointer; }
+  button:hover:not(:disabled) { filter: brightness(.9); }
+}

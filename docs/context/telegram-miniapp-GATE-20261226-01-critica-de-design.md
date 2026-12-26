@@ -49,9 +49,17 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Sem nomes internos:** saíram "broker", "daemon", `link_send` e "prompt" dos textos. Um teste confere os três primeiros.
 - **Versões diferentes, acesso vencido e live desligado:** agora dizem o que fazer.
 
+### Tamanhos de tela (auditoria de 26/12/2026)
+
+- **Até 360 px:** o modo aparece inteiro ("Autônomo total"), e o estado da sessão desce para baixo do nome.
+- **Tabela do plano:** rola de lado em vez de partir palavras no meio.
+- **Celular deitado:** o conteúdo vai até 720 px e as barras ficam mais baixas. O pedido de permissão cabe inteiro em 740x340.
+- **Telegram no computador:** a barra de navegação alinha com o conteúdo, e os botões reagem ao mouse.
+- **(gate)** Conferir no celular, deitado, e no Telegram do computador.
+
 ## Testes
 
-`tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 
