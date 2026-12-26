@@ -218,7 +218,7 @@ test('card da sessão recolhe live e vínculos em Mais, e o modo se explica', as
   assert.deepEqual(app.tela().querySelector('.session-card').querySelector('.session-actions').querySelectorAll('button').map((b) => b.textContent.trim()), ['Continuar'])
   const sel = app.tela().querySelector('select')
   assert.deepEqual(sel.children.map((o) => o.textContent), ['Manual', 'Autônomo', 'Autônomo total'])
-  assert.match(app.tela().querySelector('.mode-row').textContent, /libera se a análise se esgotar/)
+  assert.match(app.tela().querySelector('.mode-row').textContent, /libera se a análise falhar/)
 })
 
 test('Configuração mostra nome, chave, unidade e categoria, e cada controle tem nome', async () => {

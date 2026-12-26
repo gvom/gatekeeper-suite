@@ -130,7 +130,7 @@ A pergunta abre no terminal e no Telegram ao mesmo tempo, e vale a primeira resp
 gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true
 ```
 
-Liga o botão **+** e o **Retomar** do Histórico. É execução de comando a partir do celular, por isso só muda no computador.
+Liga o botão **+** e o **Reabrir** do Histórico. É execução de comando a partir do celular, por isso só muda no computador.
 
 ### Quero que nada saia da minha máquina
 

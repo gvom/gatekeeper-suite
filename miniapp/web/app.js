@@ -24,15 +24,15 @@
           planExecute: 'Executar', planModify: 'Pedir mudanças', planOpen: 'Abrir plano', planSent: 'Plano aprovado para execução.',
           planHasDraft: 'Você tem edições ou notas não enviadas neste plano. Revise e execute por aqui.',
           close: 'Fechar', badApi: 'Endereço do Gatekeeper inválido ou antigo. Abra pelo menu do bot.', notTelegram: 'Abra pelo Telegram.',
-          home: 'Início', preparing: 'Tela em preparação — use o chat.',
-          proto: 'Versão do app e do servidor não batem. Atualize.',
+          home: 'Início', preparing: 'Esta versão da página não tem essa tela. Responda pelo chat.',
+          proto: 'Esta página e o Gatekeeper do computador são de versões diferentes. Feche e abra de novo; se continuar, reinstale a suíte no computador.',
           status: 'Status', config: 'Configuração', plan: 'Plano', question: 'Pergunta', permission: 'Permissão',
           back: 'Voltar',
           planConfirm: 'Confirmar:',
           permUnavailable: 'Pedido indisponível — decida pelo chat.', permAnswered: 'Este pedido já foi decidido.',
           permAllow: 'Permitir',
           permAutoOn: 'Ativar automático', permAutoOff: 'Desligar automático',
-          permFloorNow: 'Modo atual: piso ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
+          permFloorNow: 'Modo atual: piso ', sessionExpired: 'Seu acesso a esta tela venceu depois de 1 hora. Feche e abra a Mini App de novo.',
           permApplying: 'Aplicando…',
           permStateFail: 'Não foi possível aplicar agora — tente de novo.', retry: 'Tentar de novo',
           actions: 'Ações', emptyActions: 'Nada pendente por aqui agora.',
@@ -51,7 +51,7 @@
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
           waitingN: ' esperando você',
-          stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
+          stoppedClosed: 'Essa sessão foi fechada no computador. Para reabrir, use o Histórico de sessões, no Início.',
           stoppedWorking: 'Essa sessão já voltou a trabalhar.',
           openDecision: 'Abrir', decide: 'Decidir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
@@ -87,15 +87,15 @@
           planExecute: 'Execute', planModify: 'Request changes', planOpen: 'Open plan', planSent: 'Plan approved for execution.',
           planHasDraft: 'You have unsent edits or notes on this plan. Review and execute from here.',
           close: 'Close', badApi: 'Invalid or outdated Gatekeeper address. Open from the bot menu.', notTelegram: 'Open from Telegram.',
-          home: 'Home', preparing: 'Screen in preparation — use chat.',
-          proto: 'App and server versions differ. Update.',
+          home: 'Home', preparing: 'This version of the page does not have that screen. Answer in chat.',
+          proto: 'This page and the Gatekeeper on the computer are different versions. Close and open it again; if it persists, reinstall the suite on the computer.',
           status: 'Status', config: 'Settings', plan: 'Plan', question: 'Question', permission: 'Permission',
           back: 'Back',
           planConfirm: 'Confirm:',
           permUnavailable: 'Request unavailable — decide in chat.', permAnswered: 'This request was already decided.',
           permAllow: 'Allow',
           permAutoOn: 'Turn autonomous on', permAutoOff: 'Turn autonomous off',
-          permFloorNow: 'Current mode: floor ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
+          permFloorNow: 'Current mode: floor ', sessionExpired: 'Your access to this screen expired after 1 hour. Close the Mini App and open it again.',
           permApplying: 'Applying…',
           permStateFail: 'Could not apply now — try again.', retry: 'Try again',
           actions: 'Actions', emptyActions: 'Nothing pending here right now.',
@@ -114,7 +114,7 @@
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
           waitingN: ' waiting for you',
-          stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
+          stoppedClosed: 'That session was closed on the computer. To reopen it, use Session history, on Home.',
           stoppedWorking: 'That session is already working again.',
           openDecision: 'Open', decide: 'Decide', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
@@ -442,6 +442,7 @@
     }
     var foot = document.getElementById('foot'); foot.hidden = false;
     var btn = document.getElementById('btn-close'); btn.textContent = L.close;
+    btn.className = botao ? 'btn-secondary' : 'btn-primary';
     btn.onclick = function () { if (tg) tg.close(); };
   }
 

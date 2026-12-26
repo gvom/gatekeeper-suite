@@ -41,9 +41,17 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Status:** instalação padrão, sem cadeia escolhida, mostrava "Nenhum modelo configurado", embora o Ollama analise. Agora mostra o Ollama. Sem nenhum modelo de verdade, **Escolher modelos** leva à Configuração.
 - Sem tour nem tela de boas-vindas: quem usa já conhece o Claude Code.
 
+### Textos (auditoria de 26/12/2026)
+
+- **Retomar e Reabrir:** Retomar tira a sessão da pausa, na Mini App e no bot. No Histórico, onde a ação abre outro terminal, o botão passou a **Reabrir**. Manual ajustado.
+- **Tela de falha:** **Tentar de novo** é a ação principal; **Fechar** é secundária, e só ganha destaque quando não há o que tentar.
+- **Cadeado da Configuração:** a legenda culpava o ambiente do processo. O cadeado marca chave que só muda no computador.
+- **Sem nomes internos:** saíram "broker", "daemon", `link_send` e "prompt" dos textos. Um teste confere os três primeiros.
+- **Versões diferentes, acesso vencido e live desligado:** agora dizem o que fazer.
+
 ## Testes
 
-`tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 

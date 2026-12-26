@@ -130,7 +130,7 @@ The question opens in the terminal and on Telegram at the same time, and the fir
 gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true
 ```
 
-Turns on the **+** button and **Resume** in History. This is command execution from the phone, so it can only be changed on the computer.
+Turns on the **+** button and **Reopen** in History. This is command execution from the phone, so it can only be changed on the computer.
 
 ### I want nothing to leave my machine
 
