@@ -30,12 +30,12 @@
           send: 'Enviar', cancel: 'Cancelar', sent: 'Enviado. A sessão começa em instantes.',
           notIdle: 'A sessão voltou a trabalhar; espere ela parar.',
           more: 'Mais', links1: '1 vínculo', linksN: '{n} vínculos', close: 'Fechar',
-          liveTitle: 'Live', liveOff: 'O live desta sessão está desligado.', liveEmpty: 'Nada no terminal ainda.',
+          liveTitle: 'Live', liveOff: 'O live desta sessão está desligado.', liveEmpty: 'Nada no terminal ainda.', liveLoading: 'Carregando…',
           liveUpdated: 'atualizado ',
           newTitle: 'Nova sessão', newFolder: 'Pasta do projeto', newPrompt: 'O que a sessão deve fazer?',
           newOpen: 'Abrir terminal', newOpened: 'Terminal aberto. A sessão aparece aqui em instantes.',
           newDisabled: 'Abrir sessão pelo celular está desligado. Ligue no computador com:',
-          newEnableCmd: 'gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true',
+          newEnableCmd: 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true',
           newNoDirs: 'Nenhuma pasta conhecida ainda. Abra uma sessão no computador uma vez, ou fixe pastas em GATEKEEPER_MINIAPP_SPAWN_DIRS.',
           newManual: 'A sessão nova começa em modo manual.',
           linkTitle: 'Vincular sessão', linkLocal: 'Outra sessão deste computador',
@@ -76,12 +76,12 @@
           send: 'Send', cancel: 'Cancel', sent: 'Sent. The session starts in a moment.',
           notIdle: 'The session is working again; wait for it to stop.',
           more: 'More', links1: '1 link', linksN: '{n} links', close: 'Close',
-          liveTitle: 'Live', liveOff: 'Live is off for this session.', liveEmpty: 'Nothing in the terminal yet.',
+          liveTitle: 'Live', liveOff: 'Live is off for this session.', liveEmpty: 'Nothing in the terminal yet.', liveLoading: 'Loading…',
           liveUpdated: 'updated ',
           newTitle: 'New session', newFolder: 'Project folder', newPrompt: 'What should the session do?',
           newOpen: 'Open terminal', newOpened: 'Terminal opened. The session shows up here in a moment.',
           newDisabled: 'Opening a session from the phone is off. Turn it on at the computer with:',
-          newEnableCmd: 'gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true',
+          newEnableCmd: 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true',
           newNoDirs: 'No known folder yet. Open a session on the computer once, or pin folders in GATEKEEPER_MINIAPP_SPAWN_DIRS.',
           newManual: 'The new session starts in manual mode.',
           linkTitle: 'Link session', linkLocal: 'Another session on this computer',
@@ -373,7 +373,7 @@
   function sessionHead(h, s) {
     var topo = h.el('div', 'session-card-head');
     var titulos = h.el('div', 'session-titles');
-    titulos.appendChild(h.el('span', 'session-title', sessionTitle(s)));
+    titulos.appendChild(h.el('h2', 'session-title', sessionTitle(s)));
     titulos.appendChild(h.el('span', 'session-sub',
       shortCwd(s.cwd) + ' · ' + String(s.sessionId).slice(0, 8)));
     topo.appendChild(titulos);
@@ -562,7 +562,7 @@
 
   function emptySessions(h) {
     var vazio = h.el('div', 'empty-state');
-    vazio.appendChild(h.el('p', 'empty-title', L.noSessions));
+    vazio.appendChild(h.el('h2', 'empty-title', L.noSessions));
     vazio.appendChild(h.el('p', 'muted', L.noSessionsHint));
     return vazio;
   }
@@ -653,11 +653,13 @@
     root.appendChild(partes.rodape);
     // Rodada 11: o polling nasce sempre (antes só se a 1ª chamada desse certo), não sobrepõe
     // chamadas, pausa com o app em segundo plano e recua depois de erro.
-    partes.tela.textContent = L.liveEmpty;
+    partes.tela.textContent = L.liveLoading;
+    var leu = false;
     function atualizar() {
-      return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
+      return liveRefresh(ctx, h, sid, partes).then(function (versao) { leu = true; return versao; }, function (erro) {
         if (erro && erro.message === 'http_409') partes.tela.textContent = L.liveOff;
-        else partes.rodape.textContent = window.GK_UI.failText(erro);
+        // Sem nada lido ainda, o motivo ocupa o lugar do texto; depois, o que já foi lido fica.
+        else (leu ? partes.rodape : partes.tela).textContent = window.GK_UI.failText(erro);
         throw erro;
       });
     }

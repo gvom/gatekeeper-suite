@@ -146,7 +146,7 @@
   function veredito(h, v) {
     var nivel = NIVEL_ICONE[v.level] ? v.level : 'attention';
     var s = h.el('section', 'card verdict verdict-' + nivel);
-    s.appendChild(h.iconLabel('h1', NIVEL_ICONE[nivel], L['level_' + nivel]));
+    s.appendChild(h.iconLabel('h2', NIVEL_ICONE[nivel], L['level_' + nivel]));
     if (!(v.reasons || []).length) { s.appendChild(h.el('p', 'muted', L.okWhy)); return s; }
     var ul = h.el('ul');
     v.reasons.forEach(function (r) { ul.appendChild(h.el('li', null, L['r_' + r] || L.r_other)); });

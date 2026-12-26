@@ -273,14 +273,18 @@
       vista.atual = Math.max(0, Math.min(indice, perguntas.length - 1));
       desenhar();
     }
+    var avanco = null;
+    if (h.onLeave) h.onLeave(function () { clearTimeout(avanco); });
     function avancar() {
-      // Pergunta simples respondida: avança sozinho, como no terminal.
-      if (perguntas.length > 1) setTimeout(function () { irPara(vista.atual + 1); }, 220);
+      // Pergunta simples respondida: avança sozinho, como no terminal. Qualquer outro toque redesenha
+      // a tela e cancela o avanço; sem isso, "Próxima" somava com ele e pulava uma pergunta.
+      if (perguntas.length > 1) avanco = setTimeout(function () { irPara(vista.atual + 1); }, 220);
     }
     function editado() {
       return estados.some(function (est) { return respondida(est) || est.otherOn || !!est.note.trim(); });
     }
     function desenhar() {
+      clearTimeout(avanco);
       if (editado()) saveDraft(cardId, estados);
       h.clear(area);
       if (perguntas.length > 1) area.appendChild(abas(h, perguntas, estados, vista, irPara));

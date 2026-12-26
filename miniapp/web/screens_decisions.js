@@ -6,7 +6,7 @@
   if (!S) return;
   var tg = window.Telegram && window.Telegram.WebApp;
   var T = {
-    pt: { title: 'Decisões recentes', blocked: 'Interromperam', all: 'Todas', none: 'Nada interrompeu hoje nem ontem.', noneAll: 'Nenhuma decisão hoje nem ontem.',
+    pt: { title: 'Decisões e permissões', recent: 'Decisões recentes', blocked: 'Interromperam', all: 'Todas', none: 'Nada interrompeu hoje nem ontem.', noneAll: 'Nenhuma decisão hoje nem ontem.',
           d_allow: 'Permitida', d_deny: 'Negada', d_ask: 'Perguntada', why: 'Motivo',
           wrongBlock: 'Bloqueio errado', wrongAllow: 'Não devia ter liberado', unmark: 'Desfazer marcação', marked: 'Marcada como erro',
           markedToast: 'Anotado. Este caso entra na comparação de modelos.',
@@ -15,7 +15,7 @@
           rules: 'Permissões lembradas', until: 'até ', revoke: 'Voltar a perguntar', revoked: 'Volto a perguntar por este comando.',
           no_decision: 'Esta decisão já saiu do registro.', no_rule: 'Esta permissão já tinha acabado.',
           not_rememberable: 'Este comando sempre pergunta.', old: 'Este computador ainda não tem esta tela. Reinstale a suíte nele.' },
-    en: { title: 'Recent decisions', blocked: 'Interrupted you', all: 'All', none: 'Nothing interrupted you today or yesterday.', noneAll: 'No decision today or yesterday.',
+    en: { title: 'Decisions and permissions', recent: 'Recent decisions', blocked: 'Interrupted you', all: 'All', none: 'Nothing interrupted you today or yesterday.', noneAll: 'No decision today or yesterday.',
           d_allow: 'Allowed', d_deny: 'Denied', d_ask: 'Asked', why: 'Reason',
           wrongBlock: 'Wrong block', wrongAllow: 'Should not have been allowed', unmark: 'Undo mark', marked: 'Marked as wrong',
           markedToast: 'Noted. This case joins the model comparison.',
@@ -106,7 +106,7 @@
       var itens = [];
       if (r.rules.length) itens.push({ key: 'regras', build: function () { return h.el('h2', null, L.rules); } });
       r.rules.forEach(function (x) { itens.push({ key: 'r' + x.id, data: x, build: function () { return regra(ctx, h, x, recarregar); } }); });
-      if (r.rules.length) itens.push({ key: 'decisoes', build: function () { return h.el('h2', null, L.title); } });
+      if (r.rules.length) itens.push({ key: 'decisoes', build: function () { return h.el('h2', null, L.recent); } });
       if (!r.items.length) itens.push({ key: 'vazio', data: todas, build: function () { return h.el('p', 'muted', todas ? L.noneAll : L.none); } });
       r.items.forEach(function (i) { itens.push({ key: i.id, data: i, build: function () { return cartao(ctx, h, i, r.days, recarregar); } }); });
       window.GK_SYNC.reconcile(area, itens);

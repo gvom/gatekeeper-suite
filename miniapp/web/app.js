@@ -589,7 +589,7 @@
 
   function permissionHeader(h, payload) {
     var card = h.el('section', 'perm-card');
-    card.appendChild(iconLabel('p', 'alert-triangle', L.permRequest)).className = 'perm-label';
+    card.appendChild(iconLabel('h2', 'alert-triangle', L.permRequest)).className = 'perm-label';
     var chips = h.el('div', 'perm-chips');
     chips.appendChild(h.el('span', 'perm-chip', payload.tool || '?'));
     var risco = String(payload.tier || '');
@@ -700,7 +700,7 @@
     var s = screenNode();
     clear(s);
     var caixa = el('div', 'decision-result');
-    var titulo = iconLabel('h1', 'check', texto);
+    var titulo = iconLabel('h2', 'check', texto);
     titulo.tabIndex = -1;
     caixa.appendChild(titulo);
     caixa.appendChild(el('p', 'muted', L.closing));
@@ -926,13 +926,13 @@
       if (!h.active()) return;
       limpar();
       root.appendChild(backLink(ctx));
-      root.appendChild(h.el('h2', '', L.kindStopped));
+      root.appendChild(h.el('h1', 'live-title', L.kindStopped));
       var dados = card.payload || {};
       if (card.kind !== 'session_stopped' || card.state !== 'open') { root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
       if (dados.project) root.appendChild(h.el('p', 'meta', dados.project));
       root.appendChild(h.el('p', '', dados.reason || L.kindStoppedSub));
       if ((dados.pending || []).length) {
-        root.appendChild(h.el('h3', 'group-title', L.stoppedPending));
+        root.appendChild(h.el('h2', 'group-title', L.stoppedPending));
         var lista = h.el('ul');
         dados.pending.forEach(function (item) { lista.appendChild(h.el('li', '', item)); });
         root.appendChild(lista);
@@ -1118,7 +1118,7 @@
         });
         ordem.forEach(function (sessionId) {
           var titulo = (nomes[sessionId] || L.sessionUnknown) + (sessionId ? ' · ' + sessionId.slice(0, 8) : '');
-          itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h3', 'group-title', titulo); } });
+          itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h2', 'group-title', titulo); } });
           porSessao[sessionId].forEach(function (card) {
             itens.push({ key: 'c-' + sessionId + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
           });

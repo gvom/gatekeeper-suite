@@ -20,9 +20,16 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Configuração:** nome legível, unidade e categoria; a chave vem abaixo. Nomes em `suite_core/config_titles.py`.
 - **Acessibilidade e estilo:** alvos de 44 px, foco visível, teclado nos blocos, nomes nos controles, contraste mínimo de 4,5, sem faixa lateral colorida.
 
+### Endurecimento dos fluxos (auditoria de 26/12/2026)
+
+- **Comandos exibidos:** Nova sessão, Histórico e o diagnóstico mandavam copiar um `configure --set` que o computador recusa. Agora trazem `--advanced`, e um teste confere todos.
+- **Pergunta:** responder e tocar logo em **Próxima** pulava uma pergunta. Qualquer toque agora cancela o avanço automático.
+- **Live:** mostra "Carregando…" até a primeira leitura; se ela falha, explica o motivo no lugar do texto.
+- **Títulos:** cada tela tem um título principal e níveis em ordem. Os títulos do plano continuam títulos para o leitor de tela, com o botão de anotar dentro. A tela de decisões passou a se chamar **Decisões e permissões**.
+
 ## Testes
 
-`tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 

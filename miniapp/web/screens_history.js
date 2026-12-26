@@ -32,7 +32,7 @@
   var L = PT ? T.pt : T.en;
   var FILTERS = ['all', 'unfinished', 'completed'];
   var CHIP = { open: 'busy', completed: 'busy', incomplete: 'waiting', needs_user: 'waiting', interrupted: 'waiting', unverified: 'idle' };
-  var ENABLE_CMD = 'gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true';
+  var ENABLE_CMD = 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true';
 
   function when(ts) {
     return new Date(ts * 1000).toLocaleString(PT ? 'pt-BR' : 'en-US', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

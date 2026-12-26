@@ -474,9 +474,9 @@ def _miniapp_items(env) -> list:
         itens.append(HealthItem("miniapp_static_url", "warning",
                                 tr("GATEKEEPER_MINIAPP_STATIC_URL ausente ou sem https",
                                    "GATEKEEPER_MINIAPP_STATIC_URL missing or not https"),
-                                tr("Grave a URL da página estática pelo CLI: configure --set "
+                                tr("Grave a URL da página estática pelo CLI: configure --advanced --set "
                                    "GATEKEEPER_MINIAPP_STATIC_URL=https://...",
-                                   "Save the static page URL through the CLI: configure --set "
+                                   "Save the static page URL through the CLI: configure --advanced --set "
                                    "GATEKEEPER_MINIAPP_STATIC_URL=https://...")))
     try:
         estado = miniapp_status()

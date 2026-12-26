@@ -68,6 +68,19 @@ class ManualTests(unittest.TestCase):
             if not all(SETTINGS[c].remote_editable for c in chaves):
                 self.assertIn("--advanced", linha)
 
+    def test_comando_mostrado_ao_dono_traz_advanced(self):
+        """Tela e diagnóstico mandam copiar o comando: sem a opção, o computador o recusa."""
+        arquivos = [*sorted((ROOT / "miniapp" / "web").glob("*.js")), ROOT / "suite_core" / "health.py"]
+        achados = 0
+        for arquivo in arquivos:
+            # O texto do diagnóstico parte a frase em dois literais seguidos.
+            texto = re.sub(r'"\s*\n\s*"', "", arquivo.read_text("utf-8"))
+            for opcoes, chave in re.findall(r"configure ((?:--advanced )?)--set (\w+)=", texto):
+                achados += 1
+                if not SETTINGS[chave].remote_editable:
+                    self.assertTrue(opcoes, f"{arquivo.name}: {chave}")
+        self.assertGreaterEqual(achados, 5)
+
     def test_documentos_nao_oferecem_o_piso_removido(self):
         for nome in ("MANUAL.md", "MANUAL.en.md", "INSTALL.md", "OPERATIONS.md"):
             self.assertNotRegex((ROOT / "docs" / nome).read_text("utf-8"), r"--floor strict|[Ss]trict (?:execution )?floor", nome)

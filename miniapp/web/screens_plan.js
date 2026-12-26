@@ -181,7 +181,7 @@
     return linhas.join('\n').trim();
   }
 
-  var BLOCK_TAG = { heading: 'h3', item: 'div', quote: 'blockquote', code: 'pre', table: 'div', para: 'p' };
+  var BLOCK_TAG = { item: 'div', quote: 'blockquote', code: 'pre', table: 'div', para: 'p' };
 
   // Negrito e código de linha viram nós; o resto continua texto puro.
   function inline(h, pai, texto) {
@@ -206,10 +206,11 @@
     return tabela;
   }
 
-  function blockNode(h, bloco) {
-    var no = h.el(BLOCK_TAG[bloco.type] || 'p', 'plan-block plan-' + bloco.type);
+  function blockNode(h, bloco, tag) {
+    var no = h.el(tag || BLOCK_TAG[bloco.type] || 'p', 'plan-block plan-' + bloco.type);
     if (bloco.type === 'table') no.appendChild(tableNode(h, bloco.text));
     else if (bloco.type === 'code') no.textContent = bloco.text;
+    else if (bloco.type === 'heading') no.appendChild(inline(h, h.el('span'), bloco.text));
     else inline(h, no, bloco.text);
     if (bloco.type === 'heading') no.classList.add('plan-h' + Math.min(4, bloco.level));
     if (bloco.type === 'item') no.style.paddingLeft = (12 + 16 * (bloco.depth || 0)) + 'px';
@@ -351,7 +352,7 @@
 
   function renderPanel(h, painel, estado, nos, remover) {
     h.clear(painel);
-    painel.appendChild(h.el('h3', 'group-title', L.annotations + ' (' + estado.anns.length + ')'));
+    painel.appendChild(h.el('h2', 'group-title', L.annotations + ' (' + estado.anns.length + ')'));
     if (!estado.anns.length) { painel.appendChild(h.el('p', 'muted small', L.none)); return; }
     var lista = h.el('ol', 'ann-list');
     estado.anns.forEach(function (a, i) { lista.appendChild(annotationItem(h, a, i, nos, remover)); });
@@ -456,12 +457,31 @@
   }
 
   // Documento com blocos tocáveis. Devolve o mapa id -> nó, para marcar e rolar.
+  // Níveis de título em ordem, abaixo do nome da tela, mesmo que o plano comece em `##` ou salte um.
+  function headingTags(blocos) {
+    var pilha = [], tags = {};
+    blocos.forEach(function (b) {
+      if (b.type !== 'heading') return;
+      while (pilha.length && pilha[pilha.length - 1] >= b.level) pilha.pop();
+      pilha.push(b.level);
+      tags[b.id] = 'h' + Math.min(6, pilha.length + 1);
+    });
+    return tags;
+  }
+
+  // Com papel de botão no próprio elemento, o leitor de tela deixaria de anunciar o título.
+  function tapBlock(h, no, bloco, acao) {
+    if (bloco.type !== 'heading') { h.asButton(no, acao); return; }
+    h.asButton(no.firstChild, acao).onclick = null;  // o toque sobe até o título
+    no.onclick = acao;
+  }
+
   function renderDocument(h, root, blocos, aoTocar) {
     var artigo = h.el('article', 'plan-doc');
-    var nos = {};
+    var nos = {}, tags = headingTags(blocos);
     blocos.forEach(function (b) {
-      var no = blockNode(h, b);
-      if (aoTocar) h.asButton(no, function () { aoTocar(b); });
+      var no = blockNode(h, b, tags[b.id]);
+      if (aoTocar) tapBlock(h, no, b, function () { aoTocar(b); });
       nos[b.id] = no;
       artigo.appendChild(no);
     });
