@@ -302,3 +302,17 @@ test('Executar em Ações não ignora edição guardada: abre o plano', async ()
   assert.equal(app.chamadas.some((c) => c.method === 'POST'), false)
   assert.ok(app.tela().querySelector('.plan-doc'))
 })
+
+test('aba Ações mostra quantos pedidos esperam, em qualquer aba', async () => {
+  const cards = [{ id: 'a', kind: 'permission', sessionId: 's1' }, { id: 'b', kind: 'question', sessionId: 's1' },
+    { id: 'c', kind: 'plan', sessionId: 's2' }, { id: 'd', kind: 'suggestion', sessionId: 's2', deferred: true }]
+  const numero = (app) => { const n = app.doc.getElementById('tabs').querySelector('.tab-count'); return n && n.textContent }
+  for (const tela of ['home', 'status', 'actions']) {
+    const app = abrirMiniApp({ rota: backend({ pending: () => ({ status: 200, json: { cards } }) }), hash: hash(tela) })
+    await app.iniciar(); await app.esperar()
+    assert.equal(numero(app), '3', tela)
+  }
+  const vazio = abrirMiniApp({ rota: backend({ pending: () => ({ status: 200, json: { cards: [] } }) }), hash: hash('home') })
+  await vazio.iniciar(); await vazio.esperar()
+  assert.equal(numero(vazio), null)
+})

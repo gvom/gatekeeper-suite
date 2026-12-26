@@ -23,7 +23,7 @@ página oficial única da Mini App é o padrão, com opção de alterar ou hospe
 | Q2 Decisão na Mini App | feito | Negar ao lado de Permitir, próxima pendência, avisos acima dos painéis |
 | Q3 Predefinições do governor | feito | Gravam os limites de 5 h e semanal |
 | Q4 Diagnóstico | feito | `decisions` sempre exibe, `explain` por modo, UTF-8, último evento de cada tipo |
-| Q5 Lista e erros da Mini App | feito | Prazo, contexto e motivo do erro em cada pedido; resumo ao salvar várias configurações; Modificar abre o plano já no campo do que mudar |
+| Q5 Lista e erros da Mini App | feito | Número de pendências na aba Ações; prazo, contexto e motivo do erro em cada pedido; resumo ao salvar várias configurações; Modificar abre o plano já no campo do que mudar |
 | Q6 Documentação e desinstalação | feito | Tabela de falhas testada contra o código, manual e referência em inglês, guia do bot e da página própria, `uninstall --everything` |
 | Q7 Acessibilidade | feito | Contraste, foco, Esc, movimento reduzido, avisos anunciados |
 | F1 Diferença no cartão | feito | Chat e Mini App, com cores e segredos mascarados |

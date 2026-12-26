@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Installs on systems that block system `pip`** (own virtual environment), and reads the macOS credential.
 - **Manual and configuration reference in English,** and a table of what each failure does.
 - **The approval card shows what an edit changes,** in the chat and, in colour, in the Mini App.
+- **The Actions tab shows how many requests wait for you.**
 - **Deny sits next to Allow** and needs no confirmation; after a decision the Mini App shows the next requests.
 - **Installation backups, logs and telemetry have a size limit.**
 - **`explain` says what each autonomous mode does;** `decisions` works without `GATEKEEPER_TRACE`.
