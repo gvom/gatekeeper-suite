@@ -4110,7 +4110,7 @@ print()
 print("── AskUserQuestion: answers, acentos, manifesto ──")
 import shutil as _shutil, tempfile as _tmpq
 
-_tmp_q = _tmpq.mkdtemp(prefix="gk-q-")
+_tmp_q = _os.path.realpath(_tmpq.mkdtemp(prefix="gk-q-"))
 _cfg_ant = _os.environ.get("CLAUDE_CONFIG_DIR")
 _os.environ["CLAUDE_CONFIG_DIR"] = _tmp_q
 sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))

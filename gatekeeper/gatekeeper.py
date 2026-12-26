@@ -2747,9 +2747,13 @@ def _is_guard_state_path(value: str) -> bool:
     except Exception:
         return False
     config = _gatekeeper_config_dir()
-    if not expanded.lower().startswith(config.lower() + os.sep):
-        return False
-    relative = expanded[len(config) + 1:].replace("\\", "/").lower()
+    # `CLAUDE~1` (nome curto do Windows) e link simbolico levam ao mesmo arquivo: vale o destino real.
+    formas = ((expanded, config), (os.path.realpath(expanded), os.path.realpath(config)))
+    return any(_is_guard_state_relative(p[len(base) + 1:].replace("\\", "/").lower())
+               for p, base in formas if p.lower().startswith(base.lower() + os.sep))
+
+
+def _is_guard_state_relative(relative: str) -> bool:
     if relative.startswith("hooks/") or re.match(r"settings[^/]*\.json$", relative) is not None:
         return True
     # Rodada 12: a arvore instalada inteira (manifestos, modo do governor, codigo) e os

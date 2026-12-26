@@ -183,6 +183,33 @@ def test_o_arquivo_de_regras_e_estado_do_guardiao():
     assert guard_policy.is_state_relative("gatekeeper-suite/project-rules.json")
 
 
+def _apelido(pasta: Path, onde: Path) -> str:
+    """Outro nome da mesma pasta: o curto no Windows, um link simbólico nos outros sistemas."""
+    if os.name != "nt":
+        atalho = onde / "atalho"
+        atalho.symlink_to(pasta, target_is_directory=True)
+        return str(atalho)
+    import ctypes
+    curto = ctypes.create_unicode_buffer(600)
+    ctypes.windll.kernel32.GetShortPathNameW(str(pasta), curto, 600)
+    if "~" not in Path(curto.value).name:
+        pytest.skip("este disco não cria nomes curtos")
+    return curto.value
+
+
+@pytest.mark.parametrize("alvo", ["hooks/x.py", "settings.json", "gatekeeper-suite/project-rules.json"])
+def test_estado_do_guardiao_por_outro_nome_continua_protegido(tmp_path, monkeypatch, alvo):
+    pasta = tmp_path / "pasta de configuração"
+    (pasta / "hooks").mkdir(parents=True)
+    apelido = _apelido(pasta, tmp_path)
+    for config, usado in ((str(pasta), apelido), (apelido, str(pasta))):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", config)
+        caminho = os.path.join(usado, *alvo.split("/"))
+        assert gk._is_guard_state_path(caminho)
+        assert guard_policy.config_relative(caminho, config) == alvo
+        assert not gk._is_guard_state_path(os.path.join(usado, "notas.txt"))
+
+
 # ── rotas ────────────────────────────────────────────────────────────────────
 def test_rotas(tmp_path):
     pode = _grava(_evento(tmp_path), "deny")

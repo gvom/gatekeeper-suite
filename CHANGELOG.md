@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **The guard recognises its own files under any name of the folder:** the Windows short name (`CLAUDE~1`) and links
+  were not covered.
+- **On Windows, a usage limit reset is read in the time zone the message names,** not in the computer's.
 - **In legacy mode, a second session waiting for the phone could keep a request from ever arriving there.**
 - **Running the setup again and pressing Enter no longer replaces your settings** with the defaults, and the visual
   menu lets you choose which model is tried first.

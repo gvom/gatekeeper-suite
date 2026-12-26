@@ -86,9 +86,10 @@ def config_relative(value: str, config: str, cwd: str = "") -> Optional[str]:
         absoluto = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(texto)))
     except (OSError, ValueError):
         return None
-    base = os.path.normcase(os.path.abspath(config))
-    for forma in {absoluto, os.path.realpath(absoluto)}:
-        forma = os.path.normcase(forma)
+    # O destino real primeiro: `CLAUDE~1` (nome curto do Windows) e link levam ao mesmo arquivo.
+    for forma, base in ((os.path.realpath(absoluto), os.path.realpath(config)),
+                        (absoluto, os.path.abspath(config))):
+        forma, base = os.path.normcase(forma), os.path.normcase(base)
         if forma == base:
             return ""
         if forma.startswith(base + os.sep):

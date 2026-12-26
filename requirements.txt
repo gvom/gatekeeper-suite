@@ -6,3 +6,7 @@
 httpx>=0.24          # cliente HTTP do gatekeeper (backends LLM)
 bashlex>=0.18        # parsing de comandos Bash para análise de segurança
 json-repair>=0.25    # tolerância a JSON malformado retornado por LLMs
+
+# O Windows não traz a base de fusos horários: sem ela o Governor lê "resets 9pm (America/Sao_Paulo)" no
+# fuso do computador, que pode ser outro.
+tzdata; sys_platform == "win32"
