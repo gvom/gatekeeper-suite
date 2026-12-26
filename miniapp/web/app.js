@@ -340,7 +340,30 @@
     return !fixedApi && /\.trycloudflare\.com$/i.test(new URL(ctx.api).hostname) ? 'oldLink' : 'unreachable';
   }
 
+  // Na abertura, o primeiro GET da tela sai junto com o `whoami`, para o mesmo endereço, e a tela
+  // recebe essa resposta em vez de pedir de novo: uma ida e volta a menos pelo túnel.
+  var early = null;
+  function firstPath(ctx) {
+    var card = ctx.card && 'cards/' + encodeURIComponent(ctx.card);
+    return { home: 'dashboard', actions: 'pending', status: 'overview', config: 'config',
+             permission: card, question: card, plan: card, session_stopped: card,
+             live: ctx.session && 'live/' + encodeURIComponent(ctx.session) }[ctx.screen || 'home'] || '';
+  }
+  function startEarly(ctx) {
+    early = null;
+    var path = firstPath(ctx);
+    if (typeof path !== 'string' || !path) return; // `screen` vem do endereço: pode ser qualquer nome
+    var pedido = api(ctx, 'GET', path);
+    pedido.catch(function () { /* quem usar a resposta trata a falha */ });
+    early = { path: path, promise: pedido };
+  }
+
   function api(ctx, method, path, body) {
+    if (early && method === 'GET' && early.path === path) {
+      var pronto = early.promise;
+      early = null;
+      return pronto;
+    }
     var headers = { 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
     var ctl = new AbortController();
     var opts = { method: method, headers: headers, cache: 'no-store', signal: ctl.signal };
@@ -1089,6 +1112,7 @@
     var vazio = emptyState(h, L.emptyActions, L.emptyActionsHint);
     var img = document.createElement('img');
     img.src = 'empty.svg';
+    img.width = 180; img.height = 199; // reserva o espaço: o texto não pula quando a imagem chega
     img.alt = '';
     img.setAttribute('aria-hidden', 'true');
     vazio.insertBefore(img, vazio.firstChild);
@@ -1368,7 +1392,9 @@
     var ctx = parseHash();
     if (fixedApi) ctx.api = fixedApi;
     if (!apiOk(ctx.api)) { showFallback(L.badApi); return; }
-    api(ctx, 'GET', 'whoami').then(function (who) {
+    var quem = api(ctx, 'GET', 'whoami');
+    startEarly(ctx);
+    quem.then(function (who) {
       if (!who || who.ok !== true) throw apiError('server', 'whoami', 'whoami');
       try { if (who.language) window.localStorage.setItem('gk-lang', who.language); } catch (e) { /* opcional */ }
       if (who.protocol_version !== PROTOCOL_VERSION) { showFallback(L.proto); return; }
@@ -1381,7 +1407,8 @@
       // em vez do antigo texto morto "Mini App conectada.".
       if (!ctx.screen) ctx.screen = 'home';
       renderScreen(ctx);
-    }).catch(function (erro) { showFallback(erro, boot); });
+      early = null; // só vale para o primeiro desenho
+    }).catch(function (erro) { early = null; showFallback(erro, boot); });
   }
 
   window.addEventListener('online', retryNow);

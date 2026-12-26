@@ -57,9 +57,15 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Telegram no computador:** a barra de navegação alinha com o conteúdo, e os botões reagem ao mouse.
 - **(gate)** Conferir no celular, deitado, e no Telegram do computador.
 
+### Abertura mais rápida (auditoria de 26/12/2026)
+
+- **Primeira tela:** os dados saem junto com o `whoami`, para o mesmo endereço, e só são desenhados depois da conferência. O número de pedidos não muda. Com 300 ms simulados por ida e volta, a abertura foi de cerca de 640 ms para 330 ms.
+- **`empty.svg`:** mesmo desenho, com coordenadas arredondadas (svgo, precisão 0): de 139 KB para 38 KB; comprimido, de 45 para 12 KB. O espaço da imagem fica reservado.
+- **(gate)** Medir a abertura no celular, pelo túnel real.
+
 ## Testes
 
-`tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 
