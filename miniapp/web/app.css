@@ -346,17 +346,17 @@ pre.cmd { font-size: 12px; user-select: all; }
   border-radius: var(--radius-lg); padding: var(--space-3); margin-bottom: var(--space-2); }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
 .action-card-permission .action-icon { color: var(--warning); }
-.action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.action-texts { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
 .action-title { font-weight: 600; }
 .action-detail { font-size: var(--font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .action-time { color: var(--hint); font-size: var(--font-sm); }
 .action-time-short { color: var(--warning); font-weight: 600; }
-/* O desenho segue o de uma etiqueta; o alvo de toque chega a 44px pelo ::after. */
-button.chip-activity { position: relative; width: auto; min-height: 0; margin: 0; border: 0; cursor: pointer; }
-button.chip-activity::after { content: ''; position: absolute; inset: -10px 0; }
 .action-sub { color: var(--hint); font-size: var(--font-sm); }
 .action-open { color: var(--link); font-size: var(--font-sm); font-weight: 600; flex: 0 0 auto; }
-section.action-card { flex-wrap: wrap; }
+section.action-card, .action-card-permission, .action-card-question { flex-wrap: wrap; }
+.action-open-primary { flex: 1 0 100%; padding: 12px; border-radius: var(--radius-md);
+  background: var(--btn); color: var(--btn-fg); text-align: center; }
+.session-decide { margin: var(--space-1) 0 0; }
 .action-buttons { display: flex; gap: var(--space-2); flex: 1 0 100%; }
 .action-buttons button { flex: 1; margin: 0; padding: 10px 6px; }
 .action-buttons-plan { flex-wrap: wrap; }

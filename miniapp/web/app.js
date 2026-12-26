@@ -52,7 +52,7 @@
           waitingN: ' esperando você',
           stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
           stoppedWorking: 'Essa sessão já voltou a trabalhar.',
-          openDecision: 'Abrir', sessionUnknown: 'Sessão',
+          openDecision: 'Abrir', decide: 'Decidir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
@@ -114,7 +114,7 @@
           waitingN: ' waiting for you',
           stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
           stoppedWorking: 'That session is already working again.',
-          openDecision: 'Open', sessionUnknown: 'Session',
+          openDecision: 'Open', decide: 'Decide', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
           permDenyNote: 'Deny with a reason…', permTerminal: 'Decide in the terminal',
@@ -1034,7 +1034,7 @@
       botoes.push(b);
       barra.appendChild(b);
     }
-    botao('btn-primary', L.sugRun, function () {
+    botao('btn-secondary', L.sugRun, function () {
       tg.showConfirm(L.sugConfirm, function (ok) { if (ok) decidir('run'); });
     });
     if (!card.deferred) botao('btn-secondary', L.sugDefer, function () { decidir('defer'); });
@@ -1061,7 +1061,9 @@
     box.appendChild(textos);
     if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
-    box.appendChild(h.el('span', 'action-open', L.openDecision));
+    // O cartão inteiro é o botão; quem espera a decisão tem o mesmo peso do "Abrir plano".
+    box.appendChild(card.kind === 'session_stopped' ? h.el('span', 'action-open', L.openDecision)
+      : h.el('span', 'action-open-primary', L.decide));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
     return box;
   }
@@ -1104,7 +1106,7 @@
         window.GK_SYNC.reconcile(area, [{ key: 'vazio', build: function () { return emptyActions(h); } }]);
         return Promise.resolve();
       }
-      var porSessao = {}, ordem = [];
+      var porSessao = Object.create(null), ordem = [];
       byUrgency(cards).forEach(function (card) {
         var chave = card.sessionId || '';
         if (!(chave in porSessao)) { porSessao[chave] = []; ordem.push(chave); }

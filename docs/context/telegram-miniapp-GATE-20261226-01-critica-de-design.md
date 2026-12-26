@@ -27,9 +27,16 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Live:** mostra "Carregando…" até a primeira leitura; se ela falha, explica o motivo no lugar do texto.
 - **Títulos:** cada tela tem um título principal e níveis em ordem. Os títulos do plano continuam títulos para o leitor de tela, com o botão de anotar dentro. A tela de decisões passou a se chamar **Decisões e permissões**.
 
+### Hierarquia (auditoria de 26/12/2026)
+
+- **Início:** primeiro a sessão que espera você, depois a que parou sem terminar; as outras ficam na ordem em que vieram.
+- **Decidir:** a sessão que espera tem esse botão antes do modo. Com um pedido, abre o próprio pedido; com vários, ou se a consulta falhar, abre **Ações**. A etiqueta "Aguardando você" deixou de ser botão.
+- **Ações:** permissão e pergunta têm o mesmo destaque do plano. A sugestão perdeu o destaque.
+- **Pendente:** Ações ainda agrupa por sessão. Um pedido urgente pode ficar abaixo de outro menos urgente de uma sessão que já apareceu. Proposta: agrupar em "Esperando você", "Sessões paradas" e "Sugestões", com o nome da sessão em cada cartão. Mantive como está porque a trava negou a edição e pediu a decisão do dono.
+
 ## Testes
 
-`tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 
@@ -40,6 +47,7 @@ Os campos novos da API (`project`, `ts`, `title`, `unit`, `categoryLabels`) são
 - [x] Testes automáticos das telas e das rotas.
 - [x] Capturas em 390×844 das telas Permissão, Início, Plano, Configuração e Ações, com dados fictícios.
 - [ ] (gate) Decidir uma permissão de risco alto no celular e ver a confirmação e o resultado.
+- [ ] (gate) Tocar em **Decidir** no Início com um pedido aberto e cair direto nele.
 - [ ] (gate) Voltar pelo botão do Telegram, com e sem painel aberto.
 - [ ] (gate) Desligar a rede do computador e ver a faixa de conexão.
 - [ ] (gate) Digitar um comentário, fechar o painel e reabrir.

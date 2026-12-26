@@ -19,6 +19,7 @@
           completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
           unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
           sendNow: 'Enviar pedido', playHintBusy: 'A sessão está trabalhando: o texto entra no trabalho em andamento.',
+          decide: 'Decidir',
           history: 'Histórico de sessões', play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
           modeManual: 'Manual', modeAuto: 'Autônomo', modeTotal: 'Autônomo total',
@@ -65,6 +66,7 @@
           completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
           unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
           sendNow: 'Send request', playHintBusy: 'The session is working: the text joins the work in progress.',
+          decide: 'Decide',
           history: 'Session history', play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
           modeManual: 'Manual', modeAuto: 'Autonomous', modeTotal: 'Full autonomous',
@@ -221,9 +223,7 @@
     var texto = tipo === 'reset' ? L.waitingReset : (L[tipo] || L.unknown);
     var fim = tipo === 'idle' && OUTCOME[s.outcome];
     if (fim) { tipo = fim[0]; texto = L[fim[1]]; }
-    var espera = tipo === 'waiting' && s.activity === 'waiting';
-    var chip = h.el(espera ? 'button' : 'span', 'chip-activity chip-activity-' + tipo);
-    if (espera) { chip.type = 'button'; chip.onclick = function () { h.go('actions'); }; }
+    var chip = h.el('span', 'chip-activity chip-activity-' + tipo);
     chip.appendChild(h.el('span', 'dot'));
     chip.appendChild(document.createTextNode(texto));
     return chip;
@@ -540,6 +540,39 @@
     return linha;
   }
 
+  var DECIDE_SCREENS = ['permission', 'question', 'plan'];
+
+  // Um pedido só: abre direto nele. Vários, ou sem resposta: a lista de Ações, que já vem por prazo.
+  function decideButton(ctx, h, s) {
+    var b = h.el('button', 'btn-primary session-decide', L.decide + (s.pending > 1 ? ' (' + s.pending + ')' : ''));
+    b.type = 'button';
+    b.setAttribute('aria-label', b.textContent + ' · ' + sessionTitle(s));
+    b.onclick = function () {
+      b.disabled = true;
+      return h.api(ctx, 'GET', 'pending').catch(function () { return {}; }).then(function (r) {
+        if (!h.active()) return;
+        if (window.__gkSheetOpen) { b.disabled = false; return; }  // abriu um painel enquanto esperava
+        var meus = ((r && r.cards) || []).filter(function (c) {
+          return c.sessionId === s.sessionId && c.kind !== 'suggestion' && c.kind !== 'session_stopped';
+        });
+        if (meus.length === 1 && DECIDE_SCREENS.indexOf(meus[0].kind) >= 0) h.go(meus[0].kind, { card: meus[0].id });
+        else h.go('actions');
+      });
+    };
+    return b;
+  }
+
+  // Quem espera o dono, depois quem parou sem terminar; o resto fica na ordem em que veio.
+  function byAttention(sessoes) {
+    function peso(s) {
+      if (s.activity === 'waiting') return 0;
+      return s.activity === 'idle' && (s.outcome === 'needs_user' || s.outcome === 'incomplete') ? 1 : 2;
+    }
+    return sessoes.map(function (s, i) { return { s: s, i: i }; })
+      .sort(function (a, b) { return peso(a.s) - peso(b.s) || a.i - b.i; })
+      .map(function (x) { return x.s; });
+  }
+
   function sessionCard(ctx, h, s, refresh) {
     var card = h.el('div', 'card session-card');
     card.appendChild(sessionHead(h, s));
@@ -551,6 +584,7 @@
       card.appendChild(h.el('p', 'session-phase', L.missing + s.outcomePending.slice(0, 3).join('; ') + (resto > 0 ? ' (+' + resto + ')' : '')));
     }
     card.appendChild(sessionMeta(h, s));
+    if (s.activity === 'waiting') card.appendChild(decideButton(ctx, h, s));
     var controles = h.el('div', 'session-controls');
     controles.appendChild(modeControl(ctx, h, s, s.auto || { enabled: false, floor: 'balanced' }));
     card.appendChild(controles);
@@ -588,7 +622,7 @@
             janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
             return janelas;
           } }];
-      var sessoes = resp.sessions || [];
+      var sessoes = byAttention(resp.sessions || []);
       if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(h); } });
       sessoes.forEach(function (s) {
         itens.push({ key: 's-' + s.sessionId, data: sessionData(s), build: function () { return sessionCard(ctx, h, s, carregar); } });
