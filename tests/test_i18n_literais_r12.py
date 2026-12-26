@@ -25,7 +25,7 @@ PT = re.compile(
     r"liberad[ao]|pausa|aguardando|falhou|desligad[ao]|ligad[ao]|ultim[ao]|dono|erro|plano)\b", re.I)
 # Os próprios catálogos (bilíngues por construção) e padrões de segredo.
 FORA = {"i18n.py", "config_help.py", "config_help_en.py", "config_registry.py",
-        "config_registry_en.py", "secret_patterns.py"}
+        "config_registry_en.py", "config_titles.py", "secret_patterns.py"}
 LOGS = {"log", "_log", "debug", "info", "warning", "error", "exception", "compile", "add_argument"}
 TRADUTORES = {"tr", "_tr"}
 CATALOGOS_PT = {"_FALLBACK_PT"}  # espelho do catálogo, conferido chave a chave em test_i18n.py

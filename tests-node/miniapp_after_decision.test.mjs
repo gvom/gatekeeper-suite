@@ -19,6 +19,7 @@ async function abrir(pendentes) {
   })
   app.confirmacoes = 0
   app.tg.showConfirm = (_t, cb) => { app.confirmacoes += 1; cb(true) }
+  app.lerResultado = () => app.disparar(1500)
   await app.iniciar()
   return app
 }
@@ -28,6 +29,9 @@ test('Negar está ao lado de Permitir, sai sem confirmação e fecha quando era 
   app.botao(/^\s*Negar$/).onclick()
   await app.esperar()
   assert.equal(app.confirmacoes, 0)
+  assert.match(app.texto(), /Negado\./)
+  assert.equal(app.tg.fechado, false, 'dá tempo de ler o resultado')
+  await app.lerResultado()
   assert.equal(app.chamadas.find((c) => /cards-answer/.test(c.url)).body.decision, 'd')
   assert.equal(app.tg.fechado, true)
 })
@@ -45,6 +49,7 @@ test('sessão parada não segura a tela aberta', async () => {
   const app = await abrir([{ ...CARD, id: 'c3', kind: 'stopped' }])
   app.botao(/^\s*Negar$/).onclick()
   await app.esperar()
+  await app.lerResultado()
   assert.equal(app.tg.fechado, true)
 })
 

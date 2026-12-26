@@ -40,10 +40,12 @@ test('os componentes de app.js e screens_sessions.js convivem em GK_UI', () => {
   for (const nome of ['decisionControl', 'api', 'showToast', 'modeSelect', 'confirm']) assert.equal(typeof app.win.GK_UI[nome], 'function', nome)
 })
 
-test('aba Ações oferece Executar, Modificar e Abrir para o plano', async () => {
+test('aba Ações oferece Abrir, Executar e Pedir mudanças para o plano', async () => {
   const app = abrirMiniApp({ rota: backend(), hash: hash('actions') })
   await app.iniciar()
-  for (const re of [/Executar/, /Modificar/, /Abrir/]) assert.ok(app.botao(re), re + ' em ' + app.botoes().join('|'))
+  for (const re of [/Abrir plano/, /Executar/, /Pedir mudanças/]) assert.ok(app.botao(re), re + ' em ' + app.botoes().join('|'))
+  assert.equal(app.botao(/Abrir plano/).className, 'btn-primary', 'ler vem antes de executar')
+  assert.equal(app.botao(/Executar/).className, 'btn-secondary')
   await app.botao(/Executar/).onclick(); await app.esperar()
   const envio = app.chamadas.find((c) => c.method === 'POST')
   assert.match(envio.url, /cards-answer\/c1$/)
@@ -51,10 +53,10 @@ test('aba Ações oferece Executar, Modificar e Abrir para o plano', async () =>
   assert.equal(app.tg.fechado, false, 'Ações continua aberta para os outros pedidos')
 })
 
-test('Modificar em Ações abre a tela do plano', async () => {
+test('Pedir mudanças em Ações abre a tela do plano', async () => {
   const app = abrirMiniApp({ rota: backend(), hash: hash('actions') })
   await app.iniciar()
-  await app.botao(/Modificar/).onclick(); await app.esperar()
+  await app.botao(/Pedir mudanças/).onclick(); await app.esperar()
   assert.ok(app.tela().querySelector('.plan-doc'))
   assert.equal(app.doc.activeElement, app.tela().querySelector('.general-box').querySelector('textarea'), 'já no campo do que mudar')
 })

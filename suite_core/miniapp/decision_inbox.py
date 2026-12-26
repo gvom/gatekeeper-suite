@@ -76,10 +76,23 @@ def _resumo(dados: dict) -> dict:
     return {campo: str(payload.get(campo) or "")[:120] for campo in ("tool", "tier", "detail")}
 
 
+LABEL_MAX = 160
+
+
 def _rotulo(dados: dict) -> str:
-    """Nome do arquivo do plano: distingue dois planos da mesma sessao sem expor o texto."""
-    caminho = str((dados.get("payload") or {}).get("plan_file_path") or "")
-    return re.split(r"[\\/]", caminho)[-1][:80]
+    """O que distingue o pedido na lista: a pergunta, o motivo da parada ou o arquivo do plano."""
+    payload = dados.get("payload") or {}
+    if dados.get("kind") == "question":
+        perguntas = payload.get("questions")
+        primeira = perguntas[0] if isinstance(perguntas, list) and perguntas else {}
+        texto = primeira.get("question") if isinstance(primeira, dict) else ""
+    elif dados.get("kind") == "session_stopped":
+        texto = payload.get("reason")
+    else:
+        return re.split(r"[\\/]", str(payload.get("plan_file_path") or ""))[-1][:80]
+    from ..redaction import redact_value
+    # Mascara antes de cortar: um segredo partido no corte deixaria de ser reconhecido.
+    return " ".join(redact_value(str(texto or "")[:4000]).split())[:LABEL_MAX]
 
 
 def input_hash(entrada: object) -> str:

@@ -150,7 +150,7 @@ A pausa por uso acaba na hora. O risco: o Claude Code pode parar no meio da tare
 
 ### Quero duas sessões trabalhando juntas
 
-Vincule na Mini App (cartão da sessão, **Vincular**) ou no terminal:
+Vincule na Mini App (cartão da sessão, **Mais**, **Vincular**) ou no terminal:
 
 ```bash
 gatekeeper-suite sessions

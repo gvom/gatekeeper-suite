@@ -150,7 +150,7 @@ Usage pauses end right away. The risk: Claude Code may stop mid-task when the li
 
 ### I want two sessions working together
 
-Link them in the Mini App (session card, **Link**) or in the terminal:
+Link them in the Mini App (session card, **More**, **Link**) or in the terminal:
 
 ```bash
 gatekeeper-suite sessions

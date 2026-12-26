@@ -14,7 +14,7 @@
           rememberQ: 'Permitir sempre este comando, exatamente igual, nesta pasta, por {d} dias? Se o comando ou um arquivo citado mudar, volto a perguntar.',
           rules: 'Permissões lembradas', until: 'até ', revoke: 'Voltar a perguntar', revoked: 'Volto a perguntar por este comando.',
           no_decision: 'Esta decisão já saiu do registro.', no_rule: 'Esta permissão já tinha acabado.',
-          not_rememberable: 'Este comando sempre pergunta.', old: 'Este computador ainda não tem esta tela. Reinstale a suíte nele.', fail: 'Não deu certo agora.' },
+          not_rememberable: 'Este comando sempre pergunta.', old: 'Este computador ainda não tem esta tela. Reinstale a suíte nele.' },
     en: { title: 'Recent decisions', blocked: 'Interrupted you', all: 'All', none: 'Nothing interrupted you today or yesterday.', noneAll: 'No decision today or yesterday.',
           d_allow: 'Allowed', d_deny: 'Denied', d_ask: 'Asked', why: 'Reason',
           wrongBlock: 'Wrong block', wrongAllow: 'Should not have been allowed', unmark: 'Undo mark', marked: 'Marked as wrong',
@@ -23,7 +23,7 @@
           rememberQ: 'Always allow this command, exactly as it is, in this folder, for {d} days? If the command or a file it names changes, I ask again.',
           rules: 'Remembered permissions', until: 'until ', revoke: 'Ask again', revoked: 'I will ask about this command again.',
           no_decision: 'This decision is no longer in the log.', no_rule: 'This permission had already ended.',
-          not_rememberable: 'This command always asks.', old: 'This computer does not have this screen yet. Reinstall the suite there.', fail: 'Did not work now.' }
+          not_rememberable: 'This command always asks.', old: 'This computer does not have this screen yet. Reinstall the suite there.' }
   };
   var PT = String(window.GK_LANG || 'en').toLowerCase().indexOf('pt') === 0;
   var L = PT ? T.pt : T.en;
@@ -40,7 +40,7 @@
       return depois();
     }).catch(function (erro) {
       botao.disabled = false;
-      h.showToast(L[erro && erro.code] || L.fail, 'danger');
+      h.showToast(L[erro && erro.code] || window.GK_UI.failText(erro), 'danger');
     });
   }
 

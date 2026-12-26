@@ -67,8 +67,7 @@ test('editar de novo substitui, e voltar ao original desfaz', async () => {
 test('pedir mudanças leva a edição como texto', async () => {
   const app = await abrir()
   await editar(app, /Fazer A/, '- Fazer B.')
-  app.tela().querySelector('.decision-caret').onclick()
-  await app.botao(/^Pedir mudanças$/).onclick(); await app.esperar()
+  await app.botao(/^\s*Pedir mudanças$/).onclick(); await app.esperar()
   assert.match(envio(app).body.feedback, /Trocar isto[\s\S]*Fazer A[\s\S]*por[\s\S]*Fazer B/)
 })
 

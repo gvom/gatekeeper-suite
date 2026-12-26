@@ -146,6 +146,11 @@ def _category_label(categoria: str, lang: str) -> Tuple[str, str]:
     return icone, nomes.get(lang, categoria)
 
 
+def category_label(categoria: str, lang: str) -> str:
+    """Nome da categoria sem o emoji do chat: a Mini App usa o mesmo."""
+    return _category_label(categoria, lang)[1]
+
+
 def _short(key: str) -> str:
     """Rótulo curto e legível para botão. Telegram corta texto longo sem avisar."""
     nome = key.replace("GATEKEEPER_", "").replace("GOVERNOR_", "")

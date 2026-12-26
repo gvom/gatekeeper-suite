@@ -39,8 +39,13 @@ test('painel fecha com Esc', async () => {
   const app = abrirMiniApp({ rota: () => ({ status: 200, json: { ok: true, protocol_version: 1, api_url: '' } }) })
   await app.iniciar()
   const el = (tag, classe, texto) => { const n = app.doc.createElement(tag); if (classe) n.className = classe; if (texto) n.textContent = texto; return n }
-  app.win.GK_SHEET({ el }, 'Papéis', () => {})
+  const iconLabel = (tag, _icone, texto) => el(tag, null, texto)
+  const h = { el, iconLabel }
+  app.win.GK_SHEET(h, 'Papéis', () => {})
   assert.equal(app.win.__gkSheetOpen, true)
   app.doc.listeners.keydown.slice().forEach((f) => f({ key: 'Escape' }))
   assert.equal(app.win.__gkSheetOpen, false)
+  app.win.GK_SHEET(h, 'Papéis', () => {})
+  app.doc.querySelector('.sheet-close').onclick()
+  assert.equal(app.win.__gkSheetOpen, false, 'o botão Fechar também fecha')
 })

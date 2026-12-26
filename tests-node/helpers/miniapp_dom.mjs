@@ -39,7 +39,8 @@ class Node {
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); if (k === 'id') this.id = String(v) }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null }
   removeAttribute(k) { delete this.attrs[k] }
-  addEventListener() {}
+  addEventListener(n, fn) { (this.ouvintes ||= {})[n] = [...(this.ouvintes[n] || []), fn] }
+  digitar(texto) { this.value = texto; (this.ouvintes?.input || []).forEach((f) => f({ target: this })); if (this.oninput) this.oninput() }
   focus() { this.doc.activeElement = this } blur() { if (this.doc.activeElement === this) this.doc.activeElement = null }
   scrollIntoView() {}
   contains(n) { return n === this || this.childNodes.some((c) => c.contains && c.contains(n)) }
@@ -85,7 +86,7 @@ export function abrirMiniApp({ rota, hash = '#screen=home&api=https%3A%2F%2Fx-y.
     ready() {}, expand() {}, close() { tg.fechado = true }, fechado: false,
     showConfirm: (_t, cb) => cb(true), HapticFeedback: { notificationOccurred() {}, impactOccurred() {}, selectionChanged() {} },
     MainButton: { show() {}, hide() {}, setText() {}, onClick() {}, offClick() {}, enable() {}, disable() {}, showProgress() {}, hideProgress() {}, setParams() {} },
-    BackButton: { show() {}, hide() {}, onClick() {}, offClick() {} }, onEvent() {}, offEvent() {} }
+    BackButton: { visivel: false, show() { this.visivel = true }, hide() { this.visivel = false }, onClick(f) { this.tocar = f }, offClick() {} }, onEvent() {}, offEvent() {} }
   const winListeners = {}
   const win = {
     document: doc, location: { hash, origin: 'https://dono.github.io', href: 'https://dono.github.io/' + hash },

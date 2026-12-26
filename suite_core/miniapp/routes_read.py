@@ -33,6 +33,8 @@ def config_handler(verified, corpo: dict) -> Tuple[int, dict]:
     from .. import config_groups as grupos
     from .. import config_registry as reg
     from ..config_help import help_for
+    from ..config_titles import title_for, unit_for
+    from governor.config_ui import category_label
     idioma = _lang()
     itens = []
     for linha in reg.snapshot():
@@ -43,6 +45,8 @@ def config_handler(verified, corpo: dict) -> Tuple[int, dict]:
         descricao = reg.describe(setting.key, idioma)
         item = dict(linha)
         item["description"] = descricao
+        item["title"] = title_for(setting.key, lang=idioma)
+        item["unit"] = unit_for(setting.key)
         item["group"] = grupo
         item["groupLabel"] = grupos.path_label(grupo, lang=idioma) if grupo else ""
         item["help"] = help_for(setting.key, fallback=descricao, lang=idioma)
@@ -52,6 +56,7 @@ def config_handler(verified, corpo: dict) -> Tuple[int, dict]:
         "ok": True,
         "lang": idioma,
         "categories": reg.categories(),
+        "categoryLabels": {c: category_label(c, idioma) for c in reg.categories()},
         "essentials": [s.key for s in reg.essentials(remote_only=True)],
         "settings": itens,
     }

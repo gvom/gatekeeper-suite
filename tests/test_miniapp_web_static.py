@@ -135,14 +135,14 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("h.poll(5000, carregar)", sessoes)
         self.assertNotIn("h.every(", sessoes)
         # Ligar o live redesenha a barra do card na hora; checkbox em foco nao trava a home.
-        self.assertIn("card.replaceChild(nova, acoes)", sessoes)
+        self.assertIn("caixa.replaceChild(nova, acoes)", sessoes)
         self.assertIn("foco.type === 'checkbox'", sessoes)
         # Decisao: controle compartilhado com a home; sem botoes subir/descer.
         self.assertIn("window.GK_UI", sessoes)
         self.assertNotIn("permFloorUp", js)
         self.assertNotIn("sendState('U')", js)
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=44", html)
+        self.assertIn("app.js?v=45", html)
 
     def test_tres_modos_num_controle_so(self):
         # GATE-20261104-03: Manual / Autonomo / Autonomo total no lugar de liga/desliga + piso.
@@ -176,9 +176,9 @@ class WebStaticTests(unittest.TestCase):
         self.assertIn("alvo.preview", q)                      # previa da opcao
         self.assertIn("function abas(", q)                    # uma pergunta por vez + abas
         self.assertIn("function revisao(", q)                 # revisao antes de enviar
-        self.assertIn("mb.offClick(aoTocar)", q)              # MainButton limpo ao sair
+        self.assertNotIn("MainButton", q)                     # um so "Enviar resposta"
         self.assertIn("onLeave:", js)
-        self.assertIn("q-send'", q)                          # envio sem depender do MainButton
+        self.assertIn("q-send'", q)                          # envio dentro da pagina
 
     def test_chips_de_backend_ativado_desativado_existem(self):
         # Rodada 6: GATEKEEPER_BACKEND_DISABLED ganha o mesmo componente de chips da Fase 15

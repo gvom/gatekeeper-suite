@@ -16,7 +16,7 @@
           edit: 'Alterar', send: 'Enviar resposta', missing: 'Sem resposta',
           answerAll: 'Responda todas as perguntas.', answered: 'Esta pergunta já foi respondida.',
           unavailable: 'Pergunta indisponível — responda pelo chat.',
-          note: 'Nota: ', preview: 'Prévia' },
+          note: 'Nota: ', preview: 'Prévia', sent: 'Resposta enviada.' },
     en: { title: 'Question', context: 'Session context', of: ' of ', pickOne: 'Pick one',
           pickMany: 'Pick one or more', other: 'Other…', otherPh: 'Type your answer',
           addNote: 'Add note', notePh: 'Note for Claude (optional)', back: 'Back',
@@ -24,7 +24,7 @@
           edit: 'Change', send: 'Send answer', missing: 'No answer',
           answerAll: 'Answer every question.', answered: 'This question was already answered.',
           unavailable: 'Question unavailable — answer in chat.',
-          note: 'Note: ', preview: 'Preview' }
+          note: 'Note: ', preview: 'Preview', sent: 'Answer sent.' }
   };
   var code = window.GK_LANG || 'en';
   var L = T[String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en'];
@@ -91,6 +91,7 @@
     t.rows = 3;
     t.maxLength = 2000;
     t.placeholder = dica;
+    t.setAttribute('aria-label', dica);
     t.value = valor;
     t.oninput = function () { aoMudar(t.value); };
     return t;
@@ -114,6 +115,7 @@
     card.appendChild(h.el('h2', 'q-title', q.question));
     var lista = h.el('div', 'q-options');
     lista.setAttribute('role', q.multiSelect ? 'group' : 'radiogroup');
+    lista.setAttribute('aria-label', q.question);
     (q.options || []).forEach(function (o, oi) {
       lista.appendChild(linhaOpcao(h, q, est.picks.indexOf(oi) >= 0, o.label, o.description,
         function () {
@@ -213,33 +215,19 @@
     var falta = -1;
     estados.forEach(function (est, qi) { if (falta < 0 && !respondida(est)) falta = qi; });
     if (falta >= 0) { h.showToast(L.answerAll, 'warning'); irPara(falta); return; }
-    var mb = tg && tg.MainButton;
-    if (botao) botao.disabled = true;
-    if (mb) mb.showProgress();
+    botao.disabled = true;
+    botao.textContent = h.L.sending;
     h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), corpoDaResposta(perguntas, estados))
       .then(function () {
         clearDraft(cardId);
         try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) { /* opcional */ }
-        return window.GK_UI.afterDecision(ctx);
+        return window.GK_UI.afterDecision(ctx, L.sent);
       })
       .catch(function (erro) {
+        botao.disabled = false;
+        botao.textContent = L.send;
         h.showToast(window.GK_UI.answerError(erro), 'danger');
-      })
-      .then(function () {
-        if (botao) botao.disabled = false;
-        if (mb) mb.hideProgress();
       });
-  }
-
-  // O MainButton do Telegram é global: sem limpar, ele ficava na home com o handler velho.
-  // Registra o handler UMA vez por tela; o redesenho só mostra/esconde.
-  function mainButton(h, aoTocar) {
-    var mb = tg && tg.MainButton;
-    if (!mb) return function () {};
-    mb.setText(L.send);
-    mb.onClick(aoTocar);
-    if (h.onLeave) h.onLeave(function () { mb.offClick(aoTocar); mb.hide(); });
-    return function (mostrar) { if (mostrar) mb.show(); else mb.hide(); };
   }
 
   function contexto(h, texto) {
@@ -251,7 +239,7 @@
   }
 
   function navegacao(h, vista, total, irPara, botaoEnviar) {
-    var barra = h.el('div', 'q-nav');
+    var barra = h.el('div', 'q-nav decision-fixed');
     if (vista.atual > 0 || vista.revisando) {
       var ant = h.iconLabel('button', 'back', L.back);
       ant.type = 'button';
@@ -279,9 +267,7 @@
     root.appendChild(area);
     var botaoEnviar = h.el('button', 'btn-primary q-send', L.send);
     botaoEnviar.type = 'button';
-    var aoEnviar = function () { enviar(ctx, h, cardId, perguntas, estados, irPara, botaoEnviar); };
-    botaoEnviar.onclick = aoEnviar;
-    var mostrarMain = mainButton(h, aoEnviar);
+    botaoEnviar.onclick = function () { enviar(ctx, h, cardId, perguntas, estados, irPara, botaoEnviar); };
     function irPara(indice) {
       vista.revisando = indice >= perguntas.length;
       vista.atual = Math.max(0, Math.min(indice, perguntas.length - 1));
@@ -301,7 +287,6 @@
       area.appendChild(vista.revisando ? revisao(h, perguntas, estados, irPara)
         : passo(h, perguntas[vista.atual], estados[vista.atual], desenhar, avancar));
       area.appendChild(navegacao(h, vista, perguntas.length, irPara, botaoEnviar));
-      mostrarMain(vista.revisando || perguntas.length === 1);
     }
     desenhar();
     area.addEventListener('input', function () { saveDraft(cardId, estados); });
@@ -318,8 +303,10 @@
       if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', json.state === 'expired' ? h.L.cardExpired : L.answered)); return; }
       var perguntas = (json.payload && json.payload.questions) || [];
       if (!perguntas.length) { root.appendChild(h.el('p', 'err', L.unavailable)); return; }
-      if (json.payload.context) root.appendChild(contexto(h, json.payload.context));
-      root.appendChild(window.GK_UI.cardTiming(h, json));
+      var ui = window.GK_UI;
+      [ui.originLine(h, json), json.payload.context ? contexto(h, json.payload.context) : null,
+       ui.cardTiming(h, json), ui.deadlineNote(h, json)]
+        .forEach(function (no) { if (no) root.appendChild(no); });
       var editando = montar(ctx, h, root, cardId, perguntas);
       window.GK_SYNC.watchCard(ctx, h, json, editando);
     }).catch(function (erro) {

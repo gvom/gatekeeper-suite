@@ -21,13 +21,13 @@
           errServer: 'O computador respondeu, mas houve um erro interno no Gatekeeper. Continuo tentando.',
           errAuth: 'O Gatekeeper não reconheceu este acesso ou o item não existe mais. Feche e abra pelo menu do bot.',
           errInternal: 'Erro interno nesta tela. A conexão está normal; tente de novo ou responda pelo chat.',
-          planExecute: 'Executar', planModify: 'Modificar', planSent: 'Plano aprovado para execução.',
+          planExecute: 'Executar', planModify: 'Pedir mudanças', planOpen: 'Abrir plano', planSent: 'Plano aprovado para execução.',
           planHasDraft: 'Você tem edições ou notas não enviadas neste plano. Revise e execute por aqui.',
           close: 'Fechar', badApi: 'Endereço do Gatekeeper inválido ou antigo. Abra pelo menu do bot.', notTelegram: 'Abra pelo Telegram.',
           home: 'Início', preparing: 'Tela em preparação — use o chat.',
           proto: 'Versão do app e do servidor não batem. Atualize.',
           status: 'Status', config: 'Configuração', plan: 'Plano', question: 'Pergunta', permission: 'Permissão',
-          back: 'Voltar', qSendFail: 'Não foi possível enviar (HTTP ',
+          back: 'Voltar',
           planConfirm: 'Confirmar:',
           permUnavailable: 'Pedido indisponível — decida pelo chat.', permAnswered: 'Este pedido já foi decidido.',
           permAllow: 'Permitir',
@@ -60,10 +60,21 @@
           cardExpired: 'O prazo deste pedido passou. Se ele ainda estiver aberto, responda no terminal.',
           cardDone: 'Este pedido já foi resolvido (no chat, no terminal ou em outro aparelho).',
           ageNow: 'agora', ageMin: 'há {n} min', ageHour: 'há {n} h', leftMin: 'responda em {n} min', leftNow: 'menos de 1 min para responder',
-          tier_low: 'risco baixo', tier_medium: 'risco médio', tier_high: 'risco alto', tier_critical: 'risco crítico',
+          tier_low: 'risco baixo', tier_medium: 'risco médio', tier_high: 'risco alto', tier_critical: 'risco crítico', tier_veto: 'risco máximo',
           delivered: 'A sessão recebeu a mensagem.',
           undelivered: 'A sessão não confirmou o recebimento. Confira no computador antes de reenviar: o texto ficou guardado aqui.',
-          moreOptions: 'Mais opções', sentNext: 'Enviado. Ainda há pedidos esperando você.' },
+          moreOptions: 'Mais opções', sentNext: 'Ainda há pedidos esperando você.',
+          sending: 'Enviando…', decidedAllow: 'Permitido.', decidedDeny: 'Negado.', decidedLocal: 'A decisão ficou no terminal.',
+          closing: 'O app fecha sozinho.', origin: 'Sessão ', noteLabel: 'Nota',
+          confirmAllow: 'Permitir {tool}{em}?', confirmRisky: '{risco}{em}.\n\n{cmd}\n\nPermitir mesmo assim?', confirmIn: ' em ',
+          afterDeadline: 'Se o prazo passar, a decisão fica no terminal do computador.',
+          connLost: 'Sem conexão com o computador. Dados de {h}.', connStale: 'Sem atualização agora. Dados de {h}.',
+          doOffline: 'Seu celular está sem internet. Tente de novo quando a conexão voltar.',
+          doUnreachable: 'Seu computador não respondeu. Nada foi confirmado: confira antes de repetir.',
+          doLimit: 'Muitos toques em pouco tempo. Espere alguns segundos e tente de novo.',
+          doConflict: 'A situação mudou no computador. Atualize a tela e tente de novo.',
+          doServer: 'O computador teve um erro interno. Tente de novo em instantes.',
+          doRefused: 'O computador recusou a ação (código {n}). Tente de novo.' },
     en: { connecting: 'Connecting…',
           errOffline: 'Your phone is offline. This screen comes back on its own when the connection returns.',
           errUnreachable: 'Your computer did not respond: it may be off, asleep or offline. I keep trying. Meanwhile, you can only answer in the terminal.',
@@ -72,13 +83,13 @@
           errServer: 'The computer responded, but Gatekeeper hit an internal error. I keep trying.',
           errAuth: 'Gatekeeper did not recognize this access, or the item no longer exists. Close and open from the bot menu.',
           errInternal: 'Internal error on this screen. The connection is fine; try again or answer in chat.',
-          planExecute: 'Execute', planModify: 'Modify', planSent: 'Plan approved for execution.',
+          planExecute: 'Execute', planModify: 'Request changes', planOpen: 'Open plan', planSent: 'Plan approved for execution.',
           planHasDraft: 'You have unsent edits or notes on this plan. Review and execute from here.',
           close: 'Close', badApi: 'Invalid or outdated Gatekeeper address. Open from the bot menu.', notTelegram: 'Open from Telegram.',
           home: 'Home', preparing: 'Screen in preparation — use chat.',
           proto: 'App and server versions differ. Update.',
           status: 'Status', config: 'Settings', plan: 'Plan', question: 'Question', permission: 'Permission',
-          back: 'Back', qSendFail: 'Could not send (HTTP ',
+          back: 'Back',
           planConfirm: 'Confirm:',
           permUnavailable: 'Request unavailable — decide in chat.', permAnswered: 'This request was already decided.',
           permAllow: 'Allow',
@@ -111,10 +122,21 @@
           cardExpired: 'The time to answer this request is over. If it is still open, answer in the terminal.',
           cardDone: 'This request was already resolved (in chat, in the terminal or on another device).',
           ageNow: 'just now', ageMin: '{n} min ago', ageHour: '{n} h ago', leftMin: 'answer within {n} min', leftNow: 'less than 1 min to answer',
-          tier_low: 'low risk', tier_medium: 'medium risk', tier_high: 'high risk', tier_critical: 'critical risk',
+          tier_low: 'low risk', tier_medium: 'medium risk', tier_high: 'high risk', tier_critical: 'critical risk', tier_veto: 'highest risk',
           delivered: 'The session received the message.',
           undelivered: 'The session did not confirm the message. Check the computer before sending again: the text was kept here.',
-          moreOptions: 'More options', sentNext: 'Sent. Other requests are still waiting for you.' }
+          moreOptions: 'More options', sentNext: 'Other requests are still waiting for you.',
+          sending: 'Sending…', decidedAllow: 'Allowed.', decidedDeny: 'Denied.', decidedLocal: 'The decision was left to the terminal.',
+          closing: 'The app closes on its own.', origin: 'Session ', noteLabel: 'Note',
+          confirmAllow: 'Allow {tool}{em}?', confirmRisky: '{risco}{em}.\n\n{cmd}\n\nAllow anyway?', confirmIn: ' in ',
+          afterDeadline: 'If time runs out, the decision stays in the computer terminal.',
+          connLost: 'No connection to the computer. Data from {h}.', connStale: 'Not updating right now. Data from {h}.',
+          doOffline: 'Your phone is offline. Try again when the connection returns.',
+          doUnreachable: 'Your computer did not respond. Nothing was confirmed: check before repeating.',
+          doLimit: 'Too many taps in a short time. Wait a few seconds and try again.',
+          doConflict: 'Things changed on the computer. Refresh the screen and try again.',
+          doServer: 'The computer hit an internal error. Try again in a moment.',
+          doRefused: 'The computer refused the action (code {n}). Try again.' }
   };
 
   function lang() {
@@ -335,11 +357,36 @@
     }).then(function (json) {
       clearTimeout(prazo);
       if (retry.path === path) { retry.path = ''; retry.count = 0; }
+      lastOkAt = new Date();
+      hideStale();
       return json;
     }, function (erro) {
       clearTimeout(prazo);
       throw erro && erro.kind ? erro : apiError(networkKind(ctx), 'network', path);
     });
+  }
+
+  // Tela aberta que parou de atualizar parece atual: a faixa diz de quando são os dados.
+  var lastOkAt = null;
+  var LOST_KINDS = { offline: 1, unreachable: 1, oldLink: 1 };
+  function hideStale() {
+    var no = document.getElementById('stale');
+    if (no) no.hidden = true;
+  }
+  function showStale(erro) {
+    if (!lastOkAt) return;
+    var no = document.getElementById('stale');
+    if (!no) {
+      no = el('p', 'stale');
+      no.id = 'stale';
+      no.setAttribute('role', 'status');
+      document.body.insertBefore(no, screenNode());
+    }
+    var kind = (erro && erro.kind) || '';
+    var hora = lastOkAt.toLocaleTimeString(lang() === 'pt' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+    var texto = kind === 'expired' ? L.sessionExpired : (LOST_KINDS[kind] ? L.connLost : L.connStale).replace('{h}', hora);
+    if (no.textContent !== texto) no.textContent = texto;
+    no.hidden = false;
   }
 
   // Falha passageira tenta de novo sozinha, com espera crescente; a volta da rede ou da tela
@@ -371,11 +418,14 @@
   // defeito da própria tela, e dizer "sem conexão" mandaria o dono procurar no lugar errado.
   function showFallback(erro, tentarDeNovo) {
     cancelRetry();
+    hideStale();  // a tela inteira já é o aviso
     var s = screenNode(); clear(s);
     // Sem as abas, uma tela contextual que falhou só saía fechando o app.
     if (currentCtx && NAV_SCREENS.indexOf(currentCtx.screen) === -1) s.appendChild(backLink(currentCtx));
     var kind = (erro && erro.kind) || '';
-    s.appendChild(el('p', 'err', typeof erro === 'string' ? erro : L[ERROR_TEXT[kind] || 'errInternal']));
+    var aviso = el('p', 'err', typeof erro === 'string' ? erro : L[ERROR_TEXT[kind] || 'errInternal']);
+    aviso.setAttribute('role', 'alert');
+    s.appendChild(aviso);
     if (typeof tentarDeNovo === 'function' && kind !== 'expired') {
       var tentar = function () {
         cancelRetry();
@@ -393,16 +443,27 @@
     btn.onclick = function () { if (tg) tg.close(); };
   }
 
+  // Uma ação do dono que falhou. As frases de `ERROR_TEXT` prometem nova tentativa sozinha, e uma
+  // ação nunca é repetida sem ele.
+  var ACTION_TEXT = { offline: 'doOffline', unreachable: 'doUnreachable', oldLink: 'doUnreachable', limit: 'doLimit',
+                      auth: 'errAuth', expired: 'sessionExpired' };
+  function failText(erro) {
+    var kind = (erro && erro.kind) || '';
+    if (ACTION_TEXT[kind]) return L[ACTION_TEXT[kind]];
+    var status = Number(String((erro && erro.message) || '').replace('http_', ''));
+    if (!status) return L.errInternal;
+    if (status === 409) return L.doConflict;
+    return status >= 500 ? L.doServer : L.doRefused.replace('{n}', status);
+  }
+
   // Por que o envio não valeu: um só mapa para todas as telas de decisão.
   function answerError(erro, proprios) {
     var codigo = (erro && erro.code) || '';
-    var status = String((erro && erro.message) || '').replace('http_', '');
     var motivos = { expired: L.cardExpired, not_open: L.cardDone, no_card: L.cardDone };
     if (proprios && proprios[codigo]) return proprios[codigo];
     if (motivos[codigo]) return motivos[codigo];
-    if (status === '409') return L.cardDone;
-    if (status === 'network' || (erro && erro.kind === 'expired')) return L[ERROR_TEXT[erro.kind]];
-    return L.qSendFail + status + ').';
+    if (erro && erro.message === 'http_409') return L.cardDone;
+    return failText(erro);
   }
 
   // Recibo do que foi mandado à sessão: vale mesmo depois de trocar de tela. O texto de um envio
@@ -423,6 +484,48 @@
       }).catch(function () { falhas += 1; if (falhas < 5) setTimeout(consultar, 8000); });
     }
     setTimeout(consultar, 4000);
+  }
+
+  // Rascunho de um campo: trocar de tela ou fechar o painel não perde o que foi digitado.
+  var drafts = {};
+  function dropDraft(chave) {
+    delete drafts[chave];
+    try { window.sessionStorage.removeItem('gk-txt-' + chave); } catch (e) { /* opcional */ }
+  }
+  function keepDraft(campo, chave) {
+    var guardado = drafts[chave];
+    try { if (guardado === undefined) guardado = window.sessionStorage.getItem('gk-txt-' + chave); } catch (e) { /* opcional */ }
+    if (guardado) campo.value = guardado;
+    campo.addEventListener('input', function () {
+      if (!campo.value) { dropDraft(chave); return; }
+      drafts[chave] = campo.value;
+      try { window.sessionStorage.setItem('gk-txt-' + chave, campo.value); } catch (e) { /* opcional */ }
+    });
+  }
+
+  // Elemento que não é <button> mas age como um: toque, Enter e Espaço.
+  function asButton(no, acao) {
+    no.setAttribute('role', 'button');
+    no.tabIndex = 0;
+    no.onclick = acao;
+    no.onkeydown = function (ev) {
+      if (ev.target !== no || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+      ev.preventDefault();
+      acao(ev);
+    };
+    return no;
+  }
+
+  // De onde vem o pedido. PC antigo não manda o projeto: fica o começo do id da sessão.
+  function originLine(h, card) {
+    var sid = String(card.sessionId || '').slice(0, 8);
+    var texto = card.project ? card.project + (sid ? ' · ' + sid : '') : sid ? L.origin + sid : '';
+    return texto ? h.el('p', 'card-origin', texto) : null;
+  }
+
+  // Só para pedido que volta ao terminal; o plano segue outro caminho.
+  function deadlineNote(h, card) {
+    return card.deadline ? h.el('p', 'muted small', L.afterDeadline) : null;
   }
 
   function ageText(ts) {
@@ -454,12 +557,8 @@
   // Registro de telas: plano 01 Task 10 preenche status/config; plano 02 preenche plan/question/permission.
   //
   // Fase 4 do redesign: regra fixada pra qualquer tela nova nao misturar por acidente —
-  //   `tg.MainButton` (area fixa nativa do Telegram, sempre visivel embaixo): reservado pra UMA
-  //   acao so por tela (hoje: `question`, "Enviar resposta" — sempre a mesma acao, decide tudo
-  //   de uma vez).
-  //   Botoes inline (`bar.appendChild(b)`, dentro do conteudo da tela): reservados pra decisao
-  //   com MULTIPLAS opcoes terminais (hoje: `plan` — Execute/Modify/AutoReview; `permission` —
-  //   Allow/Deny/Local). Nunca as duas formas pro MESMO fluxo de decisao na mesma tela.
+  //   toda decisao usa botoes dentro da pagina. `tg.MainButton` fica de fora: na pergunta ele
+  //   repetia "Enviar resposta" logo abaixo do botao da propria tela.
   var SCREENS = {};
   window.GK_SCREENS = SCREENS;
 
@@ -483,13 +582,18 @@
   // Rodada 10 (plannotator, PermissionCard): rótulo, ferramenta e risco como chips, motivo em
   // texto corrido e o comando em monoespaçado quebrável.
   var EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+  function riskText(tier) {
+    var texto = L['tier_' + tier] || (tier ? L.permRisk + tier : '');
+    return texto.charAt(0).toUpperCase() + texto.slice(1);
+  }
+
   function permissionHeader(h, payload) {
     var card = h.el('section', 'perm-card');
     card.appendChild(iconLabel('p', 'alert-triangle', L.permRequest)).className = 'perm-label';
     var chips = h.el('div', 'perm-chips');
     chips.appendChild(h.el('span', 'perm-chip', payload.tool || '?'));
     var risco = String(payload.tier || '');
-    chips.appendChild(h.el('span', 'perm-chip perm-risk-' + risco, L.permRisk + risco));
+    if (risco) chips.appendChild(h.el('span', 'perm-chip perm-risk-' + risco, riskText(risco)));
     card.appendChild(chips);
     if (payload.reason) card.appendChild(h.el('p', 'perm-reason', payload.reason));
     var texto = h.el('pre', 'perm-command', EDIT_TOOLS.indexOf(payload.tool) < 0 ? payload.text || '' : '');
@@ -502,9 +606,18 @@
 
   // Rodada 10 (plannotator, DecisionControl): ação primária à esquerda + seta que abre um menu;
   // escolher "com nota" transforma o MESMO elemento no compositor da nota. `itens` =
-  // [{code, label, note, tone}]; `enviar(code, nota)` devolve Promise.
-  function decisionControl(h, primario, itens, enviar, secundario) {
+  // [{code, label, note, tone}]; `enviar(code, nota, ocupar)` devolve Promise e chama `ocupar(true)`
+  // quando o envio começa de fato (depois da confirmação). `chave` guarda o rascunho da nota.
+  function decisionControl(h, primario, itens, mandar, secundario, chave) {
     var caixa = h.el('div', 'decision');
+    var enviar = function (code, nota) { return mandar(code, nota, ocupar); };
+    function ocupar(sim) {
+      Array.prototype.forEach.call(caixa.querySelectorAll('button'), function (b) { b.disabled = sim; });
+      clear(principal);
+      if (sim) { principal.appendChild(document.createTextNode(L.sending)); return; }
+      principal.appendChild(icon('check'));
+      principal.appendChild(document.createTextNode(' ' + primario.label));
+    }
     var linha = h.el('div', 'decision-split');
     var principal = iconLabel('button', 'check', primario.label);
     principal.type = 'button';
@@ -516,24 +629,24 @@
     seta.appendChild(icon('chevron-down'));
     // Negar é tão alcançável quanto permitir, e sem confirmação: negar por engano não executa nada.
     if (secundario) {
-      var negar = iconLabel('button', 'x', secundario.label);
+      var negar = iconLabel('button', secundario.icon || 'x', secundario.label);
       negar.type = 'button';
       negar.className = 'decision-deny tone-' + secundario.tone;
-      negar.onclick = function () { enviar(secundario.code, ''); };
+      negar.onclick = function () { return enviar(secundario.code, ''); };
       linha.appendChild(negar);
     }
     linha.appendChild(principal);
-    linha.appendChild(seta);
+    if (itens.length) linha.appendChild(seta); else principal.classList.add('decision-alone');
     caixa.appendChild(linha);
     var painel = h.el('div', 'decision-panel');
     painel.hidden = true;
     caixa.appendChild(painel);
-    principal.onclick = function () { enviar(primario.code, ''); };
-    seta.onclick = function () { painel.hidden = !painel.hidden; if (!painel.hidden) decisionMenu(h, painel, itens, enviar); };
+    principal.onclick = function () { return enviar(primario.code, ''); };
+    seta.onclick = function () { painel.hidden = !painel.hidden; if (!painel.hidden) decisionMenu(h, painel, itens, enviar, chave); };
     return caixa;
   }
 
-  function decisionMenu(h, painel, itens, enviar) {
+  function decisionMenu(h, painel, itens, enviar, chave) {
     clear(painel);
     itens.forEach(function (item) {
       var b = h.el('button', 'decision-item tone-text-' + (item.tone || 'neutral'));
@@ -541,30 +654,34 @@
       b.appendChild(h.el('span', 'decision-item-label', item.label));
       if (item.sub) b.appendChild(h.el('span', 'decision-item-sub', item.sub));
       b.onclick = function () {
-        if (item.note) decisionComposer(h, painel, itens, item, enviar);
-        else enviar(item.code, '');
+        if (item.note) decisionComposer(h, painel, itens, item, enviar, chave);
+        else return enviar(item.code, '');
+        return undefined;
       };
       painel.appendChild(b);
     });
   }
 
   // O compositor ocupa o lugar do menu. Nota vazia não envia: devolve o foco ao campo.
-  function decisionComposer(h, painel, itens, item, enviar) {
+  function decisionComposer(h, painel, itens, item, enviar, chave) {
     clear(painel);
-    painel.appendChild(h.el('p', 'decision-composer-title', L.permNoteFor + item.label.replace('…', '')));
+    var titulo = L.permNoteFor + item.label.replace('…', '');
+    painel.appendChild(h.el('p', 'decision-composer-title', titulo));
     var nota = document.createElement('textarea');
+    nota.setAttribute('aria-label', titulo);
+    if (chave) keepDraft(nota, chave + '-' + item.code);
     nota.maxLength = 4000;
     nota.rows = 3;
     painel.appendChild(nota);
     var barra = h.el('div', 'decision-composer-actions');
     var voltar = h.el('button', 'btn-secondary', L.backToMenu);
     voltar.type = 'button';
-    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar); };
+    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar, chave); };
     var ir = h.el('button', 'btn-primary', L.send);
     ir.type = 'button';
     ir.onclick = function () {
-      if (!nota.value.trim()) { nota.focus(); return; }
-      enviar(item.code, nota.value);
+      if (!nota.value.trim()) { nota.focus(); return undefined; }
+      return enviar(item.code, nota.value);
     };
     barra.appendChild(voltar);
     barra.appendChild(ir);
@@ -574,34 +691,74 @@
 
   // Permitir sem nota pede confirmação (toque acidental custa caro); com nota, o compositor já é
   // o gesto deliberado. A resposta segue pelo mesmo CAS do chat (`cards-answer`).
-  // Decisão enviada: havendo outro pedido esperando, mostra a lista; senão, fecha.
-  // Sessão parada e sugestão não seguram a tela: ficam na lista por horas.
-  function afterDecision(ctx) {
+  // Decisão enviada: mostra o que valeu. Havendo outro pedido esperando, vai para a lista; senão,
+  // fecha depois de dar tempo de ler. Sessão parada e sugestão não seguram a tela: ficam na lista
+  // por horas.
+  var RESULT_MS = 1500;
+  function showResult(texto) {
+    stopTimers();  // a consulta do pedido não pode trocar o resultado por "já foi decidido"
+    var s = screenNode();
+    clear(s);
+    var caixa = el('div', 'decision-result');
+    var titulo = iconLabel('h1', 'check', texto);
+    titulo.tabIndex = -1;
+    caixa.appendChild(titulo);
+    caixa.appendChild(el('p', 'muted', L.closing));
+    s.appendChild(caixa);
+    titulo.focus();
+  }
+  function afterDecision(ctx, texto) {
+    if (currentCtx !== ctx) { showToast(texto, 'success'); return Promise.resolve(); }  // já saiu daqui
+    showResult(texto);
+    var lido = new Promise(function (ok) { setTimeout(ok, RESULT_MS); });
     return api(ctx, 'GET', 'pending').then(function (r) {
       return ((r && r.cards) || []).some(function (c) {
         return c.id !== ctx.card && ['permission', 'question', 'plan'].indexOf(c.kind) >= 0;
       });
     }).catch(function () { return false; }).then(function (falta) {
-      if (!falta) { tg.close(); return; }
       if (currentCtx !== ctx) return;
+      if (!falta) { lido.then(function () { if (currentCtx === ctx) tg.close(); }); return; }
       renderScreen({ api: ctx.api, who: ctx.who, screen: 'actions', card: '', session: '' });
-      showToast(L.sentNext, 'success');
+      showToast(texto + ' ' + L.sentNext, 'success');
     });
   }
 
-  function permissionSend(ctx, cardId, rotulos) {
+  // O diálogo do Telegram recusa texto acima de 256 caracteres.
+  var CONFIRM_MAX = 256;
+  function permissionQuestion(card) {
+    var dados = card.payload || {};
+    var em = card.project ? L.confirmIn + String(card.project).slice(0, 40) : '';
+    var tool = String(dados.tool || '?').slice(0, 60);
+    if (['high', 'critical', 'veto'].indexOf(dados.tier) < 0) return L.confirmAllow.replace('{tool}', function () { return tool; }).replace('{em}', function () { return em; });
+    var moldura = L.confirmRisky.replace('{risco}', riskText(dados.tier)).replace('{em}', function () { return em; });
+    var cmd = tool + ': ' + String(dados.detail || dados.text || '').replace(/\s+/g, ' ').trim();
+    var cabe = CONFIRM_MAX - (moldura.length - '{cmd}'.length);
+    // `detail` chega cortado em 120 pelo computador: o "…" diz que há mais.
+    if (cmd.length > cabe) cmd = cmd.slice(0, cabe - 1) + '…';
+    else if (String(dados.detail || '').length >= 120 && cmd.length < cabe) cmd += '…';
+    return moldura.replace('{cmd}', function () { return cmd; });
+  }
+
+  var DECIDED = { a: 'decidedAllow', d: 'decidedDeny', l: 'decidedLocal' };
+  function permissionSend(ctx, card, rotulos) {
     var enviando = false;
-    return function enviar(code, nota) {
+    return function enviar(code, nota, ocupar) {
       if (enviando) return undefined;
       enviando = true;
       var pronto = nota || code === 'd' ? Promise.resolve(true) : new Promise(function (res) {
-        tg.showConfirm(L.planConfirm + ' ' + rotulos[code] + '?', res);
+        tg.showConfirm(code === 'a' ? permissionQuestion(card) : L.planConfirm + ' ' + rotulos[code] + '?', res);
       });
       return pronto.then(function (ok) {
-        if (!ok) return;
-        return api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(cardId), { decision: code, feedback: nota })
-          .then(function () { tg.HapticFeedback.notificationOccurred('success'); return afterDecision(ctx); })
+        if (!ok) return undefined;
+        ocupar(true);
+        return api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { decision: code, feedback: nota })
+          .then(function () {
+            dropDraft('nota-' + card.id + '-' + code);
+            tg.HapticFeedback.notificationOccurred('success');
+            return afterDecision(ctx, L[DECIDED[code]]);
+          })
           .catch(function (erro) {
+            ocupar(false);
             showToast(answerError(erro), 'danger');
           });
       }).then(function () { enviando = false; });
@@ -609,20 +766,24 @@
   }
 
   // Componentes compartilhados com screens_plan.js (mesmo controle de decisão nas duas telas).
-  window.GK_UI = { answerError: answerError, followDelivery: followDelivery, cardTiming: cardTiming,
+  window.GK_UI = { L: L, nativeBack: function () { nativeBack(); }, answerError: answerError, failText: failText, keepDraft: keepDraft, dropDraft: dropDraft,
+                   originLine: originLine, deadlineNote: deadlineNote, followDelivery: followDelivery, cardTiming: cardTiming,
                    unsentText: function (sid) { return unsentText[sid] || ''; }, decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
                    showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
-  function permissionDecision(ctx, h, cardId, opcoes) {
+  function permissionDecision(ctx, h, card) {
+    var opcoes = card.options || [];
     var rotulos = { a: L.permAllow, d: L.permDenyNow, l: L.permTerminal };
-    var enviar = permissionSend(ctx, cardId, rotulos);
+    var enviar = permissionSend(ctx, card, rotulos);
     var tem = function (c) { return opcoes.indexOf(c) >= 0; };
     var itens = [];
     if (tem('a')) itens.push({ code: 'a', label: L.permWithNote, note: true, tone: 'success' });
     if (tem('d')) itens.push({ code: 'd', label: L.permDenyNote, note: true, tone: 'danger' });
     if (tem('l')) itens.push({ code: 'l', label: L.permTerminal, tone: 'neutral' });
-    return decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar,
-      tem('d') ? { code: 'd', label: L.permDenyNow, tone: 'danger' } : null);
+    var barra = decisionControl(h, { code: 'a', label: L.permAllow, tone: 'success' }, itens, enviar,
+      tem('d') ? { code: 'd', label: L.permDenyNow, tone: 'danger' } : null, 'nota-' + card.id);
+    barra.classList.add('decision-fixed');  // comando longo não empurra os botões para fora da tela
+    return barra;
   }
 
   SCREENS.permission = function (ctx, root, h) {
@@ -655,11 +816,11 @@
           sel.disabled = true;
           api(ctx2, 'POST', 'sessions-auto/' + encodeURIComponent(sid), ui.modeBody(modo, estado))
             .then(function (r) { absorver(r && r.auto); aoAplicar((r && r.auto) || null); montar(); })
-            .catch(function () { sel.value = anterior; sel.disabled = false; showToast(L.permStateFail, 'danger'); });
+            .catch(function () { ui.setMode(sel, anterior); sel.disabled = false; showToast(L.permStateFail, 'danger'); });
         };
         var pergunta = ui.modeQuestion(anterior, modo);
         if (!pergunta) { aplicar(); return; }
-        ui.confirm(pergunta).then(function (ok) { if (ok) aplicar(); else sel.value = anterior; });
+        ui.confirm(pergunta).then(function (ok) { if (ok) aplicar(); else ui.setMode(sel, anterior); });
       }
       montar();
       api(ctx2, 'GET', 'sessions-auto/' + encodeURIComponent(sid))
@@ -673,9 +834,9 @@
       if (json.kind !== 'permission') { root.appendChild(h.el('p', 'err', L.permUnavailable)); return; }
       if (json.state !== 'open') { root.appendChild(h.el('p', 'muted', json.state === 'expired' ? L.cardExpired : L.permAnswered)); return; }
       var payload = json.payload || {};
-      root.appendChild(permissionHeader(h, payload));
-      root.appendChild(cardTiming(h, json));
-      root.appendChild(permissionDecision(ctx, h, cardId, json.options || []));
+      [originLine(h, json), permissionHeader(h, payload), cardTiming(h, json), deadlineNote(h, json),
+       permissionDecision(ctx, h, Object.assign({}, json, { id: cardId }))]
+        .forEach(function (no) { if (no) root.appendChild(no); });
       window.GK_SYNC.watchCard(ctx, h, json, function () { return window.GK_SYNC.hasDraft(root); });
 
       // Fase 2 do redesign de UX: paridade do modo autonomo (A/U/B/C do chat). Nao decide nada
@@ -701,7 +862,7 @@
         autoBtn.appendChild(icon(estado.enabled ? 'x' : 'play'));
         autoBtn.appendChild(document.createTextNode(' ' + (estado.enabled ? L.permAutoOff : L.permAutoOn)));
         floorLabel.textContent = estado.enabled && !modeBox ? L.permFloorNow + estado.floor : '';
-        if (modeBox) modeBox.querySelector('select').value = window.GK_UI.modeOf(estado);
+        if (modeBox) window.GK_UI.setMode(modeBox.querySelector('select'), window.GK_UI.modeOf(estado));
       }
       function setBusy(v) {
         autoBtn.disabled = v;
@@ -781,6 +942,7 @@
       campo.maxLength = 4000;
       campo.placeholder = L.stoppedText;
       campo.setAttribute('aria-label', L.stoppedText);
+      keepDraft(campo, 'parada-' + card.id);
       root.appendChild(campo);
       var barra = h.el('div', 'action-buttons');
       var continuar = h.el('button', 'btn-primary', L.stoppedGo);
@@ -789,6 +951,7 @@
         continuar.disabled = parar.disabled = true;
         h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: valor, text: valor === 'continue' ? campo.value : '' })
           .then(function (r) {
+            dropDraft('parada-' + card.id);
             followDelivery(ctx, card.sessionId, r, campo.value);
             showToast(valor === 'continue' ? L.stoppedSent : L.stoppedEnded, 'success');
             if (currentCtx === ctx) goBack(ctx);
@@ -821,7 +984,7 @@
       botao.disabled = false;
       // Edição ou nota guardada neste aparelho: executar daqui rodaria o plano sem ela.
       if (window.GK_UI.planDraftExists(dados.payload && dados.payload.hash)) { showToast(L.planHasDraft, 'warning'); abrir(); return; }
-      tg.showConfirm(L.planConfirm + ' ' + L.planExecute + '?', function (ok) {
+      tg.showConfirm(L.planConfirm + ' ' + L.planExecute + (card.label ? ' ' + card.label : '') + '?', function (ok) {
         if (!ok) return;
         botao.disabled = true;
         api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: 'execute', feedback: '' })
@@ -836,14 +999,15 @@
     var abrir = function (escrever) {
       renderScreen({ api: ctx.api, who: ctx.who, screen: 'plan', card: card.id, writeNote: escrever === true });
     };
-    var barra = h.el('div', 'action-buttons');
-    var executar = h.el('button', 'btn-primary', L.planExecute);
+    var barra = h.el('div', 'action-buttons action-buttons-plan');
+    var executar = h.el('button', 'btn-secondary', L.planExecute);
     executar.onclick = function () { return executePlan(ctx, card, executar, abrir); };
     var modificar = h.el('button', 'btn-secondary', L.planModify);
     modificar.onclick = function () { abrir(true); };  // já no campo do que mudar
-    var ver = h.el('button', 'btn-secondary', L.openDecision);
+    // Ler vem antes de executar: o plano inteiro só aparece na tela dele.
+    var ver = h.el('button', 'btn-primary', L.planOpen);
     ver.onclick = abrir;
-    [executar, modificar, ver].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
+    [ver, executar, modificar].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
     return barra;
   }
 
@@ -913,6 +1077,19 @@
     return vazio;
   }
 
+  // O que vence antes vem antes; sessão parada e sugestão não têm quem espere na outra ponta.
+  function byUrgency(cards) {
+    function peso(c) {
+      if (c.deferred) return 3;
+      if (c.kind === 'suggestion') return 2;
+      return c.kind === 'session_stopped' ? 1 : 0;
+    }
+    return cards.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) {
+      var prazo = (a.c.deadline || Infinity) === (b.c.deadline || Infinity) ? 0 : (a.c.deadline || Infinity) - (b.c.deadline || Infinity);
+      return peso(a.c) - peso(b.c) || prazo || a.i - b.i;
+    }).map(function (x) { return x.c; });
+  }
+
   SCREENS.actions = function (ctx, root, h) {
     var limpar = h.skeleton(root);
     var area = h.el('div');
@@ -928,7 +1105,7 @@
         return Promise.resolve();
       }
       var porSessao = {}, ordem = [];
-      cards.forEach(function (card) {
+      byUrgency(cards).forEach(function (card) {
         var chave = card.sessionId || '';
         if (!(chave in porSessao)) { porSessao[chave] = []; ordem.push(chave); }
         porSessao[chave].push(card);
@@ -1009,6 +1186,7 @@
       var btn = iconLabel('button', TAB_ICONS[name] || name, L[name] || name);
       btn.type = 'button';
       btn.className = 'tab' + (name === activeScreen ? ' tab-active' : '');
+      if (name === activeScreen) btn.setAttribute('aria-current', 'page');
       if (name === 'actions') { actionsTab = btn; showWaiting(); }
       btn.onclick = function () {
         if (name === activeScreen || !currentCtx) return;
@@ -1026,7 +1204,7 @@
     return { el: el, clear: clear, api: api, L: L, fallback: fallback, icon: icon,
              iconLabel: iconLabel, skeleton: skeleton, showToast: showToast, go: go,
              // Resposta lenta que chega depois da troca de tela não liga timer na tela nova.
-             active: ativa, svgEl: svgEl,
+             active: ativa, svgEl: svgEl, asButton: asButton,
              poll: function (ms, fn, opcoes) { if (ativa()) poll(ms, fn, opcoes); },
              onLeave: function (fn) { if (ativa()) screenCleanups.push(fn); },
              backLink: function () { return backLink(ctx); } };
@@ -1076,11 +1254,13 @@
     }
     function rodar() {
       if (meu !== screenToken) return;
+      var erro = null;
       if (document.hidden) { agendar(ms); return; }
       var p;
       try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
-      p.then(function (r) { falhas = 0; parou = r === false; }, function () { falhas += 1; avisarSeVencido(); })
-        .then(function () { agendar(falhas ? Math.min(ms * Math.pow(2, falhas), 30000) : ms); });
+      p.then(function (r) { falhas = 0; parou = r === false; }, function (e) { falhas += 1; erro = e; avisarSeVencido(); })
+        .then(function () {
+          if (falhas > 1 && meu === screenToken) showStale(erro); agendar(falhas ? Math.min(ms * Math.pow(2, falhas), 30000) : ms); });
     }
     if (opcoes && opcoes.immediate) rodar(); else agendar(ms);
   }
@@ -1101,8 +1281,23 @@
     renderScreen(antes);
   }
 
+  // No topo do Telegram, o Voltar nativo faz o mesmo que o da página; com painel aberto, fecha o painel.
+  // Aparece fora das abas e, em qualquer tela, enquanto houver painel aberto.
+  function nativeBack() {
+    var b = tg && tg.BackButton;
+    if (!b) return;
+    var mostrar = window.__gkSheetOpen || (currentCtx && NAV_SCREENS.indexOf(currentCtx.screen) === -1);
+    try { if (mostrar) b.show(); else b.hide(); } catch (e) { /* cliente antigo: fica o link da página */ }
+  }
+  function onNativeBack() {
+    if (window.__gkSheetOpen && window.GK_CLOSE_SHEET) { window.GK_CLOSE_SHEET(); return; }
+    if (currentCtx && NAV_SCREENS.indexOf(currentCtx.screen) === -1) goBack(currentCtx);
+  }
+
+  var rendered = false;
   function renderScreen(ctx) {
     stopTimers();
+    if (window.GK_CLOSE_SHEET) window.GK_CLOSE_SHEET();
     cancelRetry();
     document.getElementById('foot').hidden = true; // o rodapé é só das telas de falha
     // Uma aba é o começo do caminho; abrir de novo a mesma tela (nova tentativa) não conta.
@@ -1115,6 +1310,11 @@
     s.classList.add('fading');
     clear(s);
     renderTabs(ctx.screen);
+    nativeBack();
+    // O botão tocado sumiu com a tela: sem isto, teclado e leitor de tela voltavam ao topo da página.
+    s.setAttribute('aria-label', L[ctx.screen] || '');
+    if (rendered) s.focus({ preventScroll: true });
+    rendered = true;
     setBadge(L[ctx.screen] || '');
     // A aba Ações já lê a lista e atualiza o número; nas outras telas ele vem daqui.
     if (NAV_SCREENS.indexOf(ctx.screen) !== -1 && ctx.screen !== 'actions') {
@@ -1133,10 +1333,13 @@
     requestAnimationFrame(function () { s.classList.remove('fading'); });
   }
 
+  var bootDone = false;  // `boot` roda de novo a cada nova tentativa
   function boot() {
     if (!tg || !tg.initData) { showFallback(L.notTelegram); return; }
     tg.ready();
     try { tg.expand(); } catch (e) { /* opcional */ }
+    if (!bootDone && tg.BackButton) { try { tg.BackButton.onClick(onNativeBack); } catch (e) { /* cliente antigo */ } }
+    bootDone = true;
     var aviso = document.getElementById('loading');
     if (!aviso) { aviso = el('p'); aviso.id = 'loading'; screenNode().appendChild(aviso); }
     aviso.textContent = L.connecting;

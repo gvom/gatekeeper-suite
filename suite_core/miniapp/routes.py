@@ -7,6 +7,7 @@ Inbox (a partir da Task 7) e o laco do hook e quem consome.
 """
 from __future__ import annotations
 
+import re
 from typing import Tuple
 
 from .api_server import ROUTE_PREFIX
@@ -103,6 +104,19 @@ FEEDBACK_MAX = 4000
 PLAN_FEEDBACK_MAX = 12000  # leva as anotacoes exportadas; o mesmo teto em miniapp/web/screens_plan.js
 
 
+def _projeto(dados: dict) -> str:
+    """Pasta da sessao que pediu: com varias abertas, e o que evita aprovar no lugar errado."""
+    guardado = str((dados.get("payload") or {}).get("project") or "")
+    if guardado:
+        return guardado
+    from .. import session_registry
+    try:
+        viva = session_registry.find(str(dados.get("session_id") or ""))
+    except Exception:
+        return ""  # sem o nome, o card ainda precisa abrir para ser decidido
+    return re.split(r"[\\/]", viva.cwd.rstrip("/\\"))[-1] if viva else ""
+
+
 def card_get(verified, body: dict, card_id: str):
     from . import decision_inbox as inbox
     dados = inbox.read(card_id)
@@ -111,7 +125,8 @@ def card_get(verified, body: dict, card_id: str):
     return 200, {"ok": True, "id": dados["id"], "kind": dados.get("kind"), "payload": dados.get("payload") or {},
                  "options": dados.get("options") or [], "state": "expired" if inbox.expired(dados) else dados.get("state"),
                  "pending_state_action": dados.get("pending_state_action"),
-                 "deadline": inbox.deadline(dados),
+                 "deadline": inbox.deadline(dados), "ts": float(dados.get("ts") or 0.0),
+                 "project": _projeto(dados),
                  "sessionId": str(dados.get("session_id") or "")}
 
 

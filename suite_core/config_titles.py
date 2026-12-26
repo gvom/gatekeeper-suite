@@ -1,0 +1,200 @@
+"""Nome curto e unidade de cada configuração, para quem lê no celular.
+
+A chave (`GATEKEEPER_CB_RESET`) serve à linha de comando; na tela ela vira detalhe, abaixo do nome.
+Configuração nova sem nome aqui reprova em `tests/test_miniapp_context.py`.
+"""
+from __future__ import annotations
+
+from typing import Dict, Tuple
+
+TITLES: Dict[str, Tuple[str, str]] = {
+    # Interface e notificações
+    "GATEKEEPER_UI_LANGUAGE": ("Idioma", "Language"),
+    "GATEKEEPER_SUITE_DISABLED": ("Desligar a suíte inteira", "Turn the whole suite off"),
+    "GATEKEEPER_NOTIFY_PAUSE": ("Avisar ao pausar", "Notify on pause"),
+    "GATEKEEPER_NOTIFY_RESUME": ("Avisar ao retomar", "Notify on resume"),
+    "GATEKEEPER_NOTIFY_RECOVERY": ("Avisar sessão recuperável", "Notify recoverable session"),
+    "GATEKEEPER_NOTIFY_HEARTBEAT": ("Lembrar que segue em pausa", "Remind while paused"),
+    "GATEKEEPER_NOTIFY_COMPLETION": ("Avisar fim do trabalho", "Notify when work ends"),
+    "GATEKEEPER_NOTIFY_PLAN_READY": ("Avisar plano pronto", "Notify when a plan is ready"),
+    "GATEKEEPER_NOTIFY_QUIET_START": ("Início do silêncio (hora)", "Quiet hours start (hour)"),
+    "GATEKEEPER_NOTIFY_QUIET_END": ("Fim do silêncio (hora)", "Quiet hours end (hour)"),
+    "GATEKEEPER_QUESTION_CONTEXT_CHARS": ("Contexto junto da pergunta (caracteres)", "Context with a question (characters)"),
+    # Guardião
+    "GATEKEEPER_CONTENT_CHUNKING": ("Analisar conteúdo grande em partes", "Analyze large content in parts"),
+    "GATEKEEPER_CONTENT_CHUNK_BUDGET": ("Tamanho de cada parte (tokens)", "Size of each part (tokens)"),
+    "GATEKEEPER_CONTENT_OVERLAP_LINES": ("Linhas repetidas entre partes", "Lines repeated between parts"),
+    "GATEKEEPER_TIMEOUT": ("Tempo total da decisão", "Total decision time"),
+    "GATEKEEPER_AUTO_FLOOR": ("Modo autônomo padrão", "Default autonomous mode"),
+    "GATEKEEPER_FALLBACK": ("Decisão quando nada responde", "Decision when nothing answers"),
+    "GATEKEEPER_FAILOPEN_MAX_RISK": ("Risco liberado se a análise falhar", "Risk allowed if analysis fails"),
+    "GATEKEEPER_FAILOPEN_ALARM": ("Liberações por falha até o alarme", "Failure allowances before alarm"),
+    "GATEKEEPER_DENY_AUTO": ("Negar sozinho se há alternativa", "Deny alone when there is an option"),
+    "GATEKEEPER_PARANOID": ("Modo rigoroso", "Strict mode"),
+    "GATEKEEPER_DEEP_INSPECTION": ("Inspecionar edições a fundo", "Inspect edits in depth"),
+    "GATEKEEPER_SMART_REVIEW": ("Revisar edições suspeitas", "Review suspicious edits"),
+    "GATEKEEPER_SMART_REVIEW_TIERS": ("Quais edições revisar", "Which edits to review"),
+    "GATEKEEPER_SMART_REVIEW_TIMEOUT": ("Tempo da revisão de edições", "Edit review time"),
+    "GATEKEEPER_SMART_REVIEW_MAX_FILES": ("Arquivos lidos por revisão", "Files read per review"),
+    "GATEKEEPER_SMART_REVIEW_FILE_CHARS": ("Caracteres lidos por arquivo", "Characters read per file"),
+    "GATEKEEPER_CONFIDENCE_MIN": ("Confiança mínima para decidir", "Minimum confidence to decide"),
+    "GATEKEEPER_CONFIDENCE_MIN_DENY": ("Confiança mínima para negar", "Minimum confidence to deny"),
+    "GATEKEEPER_QUICK_SCORE_HIGH": ("Pontuação que vira risco alto", "Score that means high risk"),
+    "GATEKEEPER_THIRD_PARTY_MINIMAL": ("Mandar o mínimo a terceiros", "Send the minimum to third parties"),
+    "GATEKEEPER_CONTENT_ANALYSIS": ("Analisar conteúdo de scripts", "Analyze script content"),
+    "GATEKEEPER_CONTENT_TIMEOUT": ("Tempo da análise de conteúdo", "Content analysis time"),
+    "GATEKEEPER_EXTRACT_CONTEXT": ("Linhas ao redor do trecho de risco", "Lines around the risky part"),
+    "GATEKEEPER_EXTRACT_HEAD_TAIL": ("Linhas do início e do fim", "Lines from start and end"),
+    "GATEKEEPER_EDIT_TIMEOUT": ("Tempo para edição no projeto", "Time for a project edit"),
+    "GATEKEEPER_SUSPICIOUS_TIMEOUT": ("Tempo para edição suspeita", "Time for a suspicious edit"),
+    "GATEKEEPER_CACHE_TTL": ("Validade de decisão repetida", "How long a decision is reused"),
+    "GATEKEEPER_SESSION_HISTORY": ("Decisões lembradas por sessão", "Decisions kept per session"),
+    "GATEKEEPER_HOOK_BUDGET": ("Tempo total por chamada", "Total time per call"),
+    "GATEKEEPER_ASYNC_MAX_QUIET_S": ("Espera por tarefa em segundo plano", "Wait for a background task"),
+    "GATEKEEPER_LOG_ENABLED": ("Gravar log do guardião", "Write the guardian log"),
+    "GATEKEEPER_JSON_FORMAT": ("Pedir resposta em JSON", "Ask for a JSON answer"),
+    "GATEKEEPER_INSIDE": ("Marcador: dentro do guardião", "Marker: inside the guardian"),
+    "GATEKEEPER_REVIEW_CHILD": ("Marcador: revisão de plano", "Marker: plan review"),
+    "GATEKEEPER_PROJECT_CWD": ("Pasta do projeto", "Project folder"),
+    "GATEKEEPER_SUITE_LAUNCHED_BY": ("Como a suíte foi iniciada", "How the suite was started"),
+    # Remoto
+    "GATEKEEPER_LIVE": ("Espelhar o terminal no Telegram", "Mirror the terminal on Telegram"),
+    "GATEKEEPER_LIVE_THROTTLE": ("Intervalo do espelho", "Mirror interval"),
+    "GATEKEEPER_REMOTE": ("Canal de aprovação", "Approval channel"),
+    "GATEKEEPER_REMOTE_CHAT_ID": ("Chat autorizado", "Authorized chat"),
+    "GATEKEEPER_REMOTE_TOKEN": ("Token do bot", "Bot token"),
+    "GATEKEEPER_REMOTE_TIMEOUT": ("Tempo para você responder", "Time for you to answer"),
+    "GATEKEEPER_DUAL_SURFACE": ("Perguntar no terminal e aqui", "Ask in the terminal and here"),
+    "GATEKEEPER_CLOSE_ON_LOCAL": ("Fechar o pedido ao decidir no terminal", "Close the request once decided locally"),
+    "GATEKEEPER_REMOTE_MODE": ("Modo da permissão remota", "Remote permission mode"),
+    "GATEKEEPER_HYBRID_MIN_CLAUDE_VERSION": ("Versão mínima do Claude Code", "Minimum Claude Code version"),
+    "GATEKEEPER_HYBRID_BROKER_START_TIMEOUT": ("Espera para o broker subir", "Wait for the broker to start"),
+    "GATEKEEPER_HYBRID_CONTEXT_TTL": ("Validade do contexto do pedido", "Request context lifetime"),
+    "GATEKEEPER_HYBRID_UPDATE_RETENTION": ("Guarda de mensagens no broker", "Broker message retention"),
+    "GATEKEEPER_HYBRID_DEGRADED_POLICY": ("Se o broker não responder", "If the broker does not answer"),
+    "GATEKEEPER_MINIAPP_ENABLED": ("Mini App ligada", "Mini App on"),
+    "GATEKEEPER_MINIAPP_STATIC_URL": ("Endereço da página", "Page address"),
+    "GATEKEEPER_MINIAPP_SURFACE": ("Onde responder por padrão", "Where to answer by default"),
+    "GATEKEEPER_MINIAPP_FLOW_NOTIFY": ("Onde abrir avisos", "Where to open notices"),
+    "GATEKEEPER_MINIAPP_FLOW_STATUS": ("Onde abrir /status", "Where to open /status"),
+    "GATEKEEPER_MINIAPP_FLOW_CONFIG": ("Onde abrir /config", "Where to open /config"),
+    "GATEKEEPER_MINIAPP_FLOW_PLAN": ("Onde decidir planos", "Where to decide plans"),
+    "GATEKEEPER_MINIAPP_FLOW_QUESTION": ("Onde responder perguntas", "Where to answer questions"),
+    "GATEKEEPER_MINIAPP_FLOW_PERMISSION": ("Onde decidir permissões", "Where to decide permissions"),
+    "GATEKEEPER_MINIAPP_API_PORT": ("Porta local da Mini App", "Mini App local port"),
+    "GATEKEEPER_MINIAPP_API_URL": ("Endereço público do computador", "Public address of the computer"),
+    "GATEKEEPER_MINIAPP_TUNNEL": ("Túnel usado", "Tunnel in use"),
+    "GATEKEEPER_MINIAPP_INITDATA_MAX_AGE": ("Validade do acesso do Telegram", "Telegram access lifetime"),
+    "GATEKEEPER_MINIAPP_SPAWN": ("Abrir sessão pelo celular", "Open a session from the phone"),
+    "GATEKEEPER_MINIAPP_SPAWN_DIRS": ("Pastas extras para sessão nova", "Extra folders for a new session"),
+    "GATEKEEPER_MINIAPP_HIDE_CWD": ("Pastas ocultas na Mini App", "Folders hidden from the Mini App"),
+    "GATEKEEPER_MINIAPP_POLL_CAP_S": ("Consulta com pedido aberto", "Polling while a request is open"),
+    # Backends
+    "GATEKEEPER_BACKEND_CHAIN": ("Ordem dos modelos", "Model order"),
+    "GATEKEEPER_BACKEND_DISABLED": ("Provedores ligados", "Providers turned on"),
+    "GATEKEEPER_MODEL": ("Modelo do Ollama", "Ollama model"),
+    "GATEKEEPER_OLLAMA_URL": ("Endereço do Ollama", "Ollama address"),
+    "GATEKEEPER_OLLAMA_NUM_CTX": ("Janela de contexto do Ollama (tokens)", "Ollama context window (tokens)"),
+    "GATEKEEPER_OLLAMA_NUM_PREDICT": ("Resposta máxima do Ollama (tokens)", "Ollama maximum answer (tokens)"),
+    "GATEKEEPER_OLLAMA_COMPACT_PROMPT": ("Pedido compacto no Ollama", "Compact prompt on Ollama"),
+    "GATEKEEPER_OLLAMA_HEALTH_TTL": ("Validade do teste do Ollama", "Ollama health check lifetime"),
+    "GATEKEEPER_OLLAMA_STREAM_READ_TIMEOUT": ("Limite de leitura do Ollama", "Ollama read limit"),
+    "GATEKEEPER_GEMINI_API_KEY": ("Credencial do Gemini", "Gemini credential"),
+    "GATEKEEPER_GEMINI_MODEL": ("Modelo do Gemini", "Gemini model"),
+    "GATEKEEPER_GEMINI_URL": ("Endereço do Gemini", "Gemini address"),
+    "GATEKEEPER_CEREBRAS_API_KEY": ("Credencial da Cerebras", "Cerebras credential"),
+    "GATEKEEPER_CEREBRAS_MODEL": ("Modelo da Cerebras", "Cerebras model"),
+    "GATEKEEPER_CEREBRAS_URL": ("Endereço da Cerebras", "Cerebras address"),
+    "GATEKEEPER_OLLAMA_MANAGE": ("Ligar e desligar o Ollama sozinho", "Start and stop Ollama alone"),
+    "GATEKEEPER_OMNIROUTE_MANAGE": ("Ligar e desligar o OmniRoute sozinho", "Start and stop OmniRoute alone"),
+    "GATEKEEPER_LOCAL_SERVICE_IDLE_S": ("Ociosidade até parar serviço local", "Idle time before stopping a service"),
+    "GATEKEEPER_OMNIROUTE_URL": ("Endereço do OmniRoute", "OmniRoute address"),
+    "GATEKEEPER_OMNIROUTE_API_KEY": ("Credencial do OmniRoute", "OmniRoute credential"),
+    "GATEKEEPER_OMNIROUTE_MODEL": ("Modelo no OmniRoute", "OmniRoute model"),
+    "GATEKEEPER_CUSTOM_API_KEY": ("Credencial do servidor próprio", "Self-hosted credential"),
+    "GATEKEEPER_CUSTOM_URL": ("Endereço do servidor próprio", "Self-hosted address"),
+    "GATEKEEPER_CUSTOM_MODEL": ("Modelo do servidor próprio", "Self-hosted model"),
+    "GATEKEEPER_OPENAI_BASE_URL": ("Endereço da OpenAI", "OpenAI address"),
+    "GATEKEEPER_OPENAI_MODEL": ("Modelo da OpenAI", "OpenAI model"),
+    "OPENROUTER_API_KEY": ("Credencial do OpenRouter", "OpenRouter credential"),
+    "GATEKEEPER_OPENROUTER_MODEL": ("Modelo do OpenRouter", "OpenRouter model"),
+    "GATEKEEPER_HF_URL": ("Endereço do HuggingFace", "HuggingFace address"),
+    "GATEKEEPER_CLAUDE_MODEL": ("Modelo da API Anthropic", "Anthropic API model"),
+    "GATEKEEPER_CLAUDE_CLI": ("Programa do Claude Code", "Claude Code program"),
+    "GATEKEEPER_CLAUDE_HEADLESS": ("Claude Code como última tentativa", "Claude Code as the last attempt"),
+    "GATEKEEPER_CLAUDE_HEADLESS_MODEL": ("Modelo da última tentativa", "Last attempt model"),
+    "GATEKEEPER_CLAUDE_HEADLESS_TIMEOUT": ("Tempo da última tentativa", "Last attempt time"),
+    "GATEKEEPER_CLAUDE_HEADLESS_MIN_BUDGET": ("Tempo mínimo para a última tentativa", "Minimum time for the last attempt"),
+    "GATEKEEPER_PER_BACKEND_TIMEOUT": ("Limite por provedor", "Limit per provider"),
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OLLAMA": ("Limite do Ollama", "Ollama limit"),
+    "GATEKEEPER_PER_BACKEND_TIMEOUT_OMNIROUTE": ("Limite do OmniRoute", "OmniRoute limit"),
+    "GATEKEEPER_CHAIN_MIN_ATTEMPT": ("Tempo mínimo por tentativa", "Minimum time per attempt"),
+    "GATEKEEPER_CB_THRESHOLD": ("Falhas até pausar um provedor", "Failures before pausing a provider"),
+    "GATEKEEPER_CB_RESET": ("Pausa de um provedor com falha", "Pause of a failing provider"),
+    "GATEKEEPER_CB_PERMANENT_COOLDOWN": ("Pausa por cota ou credencial", "Pause for quota or credential"),
+    # HTTP
+    "GATEKEEPER_USE_HTTPX": ("Usar httpx", "Use httpx"),
+    "GATEKEEPER_HTTP_STREAMING": ("Ler a resposta aos poucos", "Read the answer as it comes"),
+    "GATEKEEPER_HTTP_MAX_RETRIES": ("Tentativas extras", "Extra attempts"),
+    "GATEKEEPER_HTTP_CONNECT_TIMEOUT": ("Limite para conectar", "Limit to connect"),
+    "GATEKEEPER_HTTP_READ_TIMEOUT": ("Limite para ler", "Limit to read"),
+    "GATEKEEPER_HTTP_WRITE_TIMEOUT": ("Limite para enviar", "Limit to send"),
+    "GATEKEEPER_HTTP_POOL_TIMEOUT": ("Espera por conexão livre", "Wait for a free connection"),
+    "GATEKEEPER_CONNECT_TIMEOUT": ("Limite para conectar sem httpx", "Limit to connect without httpx"),
+    "GATEKEEPER_HTTP_BACKOFF_BASE": ("Espera base entre tentativas", "Base wait between attempts"),
+    "GATEKEEPER_HTTP_BACKOFF_JITTER": ("Variação da espera", "Wait variation"),
+    # Governor
+    "GOVERNOR_ENABLED": ("Pausar perto do limite de uso", "Pause near the usage limit"),
+    "GOVERNOR_MONITORING_INTERVAL_MS": ("Intervalo entre leituras de uso", "Interval between usage readings"),
+    "GOVERNOR_SAFETY_MARGIN_MS": ("Margem de segurança", "Safety margin"),
+    "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE": ("Teto geral de uso", "Overall usage ceiling"),
+    "GOVERNOR_MAX_USAGE_FIVE_HOUR": ("Teto da janela de 5 horas", "5-hour window ceiling"),
+    "GOVERNOR_MAX_USAGE_SEVEN_DAY": ("Teto da janela semanal", "Weekly window ceiling"),
+    "GOVERNOR_USAGE_HYSTERESIS": ("Queda de uso para retomar", "Usage drop to resume"),
+    "GOVERNOR_RESUME_HORIZON_FACTOR": ("Folga exigida para retomar", "Slack required to resume"),
+    "GOVERNOR_PAUSE_MIN_DWELL_MS": ("Duração mínima da pausa", "Minimum pause length"),
+    "GOVERNOR_RESET_MIN_ADVANCE_MS": ("Avanço que conta como reinício", "Advance that counts as a reset"),
+    "GOVERNOR_RESET_MIN_UTILIZATION_DROP": ("Queda que conta como reinício", "Drop that counts as a reset"),
+    "GOVERNOR_BURN_RATE_WINDOW_MS": ("Período da tendência de consumo", "Usage trend period"),
+    "GOVERNOR_MINIMUM_SAMPLES_FOR_PREDICTION": ("Leituras antes de prever", "Readings before predicting"),
+    "GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST": ("Custo estimado por chamada ativa", "Estimated cost per active call"),
+    "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME": ("Capacidade livre para retomar", "Free capacity to resume"),
+    "GOVERNOR_HEARTBEAT_INTERVAL_MS": ("Intervalo do lembrete de pausa", "Pause reminder interval"),
+    "GOVERNOR_HOOK_WAIT_TIMEOUT_MS": ("Espera máxima na pausa", "Maximum wait while paused"),
+    "GOVERNOR_RESET_CHECK_INTERVAL_MS": ("Intervalo de conferência na pausa", "Check interval while paused"),
+    "GOVERNOR_INFLIGHT_TTL_MS": ("Validade da marca de chamada ativa", "Active call marker lifetime"),
+    "GOVERNOR_METRICS_CACHE_TTL_MS": ("Validade da leitura de uso", "Usage reading lifetime"),
+    "GOVERNOR_METRICS_HTTP_TIMEOUT_MS": ("Limite da consulta de uso", "Usage query limit"),
+    "GOVERNOR_METRICS_FAILOPEN_AFTER_MS": ("Soltar a pausa sem leitura após", "Release pause without readings after"),
+    "GOVERNOR_STATE_FILE_PATH": ("Arquivo de estado", "State file"),
+    "GOVERNOR_CHECKPOINT_PATH": ("Ponto de retomada", "Checkpoint file"),
+    "GOVERNOR_LOCK_FILE_PATH": ("Trava do daemon", "Daemon lock file"),
+    "GOVERNOR_LOG_FILE_PATH": ("Log do governor", "Governor log"),
+    "GOVERNOR_INFLIGHT_DIR_PATH": ("Pasta das chamadas ativas", "Active calls folder"),
+    "GOVERNOR_RECOVERY_DIR_PATH": ("Pasta de recuperação", "Recovery folder"),
+}
+
+_UNITS = {"duration_s": "s", "duration_ms": "ms"}
+_PERCENT = frozenset({
+    "GOVERNOR_MAXIMUM_USAGE_PERCENTAGE", "GOVERNOR_MAX_USAGE_FIVE_HOUR", "GOVERNOR_MAX_USAGE_SEVEN_DAY",
+    "GOVERNOR_USAGE_HYSTERESIS", "GOVERNOR_RESET_MIN_UTILIZATION_DROP",
+    "GOVERNOR_MAX_ESTIMATED_USAGE_PER_IN_FLIGHT_REQUEST", "GOVERNOR_MINIMUM_AVAILABLE_PERCENTAGE_TO_RESUME",
+})
+
+
+def title_for(key: str, *, lang: str = "en") -> str:
+    """Nome curto; sem entrada, a própria chave (feio, mas nunca some da tela)."""
+    par = TITLES.get(key)
+    return key if par is None else par[0 if lang == "pt" else 1]
+
+
+def unit_for(key: str) -> str:
+    """`s`, `ms`, `%` ou vazio quando o número não tem unidade."""
+    from . import config_registry as reg
+    if key in _PERCENT:
+        return "%"
+    setting = reg.SETTINGS.get(key)
+    if setting is None:
+        return ""
+    # A cadência da Mini App é `int` no registro, mas conta segundos.
+    return "s" if key == "GATEKEEPER_MINIAPP_POLL_CAP_S" else _UNITS.get(setting.kind, "")

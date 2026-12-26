@@ -1,0 +1,38 @@
+# GATE-20261226-01 — Correções da crítica de design da Mini App
+
+**Estado:** implementado, pendente de gate.
+
+## Pedido
+
+Corrigir os 32 pontos graves e médios da crítica de design da Mini App (23 de 40 pontos). Os leves ficaram de fora.
+
+Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; no Início, deixar à vista o estado, o modo e uma ou duas ações, com o resto em **Mais**.
+
+## Mudança
+
+- **Contexto da decisão:** permissão, pergunta e plano mostram projeto e sessão. O cartão diz o que acontece quando o prazo passa. A lista de Ações começa pelo que vence antes e mostra a pergunta.
+- **Risco:** risco alto, crítico ou máximo (`veto`) repete risco, projeto e comando na confirmação, dentro do limite de 256 caracteres do Telegram.
+- **Envio:** os botões travam com "Enviando…"; uma falha os devolve e explica o que houve sem código HTTP.
+- **Conexão:** após duas falhas seguidas, uma faixa diz desde quando os dados estão parados.
+- **Voltar:** o botão do Telegram volta de tela e fecha antes o painel aberto. Todo painel tem **Fechar**.
+- **Rascunhos:** o texto digitado sobrevive a fechar o painel ou recarregar. Enviar ou cancelar o apaga.
+- **Início:** Live, vínculos e papéis ficam em **Mais**. Cada modo tem uma frase que o explica.
+- **Configuração:** nome legível, unidade e categoria; a chave vem abaixo. Nomes em `suite_core/config_titles.py`.
+- **Acessibilidade e estilo:** alvos de 44 px, foco visível, teclado nos blocos, nomes nos controles, contraste mínimo de 4,5, sem faixa lateral colorida.
+
+## Testes
+
+`tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+
+## Risco
+
+Os campos novos da API (`project`, `ts`, `title`, `unit`, `categoryLabels`) são opcionais: com um computador ainda não atualizado, a página mostra a sessão e a chave, como antes.
+
+## Aceite
+
+- [x] Testes automáticos das telas e das rotas.
+- [x] Capturas em 390×844 das telas Permissão, Início, Plano, Configuração e Ações, com dados fictícios.
+- [ ] (gate) Decidir uma permissão de risco alto no celular e ver a confirmação e o resultado.
+- [ ] (gate) Voltar pelo botão do Telegram, com e sem painel aberto.
+- [ ] (gate) Desligar a rede do computador e ver a faixa de conexão.
+- [ ] (gate) Digitar um comentário, fechar o painel e reabrir.
