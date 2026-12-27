@@ -737,8 +737,7 @@
   function lista(ctx, itens, t, h, onDone, cardId) {
     var card = h.el('div', 'card');
     // Fase 13 do redesign (Rodada 3): linhas vao pra um wrapper `.card-body` em vez de direto no
-    // `.card` -- a camada de bloqueio (overlay com desfoque) cobre so o body, nunca o cabecalho
-    // com o botao Editar/Salvar.
+    // `.card`, separadas do cabecalho com o botao Editar/Salvar.
     var body = document.createElement('div');
     body.className = 'card-body';
     var controles = [];
@@ -791,18 +790,13 @@
     // Fase 13 do redesign (Rodada 3): cabecalho com Editar/Salvar -- so quando o card tem pelo
     // menos um controle editavel (card 100% travado pelo ambiente nao ganha o botao). Estado
     // (destravado ou nao) mora em `cardEditState`, sobrevive ao reload completo que `onDone`
-    // dispara apos cada escrita. Camada de bloqueio (leve desfoque) cobre so o `.card-body`,
-    // nunca o cabecalho -- da pra ler as configuracoes atras dela, so nao interagir (a trava real
-    // e o `disabled` dos controles; a camada e so o sinal visual). Fase 14 (achado no gate):
+    // dispara apos cada escrita. A trava e o `disabled` dos controles, que ficam cinza e legiveis:
+    // nada cobre os valores. Fase 14 (achado no gate):
     // destravado mostra DOIS botoes -- "Salvar" grava em lote tudo que ficou em `pendencias` e
     // "Cancelar" descarta sem gravar nada (os dois voltam pro card travado com um reload).
     if (controles.length) {
       var destravado = !!cardEditState[cardId];
       controles.forEach(function (c) { c.disabled = !destravado; });
-      var overlay = document.createElement('div');
-      overlay.className = 'card-lock-overlay';
-      overlay.hidden = destravado;
-      body.appendChild(overlay);
       var head = document.createElement('div');
       head.className = 'card-head';
       var renderHead = function () {
@@ -830,7 +824,6 @@
             destravado = true;
             cardEditState[cardId] = true;
             controles.forEach(function (c) { c.disabled = false; });
-            overlay.hidden = true;
             renderHead();
           };
           head.appendChild(editar);

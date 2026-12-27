@@ -29,7 +29,7 @@
   };
   var PT = String(window.GK_LANG || 'en').toLowerCase().indexOf('pt') === 0;
   var L = PT ? T.pt : T.en;
-  var CHIP = { allow: 'busy', deny: 'reset', ask: 'idle' };
+  var CHIP = { allow: 'done', deny: 'denied', ask: 'idle' };
 
   function quando(ts) {
     return new Date(ts * 1000).toLocaleString(PT ? 'pt-BR' : 'en-US', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

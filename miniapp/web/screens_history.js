@@ -33,7 +33,7 @@
   var PT = String(code).toLowerCase().indexOf('pt') === 0;
   var L = PT ? T.pt : T.en;
   var FILTERS = ['all', 'unfinished', 'completed'];
-  var CHIP = { open: 'busy', completed: 'busy', incomplete: 'waiting', needs_user: 'waiting', interrupted: 'waiting', unverified: 'idle' };
+  var CHIP = { open: 'busy', completed: 'done', incomplete: 'waiting', needs_user: 'waiting', interrupted: 'waiting', unverified: 'idle' };
   var ENABLE_CMD = 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true';
 
   function when(ts) {

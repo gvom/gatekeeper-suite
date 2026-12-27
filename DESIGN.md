@@ -189,8 +189,7 @@ escura única, três papéis semânticos que carregam decisão, um acento de mar
 
 **Tintas.** Estado e seleção usam a própria cor diluída como fundo: 12–18% em etiqueta, seleção e
 trecho anotado, 6% na moldura de permissão. O texto por cima precisa de 4,5 contra o fundo já
-misturado, não contra o cartão. As tintas do acento ainda partem do tom antigo
-(`rgba(109, 94, 248, …)`); ao mexer nelas, partir de `--btn`.
+misturado, não contra o cartão.
 
 ### Named Rules
 **A Regra da Cor Rara.** Como fundo de botão, verde e vermelho aparecem no máximo uma vez cada por
@@ -253,7 +252,7 @@ só tem um tom ligeiramente diferente. O que cobre a tela (painel, diálogo) esc
 (`rgba(0, 0, 0, .5)` a `.55`).
 
 ### Shadow Vocabulary
-- **Botão +** (`box-shadow: 0 6px 18px rgba(109, 94, 248, .35)`): a única sombra do sistema. O botão
+- **Botão +** (`box-shadow: 0 6px 18px rgba(106, 91, 245, .35)`): a única sombra do sistema. O botão
   sobe acima da barra, e a sombra o separa do conteúdo que rola por baixo. Com o celular deitado, ele
   volta para dentro da barra e a sombra some.
 
@@ -263,8 +262,7 @@ toque é confirmado por `transform: scale(.97)` no `:active` dos botões — um 
 elevação.
 
 **A Regra do Travado Legível.** Um cartão travado continua legível: controles cinza e o botão Editar
-bastam para dizer que está travado. Nada cobre nem desfoca os valores. *Pendência:* o app ainda aplica
-a camada `.card-lock-overlay` com `backdrop-filter: blur(1.5px)`; ela sai.
+bastam para dizer que está travado. Nada cobre nem desfoca os valores.
 
 ## Shapes
 
@@ -314,9 +312,9 @@ A peça central do app: a mesma em permissão e plano.
 ### Etiqueta de estado (`.chip-activity`)
 - **Estilo:** pílula com ponto de 8px e texto de 12px, sobre a própria cor diluída.
 - **Tons:** verde executando, concluída ou permitida; âmbar esperando você ou incompleta; vermelho
-  negada ou limite de uso atingido; cinza parada ou sem informação.
-- **Pulso:** o ponto pulsar significa trabalho em andamento. *Pendência:* o app pulsa toda etiqueta
-  verde, inclusive "Concluída" e "Permitida"; só "Executando" deveria.
+  negada; cinza parada, esperando o limite de uso renovar ou sem informação.
+- **Pulso:** o ponto só pulsa quando há trabalho em andamento ("Executando"). Concluída e permitida
+  usam o mesmo verde, com o ponto parado.
 
 ### Opção da Pergunta (`.q-option`)
 - **Estilo:** linha de pelo menos 48px com marca à esquerda (círculo para uma escolha, quadrado para

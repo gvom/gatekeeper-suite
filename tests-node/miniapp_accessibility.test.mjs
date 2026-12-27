@@ -22,7 +22,7 @@ test('texto legível: contraste de pelo menos 4,5', () => {
 test('etiquetas de estado e textos de exemplo também passam de 4,5', () => {
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
   const hexa = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
-  for (const tipo of ['busy', 'waiting', 'reset']) {
+  for (const tipo of ['busy', 'done', 'waiting', 'denied']) {
     const [, r, g, b, a, texto] = css.match(new RegExp('\\.chip-activity-' + tipo + ' \\{ background: rgba\\((\\d+), (\\d+), (\\d+), (\\.\\d+)\\); color: var\\(--([a-z-]+)\\)'))
     const fundo = hexa([r, g, b].map((v, i) => v * a + rgb(cor('card'))[i] * (1 - a)))
     const [x, y] = [luz(cor(texto)), luz(fundo)].sort((m, n) => n - m)

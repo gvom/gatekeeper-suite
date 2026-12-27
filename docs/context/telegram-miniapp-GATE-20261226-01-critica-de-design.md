@@ -91,6 +91,13 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Painel:** aparece esmaecendo, sem subir. O botão confirma o toque por opacidade, sem encolher.
 - **Plano:** tocar numa anotação leva direto ao trecho, sem rolagem animada.
 
+### Acabamento (27/12/2026)
+
+- **Configuração travada:** sem desfoque; os valores ficam legíveis, com os controles em cinza.
+- **Ponto da etiqueta:** só pulsa em "Executando". "Concluída" e "Permitida" ficam verdes e paradas.
+- **"Esperando o limite renovar":** cinza em vez de vermelho, porque nada foi negado (decisão do dono).
+- **Tintas do acento:** partem do tom atual (`--btn`). "Ver em tabela" tem 44px de altura.
+
 ## Testes
 
 `tests-node/miniapp_keyboard.test.mjs`, `tests-node/miniapp_polish.test.mjs`, `tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.

@@ -234,13 +234,14 @@
   var ACTIVITY = { busy: 'busy', idle: 'idle', waiting: 'waiting' };
 
   // Como terminou o turno de uma sessão parada: [cor do chip, texto].
-  var OUTCOME = { completed: ['busy', 'completed'], incomplete: ['waiting', 'incomplete'],
+  var OUTCOME = { completed: ['done', 'completed'], incomplete: ['waiting', 'incomplete'],
                   needs_user: ['waiting', 'needsUser'], unverified: ['idle', 'unverified'] };
 
   function activityChip(h, s) {
-    var tipo = s.status === 'waiting_reset' ? 'reset' : (ACTIVITY[s.activity] || 'unknown');
-    var texto = tipo === 'reset' ? L.waitingReset : (L[tipo] || L.unknown);
-    var fim = tipo === 'idle' && OUTCOME[s.outcome];
+    var renovando = s.status === 'waiting_reset';  // parada até o limite de uso voltar: nada a decidir
+    var tipo = renovando ? 'idle' : (ACTIVITY[s.activity] || 'unknown');
+    var texto = renovando ? L.waitingReset : (L[tipo] || L.unknown);
+    var fim = !renovando && tipo === 'idle' && OUTCOME[s.outcome];
     if (fim) { tipo = fim[0]; texto = L[fim[1]]; }
     var chip = h.el('span', 'chip-activity chip-activity-' + tipo);
     chip.appendChild(h.el('span', 'dot'));
