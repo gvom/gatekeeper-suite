@@ -142,6 +142,20 @@
     });
   }
 
+  // Com o painel aberto, o Tab dá a volta nele em vez de chegar aos botões cobertos.
+  function prenderFoco(painel, ev) {
+    var nos = Array.prototype.filter.call(painel.querySelectorAll('button,select,input,textarea,summary'), function (n) {
+      return !n.disabled && n.offsetParent !== null;
+    });
+    if (!nos.length) { ev.preventDefault(); return; }
+    var primeiro = nos[0], ultimo = nos[nos.length - 1], atual = document.activeElement;
+    var fora = !painel.contains(atual);
+    if (ev.shiftKey ? (fora || atual === primeiro || atual === painel) : (fora || atual === ultimo)) {
+      ev.preventDefault();
+      (ev.shiftKey ? ultimo : primeiro).focus();
+    }
+  }
+
   // Bottom sheet: painel que sobe do rodapé. `montar(corpo, fechar)` preenche o conteúdo.
   function openSheet(h, titulo, montar) {
     var fundo = h.el('div', 'sheet-backdrop');
@@ -162,7 +176,10 @@
     var corpo = h.el('div', 'sheet-body');
     painel.appendChild(corpo);
     var antes = document.activeElement;
-    function tecla(ev) { if (ev.key === 'Escape') fechar(); }
+    function tecla(ev) {
+      if (ev.key === 'Escape') { fechar(); return; }
+      if (ev.key === 'Tab') prenderFoco(painel, ev);
+    }
     function fechar() {
       document.removeEventListener('keydown', tecla);
       if (antes && antes.focus) antes.focus();

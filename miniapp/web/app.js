@@ -146,6 +146,7 @@
     return String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
   var L = T[lang()];
+  document.documentElement.lang = lang() === 'pt' ? 'pt-BR' : 'en'; // o leitor de tela escolhe a voz por aqui
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -652,6 +653,7 @@
     seta.type = 'button';
     seta.className = 'decision-caret tone-' + (primario.tone || 'success');
     seta.setAttribute('aria-label', L.moreOptions);
+    seta.setAttribute('aria-expanded', 'false');
     seta.appendChild(icon('chevron-down'));
     // Negar é tão alcançável quanto permitir, e sem confirmação: negar por engano não executa nada.
     if (secundario) {
@@ -668,7 +670,11 @@
     painel.hidden = true;
     caixa.appendChild(painel);
     principal.onclick = function () { return enviar(primario.code, ''); };
-    seta.onclick = function () { painel.hidden = !painel.hidden; if (!painel.hidden) decisionMenu(h, painel, itens, enviar, chave); };
+    seta.onclick = function () {
+      painel.hidden = !painel.hidden;
+      seta.setAttribute('aria-expanded', String(!painel.hidden));
+      if (!painel.hidden) decisionMenu(h, painel, itens, enviar, chave);
+    };
     return caixa;
   }
 
@@ -702,7 +708,7 @@
     var barra = h.el('div', 'decision-composer-actions');
     var voltar = h.el('button', 'btn-secondary', L.backToMenu);
     voltar.type = 'button';
-    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar, chave); };
+    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar, chave); painel.firstChild.focus(); };
     var ir = h.el('button', 'btn-primary', L.send);
     ir.type = 'button';
     ir.onclick = function () {

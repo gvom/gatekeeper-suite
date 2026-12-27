@@ -66,6 +66,7 @@ export function abrirMiniApp({ rota, hash = '#screen=home&api=https%3A%2F%2Fx-y.
   const doc = { hidden: false, listeners: {}, activeElement: null }
   const criar = (tag) => new Node(tag, doc)
   doc.body = criar('body')
+  doc.documentElement = criar('html')
   doc.createElement = criar
   doc.createElementNS = (_ns, tag) => criar(tag)
   doc.createTextNode = (t) => { const n = criar('#text'); n._text = String(t); return n }

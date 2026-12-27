@@ -59,7 +59,7 @@ button:active { transform: scale(.97); }
 .tab-count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--danger); color: var(--danger-fg); font-size: 11px; font-weight: 700; line-height: 18px; }
 /* O foco chega aqui por código, ao trocar de tela: contornar a página inteira não ajuda ninguém. */
-#screen:focus, .decision-result h2:focus { outline: none; }
+#screen:focus, .decision-result h2:focus, .q-title:focus { outline: none; }
 #screen { padding: 8px 16px calc(76px + env(safe-area-inset-bottom)); }
 #foot { padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
 /* Fase 9 do redesign (Rodada 2): switch nativo pra config booleana -- `appearance:none` tira a

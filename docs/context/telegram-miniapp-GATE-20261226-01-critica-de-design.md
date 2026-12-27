@@ -72,9 +72,17 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Botões de texto:** alinhados com a margem do conteúdo.
 - **Não mudado:** o desfoque dos valores travados na Configuração é regra do `DESIGN.md`; tirar ou não é decisão do dono.
 
+### Teclado e leitor de tela (auditoria de 27/12/2026)
+
+- **Idioma:** a página declara português ou inglês, conforme o texto que mostra.
+- **Pergunta:** na escolha única, um Tab chega ao grupo e as setas andam nele. Andar não escolhe, porque escolher já avança. O redesenho não perde mais o foco.
+- **Painéis:** o Tab dá a volta no painel aberto.
+- **Mais opções:** a seta informa se está aberta.
+- **(gate)** Conferir com leitor de tela no celular.
+
 ## Testes
 
-`tests-node/miniapp_polish.test.mjs`, `tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_keyboard.test.mjs`, `tests-node/miniapp_polish.test.mjs`, `tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 
