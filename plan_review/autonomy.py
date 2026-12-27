@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from suite_core.i18n import tr
+from suite_core.session_mode import resolve
 
 # Pisos que permitem o painel aprovar sozinho: os dois que existem desde 2026-11-04
 # (GATE-20261104-03). O antigo `strict` vale como `balanced`; a chave que desliga a aprovação
@@ -68,46 +69,24 @@ def read_floor(*, cwd: str = "") -> Tuple[str, str]:
                                  tipo=type(erro).__name__)
 
 
-def _guard_module():
-    """Módulo do guardião, por import tardio (~800ms medidos). Levanta se indisponível."""
-    from .backends import _load_gatekeeper
-    return _load_gatekeeper()
+def _origin(pinned: bool) -> str:
+    return ".gatekeeper-suite.json" if pinned else tr("modo da sessão", "session mode")
 
 
 def session_floor(session_id: str, *, cwd: str = "") -> Tuple[str, str]:
-    """Piso desta sessão, como o guardião o lê.
-
-    O card e a Mini App gravam o piso POR SESSÃO; ler só a config global fazia o painel de plano
-    divergir do guardião na mesma sessão. `_auto_floor` já aplica a precedência projeto → sessão
-    → env. Sem sessão ou sem guardião, cai no piso global.
-    """
-    if session_id:
-        try:
-            modulo = _guard_module()
-            if hasattr(modulo, "_auto_floor"):
-                return normalize_floor(modulo._auto_floor(session_id)), tr("sessão do guardião", "guard session")
-        except Exception:
-            pass
-    return read_floor(cwd=cwd)
+    """Piso desta sessão, o mesmo que o guardião usa. Sem sessão, vale o piso global."""
+    if not session_id:
+        return read_floor(cwd=cwd)
+    modo = resolve(session_id, cwd or None)
+    return modo.floor, _origin(modo.floor_pinned)
 
 
-def autonomous_active(session_id: str) -> Tuple[bool, str]:
-    """`gk auto` está ligado para esta sessão?
-
-    O estado vive na sessão do guardião, com assinatura HMAC, então a leitura exige import
-    tardio do módulo do hook. Cabe porque só acontece quando o painel roda, que leva dezenas de
-    segundos. Falha de leitura devolve **desligado**.
-    """
+def autonomous_active(session_id: str, *, cwd: str = "") -> Tuple[bool, str]:
+    """A sessão está em Autônomo ou Autônomo total? Leitura que falha devolve desligado."""
     if not session_id:
         return False, tr("sem session_id", "no session_id")
-    try:
-        modulo = _guard_module()
-        if not hasattr(modulo, "_is_autonomous"):
-            return False, tr("guardião sem _is_autonomous", "guard without _is_autonomous")
-        return bool(modulo._is_autonomous(session_id)), tr("sessão do guardião", "guard session")
-    except Exception as erro:
-        return False, tr("indisponível ({tipo})", "unavailable ({tipo})",
-                                 tipo=type(erro).__name__)
+    modo = resolve(session_id, cwd or None)
+    return modo.enabled, _origin(modo.enabled_pinned)
 
 
 def panel_authority(session_id: str, *, cwd: str = "",
@@ -122,7 +101,7 @@ def panel_authority(session_id: str, *, cwd: str = "",
     else:
         piso, origem_piso = normalize_floor(floor), tr("injetado", "injected")
     if autonomous is None:
-        ligado, origem_auto = autonomous_active(session_id)
+        ligado, origem_auto = autonomous_active(session_id, cwd=cwd)
     else:
         ligado, origem_auto = bool(autonomous), tr("injetado", "injected")
 

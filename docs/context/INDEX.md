@@ -110,3 +110,5 @@ Ler o registro relevante **antes** de mexer na área que ele cobre.
 | GATE-20261223-27 | Autônomo total sem pedidos ao dono | implementado; gate ao vivo pendente | [autonomo-GATE-20261223-27-total-sem-pedidos.md](autonomo-GATE-20261223-27-total-sem-pedidos.md) |
 | GATE-20261225-00 | Auditoria do produto: plano e tickets | em andamento; nada instalado | [auditoria-GATE-20261225-00-plano-e-tickets.md](auditoria-GATE-20261225-00-plano-e-tickets.md) |
 | GATE-20261226-01 | Correções da crítica de design da Mini App | implementado; gate ao vivo pendente | [telegram-miniapp-GATE-20261226-01-critica-de-design.md](telegram-miniapp-GATE-20261226-01-critica-de-design.md) |
+| GATE-20261227-01 | Modo da sessão: um lugar que responde | implementado; gate ao vivo pendente | [autonomo-GATE-20261227-01-modo-da-sessao-lugar-unico.md](autonomo-GATE-20261227-01-modo-da-sessao-lugar-unico.md) |
+| GATE-20261227-02 | Aval do dono para a política do projeto | implementado; gate ao vivo pendente | [autonomo-GATE-20261227-02-aval-da-politica-do-projeto.md](autonomo-GATE-20261227-02-aval-da-politica-do-projeto.md) |

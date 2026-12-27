@@ -641,18 +641,26 @@ def command_explain(args: argparse.Namespace) -> int:
 
 def command_policy(args: argparse.Namespace) -> int:
     directory = args.directory or os.getcwd()
+    from suite_core import policy_consent
+    from suite_core.i18n import tr
     if args.policy_command == "show":
         policy = load_project_policy(directory)
         if not policy:
             print("No project policy was found.")
             return 1
-        _print_json({**policy.to_dict(), "path": str(policy.path)})
+        _print_json({**policy.to_dict(), "path": str(policy.path), "unreadable": policy.unreadable,
+                     "consent": policy_consent.state(policy) or "none"} if policy_consent.loosens(policy) else
+                    {**policy.to_dict(), "path": str(policy.path), "unreadable": policy.unreadable})
         return 0
     if args.policy_command == "set":
         path = write_project_policy(
             directory, floor=_floor_arg(args.floor), autonomous=args.autonomous, profile=args.profile,
         )
         print(path)
+        if policy_consent.loosens(load_project_policy(directory)):
+            print(tr("Para afrouxar o modo, falta o seu aval. O pedido chega na próxima mensagem de uma sessão deste projeto.",
+                     "To loosen the mode it still needs your consent. You are asked on the next message of a session in this "
+                     "project."), file=sys.stderr)
         return 0
     if args.policy_command == "clear":
         policy = load_project_policy(directory)

@@ -229,6 +229,10 @@ GATEKEEPER = {
                       "en": "  gk floor [level|up]    shows, sets or raises the execution floor one level"},
     "gk_help_live": {"pt": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão; --aqui = só esta)",
                      "en": "  gk live on|off|status  terminal mirror on Telegram (1 msg per session; --here = this one)"},
+    "gk_help_policy": {"pt": "  gk policy allow|deny   dá aval à política do projeto só nesta sessão, ou o retira",
+                       "en": "  gk policy allow|deny   consents to the project policy in this session only, or withdraws it"},
+    "gk_policy_fail": {"pt": "[POLÍTICA] Não consegui gravar a resposta ({err}). Nada mudou.",
+                       "en": "[POLICY] Could not save the answer ({err}). Nothing changed."},
     "gk_help_help": {"pt": "  gk help                esta ajuda", "en": "  gk help                this help"},
     "gk_help_floors_title": {"pt": "Pisos de execução (modo autônomo):",
                              "en": "Execution floors (autonomous mode):"},
@@ -382,6 +386,12 @@ GATEKEEPER = {
         "en": "[QUESTION] interactive decision released (no side effects)"},
     "reason_question_answered": {"pt": "[QUESTION] respondido pelo dono via Telegram",
                                  "en": "[QUESTION] answered by the owner via Telegram"},
+    "hint_policy_unreadable": {
+        "pt": ("\n⚠️ Não consegui ler a política do projeto em {path}. "
+               "A sessão fica em Manual até o arquivo ser corrigido."),
+        "en": ("\n⚠️ Could not read the project policy at {path}. "
+               "The session stays in Manual until the file is fixed."),
+    },
     "hint_autonomous": {
         "pt": ("\n💡 Para não perguntar mais nesta sessão (ações de risco alto/vetado continuam "
                "pedindo):\n   • digite no chat:  gk auto on\n"

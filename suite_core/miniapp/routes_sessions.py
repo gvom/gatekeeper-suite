@@ -20,43 +20,24 @@ def _viva(session_id: str):
     return session_registry.find(session_id)
 
 
-def _piso_fixado(cwd: str) -> Optional[str]:
-    """Piso que o `.gatekeeper-suite.json` do projeto impõe. A API não tem o cwd do hook, então
-    usa o da sessão no registro."""
-    try:
-        from ..project_policy import project_floor
-        return project_floor(cwd) or None
-    except Exception:
-        return None
-
-
-def _autonomo_fixado(cwd: str) -> Optional[bool]:
-    try:
-        from ..project_policy import load_project_policy
-        politica = load_project_policy(cwd)
-    except Exception:
-        return None
-    return None if politica is None else politica.autonomous
-
-
 def auto_state(session_id: str, cwd: str) -> dict:
-    """Estado efetivo de uma sessão, do mesmo jeito que o hook resolve."""
-    import os
-    from .. import session_auto
-    fixado_auto = _autonomo_fixado(cwd)
-    ligado = session_auto.is_enabled(session_id)
-    efetivo = session_auto.effective_enabled(session_id)
-    piso_fixado = _piso_fixado(cwd)
-    # `strict` legado (env ou politica antiga) vale como balanced, como no hook.
-    piso = session_auto.normalize_floor(
-        piso_fixado or session_auto.floor_for(session_id)
-        or (os.getenv("GATEKEEPER_AUTO_FLOOR") or "").lower()) or "balanced"
+    """Modo em vigor na sessão, no formato das telas. A API não tem o cwd do hook: usa o do registro."""
+    from .. import policy_consent, session_auto, session_mode
+    modo = session_mode.resolve(session_id, cwd)
+    try:
+        politica = policy_consent.target(session_id, cwd)
+        # O resumo volta no POST: o aval vale para o conteúdo que a tela mostrou.
+        aval = {"state": policy_consent.state(politica, session_id), "digest": politica.digest,
+                "asks": policy_consent.asks(politica)} if politica else None
+    except OSError:
+        aval = None
     return {
-        "enabled": bool(fixado_auto) if fixado_auto is not None else efetivo,
-        "enabledPinned": fixado_auto is not None,
-        "floor": piso,
-        "floorPinned": bool(piso_fixado),
-        "legacy": ligado is None,
+        "policy": aval,
+        "enabled": modo.enabled,
+        "enabledPinned": modo.enabled_pinned,
+        "floor": modo.floor,
+        "floorPinned": modo.floor_pinned,
+        "legacy": session_auto.is_enabled(session_id) is None,
     }
 
 
@@ -99,6 +80,29 @@ def sessions_auto_set(verified, body: dict, session_id: str) -> Tuple[int, dict]
     except (OSError, TimeoutError, ValueError):
         return 503, {"ok": False, "code": "write_failed"}
     _auditar(session_id, enabled, floor)
+    return 200, {"ok": True, "auto": auto_state(session_id, viva.cwd)}
+
+
+ROUTE_SESSIONS_POLICY_PREFIX = ROUTE_PREFIX + "sessions-policy/"
+
+
+def sessions_policy_set(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    """`{value: allow|deny, digest}`: dá ou retira o aval da política do projeto desta sessão."""
+    from .. import link_state, policy_consent
+    from ..project_policy import load_project_policies
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    if not isinstance(body, dict) or body.get("value") not in policy_consent.OPTIONS:
+        return 400, {"ok": False, "code": "bad_answer"}
+    politica = next((p for p in load_project_policies(viva.cwd)
+                     if policy_consent.loosens(p) and p.digest == body.get("digest")), None)
+    if politica is None:
+        return 409, {"ok": False, "code": "changed", "auto": auto_state(session_id, viva.cwd)}
+    try:
+        policy_consent.decide(politica, body["value"])
+    except (OSError, link_state.BadDoc):
+        return 503, {"ok": False, "code": "write_failed"}
     return 200, {"ok": True, "auto": auto_state(session_id, viva.cwd)}
 
 
@@ -400,5 +404,6 @@ def register_all(server) -> None:
     server.add_prefix_route("GET", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt_state)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_POLICY_PREFIX, sessions_policy_set)
     server.add_prefix_route("GET", ROUTE_LIVE_PREFIX, live_get)
     server.add_prefix_route("POST", ROUTE_LIVE_TOGGLE_PREFIX, live_toggle)

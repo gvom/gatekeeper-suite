@@ -1,15 +1,17 @@
 """Per-project Gatekeeper policy overrides.
 
 A project may contain ``.gatekeeper-suite.json``. Only non-secret policy settings are
-accepted; the nearest file from the working directory to the filesystem root wins.
+accepted. Every file from the working directory up to the filesystem root counts, field by field: the
+nearest one that sets a field wins, so a nested folder cannot hide a restriction it says nothing about.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, List, Optional
 
 POLICY_FILENAME = ".gatekeeper-suite.json"
 VALID_FLOORS = frozenset({"balanced", "open"})
@@ -23,6 +25,11 @@ class ProjectPolicy:
     floor: Optional[str] = None
     autonomous: Optional[bool] = None
     profile: Optional[str] = None
+    # The file exists but does not say what it wants. It then holds the strictest answer:
+    # Manual, floor `balanced`. Ignoring it would loosen a project that meant to restrict.
+    unreadable: bool = False
+    # Content the owner's consent is tied to; empty when the file cannot be read.
+    digest: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -35,7 +42,7 @@ class ProjectPolicy:
         }
 
 
-def find_policy(start: Optional[str] = None) -> Optional[Path]:
+def _policy_paths(start: Optional[str] = None) -> Iterable[Path]:
     raw = start or os.getenv("GATEKEEPER_PROJECT_CWD") or os.getcwd()
     current = Path(raw).expanduser().resolve()
     if current.is_file():
@@ -43,34 +50,59 @@ def find_policy(start: Optional[str] = None) -> Optional[Path]:
     for directory in (current, *current.parents):
         candidate = directory / POLICY_FILENAME
         if candidate.is_file():
-            return candidate
-    return None
+            yield candidate
+
+
+def find_policy(start: Optional[str] = None) -> Optional[Path]:
+    return next(iter(_policy_paths(start)), None)
+
+
+def load_project_policies(start: Optional[str] = None) -> List[ProjectPolicy]:
+    """Every policy that applies to `start`, nearest first."""
+    return [read_policy(path) for path in _policy_paths(start)]
+
+
+def combine(policies: List[ProjectPolicy]) -> Optional[ProjectPolicy]:
+    """One policy out of many, nearest first: each field comes from the first file that sets it."""
+    if not policies:
+        return None
+    mode = next((p for p in policies if p.autonomous is not None), None)
+    floor = next((p for p in policies if p.floor), None)
+    broken = next((p for p in (mode, floor) if p and p.unreadable), None)
+    return ProjectPolicy(path=(broken or policies[0]).path, floor=floor.floor if floor else None,
+                         autonomous=mode.autonomous if mode else None, unreadable=broken is not None)
 
 
 def load_project_policy(start: Optional[str] = None) -> Optional[ProjectPolicy]:
+    """What the file says. What is in force without the owner's consent: `policy_consent.in_force`."""
     path = find_policy(start)
-    if path is None:
-        return None
+    return read_policy(path) if path is not None else None
+
+
+def read_policy(path: Path) -> ProjectPolicy:
+    unreadable = ProjectPolicy(path=path, floor="balanced", autonomous=False, unreadable=True)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    gatekeeper = payload.get("gatekeeper", payload) if isinstance(payload, dict) else {}
+        # `utf-8-sig`: PowerShell 5 writes a BOM.
+        raw = path.read_bytes()
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return unreadable
+    gatekeeper = payload.get("gatekeeper", payload) if isinstance(payload, dict) else None
     if not isinstance(gatekeeper, dict):
-        return None
+        return unreadable
     floor = str(gatekeeper.get("floor") or "").lower() or None
     floor = LEGACY_FLOORS.get(floor, floor) if floor else None
-    if floor not in VALID_FLOORS:
-        floor = None
     autonomous = gatekeeper.get("autonomous")
-    if not isinstance(autonomous, bool):
-        autonomous = None
+    if (floor and floor not in VALID_FLOORS) or not isinstance(autonomous, (bool, type(None))):
+        return unreadable
     profile = str(gatekeeper.get("profile") or "").strip() or None
-    return ProjectPolicy(path=path, floor=floor, autonomous=autonomous, profile=profile)
+    return ProjectPolicy(path=path, floor=floor, autonomous=autonomous, profile=profile,
+                         digest=hashlib.sha256(raw).hexdigest())
 
 
 def project_floor(start: Optional[str] = None) -> Optional[str]:
-    policy = load_project_policy(start)
+    from .policy_consent import in_force
+    policy = combine([in_force(p) for p in load_project_policies(start)])
     return policy.floor if policy else None
 
 

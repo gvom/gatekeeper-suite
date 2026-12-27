@@ -84,19 +84,9 @@ class AuthorityTests(unittest.TestCase):
         self.assertFalse(poder.may_auto_approve)
         self.assertEqual(poder.floor, au.UNKNOWN_FLOOR)
 
-    def test_the_session_floor_wins_over_the_global_one(self):
-        # O card e a Mini App gravam o piso por sessao; o painel tem de ler o mesmo que o guardiao.
-        falso = mock.Mock(_auto_floor=mock.Mock(return_value="open"))
-        with mock.patch.object(au, "_guard_module", return_value=falso), \
-                mock.patch.object(au, "read_floor", return_value=("balanced", "env")):
-            piso, origem = au.session_floor("s")
-        self.assertEqual((piso, origem), ("open", "sessão do guardião"))
-        falso._auto_floor.assert_called_once_with("s")
-
-    def test_without_the_guard_the_session_floor_falls_back_to_the_global_one(self):
-        with mock.patch.object(au, "_guard_module", side_effect=ImportError("x")), \
-                mock.patch.object(au, "read_floor", return_value=("open", "env")):
-            self.assertEqual(au.session_floor("s"), ("open", "env"))
+    def test_without_a_session_the_global_floor_applies(self):
+        with mock.patch.object(au, "read_floor", return_value=("open", "env")):
+            self.assertEqual(au.session_floor(""), ("open", "env"))
 
     def test_panel_authority_reads_the_session_floor(self):
         with mock.patch.object(au, "session_floor", return_value=("open", "sessao")) as lido:

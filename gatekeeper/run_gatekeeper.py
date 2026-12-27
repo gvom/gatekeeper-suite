@@ -5,7 +5,7 @@ medidos): `__main__` nunca reaproveita `.pyc`. Importado como módulo, ele usa o
 
 Antes do import pesado, quatro atalhos saem sem fazer nada, com a mesma regra do gatekeeper:
 - `GATEKEEPER_INSIDE=1` (filho headless do próprio guardião);
-- UserPromptSubmit que não é comando `gk` (mesma regex de `_PROMPT_CMD_RE`);
+- UserPromptSubmit que não é comando `gk` (mesma regex de `_PROMPT_CMD_RE`) nem tem aval a pedir;
 - PreToolUse de PowerShell, MCP ou agente fora da regra de produção (é só ela que olha esses eventos);
 - PostToolUse sem fechamento remoto e sem live na sessão (os dois únicos trabalhos dele).
 
@@ -23,7 +23,7 @@ if _DIR not in sys.path:
 
 # Espelho de `gatekeeper._PROMPT_CMD_RE` (contrato conferido em teste).
 PROMPT_CMD_RE = re.compile(
-    r'^\s*/?gk(?:\s+(auto|status|floor|help|\?|--help|live)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
+    r'^\s*/?gk(?:\s+(auto|status|floor|policy|help|\?|--help|live)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
 
 
 def _post_tool_use_has_work(event: dict) -> bool:
@@ -43,16 +43,33 @@ def _post_tool_use_has_work(event: dict) -> bool:
         return True
 
 
+def _policy_has_request(event: dict) -> bool:
+    """A política do projeto espera o aval do dono, e ele ainda não foi avisado."""
+    try:
+        from suite_core import kill_switch, project_policy
+        cwd = str(event.get("cwd") or "")
+        if kill_switch.suite_disabled() or project_policy.find_policy(cwd) is None:
+            return False
+        from suite_core import policy_consent
+        return policy_consent.to_ask(str(event.get("session_id") or ""), cwd) is not None
+    except Exception:
+        return True
+
+
 def fast_exit(event: dict) -> bool:
     """True quando o gatekeeper completo não teria nada a fazer com este evento."""
     nome = event.get("hook_event_name")
     if nome == "UserPromptSubmit":
         # Mesmas chaves de `gatekeeper._handle_prompt_command`.
         prompt = event.get("prompt") or event.get("user_prompt") or event.get("prompt_text") or ""
-        return isinstance(prompt, str) and not PROMPT_CMD_RE.match(prompt)
+        return isinstance(prompt, str) and not PROMPT_CMD_RE.match(prompt) and not _policy_has_request(event)
     if nome == "PostToolUse":
         return not _post_tool_use_has_work(event)
     ferramenta = str(event.get("tool_name") or "")
+    entrada = event.get("tool_input")
+    if ferramenta in ("CronCreate", "ScheduleWakeup") and isinstance(entrada, dict) and PROMPT_CMD_RE.match(
+            str(entrada.get("prompt") or "")):
+        return False  # comando do dono agendado pelo agente: o gatekeeper nega
     if nome == "PreToolUse" and ferramenta not in ("Bash", "Monitor", "AskUserQuestion", "ExitPlanMode"):
         try:
             from suite_core import kill_switch, production_guard

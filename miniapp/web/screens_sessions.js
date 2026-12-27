@@ -16,6 +16,8 @@
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
           paused: 'Pausada', waitingReset: 'Esperando o limite renovar',
           mode: 'Modo', live: 'Live',
+          policyGive: 'Dar aval ao projeto', policyTake: 'Retirar aval do projeto',
+          policyQ: 'Permitir até o arquivo mudar?',
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
           completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
           unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
@@ -64,6 +66,8 @@
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
           paused: 'Paused', waitingReset: 'Waiting for the limit to renew',
           mode: 'Mode', live: 'Live',
+          policyGive: 'Give consent to the project', policyTake: 'Withdraw consent from the project',
+          policyQ: 'Allow until the file changes?',
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
           completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
           unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
@@ -343,7 +347,38 @@
       .catch(function (erro) { rollback(); h.showToast(window.GK_UI.failText(erro), 'danger'); });
   }
 
+  // Dar aval afrouxa, então confirma; retirar não pergunta.
+  function policyButton(ctx, h, s, auto, trocar) {
+    var dado = auto.policy.state === 'allow' || auto.policy.state === 'session';
+    var b = h.el('button', 'btn-secondary', dado ? L.policyTake : L.policyGive);
+    b.type = 'button';
+    b.onclick = function () {
+      var textos = window.GK_UI.L;
+      var pergunta = (textos.policyAsk[auto.policy.asks] || textos.kindPolicySub) + ' ' + L.policyQ;
+      return (dado ? Promise.resolve(true) : confirmar(pergunta)).then(function (ok) {
+        if (!ok) return;
+        b.disabled = true;
+        return h.api(ctx, 'POST', 'sessions-policy/' + encodeURIComponent(s.sessionId),
+          { value: dado ? 'deny' : 'allow', digest: auto.policy.digest })
+          .then(function (r) { s.auto = r.auto; haptic('success'); trocar(r.auto); })
+          .catch(function (erro) { b.disabled = false; h.showToast(window.GK_UI.answerError(erro, { changed: textos.policyChanged }), 'danger'); });
+      });
+    };
+    return b;
+  }
+
   function modeControl(ctx, h, s, auto) {
+    if (!auto || !auto.policy) return modeRow(ctx, h, s, auto);
+    var caixa = h.el('div');
+    (function desenhar(atual) {
+      caixa.textContent = '';
+      caixa.appendChild(modeRow(ctx, h, s, atual));
+      if (atual.policy) caixa.appendChild(policyButton(ctx, h, s, atual, desenhar));
+    })(auto);
+    return caixa;
+  }
+
+  function modeRow(ctx, h, s, auto) {
     return modeSelect(h, auto, function (modo, sel) {
       var anterior = modeOf(s.auto || auto);
       var aplicar = function () {
@@ -573,7 +608,7 @@
         if (!h.active()) return;
         if (window.__gkSheetOpen) { b.disabled = false; return; }  // abriu um painel enquanto esperava
         var meus = ((r && r.cards) || []).filter(function (c) {
-          return c.sessionId === s.sessionId && c.kind !== 'suggestion' && c.kind !== 'session_stopped';
+          return c.sessionId === s.sessionId && c.kind !== 'suggestion' && c.kind !== 'session_stopped' && c.kind !== 'policy';
         });
         if (meus.length === 1 && DECIDE_SCREENS.indexOf(meus[0].kind) >= 0) h.go(meus[0].kind, { card: meus[0].id });
         else h.go('actions');

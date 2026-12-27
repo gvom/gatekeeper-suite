@@ -434,5 +434,8 @@ def _handle(update: dict, transport: Callable) -> bool:
         if dado.startswith("z:"):
             from suite_core.stopped_card import answer_callback
             return answer_callback(consulta, autorizado, transport)
+        if dado.startswith("y:"):
+            from suite_core.policy_consent import answer_callback as aval_callback
+            return aval_callback(consulta, autorizado, transport)
         return _answer_orphan(consulta, autorizado, transport)
     return False

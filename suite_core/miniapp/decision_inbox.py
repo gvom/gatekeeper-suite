@@ -88,6 +88,8 @@ def _rotulo(dados: dict) -> str:
         texto = primeira.get("question") if isinstance(primeira, dict) else ""
     elif dados.get("kind") == "session_stopped":
         texto = payload.get("reason")
+    elif dados.get("kind") == "policy":
+        texto = payload.get("project")
     else:
         return re.split(r"[\\/]", str(payload.get("plan_file_path") or ""))[-1][:80]
     from ..redaction import redact_value

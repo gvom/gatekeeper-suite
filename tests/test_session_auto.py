@@ -15,7 +15,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from suite_core import session_auto  # noqa: E402
+from suite_core import session_auto, session_mode  # noqa: E402
 from suite_core.miniapp import routes_sessions  # noqa: E402
 from suite_core.miniapp.initdata import VerifiedInitData  # noqa: E402
 
@@ -85,7 +85,7 @@ class StoreTests(_Base):
         # reativava várias vezes por dia.
         session_auto.set_enabled("s-a", True)
         self.assertIs(session_auto.is_enabled("s-a"), True)
-        self.assertTrue(session_auto.effective_enabled("s-a"))
+        self.assertTrue(session_mode.resolve("s-a").enabled)
 
     def test_legado_sem_prazo(self):
         import time as _t
@@ -93,7 +93,7 @@ class StoreTests(_Base):
             "session_id": "legada", "ts": _t.time(),
             "autonomous": {"enabled": True, "sig": session_auto.sign("legada", create=True), "ts": 1.0}}),
             encoding="utf-8")
-        self.assertTrue(session_auto.legacy_enabled("legada"))
+        self.assertTrue(session_mode.resolve("legada").enabled)
 
     def test_session_id_com_caminho_recusado(self):
         for ruim in ("..", ".", "a/b", "a\\b", ""):
@@ -144,7 +144,7 @@ class GatekeeperTests(_Base):
         session_auto.set_floor("legada", "open")
         self.assertTrue(gk._is_autonomous("legada"))
         self.assertEqual(gk._auto_floor("legada"), "open")
-        self.assertTrue(session_auto.effective_enabled("legada"))
+        self.assertTrue(session_mode.resolve("legada").enabled)
 
     def test_shift_floor_por_sessao(self):
         gk = self._gk()
@@ -231,7 +231,7 @@ class RouteTests(_Base):
         st, corpo = routes_sessions.sessions_auto_set(VERIFIED, {"enabled": True, "floor": "open"}, "s-a")
         self.assertEqual(st, 200, corpo)
         self.assertEqual(corpo["auto"], {"enabled": True, "enabledPinned": False, "floor": "open",
-                                         "floorPinned": False, "legacy": False})
+                                         "floorPinned": False, "legacy": False, "policy": None})
         _st, outra = routes_sessions.sessions_auto_get(VERIFIED, {}, "s-b")
         self.assertFalse(outra["auto"]["enabled"])
 

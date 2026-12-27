@@ -404,11 +404,11 @@ def _record_tests(store, session_id: str, manifest, evidence):
     return manifest
 
 
-def _offer_suggestions(store, session_id: str, publisher: Optional[Callable]) -> None:
+def _offer_suggestions(store, payload: dict, session_id: str, publisher: Optional[Callable]) -> None:
     """Sugestoes ainda sem decisao vao ao chat. No Autonomo total nada pede resposta: ficam na aba Acoes."""
     try:
         manifesto = store.load(session_id)
-        if manifesto is not None and manifesto.pending_suggestions() and not _total(session_id):
+        if manifesto is not None and manifesto.pending_suggestions() and not _total(payload, session_id):
             (publisher or _default_publisher)(manifesto)
     except Exception:
         pass
@@ -424,42 +424,37 @@ def _untracked(payload: dict, session_id: str, notifier) -> HookResult:
     return _ask_owner(payload, session_id, pergunta, notifier)
 
 
+def _mode(payload: dict, session_id: str):
+    from suite_core import session_mode
+    return session_mode.resolve(session_id, str(payload.get("cwd") or "") or None)
+
+
 def _owner_choice(payload: dict, session_id: str) -> str:
     """A pergunta que precisa mesmo do dono, ou vazio. No autonomo quem decide e o agente."""
-    from suite_core import session_auto, stopped_card
+    from suite_core import stopped_card
     pergunta = stopped_card.final_question(stopped_card.last_message(payload))
     if not pergunta or stopped_card.asks_to_go_on(pergunta):
         return ""
-    try:
-        return "" if session_auto.effective_enabled(session_id) else pergunta
-    except Exception:
-        return pergunta
+    return "" if _mode(payload, session_id).enabled else pergunta
 
 
-def _total(session_id: str) -> bool:
+def _total(payload: dict, session_id: str) -> bool:
     """Autonomo total: o dono recebe aviso, nunca botoes. Modo ilegivel conta como nao."""
-    try:
-        from suite_core import session_auto
-        return session_auto.is_total(session_id)
-    except Exception:
-        return False
+    from suite_core import session_mode
+    return _mode(payload, session_id).mode == session_mode.TOTAL
 
 
 def _ask_owner(payload: dict, session_id: str, motivo: str, notifier, verdict=None) -> HookResult:
     """Leva a pergunta ao dono; no autonomo, manda decidir e seguir, uma vez por encadeamento."""
-    from suite_core import session_auto, stopped_card
+    from suite_core import stopped_card
     from suite_core.i18n import tr
-    try:
-        autonomo = session_auto.effective_enabled(session_id)
-    except Exception:
-        autonomo = False
-    if autonomo and not payload.get("stop_hook_active"):
+    if _mode(payload, session_id).enabled and not payload.get("stop_hook_active"):
         return HookResult(verdict=verdict, response={"decision": "block", "reason": tr(
             "Modo autônomo: o dono não está acompanhando. Escolha você a opção mais segura e reversível, registre "
             "o motivo e siga. O que não puder ser desfeito fica de fora: deixe pronto e relate no final.",
             "Autonomous mode: the owner is not watching. Pick the safest reversible option yourself, write down "
             "why, and go on. Leave out anything that cannot be undone: get it ready and report it at the end.")})
-    if _total(session_id):
+    if _total(payload, session_id):
         _record_outcome(session_id, "incomplete", reason=motivo)
         _close_card(session_id)
         stopped_card.tell(motivo, cwd=str(payload.get("cwd") or ""), notifier=notifier)
@@ -535,7 +530,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
         # Nada rastreado neste pedido: nada a avisar, e a home diz que nao foi verificado.
         solto = _untracked(payload, session_id, notifier)
         if not solto.response:
-            _offer_suggestions(store, session_id, publisher)
+            _offer_suggestions(store, payload, session_id, publisher)
         return solto
 
     # Só para a auditoria: quem garante que a sessão termina é o limite de devoluções sem progresso.
@@ -612,7 +607,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
         chave = PENDING_AFTER_RESUME if pos_retomada else _notification_key(veredito, evidencia)
         if store.claim_notification(session_id, chave):
             enviar = notifier or _default_notifier
-            if (pos_retomada or veredito.state in CRITICAL) and not _total(session_id):
+            if (pos_retomada or veredito.state in CRITICAL) and not _total(payload, session_id):
                 enviar = _with_card(enviar, session_id, str(payload.get("cwd") or ""), veredito)
             try:
                 notificado = bool(enviar(
@@ -642,7 +637,7 @@ def run(payload: dict, *, collector: Optional[Callable] = None,
     # autorizado acabou, depois decide sobre o que está fora dele. A ordem inversa faria a
     # pergunta chegar antes da resposta que a motiva.
     if veredito.is_success():
-        _offer_suggestions(store, session_id, publisher)
+        _offer_suggestions(store, payload, session_id, publisher)
 
     # Fechamento LÓGICO da execução. Sem isto nada nunca fecha: todo manifesto ficaria `ACTIVE`
     # para sempre, `prune` recusaria removê-lo — corretamente — e os arquivos só acumulariam.

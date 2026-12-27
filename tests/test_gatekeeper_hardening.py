@@ -122,23 +122,17 @@ class HardenedSourceTests(unittest.TestCase):
 
     def test_project_cwd_setter_is_injected(self):
         # Regression: the anchor tracked `sys.stdin.read()`. When the payload read changed to
-        # `sys.stdin.buffer.read()` the guard skipped the injection in silence, leaving the two
-        # readers without a setter, so the project policy resolved from the process cwd.
+        # `sys.stdin.buffer.read()` the guard skipped the injection in silence, leaving the
+        # reader without a setter, so the project policy resolved from the process cwd.
         self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
         self.assertEqual(self.hardened.count('os.environ["GATEKEEPER_PROJECT_CWD"]'), 1)
-        # Assert the two INJECTED readers by name rather than counting every reader. The count
-        # was a proxy for "both injections landed", and it broke the moment the guard's own
-        # source gained a legitimate third reader — while the thing worth checking still held.
-        for injected in ('_gk_load_project_policy(os.getenv("GATEKEEPER_PROJECT_CWD"))',
-                         '_gk_project_floor(os.getenv("GATEKEEPER_PROJECT_CWD"))'):
-            self.assertIn(injected, self.hardened)
-        self.assertGreaterEqual(self.hardened.count('os.getenv("GATEKEEPER_PROJECT_CWD")'), 2)
+        self.assertIn('_gk_session_mode(session_id, os.getenv("GATEKEEPER_PROJECT_CWD")', self.hardened)
 
     def test_the_setter_is_injected_even_when_the_source_already_reads_the_variable(self):
         # The idempotency guard tested for the variable NAME, so as soon as gatekeeper.py read
         # `GATEKEEPER_PROJECT_CWD` itself the hardener silently skipped injecting the setter —
         # and without the setter the project policy resolves from the process cwd, not the
-        # hook's. `_floor_pinned_by_project` is exactly such a reader.
+        # hook's. `_session_mode` is exactly such a reader.
         self.assertIn("GATEKEEPER_PROJECT_CWD", self.source, "the source must read it")
         self.assertIn('os.environ["GATEKEEPER_PROJECT_CWD"]', self.hardened)
 

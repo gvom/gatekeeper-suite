@@ -312,6 +312,10 @@ Provider circuit breakers are isolated. A failing Gemini backend does not disabl
 OpenRouter backend. Project policy may override the execution floor and autonomous flag through the
 nearest protected `.gatekeeper-suite.json`.
 
+`suite_core/session_mode.py` is the only place that answers which mode a session is in (Manual, Autonomous or Fully
+autonomous). The guard, the Stop hook, the Mini App and the plan review ask it. A read that fails answers Manual.
+`suite_core/policy_consent.py` holds the owner's consent, without which the project policy only restricts.
+
 ## Installation architecture
 
 Installation is staged through `InstallationTransaction`:

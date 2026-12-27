@@ -70,9 +70,19 @@ fallback or an actionable doctor result. Package installation is confined to the
 
 ## Project policy
 
-The nearest `.gatekeeper-suite.json` may define project-specific floor, autonomy, or profile behavior.
+A `.gatekeeper-suite.json` may define project-specific floor, autonomy, or profile behavior. Files in parent folders
+also count, and the nearest one that sets a field wins.
 The installed Gatekeeper classifies this file as sensitive so a normal agent tool action cannot silently
 weaken the policy.
+
+The policy travels with the repository, so whoever wrote it may not own the computer. It can always restrict the
+session mode. It loosens it only with the owner's consent, stored as a signed record bound to the file path and to the
+SHA-256 of its content. A record whose signature does not match is ignored, and no CLI command writes one. Lasting
+consent comes only from Telegram or the Mini App, which check the owner's account. Consent typed in the chat is valid
+only in that session: the agent uses the same computer account as you, so a typed command could be forged, and this way
+it gives nothing beyond what `gk auto on` already does. Shell commands that feed an event to the hook, or call these
+modules, count as a change to the Gatekeeper state. This does not protect against a program that already runs with your
+user account outside Claude Code.
 
 ## Telegram
 

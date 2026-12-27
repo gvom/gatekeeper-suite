@@ -224,6 +224,10 @@ def card_answer(verified, body: dict, card_id: str):
                                           actor=str(verified.user_id), on_sent=recibos.append)
         return (200 if ok else {"bad_answer": 400, "no_key": 503}.get(codigo, 409)), \
             {"ok": ok, "code": codigo, **_receipt(recibos)}
+    if dados.get("kind") == "policy":
+        from .. import policy_consent
+        ok, codigo = policy_consent.resolve_card(card_id, str(body.get("value") or ""))
+        return (200 if ok else {"bad_answer": 400, "write_failed": 503}.get(codigo, 409)), {"ok": ok, "code": codigo}
     carga = _validate_answer(str(dados.get("kind")), list(dados.get("options") or []), body,
                              dados.get("payload"))
     if carga is None:
@@ -304,8 +308,8 @@ def _pendentes_por_sessao() -> dict:
     from . import decision_inbox
     contagem: dict = {}
     for card in decision_inbox.list_open():
-        if card.get("kind") == "session_stopped":
-            continue  # a sessao ja parou: nada nela espera; o desfecho e que diz isso
+        if card.get("kind") in ("session_stopped", "policy"):
+            continue  # nada na sessao espera: ela ja parou (o desfecho diz isso) ou segue sem o aval
         sid = card.get("sessionId") or ""
         contagem[sid] = contagem.get(sid, 0) + 1
     return contagem

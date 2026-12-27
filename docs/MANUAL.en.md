@@ -43,7 +43,11 @@ How to switch:
 | Telegram bot | `/mode`, or the buttons on the request itself |
 | Mini App | on the session card |
 
-A project can fix the mode in its `.gatekeeper-suite.json` file (`gatekeeper-suite policy set`). In that case the screens cannot change it.
+A project can fix the mode in its `.gatekeeper-suite.json` file (`gatekeeper-suite policy set`). In that case the screens cannot change it. A file in a parent folder also applies, for whatever the nearest one leaves out.
+
+Restricting applies at once. To turn on Autonomous or Full autonomous, the project needs your consent, because the file comes with the repository. You are asked once, in the terminal, on Telegram and in the Mini App, and the session keeps its own mode until you answer. On Telegram and in the Mini App, the consent lasts until the file changes. In the chat, `gk policy allow` is valid only in that session. To refuse or withdraw, use `gk policy deny` or the button on the session card. If the file changes, the consent ends and you are asked again.
+
+If the file cannot be read, the sessions of that project stay in Manual, with a warning at the start.
 
 ## Choose by goal
 
@@ -224,6 +228,7 @@ In work with a plan or a list of items, the completion notice shows the tests th
 | See sessions | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | home screen |
 | Pause and resume | `sessions pause`, `sessions resume` | — | `/sessions` | home screen |
 | Change the mode | `sessions mode` | `gk auto` | `/mode` | home screen |
+| Give or withdraw consent to the project | — | `gk policy` | request buttons | Actions and home screen |
 | Send a request to the session | in the window itself | in the window itself | — | home screen |
 | History and resuming | `claude --resume` | — | — | History |
 | Link sessions | `link` | the session suggests roles | — | home screen |

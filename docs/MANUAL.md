@@ -43,7 +43,11 @@ Como trocar:
 | Bot do Telegram | `/mode`, ou os botões do próprio pedido |
 | Mini App | no cartão da sessão |
 
-Um projeto pode fixar o modo no arquivo `.gatekeeper-suite.json` (`gatekeeper-suite policy set`). Nesse caso ele não muda pelas telas.
+Um projeto pode fixar o modo no arquivo `.gatekeeper-suite.json` (`gatekeeper-suite policy set`). Nesse caso ele não muda pelas telas. O arquivo de uma pasta de cima também vale, no que o mais próximo não disser.
+
+Restringir vale na hora. Para ligar o Autônomo ou o Autônomo total, o projeto precisa do seu aval, porque o arquivo vem junto com o repositório. O pedido chega uma vez, no terminal, no Telegram e na Mini App, e a sessão segue no modo dela enquanto você não responde. No Telegram e na Mini App, o aval vale até o arquivo mudar. No chat, `gk policy allow` vale só naquela sessão. Para recusar ou retirar, use `gk policy deny` ou o botão no cartão da sessão. Se o arquivo mudar, o aval cai e o pedido volta.
+
+Se o arquivo não puder ser lido, as sessões daquele projeto ficam em Manual, com um aviso no início.
 
 ## Escolha pelo objetivo
 
@@ -224,6 +228,7 @@ Em trabalho com plano ou lista de itens, o aviso de conclusão mostra os testes 
 | Ver sessões | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | tela inicial |
 | Pausar e retomar | `sessions pause`, `sessions resume` | — | `/sessions` | tela inicial |
 | Trocar o modo | `sessions mode` | `gk auto` | `/mode` | tela inicial |
+| Dar ou retirar o aval do projeto | — | `gk policy` | botões do pedido | Ações e tela inicial |
 | Mandar um pedido à sessão | na própria janela | na própria janela | — | tela inicial |
 | Histórico e retomada | `claude --resume` | — | — | Histórico |
 | Vincular sessões | `link` | a sessão sugere papéis | — | tela inicial |

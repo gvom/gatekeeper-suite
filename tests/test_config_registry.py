@@ -343,6 +343,8 @@ class EffectiveSourceTests(unittest.TestCase):
         projeto = self.tmp / "proj"
         projeto.mkdir()
         (projeto / ".gatekeeper-suite.json").write_text('{"floor": "open"}', encoding="utf-8")
+        from suite_core import policy_consent, project_policy
+        policy_consent.decide(project_policy.load_project_policy(str(projeto)), policy_consent.ALLOW)
         self._settings({"GATEKEEPER_AUTO_FLOOR": "strict"})
         valor, origem = reg.effective("GATEKEEPER_AUTO_FLOOR", cwd=str(projeto))
         self.assertEqual(valor, "open")

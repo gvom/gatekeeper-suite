@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **User manual** and a generated configuration reference. `doctor` checks for Git Bash on Windows.
 
 ### Changed
+- **A project policy loosens the session mode only with your consent.** `.gatekeeper-suite.json` could turn on
+  Autonomous or Full autonomous by itself, even in a repository you had just cloned. Now you are asked once per file
+  content, and until you answer each session keeps its own mode. **If you already use a policy that turns on
+  Autonomous, you will be asked once after updating.** Restricting still applies at once.
+- **Policies in parent folders also count.** Before, a nested `.gatekeeper-suite.json` hid the restrictions above it.
+- **A scheduled message can no longer carry a `gk` command,** which would run as if you had typed it.
 - **Commits, feature branch pushes, pull requests and tickets the owner cited no longer ask.** Merge, force-push,
   protected branches and deploy now always count as publishing: they ask in manual mode and are denied with an
   alternative in autonomous mode, unless the owner named the target.
@@ -58,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **The session mode is the same everywhere.** The end-of-turn check ignored a mode fixed by the project. A project policy
+  that cannot be read now means Manual, with a warning, instead of being ignored.
 - **The guard recognises its own files under any name of the folder:** the Windows short name (`CLAUDE~1`) and links
   were not covered.
 - **On Windows, a usage limit reset is read in the time zone the message names,** not in the computer's.

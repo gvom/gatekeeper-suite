@@ -60,7 +60,7 @@ class LancadorTests(unittest.TestCase):
     def test_regex_do_comando_gk_e_a_mesma_do_gatekeeper(self):
         fonte = (RAIZ / "gatekeeper" / "gatekeeper.py").read_text(encoding="utf-8")
         lanc = (RAIZ / "gatekeeper" / "run_gatekeeper.py").read_text(encoding="utf-8")
-        padrao = "r'^\\s*/?gk(?:\\s+(auto|status|floor|help|\\?|--help|live)(?:\\s+\\S+)*)?\\s*$'"
+        padrao = "r'^\\s*/?gk(?:\\s+(auto|status|floor|policy|help|\\?|--help|live)(?:\\s+\\S+)*)?\\s*$'"
         self.assertIn(padrao, fonte)
         self.assertIn(padrao, lanc)
 

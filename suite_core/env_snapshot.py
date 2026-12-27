@@ -98,8 +98,10 @@ def record(keys: Iterable[str], env: Optional[Dict[str, str]] = None) -> int:
         vistos.append(str(valor))
         del vistos[:-MAX_VALUES_PER_KEY]
         mudou += 1
-    if not mudou:
+    if not atual:
         return 0
+    # Grava mesmo sem valor novo: o carimbo diz quando foi visto pela última vez. Sem isso, uma
+    # configuração parada há mais de `MAX_AGE_S` invalidava o retrato no meio da sessão.
     try:
         from .paths import atomic_write_json
         atomic_write_json(snapshot_path(), {"at": time.time(), "values": atual}, mode=0o600)

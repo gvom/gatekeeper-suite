@@ -19,10 +19,25 @@ except Exception:
     pass
 
 
-def _session_id() -> str:
+def _payload() -> dict:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
-        return str(payload.get("session_id") or "")
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
+def _policy_warning(cwd: str) -> str:
+    """Aviso ao dono de que a política do projeto está ilegível; vazio quando está tudo certo."""
+    try:
+        from suite_core.i18n import tr
+        from suite_core.session_mode import resolve
+        caminho = resolve("", cwd or None).unreadable_policy
+        return caminho and tr(
+            "Gatekeeper: não consegui ler a política do projeto em {p}. As sessões daqui ficam em Manual até o arquivo "
+            "ser corrigido.",
+            "Gatekeeper: could not read the project policy at {p}. Sessions here stay in Manual until the file is fixed.",
+            p=caminho)
     except Exception:
         return ""
 
@@ -68,15 +83,20 @@ def main() -> int:
         if unattended():
             return 0  # a instrucao fala com o agente do dono
         from suite_core.instructions import session_context
-        sessao = _session_id()
+        entrada = _payload()
+        sessao = str(entrada.get("session_id") or "")
         contexto = "\n\n".join(t for t in (session_context(sessao), _linked_context(sessao)) if t)
         # `ensure_ascii=True`: este stdout é lido como JSON e o console do Windows é cp1252. O texto
         # da instrução é ASCII de propósito, mas escapar é o que garante que continue saindo caso
         # alguém acrescente um acento depois.
-        print(json.dumps({"hookSpecificOutput": {
+        saida = {"hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": contexto,
-        }}, ensure_ascii=True))
+        }}
+        aviso = _policy_warning(str(entrada.get("cwd") or ""))
+        if aviso:
+            saida["systemMessage"] = aviso
+        print(json.dumps(saida, ensure_ascii=True))
     except Exception:
         # Sessão segue normalmente sem a instrução. Falhar aqui não pode custar o daemon nem o turno.
         pass

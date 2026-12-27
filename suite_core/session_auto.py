@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
@@ -87,7 +88,11 @@ def is_enabled(session_id: str) -> Optional[bool]:
     Assinatura inválida conta como desligado, nunca como "sem registro": um
     registro adulterado não pode fazer a leitura cair no formato antigo e herdar o estado dele.
     """
-    registro = state_for(session_id)
+    return enabled_in(state_for(session_id), session_id)
+
+
+def enabled_in(registro: Optional[dict], session_id: str) -> Optional[bool]:
+    """`is_enabled` para um registro já lido."""
     if registro is None or "enabled" not in registro:
         # Sem registro, ou registro só com piso (trocar o piso não pode desligar o autônomo
         # que vem do formato antigo): quem decide é o formato antigo.
@@ -101,24 +106,54 @@ def is_enabled(session_id: str) -> Optional[bool]:
     return True
 
 
-def legacy_enabled(session_id: str) -> bool:
-    """Autônomo pelo formato antigo (`gatekeeper_session.json`), com a mesma checagem do hook:
-    mesma sessão, assinatura `HMAC(chave, sid)`. Para a Mini App mostrar o estado real."""
-    dados = load_json(os.path.join(str(config_base_dir()), "gatekeeper_session.json"), {})
-    if not isinstance(dados, dict) or dados.get("session_id") != session_id:
-        return False
-    auto = dados.get("autonomous")
-    if not isinstance(auto, dict) or not auto.get("enabled"):
+def _read_or_raise(caminho: str) -> dict:
+    """Conteúdo do arquivo; vazio só quando ele não existe. "Não consegui ler" não é "sem registro"."""
+    for tentativa in range(3):
+        try:
+            with open(caminho, encoding="utf-8") as handle:
+                dados = json.load(handle)
+            break
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            # No Windows, a leitura pode cair no instante em que outro processo troca o arquivo.
+            if tentativa == 2:
+                raise
+            time.sleep(0.02)
+    if not isinstance(dados, dict):
+        raise ValueError(f"unexpected content: {os.path.basename(caminho)}")
+    return dados
+
+
+def read_state(session_id: str) -> Optional[dict]:
+    """Como `state_for`, mas levanta quando o arquivo existe e não pode ser lido."""
+    registro = _read_or_raise(store_path()).get(session_id) if session_id else None
+    if registro is not None and not isinstance(registro, dict):
+        raise ValueError("invalid session record")
+    return registro
+
+
+def legacy_record(session_id: str) -> dict:
+    """Registro mais recente desta sessão no formato antigo, ou vazio. Levanta se não puder ler.
+
+    São dois arquivos, como em `_load_session` do guarda: o da sessão e o da última que gravou.
+    """
+    base = str(config_base_dir())
+    nome = hashlib.sha256(str(session_id).encode("utf-8", "replace")).hexdigest()[:32]
+    lidos = [_read_or_raise(caminho) for caminho in (
+        os.path.join(base, "gatekeeper-suite", "session-actions", nome + ".json"),
+        os.path.join(base, "gatekeeper_session.json"))]
+    return max((d for d in lidos if d.get("session_id") == session_id),
+               key=lambda d: float(d.get("ts") or 0), default={})
+
+
+def legacy_valid(session_id: str, registro: dict) -> bool:
+    """Autônomo ligado no formato antigo, com a assinatura desta sessão."""
+    auto = registro.get("autonomous")
+    if not session_id or not isinstance(auto, dict) or not auto.get("enabled"):
         return False
     esperado = sign(session_id)
-    if not esperado or not hmac.compare_digest(str(auto.get("sig", "")), esperado):
-        return False
-    return True
-
-
-def effective_enabled(session_id: str) -> bool:
-    por_sessao = is_enabled(session_id)
-    return por_sessao if por_sessao is not None else legacy_enabled(session_id)
+    return bool(esperado) and hmac.compare_digest(str(auto.get("sig", "")), esperado)
 
 
 def normalize_floor(floor: object) -> Optional[str]:
@@ -130,12 +165,6 @@ def normalize_floor(floor: object) -> Optional[str]:
 def floor_for(session_id: str) -> Optional[str]:
     registro = state_for(session_id)
     return normalize_floor((registro or {}).get("floor"))
-
-
-def is_total(session_id: str) -> bool:
-    """Autônomo total: ligado e com piso `open`. Nele nada espera resposta do dono."""
-    return effective_enabled(session_id) and (
-        floor_for(session_id) or normalize_floor(os.getenv("GATEKEEPER_AUTO_FLOOR"))) == "open"
 
 
 def _lease():

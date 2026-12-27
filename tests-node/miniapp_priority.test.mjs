@@ -133,3 +133,16 @@ test('com um painel aberto, a resposta de Decidir não tira a pessoa dele', asyn
   assert.equal(app.doc.getElementById('badge').textContent, 'Início')
   assert.equal(botao.disabled, false)
 })
+
+test('cartão da sessão dá o aval do projeto com confirmação e o retira sem perguntar', async () => {
+  const auto = (state, enabled) => ({ enabled, enabledPinned: enabled, floor: 'open', floorPinned: enabled, policy: { state, digest: 'd1', asks: 'total' } })
+  const app = await abrir('home', { dashboard: ok({ sessions: [sessao('s1', { auto: auto('deny', false) })] }),
+    'sessions-policy/s1': () => ok({ auto: auto(app.chamadas.filter((c) => c.method === 'POST').at(-1).body.value, true) }) })
+  const perguntas = []
+  app.win.Telegram.WebApp.showConfirm = (texto, cb) => { perguntas.push(texto); cb(true) }
+  await app.botao(/Dar aval ao projeto/).onclick(); await app.esperar()
+  assert.match(perguntas[0], /Autônomo total/)
+  await app.botao(/Retirar aval do projeto/).onclick(); await app.esperar()
+  assert.equal(perguntas.length, 1)
+  assert.deepEqual(app.chamadas.filter((c) => c.method === 'POST').map((c) => c.body), [{ value: 'allow', digest: 'd1' }, { value: 'deny', digest: 'd1' }])
+})

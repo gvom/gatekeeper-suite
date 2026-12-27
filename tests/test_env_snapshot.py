@@ -107,6 +107,17 @@ class TestRetrato(Base):
         self.assertEqual(snap.record([CHAVE]), 1)
         self.assertEqual(snap.record([CHAVE]), 0)
 
+    def test_valor_repetido_renova_o_carimbo(self):
+        # Configuracao parada ha mais de uma semana nao pode invalidar o retrato no meio da sessao.
+        os.environ[CHAVE] = "240"
+        snap.record([CHAVE])
+        caminho = snap.snapshot_path()
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        antigo = dados["at"] - snap.MAX_AGE_S + 60
+        caminho.write_text(json.dumps({**dados, "at": antigo}), encoding="utf-8")
+        snap.record([CHAVE])
+        self.assertGreater(json.loads(caminho.read_text(encoding="utf-8"))["at"], antigo + 3600)
+
     def test_chave_ausente_no_ambiente_e_ignorada(self):
         os.environ.pop(CHAVE, None)
         self.assertEqual(snap.record([CHAVE]), 0)

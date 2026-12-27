@@ -1119,30 +1119,19 @@ def _get_or_create_secret() -> bytes:
 def _autonomous_sig(session_id: str) -> str:
     return hmac.new(_get_or_create_secret(), session_id.encode("utf-8"), hashlib.sha256).hexdigest()
 
-def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
-    """True se o modo autônomo está ativo e válido (assinatura + TTL) p/ a sessão."""
+def _session_mode(session_id: str, data: Optional[dict] = None):
+    """Modo da sessao (`suite_core.session_mode`), ou None sem o pacote: ai vale Manual."""
     try:
-        from suite_core.project_policy import load_project_policy as _gk_load_project_policy
-        _project_policy = _gk_load_project_policy(os.getenv("GATEKEEPER_PROJECT_CWD"))
-    except Exception:
-        _project_policy = None
-    if _project_policy is not None and _project_policy.autonomous is not None:
-        return bool(_project_policy.autonomous)
-    if not session_id:
-        return False
-    # Rodada 10: estado por sessao. Sem registro desta sessao, cai no formato antigo abaixo.
-    _por_sessao = _session_auto_enabled(session_id)
-    if _por_sessao is not None:
-        return _por_sessao
-    if data is None:
-        data = _load_session(session_id)
-    a = data.get("autonomous")
-    if not isinstance(a, dict) or not a.get("enabled"):
-        return False
-    if not hmac.compare_digest(str(a.get("sig", "")), _autonomous_sig(session_id)):
-        log("[AUTO] assinatura de modo autonomo invalida; ignorando flag")
-        return False
-    return True
+        from suite_core.session_mode import resolve as _gk_session_mode
+        return _gk_session_mode(session_id, os.getenv("GATEKEEPER_PROJECT_CWD"), legacy=data)
+    except Exception as e:
+        log(f"[AUTO] modo da sessao indisponivel ({type(e).__name__}); vale Manual")
+        return None
+
+def _is_autonomous(session_id: str, data: Optional[dict] = None) -> bool:
+    """True se a sessao decide sem o dono (Autonomo ou Autonomo total)."""
+    modo = _session_mode(session_id, data)
+    return modo is not None and modo.enabled
 
 def _session_auto_module():
     """`suite_core.session_auto`, ou None quando o pacote nao esta disponivel (formato antigo)."""
@@ -1151,33 +1140,6 @@ def _session_auto_module():
         return session_auto
     except Exception:
         return None
-
-
-def _session_auto_enabled(session_id: str) -> Optional[bool]:
-    modulo = _session_auto_module()
-    if modulo is None:
-        return None
-    try:
-        return modulo.is_enabled(session_id)
-    except Exception as e:
-        log(f"[AUTO] estado por sessao ilegivel ({type(e).__name__}); formato antigo")
-        return None
-
-
-def _session_auto_floor_merge(session_id: str, data: Optional[dict]) -> Optional[dict]:
-    """Copia de `data` com o piso desta sessao, quando ha registro por sessao."""
-    modulo = _session_auto_module()
-    if modulo is None or not session_id:
-        return data
-    try:
-        piso = modulo.floor_for(session_id)
-    except Exception:
-        piso = None
-    if not piso:
-        return data
-    mesclado = dict(data) if isinstance(data, dict) else {}
-    mesclado["auto_floor"] = piso
-    return mesclado
 
 
 def _session_auto_write(session_id: str, *, enabled: Optional[bool] = None,
@@ -1198,6 +1160,10 @@ def _session_auto_write(session_id: str, *, enabled: Optional[bool] = None,
 
 
 def _autonomous_hint() -> str:
+    modo = _session_mode("")
+    if modo is not None and modo.unreadable_policy:
+        # Sugerir `gk auto on` seria prometer o que nao acontece: o arquivo do projeto e que segura.
+        return _t("hint_policy_unreadable", path=modo.unreadable_policy)
     try:
         path = os.path.abspath(__file__)
     except NameError:
@@ -6234,24 +6200,9 @@ def _mode_label(session_id: str = "", floor: Optional[str] = None) -> str:
     return _t("mode_total") if piso == "open" else _t("mode_auto")
 
 def _auto_floor(session_id: str = "", data: Optional[dict] = None) -> str:
-    """Piso ativo. Precedência: session-file → env GATEKEEPER_AUTO_FLOOR → 'balanced'."""
-    if data is None and session_id:
-        try:
-            data = _load_session(session_id)
-        except Exception:
-            data = None
-    data = _session_auto_floor_merge(session_id, data)
-    try:
-        from suite_core.project_policy import project_floor as _gk_project_floor
-        _project_floor = _gk_project_floor(os.getenv("GATEKEEPER_PROJECT_CWD"))
-    except Exception:
-        _project_floor = None
-    val = data.get("auto_floor") if isinstance(data, dict) else None
-    if _project_floor:
-        val = _project_floor
-    if not val:
-        val = os.getenv("GATEKEEPER_AUTO_FLOOR")
-    return _normalize_floor(val)
+    """Piso ativo na sessao."""
+    modo = _session_mode(session_id, data)
+    return modo.floor if modo is not None else "balanced"
 
 def _rm_target_scope(command: str, cwd: str) -> str:
     """'inside' só se TODOS os alvos de rm forem relativos ao cwd sem escapar; senão 'outside' (conservador)."""
@@ -6947,6 +6898,10 @@ def _validate_config() -> List[str]:
             f"GATEKEEPER_AUTO_FLOOR={_piso_env!r} nao e um piso conhecido; vale 'balanced' "
             "(modo Autonomo). Use 'balanced' ou 'open'."
         )
+    _modo = _session_mode("")
+    if _modo is not None and _modo.unreadable_policy:
+        warnings.append(f"{_modo.unreadable_policy} nao pode ser lido: a sessao fica em Manual ate o "
+                        "arquivo ser corrigido.")
     return warnings
 
 def _validate_config_once() -> None:
@@ -7726,6 +7681,8 @@ _FALLBACK_PT = {
     "gk_help_auto_off": "  gk auto off | status   desliga / consulta",
     "gk_help_floor": "  gk floor [nivel|up]    mostra, troca ou sobe um nível do piso de execução",
     "gk_help_live": "  gk live on|off|status  espelho do terminal no Telegram (1 msg por sessão; --aqui = só esta)",
+    "gk_help_policy": "  gk policy allow|deny   dá aval à política do projeto só nesta sessão, ou o retira",
+    "gk_policy_fail": "[POLÍTICA] Não consegui gravar a resposta ({err}). Nada mudou.",
     "gk_help_help": "  gk help                esta ajuda",
     "gk_help_floors_title": "Pisos de execução (modo autônomo):",
     "gk_help_aliases": "Aliases: auto|1|2|strict->balanced, total|3|yolo->open",
@@ -7793,6 +7750,8 @@ _FALLBACK_PT = {
     "hint_autonomous": ("\n💡 Para não perguntar mais nesta sessão (ações de risco alto/vetado "
                         "continuam pedindo):\n   • digite no chat:  gk auto on\n"
                         "   • ou rode nesta sessão (prefixo !):  !python \"{path}\" autonomous on"),
+    "hint_policy_unreadable": ("\n⚠️ Não consegui ler a política do projeto em {path}. "
+                               "A sessão fica em Manual até o arquivo ser corrigido."),
     "plan_ready_notice": ("📋 Sessão {sid} ({projeto}): plano pronto — "
                           "aguardando sua aprovação no terminal"),
     "answered_terminal": "⌨️ Respondido no terminal",
@@ -10949,14 +10908,11 @@ def _prev_floor(current) -> Optional[str]:
 def _floor_pinned_by_project() -> bool:
     """True quando `.gatekeeper-suite.json` fixa o piso.
 
-    `_auto_floor` poe o `project_floor` ACIMA do piso da sessao. Com o piso fixado, gravar `auto_floor` no session file nao muda nada —
-    oferecer "subir nivel" ali seria prometer o que nao acontece.
+    O piso do projeto fica ACIMA do piso da sessao. Com ele fixado, gravar o da sessao nao muda
+    nada — oferecer "subir nivel" ali seria prometer o que nao acontece.
     """
-    try:
-        from suite_core.project_policy import project_floor
-        return bool(project_floor(os.getenv("GATEKEEPER_PROJECT_CWD")))
-    except Exception:
-        return False
+    modo = _session_mode("")
+    return modo is not None and modo.floor_pinned
 
 
 def _shift_floor(sid: Optional[str], step: int) -> Tuple[bool, str, str]:
@@ -11026,6 +10982,7 @@ def _help_report() -> str:
         _t("gk_help_auto_on"),
         _t("gk_help_auto_off"),
         _t("gk_help_floor"),
+        _t("gk_help_policy"),
         _t("gk_help_live"),
         _t("gk_help_help"),
         _t("gk_help_floors_title"),
@@ -11084,7 +11041,7 @@ def _cli_dispatch(argv: List[str], inside: bool = False) -> None:
 #   gk auto [on|off|status]  → modo autonomo por sessao
 #   gk status                → painel: backend + % de uso (5h/7d) + reset + autonomo
 _PROMPT_CMD_RE = re.compile(
-    r'^\s*/?gk(?:\s+(auto|status|floor|help|\?|--help|live)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
+    r'^\s*/?gk(?:\s+(auto|status|floor|policy|help|\?|--help|live)(?:\s+\S+)*)?\s*$', re.IGNORECASE)
 
 def _fetch_oauth_usage(timeout: int = 10) -> dict:
     """Busca o uso da janela via endpoint OAuth do Claude Code. Fail-safe.
@@ -11278,6 +11235,28 @@ def _live_push(event: dict) -> None:
         log(f"[LIVE] push falhou: {type(e).__name__}: {e}")
 
 
+def _apply_policy(sid: str, sub: str) -> str:
+    """Aval para a politica do projeto. Digitado aqui, vale so nesta sessao (`policy_consent`)."""
+    try:
+        from suite_core import policy_consent
+        return policy_consent.chat(sid, os.getenv("GATEKEEPER_PROJECT_CWD") or "", sub)
+    except Exception as e:
+        return _t("gk_policy_fail", err=type(e).__name__)
+
+
+def _ask_policy_consent(event: dict) -> str:
+    """Pede o aval uma vez por conteudo do arquivo, sem segurar o prompt. Devolve o aviso, ou vazio."""
+    try:
+        from suite_core import policy_consent
+        from suite_core.hook_input import unattended
+        if unattended():
+            return ""  # ninguem veria o pedido, e ele so sai uma vez
+        return policy_consent.ask(str(event.get("session_id") or ""), str(event.get("cwd") or ""))
+    except Exception as e:
+        log(f"AVISO aval da politica: {type(e).__name__}: {e}")
+        return ""
+
+
 def _handle_prompt_command(event: dict) -> Optional[str]:
     """Roteia comandos 'gk ...' do chat. Retorna a mensagem, ou None se não for comando."""
     prompt = event.get("prompt") or event.get("user_prompt") or event.get("prompt_text") or ""
@@ -11306,6 +11285,8 @@ def _handle_prompt_command(event: dict) -> Optional[str]:
             return _apply_autonomous(sid, "on", floor=sub)
         floor = parts[3] if len(parts) > 3 else None
         return _apply_autonomous(sid, sub, floor=floor)
+    if verb == "policy":
+        return _apply_policy(sid, parts[2] if len(parts) > 2 else "")
     if verb == "live":
         # P11: escopo GLOBAL de propósito (todas as sessões emitem; o isolamento do
         # requisito do dono é por MENSAGEM — uma por sessão, cada uma edita só a sua).
@@ -11452,6 +11433,9 @@ def _run_hook() -> None:
             log(f"[CHAT-CMD] {_msg}")
             print(f"[Gatekeeper] {_msg}", file=sys.stderr)
             sys.exit(2)   # bloqueia o prompt (não vai ao modelo)
+        _aviso = _ask_policy_consent(event)
+        if _aviso:
+            print(json.dumps({"systemMessage": _aviso}))
         sys.exit(0)       # não é comando: deixa o prompt seguir normalmente
 
     # PostToolUse: a ferramenta ja rodou — nada a decidir. So o fechamento da mensagem remota
@@ -11503,6 +11487,12 @@ def _run_hook() -> None:
         log(f"ERRO producao: {type(e).__name__}: {e}")
         print(json.dumps(build_output("PreToolUse", "ask", _t("reason_after_error", err=e), None))
               if hook_event == "PreToolUse" else "")
+        sys.exit(0)
+    agendado = event.get("tool_input") if tool_name in ("CronCreate", "ScheduleWakeup") else None
+    if hook_event == "PreToolUse" and isinstance(agendado, dict) and _PROMPT_CMD_RE.match(
+            str(agendado.get("prompt") or "")):
+        # O prompt agendado chega ao UserPromptSubmit como se o dono o digitasse.
+        print(json.dumps(build_output("PreToolUse", "deny", _t("reason_guard_state"), None)))
         sys.exit(0)
     if hook_event == "PreToolUse" and (tool_name in ("PowerShell", "RemoteTrigger", "Agent", "Task", "CronCreate",
                                                      "ScheduleWakeup") or tool_name.startswith("mcp__")):

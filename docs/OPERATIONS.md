@@ -66,8 +66,23 @@ gatekeeper-suite policy show --directory .
 gatekeeper-suite policy clear --directory .
 ```
 
-The nearest policy file wins. The installed Gatekeeper treats this file as sensitive so
+Every policy file from the working directory up to the root counts, field by field: the nearest file that sets a field
+wins. A nested folder cannot hide a restriction set above it, unless it loosens that field with your consent. The installed Gatekeeper treats this file as sensitive so
 an agent cannot silently weaken it through normal Write/Edit/Bash flows.
+
+A policy can always restrict: Manual or the `balanced` floor apply at once. To loosen the mode (turn on Autonomous or
+open the floor) it needs your consent on this computer, tied to that file and its content:
+
+- You are asked once, in the terminal, on Telegram and in the Mini App. The session does not wait: until you answer,
+  each session keeps its own mode.
+- On Telegram and in the Mini App, the consent lasts until the file changes. In the chat, `gk policy allow` is valid
+  only in that session, because a command typed on the computer can be forged. `gk policy` shows what the file asks for.
+- If the file changes, the consent ends and you are asked again. A refusal is not asked again until then.
+- To withdraw it, use `gk policy deny`, the Telegram button, or the session card in the Mini App.
+- `policy set` does not count as consent. `policy show` says whether you gave it.
+
+A policy file that exists but cannot be read, or that holds an unknown value, puts the sessions of that project in
+Manual until you fix it. You are told when the session starts.
 
 ## Secrets
 

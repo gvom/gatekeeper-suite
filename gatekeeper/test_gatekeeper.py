@@ -84,6 +84,24 @@ def bash_quick(cmd):
             for nome in [n for n in sys.modules if n.split(".")[0] == "suite_core"]:
                 del sys.modules[nome]
 
+_sessao_sem_pacote = qg._session_mode
+_pacote_do_modo: dict = {}
+
+def _sessao_com_pacote(*args, **kwargs):
+    """O modo da sessão só existe com `suite_core`, que fica ao alcance aqui como na instalação."""
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    fora = {n: sys.modules.pop(n) for n in list(sys.modules) if n.split(".")[0] == "suite_core"}
+    sys.modules.update(_pacote_do_modo)
+    sys.path.insert(0, raiz)
+    try:
+        return _sessao_sem_pacote(*args, **kwargs)
+    finally:
+        sys.path.remove(raiz)
+        _pacote_do_modo.update({n: sys.modules.pop(n) for n in list(sys.modules) if n.split(".")[0] == "suite_core"})
+        sys.modules.update(fora)
+
+qg._session_mode = _sessao_com_pacote
+
 def edit_tier(file_path, new_str="", old_str="", content="", cwd=CWD):
     inp = {"file_path": file_path, "new_string": new_str,
            "old_string": old_str, "content": content}
@@ -525,6 +543,9 @@ import time as _t
 _sig = qg._autonomous_sig("sess-x")
 _data_ok = {"session_id": "sess-x", "autonomous": {"enabled": True, "sig": _sig, "ts": _t.time()}}
 chk("autonomo assinatura valida", "ok" if qg._is_autonomous("sess-x", _data_ok) else "fail", "ok")
+qg._session_mode = _sessao_sem_pacote
+chk("sem suite_core vale Manual", "ok" if not qg._is_autonomous("sess-x", _data_ok) else "fail", "ok")
+qg._session_mode = _sessao_com_pacote
 _data_forge = {"session_id": "sess-x", "autonomous": {"enabled": True, "sig": "forjado", "ts": _t.time()}}
 chk("autonomo assinatura forjada", "ok" if not qg._is_autonomous("sess-x", _data_forge) else "fail", "ok")
 _data_exp = {"session_id": "sess-x", "autonomous": {"enabled": True, "sig": _sig, "ts": _t.time() - 999999}}

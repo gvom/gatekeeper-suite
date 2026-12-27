@@ -260,6 +260,7 @@ Code can terminate the hook.
 - `gk auto total` — enable Full autonomous (same as `gk auto on open`).
 - `gk auto off|status` — back to Manual, or show the current mode.
 - `gk floor [balanced|open|up]` — display or change the floor.
+- `gk policy [allow|deny]` — show the project policy, consent to it in this session only, or refuse/withdraw.
 
 ## Telegram approval buttons
 

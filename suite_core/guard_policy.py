@@ -56,7 +56,7 @@ _STATE_MODULES = re.compile(
     r"\b(?:suite_cli|settings_writer|state_store|session_pause|session_auto|session_links|session_inbox|"
     r"decision_inbox|stopped_card|session_outcome|session_history|session_commands|sessions_ui|miniapp\.routes\w*|routes_sessions|"
     r"link_state|link_protocol|link_roles|link_context|link_files|local_api|production_guard|run_manifest|manifest_bootstrap|stop_verifier|harden_gatekeeper|gatekeeper\.gatekeeper|import\s+gatekeeper|suite_core\.secrets|"
-    r"project_rules|decision_log|quiet_digest|suite_core\.connect|import\b[^;\n]*\bconnect|"
+    r"policy_consent|config_trigger|project_rules|decision_log|quiet_digest|suite_core\.connect|import\b[^;\n]*\bconnect|"
     r"suggestion_ui|suite_core\.suggestions|import\b[^;\n]*\bsuggestions|import\s+(?:un)?install)\b")
 
 # Subcomandos que so mostram. Fora daqui, a CLI da suite conta como mudanca de estado.
@@ -70,7 +70,7 @@ _CLI_READ = {
 }
 _CLI_MUTATING_FLAGS = ("--repair", "--set", "--unset", "--preset", "--apply", "--fix")
 _GK_READ = {"validate", "check", "config"}
-_SUITE_SCRIPTS = frozenset({"suite_cli.py", "gatekeeper.py", "install.py", "uninstall.py",
+_SUITE_SCRIPTS = frozenset({"suite_cli.py", "gatekeeper.py", "run_gatekeeper.py","install.py", "uninstall.py",
                             "harden_gatekeeper.py", "manifest_bootstrap.py", "stop_verifier.py"})
 _PHASE_FLAGS = frozenset({"--session", "--evidence", "--error", "--reason"})
 _SUGGEST_FLAGS = frozenset({"--session", "--title", "--why", "--impact", "--risk", "--priority", "--effort",
@@ -140,7 +140,7 @@ def _cli_call(argv: Sequence[str]) -> Optional[tuple]:
 
 def _cli_reads(script: str, args: Sequence[str]) -> bool:
     nome = program_name(script)
-    if nome == "gatekeeper.py":
+    if nome in ("gatekeeper.py", "run_gatekeeper.py"):
         # Nao usa argparse: `floor open --help` aplica o piso. So as formas exatas de consulta.
         forma = [a.lower() for a in args]
         return (len(forma) == 1 and forma[0] in _GK_READ | {"floor", "autonomous", "auto"}
@@ -280,6 +280,12 @@ _LITERAL_ASSIGN = re.compile(r"(?:^|[;\n&|(]|\bexport\s)\s*([A-Za-z_]\w*)=([\w./
 # A pasta de config sem nada depois, ou a variavel dela: o resto do caminho vem de outro lugar.
 _CONFIG_ALONE = re.compile(r"\.claude[/\\]?(?=[\s\"'`;)]|$)|CLAUDE_CONFIG_DIR(?!\W*\]?\s*=[^=])")
 _BUILT_WORD = re.compile(r"\$|`")
+# O hook chamado por comando, sem argumento de consulta: recebe um evento forjado.
+_PS_HOOK = re.compile(r"\bpy(?:thon[\d.]*|w)?(?:\.exe)?[\"']?\s[^\n;|]*\b(?:run_)?gatekeeper\.py[\"']?\s*(?:$|[;|&\n])",
+                      re.IGNORECASE)
+# Python com codigo na linha: e nele que um modulo da suite pode ser chamado por fora da CLI.
+_PS_PYTHON_CODE = re.compile(r"\b(?:python[\d.]*|pythonw|py)(?:\.exe)?\b[^\n;|]*?\s-\w*c\b|\|\s*&?\s*[\"']?[^\s|]*\bpy(?:thon[\d.]*)?\b",
+                             re.IGNORECASE)
 
 
 def _expand(command: str) -> str:
@@ -298,7 +304,9 @@ def powershell_writes_state(command: str, cwd: str, is_state: Callable[[str], bo
     texto = re.sub(r"\$HOME\b", lambda _m: os.path.expanduser("~"), texto, flags=re.IGNORECASE)
     palavras = [p for p in re.split(r"[\s;|&()<>\"',=]+", texto) if p]
     return any(is_state(p) or is_state(_join(cwd, p)) for p in palavras) or (
-        _CONFIG_ALONE.search(texto) is not None)
+        _CONFIG_ALONE.search(texto) is not None
+        or _PS_PYTHON_CODE.search(texto) is not None and _STATE_MODULES.search(texto) is not None
+        or _PS_HOOK.search(texto) is not None)
 
 
 def _reads_secret(seg: Segment, pasta: str, config: str) -> bool:
@@ -355,10 +363,11 @@ def _cli_changes(script: str, args: Sequence[str], pasta: str) -> bool:
     if _cli_reads(script, args):
         return False
     nome = program_name(script)
-    # `gatekeeper.py` sem argumentos e o hook lendo stdin; `install.py` de outro projeto nao e a suite.
+    # Sem argumentos, `gatekeeper.py` e o hook: quem o chama por comando entrega um evento forjado, como
+    # um `gk auto on` que o dono nao digitou. `install.py` de outro projeto nao e a suite.
     if nome in ("install.py", "uninstall.py"):
         return _is_suite_folder(_join(pasta, script))
-    return not (nome == "gatekeeper.py" and not args)
+    return True
 
 
 def _is_suite_folder(script: str) -> bool:

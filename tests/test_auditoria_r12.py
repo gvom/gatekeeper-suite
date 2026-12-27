@@ -25,6 +25,7 @@ from suite_core import completion_check as cc, live_mirror, session_outcome as s
 from suite_core import transcript_tail  # noqa: E402
 from suite_core.miniapp import decision_inbox  # noqa: E402
 from suite_core.run_manifest import ManifestStore  # noqa: E402
+from suite_core.session_mode import SessionMode  # noqa: E402
 from suite_core.work_checks import read_shell  # noqa: E402
 
 
@@ -77,7 +78,7 @@ class PerguntaNoMeioDoPlanoTests(_Base):
         self.avisos = []
 
     def para(self, texto, autonomo=False):
-        with mock.patch("suite_core.session_auto.effective_enabled", return_value=autonomo):
+        with mock.patch("suite_core.session_mode.resolve", return_value=SessionMode(enabled=autonomo)):
             return sv.run({"session_id": "s1", "cwd": str(self.tmp), "last_assistant_message": texto},
                           notifier=lambda t, **_k: self.avisos.append(t) or True, publisher=lambda _m: True)
 

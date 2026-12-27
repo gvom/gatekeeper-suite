@@ -286,6 +286,33 @@ test('sessão parada já resolvida não oferece botões', async () => {
   assert.match(app.texto(), /já foi resolvid/); assert.ok(!app.botao(/Continuar/))
 })
 
+const AVAL = { id: 'y1', kind: 'policy', state: 'open', sessionId: 's1', options: ['allow', 'deny'],
+  payload: { project: 'loja', path: 'C:/loja/.gatekeeper-suite.json', asks: 'total', digest: 'd1' } }
+const avalPendente = { pending: () => ({ status: 200, json: { ok: true, cards: [{ id: 'y1', kind: 'policy', sessionId: 's1', label: 'loja' }] } }),
+  'cards/y1': () => ({ status: 200, json: AVAL }) }
+
+test('aval do projeto: Ações leva ao pedido, que diz o que muda e envia a resposta', async () => {
+  for (const [botao, valor] of [[/^Permitir$/, 'allow'], [/^Recusar$/, 'deny']]) {
+    const app = abrirMiniApp({ hash: hash('actions'), rota: backend(avalPendente) })
+    await app.iniciar()
+    await app.botao(/Aval para o projeto/).onclick(); await app.esperar()
+    assert.match(app.texto(), /Autônomo total/); assert.match(app.texto(), /gatekeeper-suite\.json/)
+    await app.botao(botao).onclick(); await app.esperar()
+    const envio = app.chamadas.find((c) => c.method === 'POST')
+    assert.match(envio.url, /cards-answer\/y1$/)
+    assert.deepEqual(envio.body, { value: valor })
+  }
+})
+
+test('aval do projeto: arquivo mudou explica e não diz que deu certo', async () => {
+  const app = abrirMiniApp({ hash: hash('policy', 'y1'), rota: backend({ ...avalPendente,
+    'cards-answer/y1': () => ({ status: 409, json: { ok: false, code: 'changed' } }) }) })
+  await app.iniciar()
+  await app.botao(/^Permitir$/).onclick(); await app.esperar()
+  assert.match(app.doc.body.textContent, /arquivo mudou/)
+  assert.doesNotMatch(app.doc.body.textContent, /Aval dado/)
+})
+
 test('governor desligado aparece na home no lugar do uso', async () => {
   const dash = (ligado) => ({ dashboard: () => ({ status: 200, json: { ok: true, governorEnabled: ligado, usage: {}, sessions: [] } }) })
   const off = abrirMiniApp({ rota: backend(dash(false)), hash: hash('home') })
