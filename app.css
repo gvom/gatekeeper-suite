@@ -16,6 +16,7 @@
   --radius-sm: 8px; --radius-md: 10px; --radius-lg: 12px;
   --font-sm: 13px; --font-lg: 17px;
   --transition-fast: 120ms ease;
+  --page: 480px; /* teto do conteudo; a barra de navegacao e o painel alinham por ele */
 
   /* Papeis semanticos de cor — mesma linguagem que o chat ja usa via `style` da Bot API
      (success/danger/primary). Todos fixos agora (paleta unica, sem tema do cliente). --danger
@@ -23,6 +24,7 @@
      parecer a mesma cor. */
   --success: #3fb950; --success-fg: #0f1115;
   --danger: #f0483e; --danger-fg: #0f1115;
+  --danger-text: #f47a72; /* o mesmo vermelho, claro, para texto sobre fundo tingido */
   --warning: #d29922;
 }
 * { box-sizing: border-box; }
@@ -30,7 +32,8 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
   font: 16px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
 /* Fase 3 do redesign: largura maxima so limita o Telegram Desktop (janela larga) — no celular a
    viewport ja e mais estreita que isso e a regra nao tem efeito nenhum. */
-body { max-width: 480px; margin: 0 auto; }
+body { max-width: var(--page); margin: 0 auto;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 #screen { transition: opacity var(--transition-fast); }
 #screen.fading { opacity: 0; }
 button { transition: transform var(--transition-fast); }
@@ -38,11 +41,12 @@ button:active { transform: scale(.97); }
 #topbar { display: flex; align-items: center; justify-content: space-between;
   padding: max(12px, env(safe-area-inset-top)) 16px 8px; }
 #title { font-weight: 600; }
-.badge { font-size: 12px; color: var(--hint); }
+.badge { margin: 0; font-size: 12px; font-weight: 400; color: var(--hint); }
 /* Fase 8 do redesign (Rodada 2): barra de navegacao vira rodape fixo (padrao de app nativo
    mobile) — mantem a posicao no DOM (entre #topbar e #screen em index.html), so a posicao visual
    muda. `#screen` ganha padding-bottom equivalente pra nenhum conteudo ficar escondido atras. */
-#tabs { display: flex; gap: 8px; padding: 8px 16px max(8px, env(safe-area-inset-bottom));
+#tabs { display: flex; gap: 8px;
+  padding: 8px max(16px, calc(50% - var(--page) / 2 + 16px)) max(8px, env(safe-area-inset-bottom));
   position: fixed; left: 0; right: 0; bottom: 0; background: var(--card);
   border-top: 1px solid var(--border); z-index: 10; }
 /* Sem `padding` proprio aqui, o `.tab` herdava os 12px do `button` generico (linha ~157) --
@@ -56,7 +60,7 @@ button:active { transform: scale(.97); }
 .tab-count { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--danger); color: var(--danger-fg); font-size: 11px; font-weight: 700; line-height: 18px; }
 /* O foco chega aqui por código, ao trocar de tela: contornar a página inteira não ajuda ninguém. */
-#screen:focus, .decision-result h1:focus { outline: none; }
+#screen:focus, .decision-result h2:focus, .q-title:focus { outline: none; }
 #screen { padding: 8px 16px calc(76px + env(safe-area-inset-bottom)); }
 #foot { padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
 /* Fase 9 do redesign (Rodada 2): switch nativo pra config booleana -- `appearance:none` tira a
@@ -101,6 +105,8 @@ input[type="range"]:disabled { accent-color: var(--hint); opacity: .6; }
 /* Fase 12 do redesign (Rodada 2): <textarea> (feedback de plan, anotacao de permission) nao
    tinha NENHUM estilo proprio desde que existe -- so ficou visivel agora que a paleta e fixa
    (Fase 7); antes o branco padrao do navegador coincidia por acaso com o tema claro do Telegram. */
+/* O cinza padrão do navegador fica abaixo de 4,5 de contraste. */
+::placeholder { color: var(--hint); opacity: 1; }
 textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: 8px 12px; font-size: 16px; font-family: inherit;
   margin: 8px 0; }
@@ -177,13 +183,6 @@ button:disabled { background: var(--border); color: var(--hint); border-color: v
 .row-control { width: auto; flex: 1 1 100%; }
 .card { background: var(--card); border-radius: 12px; padding: 12px; margin: 8px 0;
   overflow: hidden; position: relative; }
-/* Fase 13 do redesign (Rodada 3): `.card-body` e o ancoradouro da camada de bloqueio -- so o
-   corpo (linhas de config) fica coberto, nunca o cabecalho com o botao Editar/Salvar. Desfoque
-   leve o bastante pra ainda dar pra ler o que esta atras; a trava de verdade e o `disabled` dos
-   controles, isto e so o sinal visual. */
-.card-body { position: relative; }
-.card-lock-overlay { position: absolute; inset: 0; background: rgba(15, 17, 21, .25);
-  backdrop-filter: blur(1.5px); -webkit-backdrop-filter: blur(1.5px); pointer-events: none; }
 .back-link { width: auto; background: transparent; color: var(--link); padding: 4px 0 12px;
   font-size: 14px; display: block; margin: 0; }
 /* Fase 6 do redesign (Rodada 2): `.row` sem `flex-wrap` forcava .k/.v e qualquer controle
@@ -244,6 +243,8 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .empty-state { display: flex; flex-direction: column; align-items: center;
   justify-content: center; text-align: center; padding: 48px var(--space-4); gap: var(--space-3); }
 .empty-state img { width: 180px; max-width: 80%; height: auto; }
+.empty-state p { margin: 0; max-width: 34ch; }
+.empty-state button { width: auto; padding: 12px 24px; margin-top: var(--space-2); }
 
 /* ─── Rodada 10: sessões, live, sheet, decisão e plano anotável ─────────────────────────────
    Mesmos tokens do Console Soberano. Cor semântica só no que carrega o dado (chip de atividade,
@@ -254,16 +255,17 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .tab-fab { width: 56px; height: 56px; flex: 0 0 56px; border-radius: 50%; padding: 0;
   margin-top: -26px; display: flex; align-items: center; justify-content: center;
   background: var(--btn); color: var(--btn-fg); border: 4px solid var(--bg);
-  box-shadow: 0 6px 18px rgba(109, 94, 248, .35); }
+  box-shadow: 0 6px 18px rgba(106, 91, 245, .35); }
 .tab-fab .icon { width: 24px; height: 24px; margin: 0; }
 
 /* Bottom sheet */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .55);
   display: flex; align-items: flex-end; justify-content: center; }
-.sheet { width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto; background: var(--card);
+.sheet { width: 100%; max-width: var(--page); max-height: 88vh; overflow-y: auto; background: var(--card);
   border-radius: 18px 18px 0 0; padding: var(--space-2) var(--space-4)
   calc(var(--space-4) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   animation: gk-sheet-in 180ms ease-out; }
+@keyframes gk-fade-in { from { opacity: .4; } to { opacity: 1; } }
 @keyframes gk-sheet-in { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
 .sheet-grip { width: 40px; height: 4px; border-radius: 999px; background: var(--border);
   margin: 4px auto var(--space-3); }
@@ -280,12 +282,16 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .field-label { display: block; color: var(--hint); font-size: var(--font-sm); margin: var(--space-3) 0 var(--space-1); }
 .field { width: 100%; }
 pre.cmd { font-size: 12px; user-select: all; }
+.card pre.cmd { background: var(--bg); margin: var(--space-2) 0; }
 
 /* Botões */
 .btn-primary { background: var(--btn); color: var(--btn-fg); }
 .btn-secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
 .btn-text { width: auto; background: transparent; color: var(--link); padding: 4px 6px;
   font-size: var(--font-sm); }
+/* O recuo interno do botão de texto não pode empurrar o rótulo para fora da margem do conteúdo. */
+.card > .btn-text, .home-list > .btn-text, #screen > .btn-text { margin-left: -6px; }
+.config-undo { margin-top: var(--space-4); }
 .btn-chip { width: auto; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 14px; border-radius: 999px; background: transparent; color: var(--fg);
   border: 1px solid var(--border); font-size: var(--font-sm); font-weight: 500; }
@@ -299,7 +305,7 @@ pre.cmd { font-size: 12px; user-select: all; }
 .usage-pct { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .session-card { padding: var(--space-4); }
 .session-titles { display: flex; flex-direction: column; min-width: 0; }
-.session-title { font-weight: 650; font-size: var(--font-lg); overflow-wrap: anywhere; }
+.session-title { margin: 0; font-weight: 650; font-size: var(--font-lg); overflow-wrap: anywhere; }
 .session-sub { color: var(--hint); font-size: 12px; overflow-wrap: anywhere; margin: 0; }
 .session-goal { margin: var(--space-2) 0 0; font-size: 15px; }
 .session-phase { margin: 2px 0 0; color: var(--hint); font-size: var(--font-sm); }
@@ -311,8 +317,9 @@ pre.cmd { font-size: 12px; user-select: all; }
 .chip-activity .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .chip-activity-busy { background: rgba(63, 185, 80, .14); color: var(--success); }
 .chip-activity-busy .dot { animation: gk-pulse 1.2s ease-in-out infinite; }
+.chip-activity-done { background: rgba(63, 185, 80, .14); color: var(--success); }
 .chip-activity-waiting { background: rgba(210, 153, 34, .16); color: var(--warning); }
-.chip-activity-reset { background: rgba(240, 72, 62, .14); color: var(--danger); }
+.chip-activity-denied { background: rgba(240, 72, 62, .14); color: var(--danger-text); }
 .session-controls { border-top: 1px solid var(--border); margin-top: var(--space-3); }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
   padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -329,11 +336,12 @@ pre.cmd { font-size: 12px; user-select: all; }
 .session-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .link-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   padding: 8px 0; border-bottom: 1px solid var(--border); font-size: var(--font-sm); color: var(--hint); }
-.empty-title { font-weight: 600; margin: 0; }
+.empty-title { font-size: 16px; font-weight: 600; margin: 0; }
 .invite-out { margin-top: var(--space-2); }
 
 /* Live */
 .live-title { font-size: var(--font-lg); margin: 0; }
+.live-title + .chip-group { margin-top: var(--space-3); }
 .live-terminal { height: calc(100vh - 230px); min-height: 240px; overflow-y: auto; margin: var(--space-3) 0 var(--space-2);
   font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: #0a0c10;
   border: 1px solid var(--border); }
@@ -346,17 +354,17 @@ pre.cmd { font-size: 12px; user-select: all; }
   border-radius: var(--radius-lg); padding: var(--space-3); margin-bottom: var(--space-2); }
 .action-icon { flex: 0 0 auto; color: var(--hint); }
 .action-card-permission .action-icon { color: var(--warning); }
-.action-texts { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.action-texts { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
 .action-title { font-weight: 600; }
 .action-detail { font-size: var(--font-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .action-time { color: var(--hint); font-size: var(--font-sm); }
 .action-time-short { color: var(--warning); font-weight: 600; }
-/* O desenho segue o de uma etiqueta; o alvo de toque chega a 44px pelo ::after. */
-button.chip-activity { position: relative; width: auto; min-height: 0; margin: 0; border: 0; cursor: pointer; }
-button.chip-activity::after { content: ''; position: absolute; inset: -10px 0; }
 .action-sub { color: var(--hint); font-size: var(--font-sm); }
 .action-open { color: var(--link); font-size: var(--font-sm); font-weight: 600; flex: 0 0 auto; }
-section.action-card { flex-wrap: wrap; }
+section.action-card, .action-card-permission, .action-card-question { flex-wrap: wrap; }
+.action-open-primary { flex: 1 0 100%; padding: 12px; border-radius: var(--radius-md);
+  background: var(--btn); color: var(--btn-fg); text-align: center; }
+.session-decide { margin: var(--space-1) 0 0; }
 .action-buttons { display: flex; gap: var(--space-2); flex: 1 0 100%; }
 .action-buttons button { flex: 1; margin: 0; padding: 10px 6px; }
 .action-buttons-plan { flex-wrap: wrap; }
@@ -367,7 +375,7 @@ section.action-card { flex-wrap: wrap; }
 #stale { position: sticky; top: 0; z-index: 6; margin: 0; padding: var(--space-2) var(--space-4);
   background: var(--card); border-bottom: 1px solid var(--border); color: var(--warning); font-size: var(--font-sm); }
 .decision-result { padding: 48px 0; text-align: center; }
-.decision-result h1 { font-size: 20px; margin: 0; }
+.decision-result h2 { font-size: 20px; margin: 0; }
 
 /* Permissão (PermissionCard do plannotator) */
 .perm-card { border: 1px solid rgba(210, 153, 34, .45); background: rgba(210, 153, 34, .06);
@@ -388,6 +396,8 @@ section.action-card { flex-wrap: wrap; }
 .decision-split { display: flex; gap: 2px; }
 .decision-primary { flex: 1 1 auto; border-radius: 12px 4px 4px 12px; font-weight: 600; min-height: 48px; }
 .decision-deny { flex: 1 1 auto; border-radius: 12px; font-weight: 600; min-height: 48px; margin-right: 6px; }
+/* `width:100%` do botão global dividia a linha ao meio e quebrava "Pedir mudanças" sem precisar. */
+.decision-primary, .decision-deny { width: auto; }
 .decision-alone { border-radius: 12px; }
 .decision-caret { width: 52px; flex: 0 0 52px; border-radius: 4px 12px 12px 4px; padding: 0;
   display: flex; align-items: center; justify-content: center; }
@@ -414,14 +424,14 @@ section.action-card { flex-wrap: wrap; }
   margin-bottom: var(--space-3); }
 .plan-block { position: relative; min-height: 44px; margin: 0; padding: 10px 8px; border-radius: var(--radius-sm);
   cursor: pointer; line-height: 1.55; overflow-wrap: anywhere; transition: background var(--transition-fast); }
-.plan-block:active, .plan-block:focus-visible { background: rgba(109, 94, 248, .12); }
+.plan-block:active, .plan-block:focus-visible { background: rgba(106, 91, 245, .12); }
 .plan-heading { font-weight: 700; margin-top: var(--space-2); }
 .plan-h1 { font-size: 19px; } .plan-h2 { font-size: 17px; } .plan-h3, .plan-h4 { font-size: 15px; }
 .plan-item::before { content: '•'; color: var(--hint); position: absolute; margin-left: -12px; }
 .plan-quote { border-left: 3px solid var(--border); color: var(--hint); margin: 4px 0; }
 .plan-code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--bg); }
 .plan-table { overflow-x: auto; }
-.plan-table table { border-collapse: collapse; font-size: 14px; }
+.plan-table table { border-collapse: collapse; font-size: 14px; overflow-wrap: normal; }
 .plan-table th, .plan-table td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
 .plan-doc code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--bg);
   border-radius: 4px; padding: 1px 4px; }
@@ -463,7 +473,11 @@ section.action-card { flex-wrap: wrap; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  /* Nada se desloca nem pulsa; cor e opacidade continuam, porque confirmam o toque. */
+  .skeleton-line, .chip-activity-busy .dot { animation: none; }
+  .sheet { animation-name: gk-fade-in; }
+  button, .switch::before, .details-chevron, .usage-bar-fill { transition: none; }
+  button:active { transform: none; opacity: .75; }
 }
 
 /* Rodada 11: pergunta no padrao do prompt do Claude Code (screens_question.js). */
@@ -481,7 +495,7 @@ section.action-card { flex-wrap: wrap; }
 .q-card { padding: var(--space-4); }
 .q-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .q-chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px;
-  font-weight: 600; letter-spacing: .02em; background: rgba(109, 94, 248, .18); color: #b3aaff; }
+  font-weight: 600; letter-spacing: .02em; background: rgba(106, 91, 245, .18); color: #b3aaff; }
 .q-badge { color: var(--hint); font-size: 12px; }
 .q-title { margin: var(--space-3) 0 var(--space-3); font-size: var(--font-lg); line-height: 1.35;
   font-weight: 600; }
@@ -490,8 +504,8 @@ section.action-card { flex-wrap: wrap; }
   min-height: 48px; padding: var(--space-3); border-radius: var(--radius-md);
   border: 1px solid var(--border); background: var(--bg); color: var(--fg);
   transition: border-color var(--transition-fast), background var(--transition-fast); }
-.q-option:active { background: rgba(109, 94, 248, .10); }
-.q-option-on { border-color: var(--btn); background: rgba(109, 94, 248, .12); }
+.q-option:active { background: rgba(106, 91, 245, .10); }
+.q-option-on { border-color: var(--btn); background: rgba(106, 91, 245, .12); }
 .q-mark { flex: 0 0 22px; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
   border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; }
 .q-mark-box { border-radius: 6px; }
@@ -531,7 +545,7 @@ section.action-card { flex-wrap: wrap; }
 .status-screen h2 { margin: 0 0 var(--space-2); }
 .status-screen > h2 { margin: var(--space-4) 0 var(--space-2); }
 .status-screen p { margin: var(--space-1) 0; }
-.verdict h1 { font-size: 20px; margin: 0 0 var(--space-1); }
+.verdict h2 { font-size: 20px; margin: 0 0 var(--space-1); }
 .verdict ul { margin: var(--space-2) 0 0; padding-left: 20px; }
 .verdict li { margin: var(--space-1) 0; }
 .verdict-ok .icon { color: var(--btn); }
@@ -567,7 +581,7 @@ section.action-card { flex-wrap: wrap; }
 .key-allow { background: var(--success); }
 .key-ask { background: var(--btn); }
 .key-deny { background: var(--danger); }
-.chart-table summary { padding: var(--space-3) 0; font-size: var(--font-sm); color: var(--hint); cursor: pointer; }
+.chart-table summary { min-height: 44px; padding: var(--space-3) 0; font-size: var(--font-sm); color: var(--hint); cursor: pointer; }
 .chart-table table { width: 100%; border-collapse: collapse; font-size: var(--font-sm); font-variant-numeric: tabular-nums; }
 .chart-table th, .chart-table td { text-align: right; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .chart-table th:first-child, .chart-table td:first-child { text-align: left; }
@@ -587,3 +601,25 @@ section.action-card { flex-wrap: wrap; }
 .diag-item:last-child { border-bottom: 0; }
 .diag-key { font-size: var(--font-sm); font-weight: 600; }
 .diag-warning .diag-key, .diag-error .diag-key { color: var(--warning); }
+
+/* ─── Adaptação: celular estreito, deitado e Telegram no computador ─────────────────────── */
+@media (max-width: 360px) {
+  .compact-select { flex-basis: 72%; max-width: 72%; }
+  .session-card-head { flex-wrap: wrap; }
+}
+/* A largura mínima separa o celular deitado do celular em pé com o teclado aberto. */
+@media (min-width: 560px) and (max-height: 480px) {
+  :root { --page: 720px; }
+  #topbar { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 0; }
+  #tabs { padding-top: 2px; padding-bottom: max(2px, env(safe-area-inset-bottom)); align-items: center; }
+  #tabs .tab { flex-direction: row; gap: 6px; min-height: 44px; }
+  #tabs .tab-count { position: static; }
+  #tabs .tab-fab { width: 44px; height: 44px; flex-basis: 44px; margin-top: 0; border: 0; box-shadow: none; }
+  #screen { padding-top: 0; padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+  .decision-fixed { padding: var(--space-1) 0; }
+  .live-terminal { height: calc(100vh - 150px); min-height: 160px; }
+}
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled) { cursor: pointer; }
+  button:hover:not(:disabled) { filter: brightness(.9); }
+}

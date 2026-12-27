@@ -11,31 +11,33 @@
     pt: { resumedContinuing: 'Sessão retomada e continuando de onde parou.', usage5h: 'Janela de 5 horas', usageWeek: 'Janela semanal', resetsAt: 'reinicia ',
           governorOff: 'Governor desligado: as sessões não pausam antes de o limite de uso estourar.',
           noUsage: 'Sem dados de uso agora.', noSessions: 'Nenhuma sessão aberta agora.',
-          noSessionsHint: 'Abra o Claude Code num terminal ou toque em + para começar uma.',
+          noSessionsHint: 'Abra o Claude Code num terminal do computador. A sessão aparece aqui sozinha, para você acompanhar e responder.',
+          howToSpawn: 'Como abrir pelo celular',
           busy: 'Executando', idle: 'Parada', waiting: 'Aguardando você', unknown: 'Sem sinal',
-          paused: 'Pausada', waitingReset: 'Esperando reset do limite',
+          paused: 'Pausada', waitingReset: 'Esperando o limite renovar',
           mode: 'Modo', live: 'Live',
           pinned: 'fixado pelo projeto', tokens: 'tokens', estimated: 'estimado',
           completed: 'Concluída', incomplete: 'Parada, falta trabalho', needsUser: 'Precisa de você',
           unverified: 'Parada (não verificada)', missing: 'Falta: ', newRequest: 'Novo pedido',
           sendNow: 'Enviar pedido', playHintBusy: 'A sessão está trabalhando: o texto entra no trabalho em andamento.',
+          decide: 'Decidir',
           history: 'Histórico de sessões', play: 'Continuar', pause: 'Pausar', resume: 'Retomar', openLive: 'Ver live',
           link: 'Vincular', linked: 'Vinculada a ', unlink: 'Desvincular',
           modeManual: 'Manual', modeAuto: 'Autônomo', modeTotal: 'Autônomo total',
           modeHint: { manual: 'Você decide cada pedido.', auto: 'Decide sozinho e nega se a análise falhar.',
-                      total: 'Decide tudo e libera se a análise se esgotar.' },
+                      total: 'Decide sozinho e libera se a análise falhar.' },
           modeAutoQ: 'Ligar o Autônomo nesta sessão?',
           modeTotalQ: 'Ligar o Autônomo total nesta sessão? Ele libera até o que a análise não conseguir avaliar.',
-          playTitle: 'Próximo prompt', playHint: 'Vai como se você tivesse digitado no terminal desta sessão.',
+          playTitle: 'Enviar pedido', playHint: 'Vai como se você tivesse digitado no terminal desta sessão.',
           send: 'Enviar', cancel: 'Cancelar', sent: 'Enviado. A sessão começa em instantes.',
           notIdle: 'A sessão voltou a trabalhar; espere ela parar.',
           more: 'Mais', links1: '1 vínculo', linksN: '{n} vínculos', close: 'Fechar',
-          liveTitle: 'Live', liveOff: 'O live desta sessão está desligado.', liveEmpty: 'Nada no terminal ainda.',
+          liveTitle: 'Live', liveOff: 'O live desta sessão está desligado. Ligue em Mais, no Início.', liveEmpty: 'Nada no terminal ainda.', liveLoading: 'Carregando…',
           liveUpdated: 'atualizado ',
           newTitle: 'Nova sessão', newFolder: 'Pasta do projeto', newPrompt: 'O que a sessão deve fazer?',
           newOpen: 'Abrir terminal', newOpened: 'Terminal aberto. A sessão aparece aqui em instantes.',
           newDisabled: 'Abrir sessão pelo celular está desligado. Ligue no computador com:',
-          newEnableCmd: 'gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true',
+          newEnableCmd: 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true',
           newNoDirs: 'Nenhuma pasta conhecida ainda. Abra uma sessão no computador uma vez, ou fixe pastas em GATEKEEPER_MINIAPP_SPAWN_DIRS.',
           newManual: 'A sessão nova começa em modo manual.',
           linkTitle: 'Vincular sessão', linkLocal: 'Outra sessão deste computador',
@@ -46,7 +48,7 @@
           linkAccept: 'Aceitar convite', linkAcceptPlaceholder: 'Cole o código do convite',
           linkAccepted: 'Vínculo com o outro computador criado.',
           linkNone: 'Nenhuma outra sessão aberta neste computador.',
-          linkHow: 'As duas sessões ganham a ferramenta link_send para trocar mensagens.',
+          linkHow: 'Vinculadas, as duas sessões podem trocar mensagens e pedidos.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.',
           roles: 'Papéis', rolesTitle: 'Quem faz o quê', rolesHint: 'O papel orienta as duas sessões. Ele não dá permissão nenhuma.',
           rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.', rolesHere: 'Papéis salvos só aqui: o outro computador não respondeu.', copyFail: 'Não deu para copiar. Selecione o código e copie.',
@@ -57,31 +59,33 @@
     en: { resumedContinuing: 'Session resumed and continuing where it stopped.', usage5h: '5-hour window', usageWeek: 'Weekly window', resetsAt: 'resets ',
           governorOff: 'Governor is off: sessions do not pause before the usage limit is hit.',
           noUsage: 'No usage data right now.', noSessions: 'No session open right now.',
-          noSessionsHint: 'Open Claude Code in a terminal or tap + to start one.',
+          noSessionsHint: 'Open Claude Code in a terminal on the computer. The session shows up here by itself, for you to follow and answer.',
+          howToSpawn: 'How to open one from the phone',
           busy: 'Running', idle: 'Stopped', waiting: 'Waiting for you', unknown: 'No signal',
-          paused: 'Paused', waitingReset: 'Waiting for limit reset',
+          paused: 'Paused', waitingReset: 'Waiting for the limit to renew',
           mode: 'Mode', live: 'Live',
           pinned: 'pinned by the project', tokens: 'tokens', estimated: 'estimated',
           completed: 'Completed', incomplete: 'Stopped, work left', needsUser: 'Needs you',
           unverified: 'Stopped (not verified)', missing: 'Left: ', newRequest: 'New request',
           sendNow: 'Send request', playHintBusy: 'The session is working: the text joins the work in progress.',
+          decide: 'Decide',
           history: 'Session history', play: 'Continue', pause: 'Pause', resume: 'Resume', openLive: 'View live',
           link: 'Link', linked: 'Linked to ', unlink: 'Unlink',
           modeManual: 'Manual', modeAuto: 'Autonomous', modeTotal: 'Full autonomous',
-          modeHint: { manual: 'You decide each request.', auto: 'Decides alone and denies if the analysis fails.',
-                      total: 'Decides everything and allows if the analysis is exhausted.' },
+          modeHint: { manual: 'You decide each request.', auto: 'Decides on its own and denies if the analysis fails.',
+                      total: 'Decides on its own and allows if the analysis fails.' },
           modeAutoQ: 'Turn Autonomous on for this session?',
           modeTotalQ: 'Turn Full autonomous on for this session? It allows even what the analysis could not assess.',
-          playTitle: 'Next prompt', playHint: 'Sent as if you had typed it in this session terminal.',
+          playTitle: 'Send request', playHint: 'Sent as if you had typed it in this session terminal.',
           send: 'Send', cancel: 'Cancel', sent: 'Sent. The session starts in a moment.',
           notIdle: 'The session is working again; wait for it to stop.',
           more: 'More', links1: '1 link', linksN: '{n} links', close: 'Close',
-          liveTitle: 'Live', liveOff: 'Live is off for this session.', liveEmpty: 'Nothing in the terminal yet.',
+          liveTitle: 'Live', liveOff: 'Live is off for this session. Turn it on in More, on Home.', liveEmpty: 'Nothing in the terminal yet.', liveLoading: 'Loading…',
           liveUpdated: 'updated ',
           newTitle: 'New session', newFolder: 'Project folder', newPrompt: 'What should the session do?',
           newOpen: 'Open terminal', newOpened: 'Terminal opened. The session shows up here in a moment.',
           newDisabled: 'Opening a session from the phone is off. Turn it on at the computer with:',
-          newEnableCmd: 'gatekeeper-suite configure --set GATEKEEPER_MINIAPP_SPAWN=true',
+          newEnableCmd: 'gatekeeper-suite configure --advanced --set GATEKEEPER_MINIAPP_SPAWN=true',
           newNoDirs: 'No known folder yet. Open a session on the computer once, or pin folders in GATEKEEPER_MINIAPP_SPAWN_DIRS.',
           newManual: 'The new session starts in manual mode.',
           linkTitle: 'Link session', linkLocal: 'Another session on this computer',
@@ -92,7 +96,7 @@
           linkAccept: 'Accept invite', linkAcceptPlaceholder: 'Paste the invite code',
           linkAccepted: 'Link with the other computer created.',
           linkNone: 'No other session open on this computer.',
-          linkHow: 'Both sessions get the link_send tool to exchange messages.',
+          linkHow: 'Once linked, the two sessions can exchange messages and requests.',
           unlinkQ: 'Unlink this session?', unlinked: 'Link closed.',
           roles: 'Roles', rolesTitle: 'Who does what', rolesHint: 'A role guides both sessions. It grants no permission.',
           rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.', rolesHere: 'Roles saved only here: the other computer did not answer.', copyFail: 'Could not copy. Select the code and copy it.',
@@ -138,6 +142,20 @@
     });
   }
 
+  // Com o painel aberto, o Tab dá a volta nele em vez de chegar aos botões cobertos.
+  function prenderFoco(painel, ev) {
+    var nos = Array.prototype.filter.call(painel.querySelectorAll('button,select,input,textarea,summary'), function (n) {
+      return !n.disabled && n.offsetParent !== null;
+    });
+    if (!nos.length) { ev.preventDefault(); return; }
+    var primeiro = nos[0], ultimo = nos[nos.length - 1], atual = document.activeElement;
+    var fora = !painel.contains(atual);
+    if (ev.shiftKey ? (fora || atual === primeiro || atual === painel) : (fora || atual === ultimo)) {
+      ev.preventDefault();
+      (ev.shiftKey ? ultimo : primeiro).focus();
+    }
+  }
+
   // Bottom sheet: painel que sobe do rodapé. `montar(corpo, fechar)` preenche o conteúdo.
   function openSheet(h, titulo, montar) {
     var fundo = h.el('div', 'sheet-backdrop');
@@ -158,7 +176,10 @@
     var corpo = h.el('div', 'sheet-body');
     painel.appendChild(corpo);
     var antes = document.activeElement;
-    function tecla(ev) { if (ev.key === 'Escape') fechar(); }
+    function tecla(ev) {
+      if (ev.key === 'Escape') { fechar(); return; }
+      if (ev.key === 'Tab') prenderFoco(painel, ev);
+    }
     function fechar() {
       document.removeEventListener('keydown', tecla);
       if (antes && antes.focus) antes.focus();
@@ -213,17 +234,16 @@
   var ACTIVITY = { busy: 'busy', idle: 'idle', waiting: 'waiting' };
 
   // Como terminou o turno de uma sessão parada: [cor do chip, texto].
-  var OUTCOME = { completed: ['busy', 'completed'], incomplete: ['waiting', 'incomplete'],
+  var OUTCOME = { completed: ['done', 'completed'], incomplete: ['waiting', 'incomplete'],
                   needs_user: ['waiting', 'needsUser'], unverified: ['idle', 'unverified'] };
 
   function activityChip(h, s) {
-    var tipo = s.status === 'waiting_reset' ? 'reset' : (ACTIVITY[s.activity] || 'unknown');
-    var texto = tipo === 'reset' ? L.waitingReset : (L[tipo] || L.unknown);
-    var fim = tipo === 'idle' && OUTCOME[s.outcome];
+    var renovando = s.status === 'waiting_reset';  // parada até o limite de uso voltar: nada a decidir
+    var tipo = renovando ? 'idle' : (ACTIVITY[s.activity] || 'unknown');
+    var texto = renovando ? L.waitingReset : (L[tipo] || L.unknown);
+    var fim = !renovando && tipo === 'idle' && OUTCOME[s.outcome];
     if (fim) { tipo = fim[0]; texto = L[fim[1]]; }
-    var espera = tipo === 'waiting' && s.activity === 'waiting';
-    var chip = h.el(espera ? 'button' : 'span', 'chip-activity chip-activity-' + tipo);
-    if (espera) { chip.type = 'button'; chip.onclick = function () { h.go('actions'); }; }
+    var chip = h.el('span', 'chip-activity chip-activity-' + tipo);
     chip.appendChild(h.el('span', 'dot'));
     chip.appendChild(document.createTextNode(texto));
     return chip;
@@ -373,7 +393,7 @@
   function sessionHead(h, s) {
     var topo = h.el('div', 'session-card-head');
     var titulos = h.el('div', 'session-titles');
-    titulos.appendChild(h.el('span', 'session-title', sessionTitle(s)));
+    titulos.appendChild(h.el('h2', 'session-title', sessionTitle(s)));
     titulos.appendChild(h.el('span', 'session-sub',
       shortCwd(s.cwd) + ' · ' + String(s.sessionId).slice(0, 8)));
     topo.appendChild(titulos);
@@ -540,6 +560,39 @@
     return linha;
   }
 
+  var DECIDE_SCREENS = ['permission', 'question', 'plan'];
+
+  // Um pedido só: abre direto nele. Vários, ou sem resposta: a lista de Ações, que já vem por prazo.
+  function decideButton(ctx, h, s) {
+    var b = h.el('button', 'btn-primary session-decide', L.decide + (s.pending > 1 ? ' (' + s.pending + ')' : ''));
+    b.type = 'button';
+    b.setAttribute('aria-label', b.textContent + ' · ' + sessionTitle(s));
+    b.onclick = function () {
+      b.disabled = true;
+      return h.api(ctx, 'GET', 'pending').catch(function () { return {}; }).then(function (r) {
+        if (!h.active()) return;
+        if (window.__gkSheetOpen) { b.disabled = false; return; }  // abriu um painel enquanto esperava
+        var meus = ((r && r.cards) || []).filter(function (c) {
+          return c.sessionId === s.sessionId && c.kind !== 'suggestion' && c.kind !== 'session_stopped';
+        });
+        if (meus.length === 1 && DECIDE_SCREENS.indexOf(meus[0].kind) >= 0) h.go(meus[0].kind, { card: meus[0].id });
+        else h.go('actions');
+      });
+    };
+    return b;
+  }
+
+  // Quem espera o dono, depois quem parou sem terminar; o resto fica na ordem em que veio.
+  function byAttention(sessoes) {
+    function peso(s) {
+      if (s.activity === 'waiting') return 0;
+      return s.activity === 'idle' && (s.outcome === 'needs_user' || s.outcome === 'incomplete') ? 1 : 2;
+    }
+    return sessoes.map(function (s, i) { return { s: s, i: i }; })
+      .sort(function (a, b) { return peso(a.s) - peso(b.s) || a.i - b.i; })
+      .map(function (x) { return x.s; });
+  }
+
   function sessionCard(ctx, h, s, refresh) {
     var card = h.el('div', 'card session-card');
     card.appendChild(sessionHead(h, s));
@@ -551,6 +604,7 @@
       card.appendChild(h.el('p', 'session-phase', L.missing + s.outcomePending.slice(0, 3).join('; ') + (resto > 0 ? ' (+' + resto + ')' : '')));
     }
     card.appendChild(sessionMeta(h, s));
+    if (s.activity === 'waiting') card.appendChild(decideButton(ctx, h, s));
     var controles = h.el('div', 'session-controls');
     controles.appendChild(modeControl(ctx, h, s, s.auto || { enabled: false, floor: 'balanced' }));
     card.appendChild(controles);
@@ -560,10 +614,17 @@
     return card;
   }
 
-  function emptySessions(h) {
-    var vazio = h.el('div', 'empty-state');
-    vazio.appendChild(h.el('p', 'empty-title', L.noSessions));
-    vazio.appendChild(h.el('p', 'muted', L.noSessionsHint));
+  // Abrir pelo celular vem desligado: o botão só entra depois de saber o que este computador permite.
+  function emptySessions(ctx, h) {
+    var vazio = window.GK_UI.emptyState(h, L.noSessions, L.noSessionsHint);
+    h.api(ctx, 'GET', 'sessions-new-dirs').then(function (r) {
+      var pode = r.enabled && (r.dirs || []).length;
+      if (r.enabled && !pode) return;  // sem pasta conhecida, o caminho é o terminal, que o texto já diz
+      var b = h.el('button', pode ? 'btn-primary' : 'btn-secondary', pode ? L.newTitle : L.howToSpawn);
+      b.type = 'button';
+      b.onclick = function () { window.GK_NEW_SESSION(ctx, h); };
+      vazio.appendChild(b);
+    }).catch(function () { /* o texto acima vale sem a resposta */ });
     return vazio;
   }
 
@@ -588,8 +649,8 @@
             janelas.appendChild(usageCard(h, L.usageWeek, usage.sevenDay));
             return janelas;
           } }];
-      var sessoes = resp.sessions || [];
-      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(h); } });
+      var sessoes = byAttention(resp.sessions || []);
+      if (!sessoes.length) itens.push({ key: 'vazio', build: function () { return emptySessions(ctx, h); } });
       sessoes.forEach(function (s) {
         itens.push({ key: 's-' + s.sessionId, data: sessionData(s), build: function () { return sessionCard(ctx, h, s, carregar); } });
       });
@@ -653,11 +714,13 @@
     root.appendChild(partes.rodape);
     // Rodada 11: o polling nasce sempre (antes só se a 1ª chamada desse certo), não sobrepõe
     // chamadas, pausa com o app em segundo plano e recua depois de erro.
-    partes.tela.textContent = L.liveEmpty;
+    partes.tela.textContent = L.liveLoading;
+    var leu = false;
     function atualizar() {
-      return liveRefresh(ctx, h, sid, partes).catch(function (erro) {
+      return liveRefresh(ctx, h, sid, partes).then(function (versao) { leu = true; return versao; }, function (erro) {
         if (erro && erro.message === 'http_409') partes.tela.textContent = L.liveOff;
-        else partes.rodape.textContent = window.GK_UI.failText(erro);
+        // Sem nada lido ainda, o motivo ocupa o lugar do texto; depois, o que já foi lido fica.
+        else (leu ? partes.rodape : partes.tela).textContent = window.GK_UI.failText(erro);
         throw erro;
       });
     }

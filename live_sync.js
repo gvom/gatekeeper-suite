@@ -105,7 +105,12 @@
     var indice = foco && velho.contains(foco)
       ? Array.prototype.indexOf.call(velho.querySelectorAll(FOCAVEIS), foco) : -1;
     pai.replaceChild(novo, velho);
-    var alvo = indice >= 0 ? novo.querySelectorAll(FOCAVEIS)[indice] : null;
+    if (indice < 0) return;
+    // O mesmo controle pode ter mudado de posição; a posição só vale se ele não existe mais.
+    var novos = Array.prototype.slice.call(novo.querySelectorAll(FOCAVEIS));
+    var alvo = novos.filter(function (n) {
+      return n.tagName === foco.tagName && n.className === foco.className && n.textContent === foco.textContent;
+    })[0] || novos[indice];
     if (alvo) alvo.focus({ preventScroll: true });
   }
 
@@ -127,7 +132,12 @@
         no.gkMark = marca;
         if (velho) trocar(pai, velho, no);
       }
-      if (pai.childNodes[posicao] !== no) pai.insertBefore(no, pai.childNodes[posicao] || null);
+      if (pai.childNodes[posicao] !== no) {
+        var foco = document.activeElement;
+        pai.insertBefore(no, pai.childNodes[posicao] || null);
+        // Mover um nó tira o foco de dentro dele.
+        if (foco && document.activeElement !== foco && no.contains(foco)) foco.focus({ preventScroll: true });
+      }
     });
   }
 

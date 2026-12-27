@@ -8,32 +8,32 @@
     pt: { state: 'Estado', session: 'Sessão', inflight: 'Ferramentas em voo', subagents: 'Subagentes',
           indicative: 'indicativo', goal: 'Objetivo', phase: 'Fase', open: 'Fases abertas',
           waiting: 'Aguardando', activity: 'Última atividade', notes: 'Observações', failures: 'Falhas',
-          essentials: 'Essenciais', readonly: '= trava pelo ambiente do processo, não editável aqui.',
-          shadowed: 'valor vindo do ambiente do processo; gravar não teria efeito', none: 'nenhum',
-          undo: 'Desfazer última', restartQ: 'Reiniciar o daemon agora?',
+          essentials: 'Essenciais', readonly: '= só muda no computador.',
+          shadowed: 'Definido por variável de ambiente no computador: mudar aqui não teria efeito.', none: 'nenhum',
+          undo: 'Desfazer última', restartQ: 'Reiniciar o Governor agora?',
           save: 'Salvar', cancel: 'Cancelar', emptyValue: '(vazio)',
           saved1: 'Salvo.', savedN: '{n} salvas.', notSaved: 'Não salvas: {k}',
           edit: 'Editar',
           decrease: 'Diminuir', increase: 'Aumentar',
-          invalidHour: 'Hora inválida -- use 0 a 23, ou deixe vazio pra desligar.',
-          modelProbeFailed: 'Não deu pra confirmar a lista real de modelos (rede ou credencial). Digite o nome manualmente.',
-          modelProbeLoading: 'Buscando modelos reais do provedor...',
-          moveUp: 'Mover pra cima', moveDown: 'Mover pra baixo', removeItem: 'Remover',
+          invalidHour: 'Hora inválida. Use de 0 a 23, ou deixe vazio para desligar.',
+          modelProbeFailed: 'Não consegui buscar a lista de modelos do provedor (rede ou credencial). Digite o nome do modelo.',
+          modelProbeLoading: 'Buscando os modelos do provedor…',
+          moveUp: 'Mover para cima', moveDown: 'Mover para baixo', removeItem: 'Remover',
           addItem: 'Adicionar',
           criticalConfirm: 'Configuração crítica. Trocar {key} de {from} para {to}?' },
     en: { state: 'State', session: 'Session', inflight: 'Tools in flight', subagents: 'Subagents',
           indicative: 'indicative', goal: 'Goal', phase: 'Phase', open: 'Open phases',
           waiting: 'Waiting', activity: 'Last activity', notes: 'Notes', failures: 'Failures',
-          essentials: 'Essentials', readonly: '= locked by the process environment, not editable here.',
-          shadowed: 'value comes from the process environment; writing would have no effect', none: 'none',
-          undo: 'Undo last', restartQ: 'Restart the daemon now?',
+          essentials: 'Essentials', readonly: '= can only be changed on the computer.',
+          shadowed: 'Set by an environment variable on the computer: changing it here would have no effect.', none: 'none',
+          undo: 'Undo last', restartQ: 'Restart Governor now?',
           save: 'Save', cancel: 'Cancel', emptyValue: '(empty)',
           saved1: 'Saved.', savedN: '{n} saved.', notSaved: 'Not saved: {k}',
           edit: 'Edit',
           decrease: 'Decrease', increase: 'Increase',
-          invalidHour: 'Invalid hour -- use 0 to 23, or leave empty to disable.',
-          modelProbeFailed: 'Could not confirm the real model list (network or credential). Type the name manually.',
-          modelProbeLoading: 'Looking up the real models from the provider...',
+          invalidHour: 'Invalid hour. Use 0 to 23, or leave it empty to turn this off.',
+          modelProbeFailed: 'Could not fetch the model list from the provider (network or credential). Type the model name.',
+          modelProbeLoading: 'Fetching the models from the provider…',
           moveUp: 'Move up', moveDown: 'Move down', removeItem: 'Remove',
           addItem: 'Add',
           criticalConfirm: 'Critical setting. Change {key} from {from} to {to}?' }
@@ -723,6 +723,7 @@
     }
     blocos.push({ key: 'desfazer', data: resp.lang, build: function () {
       var undo = h.iconLabel('button', 'undo', t.undo);
+      undo.className = 'btn-secondary config-undo';
       undo.onclick = function () {
         apiRaw(ctx, 'POST', 'config/undo', { index: 0 }).then(function (r) {
           handleWriteResult(ctx, r.status, r.json, onDone, h);
@@ -736,8 +737,7 @@
   function lista(ctx, itens, t, h, onDone, cardId) {
     var card = h.el('div', 'card');
     // Fase 13 do redesign (Rodada 3): linhas vao pra um wrapper `.card-body` em vez de direto no
-    // `.card` -- a camada de bloqueio (overlay com desfoque) cobre so o body, nunca o cabecalho
-    // com o botao Editar/Salvar.
+    // `.card`, separadas do cabecalho com o botao Editar/Salvar.
     var body = document.createElement('div');
     body.className = 'card-body';
     var controles = [];
@@ -790,18 +790,13 @@
     // Fase 13 do redesign (Rodada 3): cabecalho com Editar/Salvar -- so quando o card tem pelo
     // menos um controle editavel (card 100% travado pelo ambiente nao ganha o botao). Estado
     // (destravado ou nao) mora em `cardEditState`, sobrevive ao reload completo que `onDone`
-    // dispara apos cada escrita. Camada de bloqueio (leve desfoque) cobre so o `.card-body`,
-    // nunca o cabecalho -- da pra ler as configuracoes atras dela, so nao interagir (a trava real
-    // e o `disabled` dos controles; a camada e so o sinal visual). Fase 14 (achado no gate):
+    // dispara apos cada escrita. A trava e o `disabled` dos controles, que ficam cinza e legiveis:
+    // nada cobre os valores. Fase 14 (achado no gate):
     // destravado mostra DOIS botoes -- "Salvar" grava em lote tudo que ficou em `pendencias` e
     // "Cancelar" descarta sem gravar nada (os dois voltam pro card travado com um reload).
     if (controles.length) {
       var destravado = !!cardEditState[cardId];
       controles.forEach(function (c) { c.disabled = !destravado; });
-      var overlay = document.createElement('div');
-      overlay.className = 'card-lock-overlay';
-      overlay.hidden = destravado;
-      body.appendChild(overlay);
       var head = document.createElement('div');
       head.className = 'card-head';
       var renderHead = function () {
@@ -829,7 +824,6 @@
             destravado = true;
             cardEditState[cardId] = true;
             controles.forEach(function (c) { c.disabled = false; });
-            overlay.hidden = true;
             renderHead();
           };
           head.appendChild(editar);

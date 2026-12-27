@@ -106,6 +106,32 @@
     return caixa;
   }
 
+  // Escolha única: um Tab chega ao grupo e as setas andam nele. Andar não escolhe, porque escolher
+  // já avança para a próxima pergunta.
+  function navegarPorSetas(lista) {
+    var opcoes = Array.prototype.slice.call(lista.querySelectorAll('.q-option'));
+    var marcada = opcoes.filter(function (o) { return o.getAttribute('aria-checked') === 'true'; })[0] || opcoes[0];
+    opcoes.forEach(function (o) { o.tabIndex = o === marcada ? 0 : -1; });
+    lista.onkeydown = function (ev) {
+      var passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+      var i = opcoes.indexOf(document.activeElement);
+      if (!passo || i < 0) return;
+      ev.preventDefault();
+      opcoes[(i + passo + opcoes.length) % opcoes.length].focus();
+    };
+  }
+
+  // O redesenho troca os botões: devolve o foco à mesma opção, ou ao título quando a pergunta mudou.
+  function devolverFoco(area, antes, mudou) {
+    if (!antes) return;
+    var alvo;
+    if (mudou) {
+      alvo = area.querySelector('.q-title');
+      if (alvo) alvo.tabIndex = -1;
+    } else alvo = antes.nota ? area.querySelector('.q-note') : area.querySelectorAll('.q-option')[antes.opcao];
+    if (alvo) alvo.focus({ preventScroll: true });
+  }
+
   function passo(h, q, est, redesenhar, aoEscolherSimples) {
     var card = h.el('section', 'card q-card');
     var topo = h.el('div', 'q-head');
@@ -129,6 +155,7 @@
       if (est.otherOn && !q.multiSelect) est.picks = [];
       redesenhar();
     }));
+    if (!q.multiSelect) navegarPorSetas(lista);
     card.appendChild(lista);
     if (est.otherOn) {
       card.appendChild(campoTexto(h, 'q-other', est.other, L.otherPh, function (v) { est.other = v; }));
@@ -273,20 +300,32 @@
       vista.atual = Math.max(0, Math.min(indice, perguntas.length - 1));
       desenhar();
     }
+    var avanco = null, desenhada = -1;
+    if (h.onLeave) h.onLeave(function () { clearTimeout(avanco); });
     function avancar() {
-      // Pergunta simples respondida: avança sozinho, como no terminal.
-      if (perguntas.length > 1) setTimeout(function () { irPara(vista.atual + 1); }, 220);
+      // Pergunta simples respondida: avança sozinho, como no terminal. Qualquer outro toque redesenha
+      // a tela e cancela o avanço; sem isso, "Próxima" somava com ele e pulava uma pergunta.
+      if (perguntas.length > 1) avanco = setTimeout(function () { irPara(vista.atual + 1); }, 220);
     }
     function editado() {
       return estados.some(function (est) { return respondida(est) || est.otherOn || !!est.note.trim(); });
     }
     function desenhar() {
+      clearTimeout(avanco);
       if (editado()) saveDraft(cardId, estados);
+      var foco = document.activeElement;
+      var antes = foco && area.contains(foco) ? {
+        opcao: Array.prototype.indexOf.call(area.querySelectorAll('.q-option'), foco),
+        nota: foco.classList.contains('q-note-toggle')
+      } : null;
+      var posicao = vista.revisando ? perguntas.length : vista.atual;
       h.clear(area);
       if (perguntas.length > 1) area.appendChild(abas(h, perguntas, estados, vista, irPara));
       area.appendChild(vista.revisando ? revisao(h, perguntas, estados, irPara)
         : passo(h, perguntas[vista.atual], estados[vista.atual], desenhar, avancar));
       area.appendChild(navegacao(h, vista, perguntas.length, irPara, botaoEnviar));
+      devolverFoco(area, antes, posicao !== desenhada);
+      desenhada = posicao;
     }
     desenhar();
     area.addEventListener('input', function () { saveDraft(cardId, estados); });

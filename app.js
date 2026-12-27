@@ -24,18 +24,19 @@
           planExecute: 'Executar', planModify: 'Pedir mudanças', planOpen: 'Abrir plano', planSent: 'Plano aprovado para execução.',
           planHasDraft: 'Você tem edições ou notas não enviadas neste plano. Revise e execute por aqui.',
           close: 'Fechar', badApi: 'Endereço do Gatekeeper inválido ou antigo. Abra pelo menu do bot.', notTelegram: 'Abra pelo Telegram.',
-          home: 'Início', preparing: 'Tela em preparação — use o chat.',
-          proto: 'Versão do app e do servidor não batem. Atualize.',
+          home: 'Início', preparing: 'Esta versão da página não tem essa tela. Responda pelo chat.',
+          proto: 'Esta página e o Gatekeeper do computador são de versões diferentes. Feche e abra de novo; se continuar, reinstale a suíte no computador.',
           status: 'Status', config: 'Configuração', plan: 'Plano', question: 'Pergunta', permission: 'Permissão',
           back: 'Voltar',
           planConfirm: 'Confirmar:',
           permUnavailable: 'Pedido indisponível — decida pelo chat.', permAnswered: 'Este pedido já foi decidido.',
           permAllow: 'Permitir',
           permAutoOn: 'Ativar automático', permAutoOff: 'Desligar automático',
-          permFloorNow: 'Modo atual: piso ', sessionExpired: 'A sessão do app venceu (1h). Feche e reabra a Mini App para voltar a atualizar.',
+          permFloorNow: 'Modo atual: piso ', sessionExpired: 'Seu acesso a esta tela venceu depois de 1 hora. Feche e abra a Mini App de novo.',
           permApplying: 'Aplicando…',
           permStateFail: 'Não foi possível aplicar agora — tente de novo.', retry: 'Tentar de novo',
           actions: 'Ações', emptyActions: 'Nada pendente por aqui agora.',
+          emptyActionsHint: 'Os pedidos enviados ao celular aparecem aqui.',
           newSession: 'Nova sessão',
           kindPermission: 'Permissão', kindQuestion: 'Pergunta', kindPlan: 'Plano',
           kindPermissionSub: 'Uma ferramenta espera sua autorização',
@@ -50,9 +51,9 @@
           stoppedSent: 'Enviado. A sessão continua em instantes.', stoppedEnded: 'Certo, a sessão fica parada.',
           stoppedDone: 'Este pedido já foi resolvido ou venceu.',
           waitingN: ' esperando você',
-          stoppedClosed: 'Essa sessão foi fechada no computador. Para retomar, use o Histórico de sessões, no Início.',
+          stoppedClosed: 'Essa sessão foi fechada no computador. Para reabrir, use o Histórico de sessões, no Início.',
           stoppedWorking: 'Essa sessão já voltou a trabalhar.',
-          openDecision: 'Abrir', sessionUnknown: 'Sessão',
+          openDecision: 'Abrir', decide: 'Decidir', sessionUnknown: 'Sessão',
           permRequest: 'Pedido de permissão', permRisk: 'Risco ',
           permWithNote: 'Permitir com nota…', permDenyNow: 'Negar',
           permDenyNote: 'Negar com motivo…', permTerminal: 'Decidir no terminal',
@@ -86,18 +87,19 @@
           planExecute: 'Execute', planModify: 'Request changes', planOpen: 'Open plan', planSent: 'Plan approved for execution.',
           planHasDraft: 'You have unsent edits or notes on this plan. Review and execute from here.',
           close: 'Close', badApi: 'Invalid or outdated Gatekeeper address. Open from the bot menu.', notTelegram: 'Open from Telegram.',
-          home: 'Home', preparing: 'Screen in preparation — use chat.',
-          proto: 'App and server versions differ. Update.',
+          home: 'Home', preparing: 'This version of the page does not have that screen. Answer in chat.',
+          proto: 'This page and the Gatekeeper on the computer are different versions. Close and open it again; if it persists, reinstall the suite on the computer.',
           status: 'Status', config: 'Settings', plan: 'Plan', question: 'Question', permission: 'Permission',
           back: 'Back',
           planConfirm: 'Confirm:',
           permUnavailable: 'Request unavailable — decide in chat.', permAnswered: 'This request was already decided.',
           permAllow: 'Allow',
           permAutoOn: 'Turn autonomous on', permAutoOff: 'Turn autonomous off',
-          permFloorNow: 'Current mode: floor ', sessionExpired: 'The app session expired (1h). Close and reopen the Mini App to resume updates.',
+          permFloorNow: 'Current mode: floor ', sessionExpired: 'Your access to this screen expired after 1 hour. Close the Mini App and open it again.',
           permApplying: 'Applying…',
           permStateFail: 'Could not apply now — try again.', retry: 'Try again',
           actions: 'Actions', emptyActions: 'Nothing pending here right now.',
+          emptyActionsHint: 'Requests sent to the phone show up here.',
           newSession: 'New session',
           kindPermission: 'Permission', kindQuestion: 'Question', kindPlan: 'Plan',
           kindPermissionSub: 'A tool is waiting for your authorization',
@@ -112,9 +114,9 @@
           stoppedSent: 'Sent. The session continues in a moment.', stoppedEnded: 'Done, the session stays stopped.',
           stoppedDone: 'This request was already resolved or has expired.',
           waitingN: ' waiting for you',
-          stoppedClosed: 'That session was closed on the computer. To resume it, use Session history, on Home.',
+          stoppedClosed: 'That session was closed on the computer. To reopen it, use Session history, on Home.',
           stoppedWorking: 'That session is already working again.',
-          openDecision: 'Open', sessionUnknown: 'Session',
+          openDecision: 'Open', decide: 'Decide', sessionUnknown: 'Session',
           permRequest: 'Permission request', permRisk: 'Risk ',
           permWithNote: 'Allow with a note…', permDenyNow: 'Deny',
           permDenyNote: 'Deny with a reason…', permTerminal: 'Decide in the terminal',
@@ -144,6 +146,7 @@
     return String(code).toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
   }
   var L = T[lang()];
+  document.documentElement.lang = lang() === 'pt' ? 'pt-BR' : 'en'; // o leitor de tela escolhe a voz por aqui
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -338,7 +341,30 @@
     return !fixedApi && /\.trycloudflare\.com$/i.test(new URL(ctx.api).hostname) ? 'oldLink' : 'unreachable';
   }
 
+  // Na abertura, o primeiro GET da tela sai junto com o `whoami`, para o mesmo endereço, e a tela
+  // recebe essa resposta em vez de pedir de novo: uma ida e volta a menos pelo túnel.
+  var early = null;
+  function firstPath(ctx) {
+    var card = ctx.card && 'cards/' + encodeURIComponent(ctx.card);
+    return { home: 'dashboard', actions: 'pending', status: 'overview', config: 'config',
+             permission: card, question: card, plan: card, session_stopped: card,
+             live: ctx.session && 'live/' + encodeURIComponent(ctx.session) }[ctx.screen || 'home'] || '';
+  }
+  function startEarly(ctx) {
+    early = null;
+    var path = firstPath(ctx);
+    if (typeof path !== 'string' || !path) return; // `screen` vem do endereço: pode ser qualquer nome
+    var pedido = api(ctx, 'GET', path);
+    pedido.catch(function () { /* quem usar a resposta trata a falha */ });
+    early = { path: path, promise: pedido };
+  }
+
   function api(ctx, method, path, body) {
+    if (early && method === 'GET' && early.path === path) {
+      var pronto = early.promise;
+      early = null;
+      return pronto;
+    }
     var headers = { 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
     var ctl = new AbortController();
     var opts = { method: method, headers: headers, cache: 'no-store', signal: ctl.signal };
@@ -440,6 +466,7 @@
     }
     var foot = document.getElementById('foot'); foot.hidden = false;
     var btn = document.getElementById('btn-close'); btn.textContent = L.close;
+    btn.className = botao ? 'btn-secondary' : 'btn-primary';
     btn.onclick = function () { if (tg) tg.close(); };
   }
 
@@ -589,7 +616,7 @@
 
   function permissionHeader(h, payload) {
     var card = h.el('section', 'perm-card');
-    card.appendChild(iconLabel('p', 'alert-triangle', L.permRequest)).className = 'perm-label';
+    card.appendChild(iconLabel('h2', 'alert-triangle', L.permRequest)).className = 'perm-label';
     var chips = h.el('div', 'perm-chips');
     chips.appendChild(h.el('span', 'perm-chip', payload.tool || '?'));
     var risco = String(payload.tier || '');
@@ -626,6 +653,7 @@
     seta.type = 'button';
     seta.className = 'decision-caret tone-' + (primario.tone || 'success');
     seta.setAttribute('aria-label', L.moreOptions);
+    seta.setAttribute('aria-expanded', 'false');
     seta.appendChild(icon('chevron-down'));
     // Negar é tão alcançável quanto permitir, e sem confirmação: negar por engano não executa nada.
     if (secundario) {
@@ -642,7 +670,11 @@
     painel.hidden = true;
     caixa.appendChild(painel);
     principal.onclick = function () { return enviar(primario.code, ''); };
-    seta.onclick = function () { painel.hidden = !painel.hidden; if (!painel.hidden) decisionMenu(h, painel, itens, enviar, chave); };
+    seta.onclick = function () {
+      painel.hidden = !painel.hidden;
+      seta.setAttribute('aria-expanded', String(!painel.hidden));
+      if (!painel.hidden) decisionMenu(h, painel, itens, enviar, chave);
+    };
     return caixa;
   }
 
@@ -676,7 +708,7 @@
     var barra = h.el('div', 'decision-composer-actions');
     var voltar = h.el('button', 'btn-secondary', L.backToMenu);
     voltar.type = 'button';
-    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar, chave); };
+    voltar.onclick = function () { decisionMenu(h, painel, itens, enviar, chave); painel.firstChild.focus(); };
     var ir = h.el('button', 'btn-primary', L.send);
     ir.type = 'button';
     ir.onclick = function () {
@@ -700,7 +732,7 @@
     var s = screenNode();
     clear(s);
     var caixa = el('div', 'decision-result');
-    var titulo = iconLabel('h1', 'check', texto);
+    var titulo = iconLabel('h2', 'check', texto);
     titulo.tabIndex = -1;
     caixa.appendChild(titulo);
     caixa.appendChild(el('p', 'muted', L.closing));
@@ -769,7 +801,7 @@
   window.GK_UI = { L: L, nativeBack: function () { nativeBack(); }, answerError: answerError, failText: failText, keepDraft: keepDraft, dropDraft: dropDraft,
                    originLine: originLine, deadlineNote: deadlineNote, followDelivery: followDelivery, cardTiming: cardTiming,
                    unsentText: function (sid) { return unsentText[sid] || ''; }, decisionControl: decisionControl, afterDecision: afterDecision, backLink: backLink, api: api,
-                   showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
+                   emptyState: emptyState, showToast: showToast, renderScreen: function (c) { renderScreen(c); } };
 
   function permissionDecision(ctx, h, card) {
     var opcoes = card.options || [];
@@ -926,13 +958,13 @@
       if (!h.active()) return;
       limpar();
       root.appendChild(backLink(ctx));
-      root.appendChild(h.el('h2', '', L.kindStopped));
+      root.appendChild(h.el('h1', 'live-title', L.kindStopped));
       var dados = card.payload || {};
       if (card.kind !== 'session_stopped' || card.state !== 'open') { root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
       if (dados.project) root.appendChild(h.el('p', 'meta', dados.project));
       root.appendChild(h.el('p', '', dados.reason || L.kindStoppedSub));
       if ((dados.pending || []).length) {
-        root.appendChild(h.el('h3', 'group-title', L.stoppedPending));
+        root.appendChild(h.el('h2', 'group-title', L.stoppedPending));
         var lista = h.el('ul');
         dados.pending.forEach(function (item) { lista.appendChild(h.el('li', '', item)); });
         root.appendChild(lista);
@@ -1034,7 +1066,7 @@
       botoes.push(b);
       barra.appendChild(b);
     }
-    botao('btn-primary', L.sugRun, function () {
+    botao('btn-secondary', L.sugRun, function () {
       tg.showConfirm(L.sugConfirm, function (ok) { if (ok) decidir('run'); });
     });
     if (!card.deferred) botao('btn-secondary', L.sugDefer, function () { decidir('defer'); });
@@ -1061,19 +1093,35 @@
     box.appendChild(textos);
     if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
-    box.appendChild(h.el('span', 'action-open', L.openDecision));
+    // O cartão inteiro é o botão; quem espera a decisão tem o mesmo peso do "Abrir plano".
+    box.appendChild(card.kind === 'session_stopped' ? h.el('span', 'action-open', L.openDecision)
+      : h.el('span', 'action-open-primary', L.decide));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
     return box;
   }
 
-  function emptyActions(h) {
+  // Tela vazia: o que falta, o que vai aparecer ali e, se houver, uma saída que funciona agora.
+  function emptyState(h, titulo, dica, rotulo, acao) {
     var vazio = h.el('div', 'empty-state');
+    vazio.appendChild(h.el('h2', 'empty-title', titulo));
+    if (dica) vazio.appendChild(h.el('p', 'muted', dica));
+    if (rotulo) {
+      var b = h.el('button', 'btn-secondary', rotulo);
+      b.type = 'button';
+      b.onclick = acao;
+      vazio.appendChild(b);
+    }
+    return vazio;
+  }
+
+  function emptyActions(h) {
+    var vazio = emptyState(h, L.emptyActions, L.emptyActionsHint);
     var img = document.createElement('img');
     img.src = 'empty.svg';
+    img.width = 180; img.height = 199; // reserva o espaço: o texto não pula quando a imagem chega
     img.alt = '';
     img.setAttribute('aria-hidden', 'true');
-    vazio.appendChild(img);
-    vazio.appendChild(h.el('p', 'muted', L.emptyActions));
+    vazio.insertBefore(img, vazio.firstChild);
     return vazio;
   }
 
@@ -1104,7 +1152,7 @@
         window.GK_SYNC.reconcile(area, [{ key: 'vazio', build: function () { return emptyActions(h); } }]);
         return Promise.resolve();
       }
-      var porSessao = {}, ordem = [];
+      var porSessao = Object.create(null), ordem = [];
       byUrgency(cards).forEach(function (card) {
         var chave = card.sessionId || '';
         if (!(chave in porSessao)) { porSessao[chave] = []; ordem.push(chave); }
@@ -1118,7 +1166,7 @@
         });
         ordem.forEach(function (sessionId) {
           var titulo = (nomes[sessionId] || L.sessionUnknown) + (sessionId ? ' · ' + sessionId.slice(0, 8) : '');
-          itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h3', 'group-title', titulo); } });
+          itens.push({ key: 'g-' + sessionId, data: titulo, build: function () { return h.el('h2', 'group-title', titulo); } });
           porSessao[sessionId].forEach(function (card) {
             itens.push({ key: 'c-' + sessionId + card.id, data: card, build: function () { return actionCard(ctx, h, card); } });
           });
@@ -1350,7 +1398,9 @@
     var ctx = parseHash();
     if (fixedApi) ctx.api = fixedApi;
     if (!apiOk(ctx.api)) { showFallback(L.badApi); return; }
-    api(ctx, 'GET', 'whoami').then(function (who) {
+    var quem = api(ctx, 'GET', 'whoami');
+    startEarly(ctx);
+    quem.then(function (who) {
       if (!who || who.ok !== true) throw apiError('server', 'whoami', 'whoami');
       try { if (who.language) window.localStorage.setItem('gk-lang', who.language); } catch (e) { /* opcional */ }
       if (who.protocol_version !== PROTOCOL_VERSION) { showFallback(L.proto); return; }
@@ -1363,7 +1413,8 @@
       // em vez do antigo texto morto "Mini App conectada.".
       if (!ctx.screen) ctx.screen = 'home';
       renderScreen(ctx);
-    }).catch(function (erro) { showFallback(erro, boot); });
+      early = null; // só vale para o primeiro desenho
+    }).catch(function (erro) { early = null; showFallback(erro, boot); });
   }
 
   window.addEventListener('online', retryNow);

@@ -29,8 +29,8 @@
       r_other: 'Há um aviso que esta versão da tela não conhece.',
       connections: 'Conexões', c_gatekeeper: 'Gatekeeper', c_telegram: 'Telegram', c_tunnel: 'Túnel da Mini App', c_governor: 'Governor',
       s_ok: 'Funcionando', s_off: 'Desligado', s_down: 'Parado', s_unchecked: 'Sem teste', s_unknown: 'Não consegui ler',
-      d_broker: 'conectado pelo broker', d_direct: 'configurado; esta tela não testa a conexão direta',
-      d_no_credentials: 'falta o token ou o chat', d_broker_down: 'o broker não responde', d_broker_held: 'o broker está em pausa',
+      d_broker: 'conectado', d_direct: 'configurado; esta tela não testa a conexão direta',
+      d_no_credentials: 'falta o token ou o chat', d_broker_down: 'o serviço do Telegram neste computador não responde', d_broker_held: 'o serviço do Telegram neste computador está em pausa',
       d_reachable: 'endereço público no ar', d_no_heartbeat: 'sem registro de sinal, mas esta tela abriu por ele',
       d_heartbeat_old: 'sem sinal há mais de 90 s', d_no_public_url: 'sem endereço público anunciado', d_monitor_alive: 'medindo o uso', d_monitor_down: 'o monitor não dá sinal',
       d_hook_ok: 'instalado no Claude Code', d_hook_missing: 'não está instalado no Claude Code',
@@ -48,9 +48,9 @@
       seeDecisions: 'Ver decisões e permissões lembradas',
       noDecisions: 'Nenhuma decisão nas últimas 24 h.', partial: 'Contagem parcial: o registro é grande e só a parte recente foi lida.',
       corrupt: 'Linhas ilegíveis fora da conta: ',
-      llm: 'Modelos de análise', noBackends: 'Nenhum modelo configurado.', avg: '{ms} ms em média ({n} em 24 h), pior {max} ms',
+      llm: 'Modelos de análise', noBackends: 'Nenhum modelo configurado.', pickBackends: 'Escolher modelos', avg: '{ms} ms em média ({n} em 24 h), pior {max} ms',
       noSamples: 'Sem uso medido em 24 h', noLatency: 'Tempos de resposta não puderam ser lidos',
-      fails: 'falhas seguidas: ', openUntil: 'Em pausa até ', afterFails: ' depois de falhas',
+      fails: 'Falhas seguidas: ', openUntil: 'Em pausa até ', afterFails: ' depois de falhas',
       phases: 'Fases da sessão', pick: 'Sessão', noLive: 'Nenhuma sessão aberta agora.', noPlan: 'Esta sessão está sem plano registrado.',
       a_busy: 'executando', a_idle: 'parada', a_waiting: 'aguardando você',
       p_done: 'concluída', p_running: 'em andamento', p_planned: 'por fazer', p_waiting_user: 'aguardando você',
@@ -80,8 +80,8 @@
       r_other: 'There is a warning this version of the screen does not know.',
       connections: 'Connections', c_gatekeeper: 'Gatekeeper', c_telegram: 'Telegram', c_tunnel: 'Mini App tunnel', c_governor: 'Governor',
       s_ok: 'Working', s_off: 'Off', s_down: 'Down', s_unchecked: 'Not tested', s_unknown: 'Could not read',
-      d_broker: 'connected through the broker', d_direct: 'configured; this screen does not test the direct connection',
-      d_no_credentials: 'token or chat is missing', d_broker_down: 'the broker does not answer', d_broker_held: 'the broker is on hold',
+      d_broker: 'connected', d_direct: 'configured; this screen does not test the direct connection',
+      d_no_credentials: 'token or chat is missing', d_broker_down: 'the Telegram service on this computer does not answer', d_broker_held: 'the Telegram service on this computer is on hold',
       d_reachable: 'public address is up', d_no_heartbeat: 'no heartbeat, but this screen opened through it',
       d_heartbeat_old: 'no heartbeat for over 90 s', d_no_public_url: 'no public address announced', d_monitor_alive: 'measuring usage', d_monitor_down: 'the monitor gives no sign of life',
       d_hook_ok: 'installed in Claude Code', d_hook_missing: 'not installed in Claude Code',
@@ -99,9 +99,9 @@
       seeDecisions: 'See decisions and remembered permissions',
       noDecisions: 'No decisions in the last 24 h.', partial: 'Partial count: the log is large and only its recent part was read.',
       corrupt: 'Unreadable lines left out: ',
-      llm: 'Analysis models', noBackends: 'No model configured.', avg: '{ms} ms on average ({n} in 24 h), worst {max} ms',
+      llm: 'Analysis models', noBackends: 'No model configured.', pickBackends: 'Choose models', avg: '{ms} ms on average ({n} in 24 h), worst {max} ms',
       noSamples: 'No measured use in 24 h', noLatency: 'Response times could not be read',
-      fails: 'failures in a row: ', openUntil: 'On hold until ', afterFails: ' after failures',
+      fails: 'Failures in a row: ', openUntil: 'On hold until ', afterFails: ' after failures',
       phases: 'Session phases', pick: 'Session', noLive: 'No open session right now.', noPlan: 'This session has no recorded plan.',
       a_busy: 'working', a_idle: 'idle', a_waiting: 'waiting for you',
       p_done: 'done', p_running: 'in progress', p_planned: 'to do', p_waiting_user: 'waiting for you',
@@ -146,7 +146,7 @@
   function veredito(h, v) {
     var nivel = NIVEL_ICONE[v.level] ? v.level : 'attention';
     var s = h.el('section', 'card verdict verdict-' + nivel);
-    s.appendChild(h.iconLabel('h1', NIVEL_ICONE[nivel], L['level_' + nivel]));
+    s.appendChild(h.iconLabel('h2', NIVEL_ICONE[nivel], L['level_' + nivel]));
     if (!(v.reasons || []).length) { s.appendChild(h.el('p', 'muted', L.okWhy)); return s; }
     var ul = h.el('ul');
     v.reasons.forEach(function (r) { ul.appendChild(h.el('li', null, L['r_' + r] || L.r_other)); });
@@ -317,7 +317,14 @@
   function modelos(h, dado) {
     if (!dado || !dado.ok) return ausente(h, L.llm, dado);
     var s = bloco(h, L.llm);
-    if (!dado.backends.length) { s.appendChild(h.el('p', 'warn', L.noBackends)); return s; }
+    if (!dado.backends.length) {
+      s.appendChild(h.el('p', 'warn', L.noBackends));
+      var escolher = h.el('button', 'btn-secondary', L.pickBackends);
+      escolher.type = 'button';
+      escolher.onclick = function () { h.go('config'); };
+      s.appendChild(escolher);
+      return s;
+    }
     var maior = Math.max.apply(null, dado.backends.map(function (b) { return b.avgMs || 0; }).concat(1));
     dado.backends.forEach(function (b) { s.appendChild(modelo(h, b, dado.latencyRead, maior)); });
     return s;
