@@ -723,6 +723,7 @@
     }
     blocos.push({ key: 'desfazer', data: resp.lang, build: function () {
       var undo = h.iconLabel('button', 'undo', t.undo);
+      undo.className = 'btn-secondary config-undo';
       undo.onclick = function () {
         apiRaw(ctx, 'POST', 'config/undo', { index: 0 }).then(function (r) {
           handleWriteResult(ctx, r.status, r.json, onDone, h);

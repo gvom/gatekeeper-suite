@@ -63,9 +63,18 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **`empty.svg`:** mesmo desenho, com coordenadas arredondadas (svgo, precisão 0): de 139 KB para 38 KB; comprimido, de 45 para 12 KB. O espaço da imagem fica reservado.
 - **(gate)** Medir a abertura no celular, pelo túnel real.
 
+### Acabamento (auditoria de 26/12/2026)
+
+- **Decisões:** "Negada" em vermelho, como no Status (o amarelo é de "aguardando você"); o comando ganhou fundo próprio, como na Permissão.
+- **Decisões e Histórico:** o título não encosta mais nos filtros.
+- **Configuração:** "Desfazer última" deixou de ter o peso de ação principal.
+- **Plano:** "Pedir mudanças" cabe em uma linha a 390 px.
+- **Botões de texto:** alinhados com a margem do conteúdo.
+- **Não mudado:** o desfoque dos valores travados na Configuração é regra do `DESIGN.md`; tirar ou não é decisão do dono.
+
 ## Testes
 
-`tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
+`tests-node/miniapp_polish.test.mjs`, `tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.
 
 ## Risco
 

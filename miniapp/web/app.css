@@ -285,12 +285,16 @@ h2 { font-size: 17px; margin: 16px 0 6px; }
 .field-label { display: block; color: var(--hint); font-size: var(--font-sm); margin: var(--space-3) 0 var(--space-1); }
 .field { width: 100%; }
 pre.cmd { font-size: 12px; user-select: all; }
+.card pre.cmd { background: var(--bg); margin: var(--space-2) 0; }
 
 /* Botões */
 .btn-primary { background: var(--btn); color: var(--btn-fg); }
 .btn-secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
 .btn-text { width: auto; background: transparent; color: var(--link); padding: 4px 6px;
   font-size: var(--font-sm); }
+/* O recuo interno do botão de texto não pode empurrar o rótulo para fora da margem do conteúdo. */
+.card > .btn-text, .home-list > .btn-text, #screen > .btn-text { margin-left: -6px; }
+.config-undo { margin-top: var(--space-4); }
 .btn-chip { width: auto; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 14px; border-radius: 999px; background: transparent; color: var(--fg);
   border: 1px solid var(--border); font-size: var(--font-sm); font-weight: 500; }
@@ -339,6 +343,7 @@ pre.cmd { font-size: 12px; user-select: all; }
 
 /* Live */
 .live-title { font-size: var(--font-lg); margin: 0; }
+.live-title + .chip-group { margin-top: var(--space-3); }
 .live-terminal { height: calc(100vh - 230px); min-height: 240px; overflow-y: auto; margin: var(--space-3) 0 var(--space-2);
   font: 12.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: #0a0c10;
   border: 1px solid var(--border); }
@@ -393,6 +398,8 @@ section.action-card, .action-card-permission, .action-card-question { flex-wrap:
 .decision-split { display: flex; gap: 2px; }
 .decision-primary { flex: 1 1 auto; border-radius: 12px 4px 4px 12px; font-weight: 600; min-height: 48px; }
 .decision-deny { flex: 1 1 auto; border-radius: 12px; font-weight: 600; min-height: 48px; margin-right: 6px; }
+/* `width:100%` do botão global dividia a linha ao meio e quebrava "Pedir mudanças" sem precisar. */
+.decision-primary, .decision-deny { width: auto; }
 .decision-alone { border-radius: 12px; }
 .decision-caret { width: 52px; flex: 0 0 52px; border-radius: 4px 12px 12px 4px; padding: 0;
   display: flex; align-items: center; justify-content: center; }
