@@ -80,6 +80,11 @@ Escolhas de desenho: depois de decidir, mostrar o resultado por 1,5 s e fechar; 
 - **Mais opções:** a seta informa se está aberta.
 - **(gate)** Conferir com leitor de tela no celular.
 
+### Contraste (auditoria de 27/12/2026)
+
+- **Etiqueta vermelha** ("Negada" e "Esperando o limite renovar"): de 3,96 para 5,47, com o vermelho claro que já estava na escala do projeto (`--danger-text`).
+- **Texto de exemplo dos campos:** usa `--hint`, com pelo menos 6,4 de contraste.
+
 ## Testes
 
 `tests-node/miniapp_keyboard.test.mjs`, `tests-node/miniapp_polish.test.mjs`, `tests-node/miniapp_loading.test.mjs`, `tests-node/miniapp_wording.test.mjs`, `tests-node/miniapp_responsive.test.mjs`, `tests-node/miniapp_empty.test.mjs`, `tests/test_miniapp_overview.py`, `tests-node/miniapp_priority.test.mjs`, `tests-node/miniapp_hardening.test.mjs`, `tests-node/miniapp_decision_context.test.mjs`, `tests/test_miniapp_context.py` e os ajustes nos testes que cobriam o comportamento anterior.

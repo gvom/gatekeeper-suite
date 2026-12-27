@@ -24,6 +24,7 @@
      parecer a mesma cor. */
   --success: #3fb950; --success-fg: #0f1115;
   --danger: #f0483e; --danger-fg: #0f1115;
+  --danger-text: #f47a72; /* o mesmo vermelho, claro, para texto sobre fundo tingido */
   --warning: #d29922;
 }
 * { box-sizing: border-box; }
@@ -104,6 +105,8 @@ input[type="range"]:disabled { accent-color: var(--hint); opacity: .6; }
 /* Fase 12 do redesign (Rodada 2): <textarea> (feedback de plan, anotacao de permission) nao
    tinha NENHUM estilo proprio desde que existe -- so ficou visivel agora que a paleta e fixa
    (Fase 7); antes o branco padrao do navegador coincidia por acaso com o tema claro do Telegram. */
+/* O cinza padrão do navegador fica abaixo de 4,5 de contraste. */
+::placeholder { color: var(--hint); opacity: 1; }
 textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: 8px 12px; font-size: 16px; font-family: inherit;
   margin: 8px 0; }
@@ -321,7 +324,7 @@ pre.cmd { font-size: 12px; user-select: all; }
 .chip-activity-busy { background: rgba(63, 185, 80, .14); color: var(--success); }
 .chip-activity-busy .dot { animation: gk-pulse 1.2s ease-in-out infinite; }
 .chip-activity-waiting { background: rgba(210, 153, 34, .16); color: var(--warning); }
-.chip-activity-reset { background: rgba(240, 72, 62, .14); color: var(--danger); }
+.chip-activity-reset { background: rgba(240, 72, 62, .14); color: var(--danger-text); }
 .session-controls { border-top: 1px solid var(--border); margin-top: var(--space-3); }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
   padding: 10px 0; border-bottom: 1px solid var(--border); }

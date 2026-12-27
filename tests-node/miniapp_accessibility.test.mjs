@@ -18,6 +18,19 @@ test('texto legível: contraste de pelo menos 4,5', () => {
   }
 })
 
+// Etiqueta: o texto fica sobre a própria cor diluída no cartão, e não sobre o cartão puro.
+test('etiquetas de estado e textos de exemplo também passam de 4,5', () => {
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  const hexa = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
+  for (const tipo of ['busy', 'waiting', 'reset']) {
+    const [, r, g, b, a, texto] = css.match(new RegExp('\\.chip-activity-' + tipo + ' \\{ background: rgba\\((\\d+), (\\d+), (\\d+), (\\.\\d+)\\); color: var\\(--([a-z-]+)\\)'))
+    const fundo = hexa([r, g, b].map((v, i) => v * a + rgb(cor('card'))[i] * (1 - a)))
+    const [x, y] = [luz(cor(texto)), luz(fundo)].sort((m, n) => n - m)
+    assert.ok((x + 0.05) / (y + 0.05) >= 4.5, `${tipo}: ${((x + 0.05) / (y + 0.05)).toFixed(2)}`)
+  }
+  assert.match(css, /::placeholder \{ color: var\(--hint\); opacity: 1; \}/)
+})
+
 test('respeita quem reduz movimento e mostra o foco', () => {
   assert.match(css, /prefers-reduced-motion: reduce/)
   assert.match(css, /:focus-visible \{ outline/)

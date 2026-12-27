@@ -116,7 +116,8 @@ escura única, três papéis semânticos que carregam decisão, um acento de mar
 - **Vermelho Bloqueio** (`#f0483e`): a única cor que significa "isto foi recusado". Usada só no
   botão Deny. Deliberadamente distinta do Erro de Rede (`#c0392b`, já usado por `.err`) — nunca
   reaproveitada para avisos ou falha de conexão, pra nunca confundir "a API caiu" com "o dono
-  negou".
+  negou". Em texto sobre fundo tingido de vermelho (etiqueta de estado), usar o tom claro
+  `--danger-text` (`#f47a72`): o vermelho puro fica abaixo de 4,5 de contraste.
 - **Âmbar Aviso** (`#d29922`): reservado a estado de atenção que não é nem aprovação nem bloqueio
   — hoje sem uso ativo na UI, mantido como papel disponível para telas futuras (ex. confirmação de
   ação sensível).
