@@ -42,6 +42,14 @@
           kindPermissionSub: 'Uma ferramenta espera sua autorização',
           kindQuestionSub: 'O Claude precisa de uma escolha sua',
           kindPlanSub: 'Um plano aguarda sua aprovação',
+          kindPolicy: 'Aval para o projeto', kindPolicySub: 'O projeto pede para afrouxar o modo das sessões',
+          policyAsk: { auto: 'Este projeto pede para ligar o Autônomo nas sessões abertas nele.',
+                       auto_any: 'Este projeto pede para ligar o Autônomo nas sessões abertas nele, ou o Autônomo total onde esse for o piso.',
+                       total: 'Este projeto pede para ligar o Autônomo total nas sessões abertas nele.',
+                       floor: 'Este projeto pede para passar as sessões em Autônomo para o Autônomo total.' },
+          policyNote: 'O pedido vem de um arquivo do repositório. Sem o seu aval, vale o modo de cada sessão. O aval cai se o arquivo mudar.',
+          policyAllow: 'Permitir', policyDeny: 'Recusar', policyAllowed: 'Aval dado.', policyDenied: 'Certo, vale o modo de cada sessão.',
+          policyChanged: 'O arquivo mudou depois deste pedido. Um novo pedido chega na próxima mensagem da sessão.',
           kindStopped: 'Sessão parada', kindStoppedSub: 'Parou e espera você decidir como seguir',
           kindSuggestion: 'Sugestão', sugRun: 'Executar', sugDefer: 'Adiar', sugReject: 'Recusar', sugDeferred: 'adiada',
           sugRisk: 'Risco: ', sugEffort: 'Esforço: ', sugImpact: 'Impacto: ', sugConfirm: 'Mandar a sessão fazer isto agora?',
@@ -105,6 +113,14 @@
           kindPermissionSub: 'A tool is waiting for your authorization',
           kindQuestionSub: 'Claude needs a choice from you',
           kindPlanSub: 'A plan is waiting for your approval',
+          kindPolicy: 'Consent for the project', kindPolicySub: 'The project asks to loosen the session mode',
+          policyAsk: { auto: 'This project asks to turn on Autonomous in sessions opened in it.',
+                       auto_any: 'This project asks to turn on Autonomous in sessions opened in it, or Full autonomous where that is the floor.',
+                       total: 'This project asks to turn on Full autonomous in sessions opened in it.',
+                       floor: 'This project asks to move sessions in Autonomous to Full autonomous.' },
+          policyNote: 'The request comes from a file in the repository. Without your consent, each session keeps its own mode. The consent ends if the file changes.',
+          policyAllow: 'Allow', policyDeny: 'Refuse', policyAllowed: 'Consent given.', policyDenied: 'Done, each session keeps its own mode.',
+          policyChanged: 'The file changed after this request. A new request arrives with the session’s next message.',
           kindStopped: 'Session stopped', kindStoppedSub: 'It stopped and waits for you to decide how to go on',
           kindSuggestion: 'Suggestion', sugRun: 'Run', sugDefer: 'Later', sugReject: 'Decline', sugDeferred: 'put off',
           sugRisk: 'Risk: ', sugEffort: 'Effort: ', sugImpact: 'Impact: ', sugConfirm: 'Have the session do this now?',
@@ -347,7 +363,7 @@
   function firstPath(ctx) {
     var card = ctx.card && 'cards/' + encodeURIComponent(ctx.card);
     return { home: 'dashboard', actions: 'pending', status: 'overview', config: 'config',
-             permission: card, question: card, plan: card, session_stopped: card,
+             permission: card, question: card, plan: card, session_stopped: card, policy: card,
              live: ctx.session && 'live/' + encodeURIComponent(ctx.session) }[ctx.screen || 'home'] || '';
   }
   function startEarly(ctx) {
@@ -947,6 +963,7 @@
     question: { icon: 'help-circle', title: 'kindQuestion', sub: 'kindQuestionSub' },
     plan: { icon: 'edit', title: 'kindPlan', sub: 'kindPlanSub' },
     session_stopped: { icon: 'help-circle', title: 'kindStopped', sub: 'kindStoppedSub' },
+    policy: { icon: 'shield', title: 'kindPolicy', sub: 'kindPolicySub' },
     suggestion: { icon: 'edit', title: 'kindSuggestion', sub: '' }
   };
 
@@ -998,6 +1015,47 @@
       [continuar, parar].forEach(function (b) { b.type = 'button'; barra.appendChild(b); });
       root.appendChild(barra);
       window.GK_SYNC.watchCard(ctx, h, card, function () { return window.GK_SYNC.hasDraft(root); });
+    }).catch(function (erro) {
+      if (!h.active()) return;
+      limpar();
+      if (erro && erro.message === 'http_404' && erro.kind !== 'expired') { root.appendChild(backLink(ctx)); root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
+      h.fallback(erro, function () { renderScreen(ctx); });
+    });
+  };
+
+  // GATE-20261227-02: a política do projeto só afrouxa o modo com o aval do dono.
+  SCREENS.policy = function (ctx, root, h) {
+    var limpar = h.skeleton(root);
+    h.api(ctx, 'GET', 'cards/' + encodeURIComponent(ctx.card || '')).then(function (card) {
+      if (!h.active()) return;
+      limpar();
+      root.appendChild(backLink(ctx));
+      root.appendChild(h.el('h1', 'live-title', L.kindPolicy));
+      var dados = card.payload || {};
+      if (card.kind !== 'policy' || card.state !== 'open') { root.appendChild(h.el('p', 'muted', L.stoppedDone)); return; }
+      root.appendChild(h.el('p', 'meta', dados.project || ''));
+      root.appendChild(h.el('p', '', L.policyAsk[dados.asks] || L.kindPolicySub));
+      root.appendChild(h.el('p', 'muted', L.policyNote));
+      root.appendChild(h.el('code', 'action-detail', dados.path || ''));
+      var barra = h.el('div', 'action-buttons');
+      var botoes = [['btn-secondary', L.policyAllow, 'allow', L.policyAllowed], ['btn-secondary', L.policyDeny, 'deny', L.policyDenied]].map(function (p) {
+        var b = h.el('button', p[0], p[1]);
+        b.type = 'button';
+        b.onclick = function () {
+          botoes.forEach(function (x) { x.disabled = true; });
+          h.api(ctx, 'POST', 'cards-answer/' + encodeURIComponent(card.id), { value: p[2] }).then(function () {
+            showToast(p[3], 'success');
+            if (currentCtx === ctx) goBack(ctx);
+          }).catch(function (erro) {
+            botoes.forEach(function (x) { x.disabled = false; });
+            showToast(answerError(erro, { changed: L.policyChanged, not_open: L.stoppedDone }), 'danger');
+          });
+        };
+        barra.appendChild(b);
+        return b;
+      });
+      root.appendChild(barra);
+      window.GK_SYNC.watchCard(ctx, h, card, function () { return false; });
     }).catch(function (erro) {
       if (!h.active()) return;
       limpar();
@@ -1094,7 +1152,7 @@
     if (sugestao) { box.appendChild(suggestionBody(ctx, h, card, textos)); return box; }
     if (plano) { box.appendChild(planActions(ctx, h, card)); return box; }
     // O cartão inteiro é o botão; quem espera a decisão tem o mesmo peso do "Abrir plano".
-    box.appendChild(card.kind === 'session_stopped' ? h.el('span', 'action-open', L.openDecision)
+    box.appendChild(card.kind === 'session_stopped' || card.kind === 'policy' ? h.el('span', 'action-open', L.openDecision)
       : h.el('span', 'action-open-primary', L.decide));
     box.onclick = function () { renderScreen({ api: ctx.api, who: ctx.who, screen: card.kind, card: card.id }); };
     return box;
@@ -1130,7 +1188,7 @@
     function peso(c) {
       if (c.deferred) return 3;
       if (c.kind === 'suggestion') return 2;
-      return c.kind === 'session_stopped' ? 1 : 0;
+      return c.kind === 'session_stopped' || c.kind === 'policy' ? 1 : 0;
     }
     return cards.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) {
       var prazo = (a.c.deadline || Infinity) === (b.c.deadline || Infinity) ? 0 : (a.c.deadline || Infinity) - (b.c.deadline || Infinity);
