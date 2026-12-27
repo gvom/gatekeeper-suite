@@ -333,6 +333,11 @@
 
   var KIND_ICON = { comment: '💬', delete: '✂', label: '🏷', good: '👍', edit: '✏' };
 
+  // A rolagem pedida pelo script não obedece à regra do CSS para quem reduz movimento.
+  function menosMovimento() {
+    return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function annotationItem(h, a, i, nos, remover) {
     var item = h.el('li', 'ann-item ann-' + a.kind);
     var topo = h.el('div', 'ann-head');
@@ -345,7 +350,7 @@
     if (a.note) item.appendChild(h.el('p', 'ann-note', a.note));
     item.onclick = function () {
       var no = nos[a.block];
-      if (no) no.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (no) no.scrollIntoView({ behavior: menosMovimento() ? 'auto' : 'smooth', block: 'center' });
     };
     return item;
   }

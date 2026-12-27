@@ -32,7 +32,17 @@ test('etiquetas de estado e textos de exemplo também passam de 4,5', () => {
 })
 
 test('respeita quem reduz movimento e mostra o foco', () => {
-  assert.match(css, /prefers-reduced-motion: reduce/)
+  const reduzido = css.split('@media (prefers-reduced-motion: reduce) {')[1].split('\n}')[0]
+  // Animação infinita encurtada vira pisca-pisca: tem de parar, e não acelerar.
+  assert.doesNotMatch(reduzido, /animation-duration/)
+  const infinitas = [...css.matchAll(/([^{}]+)\{[^{}]*animation:[^;]*infinite/g)].map((m) => m[1].trim().split('\n').pop())
+  assert.ok(infinitas.length >= 2)
+  const parados = reduzido.match(/([^{}]+)\{ animation: none; \}/)[1]
+  for (const seletor of infinitas) assert.ok(parados.includes(seletor), seletor)
+  assert.match(reduzido, /\.sheet \{ animation-name: gk-fade-in; \}/)
+  // `behavior: 'smooth'` no script ignora o CSS: precisa consultar a preferência.
+  const plano = readFileSync(new URL('../miniapp/web/screens_plan.js', import.meta.url), 'utf8')
+  assert.match(plano, /scrollIntoView\(\{ behavior: menosMovimento\(\) \? 'auto' : 'smooth'/)
   assert.match(css, /:focus-visible \{ outline/)
 })
 

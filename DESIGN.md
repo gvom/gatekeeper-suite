@@ -286,6 +286,8 @@ dos botões de estado, sempre sutil, nunca um contorno de ênfase.
 ### Skeleton (carregamento)
 - **Estilo:** três barras (`--card`, raio pequeno), larguras decrescentes (100%/80%/60%),
   animação de pulso de opacidade (0.6↔1, 1.2s, ease-in-out infinito).
+- **Movimento reduzido** (`prefers-reduced-motion`): o pulso para, o painel só esmaece e o botão
+  confirma o toque por opacidade. Nunca encurtar uma animação infinita: ela vira pisca-pisca.
 
 ### Navegação (barra inferior)
 - **Estilo:** rodapé fixo (`position: fixed; bottom: 0`), fundo `--card`, borda superior 1px
