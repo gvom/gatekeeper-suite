@@ -1,42 +1,123 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-09-16T13:00:00Z",
+  "generatedAt": "2026-12-27T14:07:45Z",
   "title": "Design System: Gatekeeper Suite — Telegram Mini App",
   "extensions": {
     "colorMeta": {
       "aprovacao": {
-        "role": "primary",
+        "role": "success",
         "displayName": "Verde Aprovação",
         "canonical": "#3fb950",
-        "tonalRamp": ["#0d2e13", "#164e20", "#1f6e2d", "#288e3a", "#3fb950", "#6ecc80", "#a3deae", "#d6f0da"]
+        "tonalRamp": [
+          "#0d2e13",
+          "#164e20",
+          "#1f6e2d",
+          "#288e3a",
+          "#3fb950",
+          "#6ecc80",
+          "#a3deae",
+          "#d6f0da"
+        ]
+      },
+      "aprovacao-fg": {
+        "role": "on-success",
+        "displayName": "Texto sobre verde",
+        "canonical": "#0f1115"
       },
       "bloqueio": {
-        "role": "secondary",
+        "role": "danger",
         "displayName": "Vermelho Bloqueio",
         "canonical": "#f0483e",
-        "tonalRamp": ["#3d0f0c", "#671914", "#91231d", "#bb2d26", "#f0483e", "#f47a72", "#f8aca6", "#fcdedb"]
+        "tonalRamp": [
+          "#3d0f0c",
+          "#671914",
+          "#91231d",
+          "#bb2d26",
+          "#f0483e",
+          "#f47a72",
+          "#f8aca6",
+          "#fcdedb"
+        ]
+      },
+      "bloqueio-fg": {
+        "role": "on-danger",
+        "displayName": "Texto sobre vermelho",
+        "canonical": "#0f1115"
+      },
+      "bloqueio-texto": {
+        "role": "danger-text",
+        "displayName": "Vermelho claro, para texto em etiqueta",
+        "canonical": "#f47a72"
       },
       "aviso": {
-        "role": "secondary",
+        "role": "warning",
         "displayName": "Âmbar Aviso",
         "canonical": "#d29922",
-        "tonalRamp": ["#4c3709", "#805c0e", "#b38014", "#d29922", "#e0b352", "#eccb84", "#f5e0b3", "#faf0dc"]
+        "tonalRamp": [
+          "#4c3709",
+          "#805c0e",
+          "#b38014",
+          "#d29922",
+          "#e0b352",
+          "#eccb84",
+          "#f5e0b3",
+          "#faf0dc"
+        ]
       },
-      "acento": {
-        "role": "brand",
-        "displayName": "Acento de Marca (link/ação/aba ativa)",
-        "canonical": "#6d5ef8",
-        "tonalRamp": ["#211b52", "#372c89", "#4c3ec0", "#5a4dd8", "#6d5ef8", "#9188fa", "#b5adfb", "#dad6fd"]
+      "erro-rede": {
+        "role": "error",
+        "displayName": "Erro de Rede",
+        "canonical": "#f28b82"
+      },
+      "acao": {
+        "role": "primary",
+        "displayName": "Acento de marca (preencher)",
+        "canonical": "#6a5bf5",
+        "tonalRamp": [
+          "#1f1a4d",
+          "#342b84",
+          "#493dba",
+          "#584bd6",
+          "#6a5bf5",
+          "#9488ff",
+          "#b3aaff",
+          "#dad6fd"
+        ]
+      },
+      "acao-fg": {
+        "role": "on-primary",
+        "displayName": "Texto sobre o acento",
+        "canonical": "#ffffff"
+      },
+      "link": {
+        "role": "primary-text",
+        "displayName": "Acento de leitura (texto, aba ativa, foco)",
+        "canonical": "#9488ff"
+      },
+      "etiqueta-texto": {
+        "role": "primary-text",
+        "displayName": "Texto de etiqueta",
+        "canonical": "#b3aaff"
+      },
+      "fundo": {
+        "role": "neutral",
+        "displayName": "Fundo",
+        "canonical": "#0f1115"
       },
       "superficie": {
         "role": "neutral",
         "displayName": "Superfície",
         "canonical": "#1a1d24"
       },
-      "fundo": {
+      "terminal": {
         "role": "neutral",
-        "displayName": "Fundo",
-        "canonical": "#0f1115"
+        "displayName": "Terminal (Live)",
+        "canonical": "#0a0c10"
+      },
+      "borda": {
+        "role": "neutral",
+        "displayName": "Borda",
+        "canonical": "#2a2e37"
       },
       "texto": {
         "role": "neutral",
@@ -45,57 +126,139 @@
       },
       "dica": {
         "role": "neutral",
-        "displayName": "Texto Secundário/Dica",
+        "displayName": "Texto secundário",
         "canonical": "#9aa0ac"
-      },
-      "erro-rede": {
-        "role": "neutral",
-        "displayName": "Erro de Rede",
-        "canonical": "#c0392b"
-      },
-      "borda": {
-        "role": "neutral",
-        "displayName": "Borda (tom único, substitui a gradação anterior de 3 passos)",
-        "canonical": "#2a2e37"
       }
     },
     "typographyMeta": {
-      "title": { "displayName": "Título", "purpose": "Cabeçalho de tela e resumo de categoria expansível." },
-      "body": { "displayName": "Corpo", "purpose": "Texto corrido padrão." },
-      "label": { "displayName": "Rótulo", "purpose": "Ajuda de chave, badge, metadados secundários." }
+      "display": {
+        "displayName": "Destaque",
+        "purpose": "Número ou frase que resume a tela."
+      },
+      "title": {
+        "displayName": "Título",
+        "purpose": "Tela, painel, sessão e categoria."
+      },
+      "body": {
+        "displayName": "Corpo",
+        "purpose": "Texto corrido, botões e campos."
+      },
+      "reading": {
+        "displayName": "Leitura",
+        "purpose": "Motivo, objetivo, rótulo de controle."
+      },
+      "secondary": {
+        "displayName": "Secundário",
+        "purpose": "Voltar, tabela do plano, nota de anotação."
+      },
+      "label": {
+        "displayName": "Rótulo",
+        "purpose": "Ajuda, metadados, chips e abas."
+      },
+      "caption": {
+        "displayName": "Legenda",
+        "purpose": "Etiqueta de estado, chave técnica, detalhe."
+      },
+      "counter": {
+        "displayName": "Contador",
+        "purpose": "Número em círculo ou pílula."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Comando a decidir."
+      },
+      "mono-dense": {
+        "displayName": "Mono densa",
+        "purpose": "Live, código e diferença."
+      }
     },
-    "shadows": [],
+    "shadows": [
+      {
+        "name": "fab",
+        "value": "0 6px 18px rgba(109, 94, 248, .35)",
+        "purpose": "Só o botão + da navegação; some com o celular deitado."
+      }
+    ],
     "motion": [
-      { "name": "transition-fast", "value": "120ms ease", "purpose": "Transição de opacidade ao trocar de tela; transform do botão em :active; rotação do chevron de categoria." }
+      {
+        "name": "transition-fast",
+        "value": "120ms ease",
+        "purpose": "Troca de tela, toque no botão, switch, seta de categoria."
+      },
+      {
+        "name": "sheet-in",
+        "value": "180ms ease-out",
+        "purpose": "Painel sobe 24px e esmaece; com movimento reduzido, só esmaece."
+      },
+      {
+        "name": "pulse",
+        "value": "1.2s ease-in-out infinite",
+        "purpose": "Carregamento e \"Executando\"; para com movimento reduzido."
+      }
     ],
     "breakpoints": [
-      { "name": "desktop-cap", "value": "480px", "purpose": "Largura máxima do conteúdo no Telegram Desktop (sem efeito no celular)." }
+      {
+        "name": "page",
+        "value": "480px",
+        "purpose": "Teto do conteúdo, da navegação e do painel."
+      },
+      {
+        "name": "narrow",
+        "value": "(max-width: 360px)",
+        "purpose": "Estado da sessão desce para baixo do nome."
+      },
+      {
+        "name": "landscape",
+        "value": "(min-width: 560px) and (max-height: 480px)",
+        "purpose": "Teto vai a 720px e as barras ficam mais baixas."
+      },
+      {
+        "name": "pointer",
+        "value": "(hover: hover) and (pointer: fine)",
+        "purpose": "Hover só com mouse."
+      }
     ]
   },
   "components": [
     {
-      "name": "Botão de Aprovação",
+      "name": "Botão Primário",
       "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação principal do cartão; um por cartão.",
+      "html": "<button class=\"ds-btn-primary\">Continuar</button>",
+      "css": ".ds-btn-primary { padding: 12px; border: 0; font-size: 16px; min-height: 44px; border-radius: 10px; transition: transform 120ms ease; width: 100%; background: #6a5bf5; color: #ffffff; } .ds-btn-primary:active { transform: scale(.97); } .ds-btn-primary:disabled { background: #2a2e37; color: #9aa0ac; } .ds-btn-primary:focus-visible { outline: 2px solid #9488ff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Botão Secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Alternativa ou ação reversível, sem cor semântica.",
+      "html": "<button class=\"ds-btn-secondary\">Parar aqui</button>",
+      "css": ".ds-btn-secondary { padding: 12px; border: 0; font-size: 16px; min-height: 44px; border-radius: 10px; transition: transform 120ms ease; width: 100%; background: transparent; color: #e8eaed; border: 1px solid #2a2e37; } .ds-btn-secondary:active { transform: scale(.97); } .ds-btn-secondary:disabled { background: #2a2e37; color: #9aa0ac; } .ds-btn-secondary:focus-visible { outline: 2px solid #9488ff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Decisão",
+      "kind": "custom",
       "refersTo": "button-success",
-      "description": "Decisão terminal positiva (Allow, ligar modo autônomo).",
-      "html": "<button class=\"ds-btn-success\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg> Allow</button>",
-      "css": ".ds-btn-success { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #3fb950; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-success:active { transform: scale(.97); } .ds-icon { vertical-align: -3px; margin-right: 4px; }"
+      "description": "Peça central: resposta contrária à esquerda, principal dividida com a seta de mais opções.",
+      "html": "<div class=\"ds-decision\"><button class=\"ds-deny\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"5\" y1=\"5\" x2=\"19\" y2=\"19\"/><line x1=\"19\" y1=\"5\" x2=\"5\" y2=\"19\"/></svg> Negar</button><button class=\"ds-allow\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg> Permitir</button><button class=\"ds-caret\" aria-label=\"Mais opções\" aria-expanded=\"false\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"6,9 12,15 18,9\"/></svg></button></div>",
+      "css": ".ds-decision { display: flex; gap: 2px; } .ds-decision button { min-height: 48px; padding: 12px; border: 0; font-size: 16px; font-weight: 600; color: #0f1115; transition: transform 120ms ease; } .ds-decision button:active { transform: scale(.97); } .ds-decision button:focus-visible { outline: 2px solid #9488ff; outline-offset: 2px; } .ds-deny { flex: 1; background: #f0483e; border-radius: 12px; margin-right: 6px; } .ds-allow { flex: 1; background: #3fb950; border-radius: 12px 4px 4px 12px; } .ds-caret { width: 52px; background: #3fb950; border-radius: 4px 12px 12px 4px; }"
     },
     {
-      "name": "Botão de Bloqueio",
-      "kind": "button",
-      "refersTo": "button-danger",
-      "description": "Decisão terminal negativa (Deny).",
-      "html": "<button class=\"ds-btn-danger\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"5\" y1=\"5\" x2=\"19\" y2=\"19\"/><line x1=\"19\" y1=\"5\" x2=\"5\" y2=\"19\"/></svg> Deny</button>",
-      "css": ".ds-btn-danger { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #f0483e; color: #ffffff; font-size: 16px; transition: transform 120ms ease; } .ds-btn-danger:active { transform: scale(.97); }"
+      "name": "Etiqueta de Estado",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "description": "Estado da sessão ou da decisão, sempre com texto.",
+      "html": "<span class=\"ds-chip-st ds-ok\"><i></i>Executando</span> <span class=\"ds-chip-st ds-wait\"><i></i>Esperando você</span> <span class=\"ds-chip-st ds-no\"><i></i>Negada</span>",
+      "css": ".ds-chip-st { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(154,160,172,.12); color: #9aa0ac; } .ds-chip-st i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; } .ds-ok { background: rgba(63,185,80,.14); color: #3fb950; } .ds-wait { background: rgba(210,153,34,.16); color: #d29922; } .ds-no { background: rgba(240,72,62,.14); color: #f47a72; }"
     },
     {
-      "name": "Botão Neutro",
-      "kind": "button",
-      "refersTo": "button-neutral",
-      "description": "Opção intermediária não-terminal (Local) e ações gerais.",
-      "html": "<button class=\"ds-btn-neutral\">Local</button>",
-      "css": ".ds-btn-neutral { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #1a1d24; color: #e8eaed; font-size: 16px; transition: transform 120ms ease; } .ds-btn-neutral:active { transform: scale(.97); }"
+      "name": "Opção da Pergunta",
+      "kind": "input",
+      "refersTo": "question-option",
+      "description": "Linha de resposta com marca, nome e descrição.",
+      "html": "<button class=\"ds-opt ds-opt-on\" role=\"radio\" aria-checked=\"true\"><span class=\"ds-mark\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,12 9,17 20,6\"/></svg></span><span><b>Postgres</b><small>Igual à produção.</small></span></button>",
+      "css": ".ds-opt { display: flex; gap: 12px; width: 100%; min-height: 48px; padding: 12px; text-align: left; font-size: 16px; border-radius: 10px; border: 1px solid #2a2e37; background: #0f1115; color: #e8eaed; } .ds-opt small { display: block; font-size: 13px; color: #9aa0ac; } .ds-opt-on { border-color: #6a5bf5; background: rgba(109,94,248,.12); } .ds-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; background: #6a5bf5; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; } .ds-opt:focus-visible { outline: 2px solid #9488ff; outline-offset: 2px; }"
     },
     {
       "name": "Botão de Estado",
@@ -117,17 +280,17 @@
       "name": "Card com Trava de Edição",
       "kind": "custom",
       "refersTo": "edit-lock",
-      "description": "Rodada 3 (Fase 13/14): card de config nasce travado — Editar destrava (um botão), Salvar grava em lote/Cancelar descarta (dois botões, cor de ação + incolor). Travado: controles desabilitados e cinza, camada de desfoque sobre o corpo (nunca sobre o cabeçalho).",
-      "html": "<div class=\"ds-card ds-card-locked\"><div class=\"ds-card-head\"><button class=\"ds-edit-toggle\">Editar</button></div><div class=\"ds-card-body\"><div class=\"ds-row\"><span class=\"ds-k\">Chave</span><span class=\"ds-v\"></span></div><div class=\"ds-lock-overlay\"></div></div></div>",
-      "css": ".ds-card-locked { position: relative; } .ds-card-head { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; } .ds-edit-toggle { width: auto; padding: 4px 10px; font-size: 13px; background: #6d5ef8; color: #fff; border-radius: 10px; border: 0; } .ds-card-body { position: relative; } .ds-lock-overlay { position: absolute; inset: 0; background: rgba(15,17,21,.25); backdrop-filter: blur(1.5px); pointer-events: none; }"
+      "description": "Cartão de configuração nasce travado; Editar destrava, Salvar grava em lote e Cancelar descarta. Travado fica cinza e legível, sem nada por cima.",
+      "html": "<div class=\"ds-card ds-card-locked\"><div class=\"ds-card-head\"><button class=\"ds-edit-toggle\">Editar</button></div><div class=\"ds-card-body\"><div class=\"ds-row\"><span class=\"ds-k\">Chave</span><span class=\"ds-v\"></span></div></div></div>",
+      "css": ".ds-card-locked { position: relative; } .ds-card-head { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; } .ds-edit-toggle { width: auto; padding: 4px 10px; font-size: 13px; background: #6a5bf5; color: #fff; border-radius: 10px; border: 0; } .ds-card-body { position: relative; }"
     },
     {
       "name": "Stepper Numérico",
       "kind": "input",
       "refersTo": "stepper",
-      "description": "Rodada 3 (Fase 14): botões −/+ (glifo de texto, 36px) ao lado do range/number nativo, agrupados num wrapper pra nunca quebrar em linhas diferentes. Desabilita no minimum/maximum quando há intervalo.",
+      "description": "Rodada 3 (Fase 14): botões −/+ (glifo de texto, 44px) ao lado do range/number nativo, agrupados num wrapper pra nunca quebrar em linhas diferentes. Desabilita no minimum/maximum quando há intervalo.",
       "html": "<div class=\"ds-stepper-wrap\"><button class=\"ds-stepper-btn\">−</button><input type=\"range\" min=\"30\" max=\"400\" value=\"180\"><button class=\"ds-stepper-btn\">+</button></div>",
-      "css": ".ds-stepper-wrap { display: flex; align-items: center; gap: 8px; } .ds-stepper-btn { width: 36px; min-width: 36px; padding: 6px; font-size: 18px; line-height: 1; border-radius: 10px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; } .ds-stepper-btn:disabled { opacity: .55; }"
+      "css": ".ds-stepper-wrap { display: flex; align-items: center; gap: 8px; } .ds-stepper-btn { width: 44px; min-width: 44px; min-height: 44px; padding: 6px; font-size: 18px; line-height: 1; border-radius: 10px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; } .ds-stepper-btn:disabled { background: #2a2e37; color: #9aa0ac; }"
     },
     {
       "name": "Chips de Multi-seleção",
@@ -135,15 +298,15 @@
       "refersTo": "tier-chip",
       "description": "Rodada 3 (Fase 15): opções lado a lado, marcado usa o acento de marca (fundo sólido); desmarcado fica neutro (borda, sem fundo) — mesma disciplina da Regra da Cor Rara.",
       "html": "<div class=\"ds-chip-group\"><button class=\"ds-tier-chip ds-tier-chip-selected\">safe</button><button class=\"ds-tier-chip\">project</button><button class=\"ds-tier-chip\">suspicious</button></div>",
-      "css": ".ds-chip-group { display: flex; gap: 8px; flex-wrap: wrap; } .ds-tier-chip { width: auto; background: transparent; color: #e8eaed; border: 1px solid #2a2e37; padding: 6px 12px; font-size: 13px; border-radius: 10px; } .ds-tier-chip-selected { background: #6d5ef8; color: #fff; border-color: #6d5ef8; }"
+      "css": ".ds-chip-group { display: flex; gap: 8px; flex-wrap: wrap; } .ds-tier-chip { width: auto; background: transparent; color: #e8eaed; border: 1px solid #2a2e37; padding: 6px 12px; font-size: 13px; border-radius: 10px; } .ds-tier-chip-selected { background: #6a5bf5; color: #fff; border-color: #6a5bf5; }"
     },
     {
       "name": "Editor de Lista Ordenada",
       "kind": "custom",
       "refersTo": "chain-editor",
       "description": "Rodada 3 (Fase 17): única chave crítica editável além do piso — reordenar (▲/▼)/remover (✕) por linha, adicionar via select de uma allowlist. Nunca aceita texto livre; número de linhas varia.",
-      "html": "<div class=\"ds-chain-editor\"><div class=\"ds-chain-list\"><div class=\"ds-chain-item\"><span class=\"ds-chain-nome\">gemini</span><button class=\"ds-stepper-btn\">▲</button><button class=\"ds-stepper-btn\">▼</button><button class=\"ds-stepper-btn\">✕</button></div></div><div class=\"ds-chain-add-row\"><select class=\"ds-select\"><option>ollama</option></select><button class=\"ds-btn-neutral\" style=\"width:auto\">Adicionar</button></div></div>",
-      "css": ".ds-chain-editor { width: 100%; } .ds-chain-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; } .ds-chain-item { display: flex; align-items: center; gap: 8px; background: #1a1d24; border: 1px solid #2a2e37; border-radius: 8px; padding: 6px 10px; } .ds-chain-nome { flex: 1 1 auto; font-size: 13px; } .ds-chain-add-row { display: flex; gap: 8px; }"
+      "html": "<div class=\"ds-chain-editor\"><div class=\"ds-chain-list\"><div class=\"ds-chain-item\"><span class=\"ds-chain-nome\">gemini</span><button class=\"ds-stepper-btn\">▲</button><button class=\"ds-stepper-btn\">▼</button><button class=\"ds-stepper-btn\">✕</button></div></div><div class=\"ds-chain-add-row\"><select class=\"ds-select\"><option>ollama</option></select><button class=\"ds-chain-add\" style=\"width:auto\">Adicionar</button></div></div>",
+      "css": ".ds-chain-editor { width: 100%; } .ds-chain-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; } .ds-chain-item { display: flex; align-items: center; gap: 8px; background: #1a1d24; border: 1px solid #2a2e37; border-radius: 8px; padding: 6px 10px; } .ds-chain-nome { flex: 1 1 auto; font-size: 13px; } .ds-chain-add-row { display: flex; gap: 8px; } .ds-chain-add { min-height: 44px; padding: 12px; border: 0; border-radius: 10px; background: #6a5bf5; color: #ffffff; font-size: 16px; } .ds-chain-item .ds-stepper-btn { width: 44px; min-height: 44px; border-radius: 10px; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; font-size: 18px; } .ds-chain-add-row .ds-select { flex: 1; background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; }"
     },
     {
       "name": "Categoria Expansível",
@@ -165,9 +328,9 @@
       "name": "Barra de Navegação Inferior",
       "kind": "nav",
       "refersTo": "bottom-tab-bar",
-      "description": "Rodapé fixo com 3 abas (Home/Status/Config), ícone em cima + rótulo embaixo; aba ativa se destaca por cor, não por caixa.",
-      "html": "<nav class=\"ds-tabs\"><button class=\"ds-tab ds-tab-active\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,11 12,4 20,11\"/><rect x=\"7\" y=\"11\" width=\"10\" height=\"9\"/></svg> Home</button><button class=\"ds-tab\">Status</button><button class=\"ds-tab\">Config</button></nav>",
-      "css": ".ds-tabs { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; background: #1a1d24; border-top: 1px solid #2a2e37; padding: 8px 16px; } .ds-tab { flex: 1; width: auto; display: flex; flex-direction: column; align-items: center; gap: 2px; background: transparent; border: 0; color: #e8eaed; font-size: 13px; } .ds-tab-active { color: #6d5ef8; }"
+      "description": "Rodapé fixo com quatro abas e o botão + no centro; aba ativa se destaca por cor, não por caixa.",
+      "html": "<nav class=\"ds-tabs\"><button class=\"ds-tab ds-tab-active\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4,11 12,4 20,11\"/><rect x=\"7\" y=\"11\" width=\"10\" height=\"9\"/></svg> Início</button><button class=\"ds-tab\">Ações</button><button class=\"ds-tab-fab\" aria-label=\"Nova sessão\"><svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><line x1=\"12\" y1=\"5\" x2=\"12\" y2=\"19\"/><line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"/></svg></button><button class=\"ds-tab\">Status</button><button class=\"ds-tab\">Configuração</button></nav>",
+      "css": ".ds-tabs { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; background: #1a1d24; border-top: 1px solid #2a2e37; padding: 8px 16px; } .ds-tab { flex: 1; width: auto; display: flex; flex-direction: column; align-items: center; gap: 2px; background: transparent; border: 0; color: #e8eaed; font-size: 13px; } .ds-tab-active { color: #9488ff; } .ds-tab-fab { width: 56px; height: 56px; flex: 0 0 56px; margin-top: -26px; border-radius: 50%; border: 4px solid #0f1115; background: #6a5bf5; color: #ffffff; box-shadow: 0 6px 18px rgba(109, 94, 248, .35); }"
     },
     {
       "name": "Switch",
@@ -175,7 +338,7 @@
       "refersTo": "switch",
       "description": "Config booleana — trilho + círculo deslizante via CSS puro; substitui o texto do valor ao lado (o estado já demonstra o valor). Travado (Rodada 3): opacidade reduzida, trilho marcado perde a cor de marca.",
       "html": "<input type=\"checkbox\" class=\"ds-switch\" checked>",
-      "css": ".ds-switch { appearance: none; width: 44px; height: 24px; border-radius: 999px; background: #2a2e37; position: relative; cursor: pointer; transition: background 120ms ease; } .ds-switch:checked { background: #6d5ef8; } .ds-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 120ms ease; } .ds-switch:checked::before { transform: translateX(20px); } .ds-switch:disabled { opacity: .6; } .ds-switch:disabled:checked { background: #2a2e37; }"
+      "css": ".ds-switch { appearance: none; width: 44px; height: 24px; border-radius: 999px; background: #2a2e37; position: relative; cursor: pointer; transition: background 120ms ease; } .ds-switch:checked { background: #6a5bf5; } .ds-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 120ms ease; } .ds-switch:checked::before { transform: translateX(20px); } .ds-switch:disabled { opacity: .6; } .ds-switch:disabled:checked { background: #2a2e37; }"
     },
     {
       "name": "Select de Config",
@@ -183,7 +346,7 @@
       "refersTo": "select-config",
       "description": "Config enum — <select> nativo no lugar de N botões empilhados; substitui o texto do valor ao lado. Rodada 3: também usado pra LAUNCHED_BY/FALLBACK_BACKEND reclassificados de texto pra enum, e pro campo de modelo de IA quando a lista real do provedor é confirmada.",
       "html": "<select class=\"ds-select\"><option>strict</option><option selected>balanced</option><option>open</option></select>",
-      "css": ".ds-select { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; } .ds-select:disabled { opacity: .55; }"
+      "css": ".ds-select { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 10px; padding: 8px 12px; font-size: 16px; } .ds-select:disabled { background: #2a2e37; color: #9aa0ac; }"
     },
     {
       "name": "Range de Config",
@@ -191,7 +354,7 @@
       "refersTo": "range-config",
       "description": "Config numérica com intervalo conhecido — slider nativo (accent-color) + rótulo de valor ao vivo, não redundante (único jeito de ver o número durante o arraste). Rodada 3: ganha o Stepper (−/+) ao lado.",
       "html": "<div class=\"ds-row-control\"><input type=\"range\" class=\"ds-range\" min=\"30\" max=\"400\" value=\"180\"><span class=\"ds-range-val\">180</span></div>",
-      "css": ".ds-range { accent-color: #6d5ef8; width: 100%; } .ds-range:disabled { accent-color: #9aa0ac; opacity: .6; } .ds-range-val { color: #9aa0ac; font-size: 13px; text-align: right; display: block; }"
+      "css": ".ds-range { accent-color: #6a5bf5; width: 100%; } .ds-range:disabled { accent-color: #9aa0ac; opacity: .6; } .ds-range-val { color: #9aa0ac; font-size: 13px; text-align: right; display: block; }"
     },
     {
       "name": "Dialog de Edição",
@@ -199,7 +362,7 @@
       "refersTo": "gk-dialog",
       "description": "Config de texto/caminho — chip mostra o valor atual e abre um <dialog> nativo com input + Cancelar/Salvar. Rodada 3 (Fase 16): campo de modelo de IA busca a lista real do provedor em paralelo à abertura — sucesso troca o input por um select, falha/espera mostram um aviso, nunca fica sem sinal.",
       "html": "<button class=\"ds-chip\">/usr/local/bin/claude</button><dialog class=\"ds-dialog\" open><label>GATEKEEPER_CLAUDE_CLI</label><input type=\"text\" class=\"ds-dialog-input\" value=\"claude\"><p class=\"ds-dialog-hint\">Buscando modelos reais do provedor...</p><div class=\"ds-dialog-actions\"><button class=\"ds-dialog-cancel\">Cancelar</button><button class=\"ds-dialog-save\">Salvar</button></div></dialog>",
-      "css": ".ds-chip { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-dialog { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 12px; padding: 16px; max-width: 400px; } .ds-dialog::backdrop { background: rgba(0,0,0,.5); } .ds-dialog label { display: block; margin-bottom: 8px; color: #9aa0ac; font-size: 13px; } .ds-dialog-input, .ds-dialog select { width: 100%; background: #0f1115; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 8px; padding: 8px 12px; font-size: 16px; } .ds-dialog-hint { color: #9aa0ac; font-size: 13px; } .ds-dialog-actions { display: flex; gap: 8px; margin-top: 16px; } .ds-dialog-actions button { flex: 1; } .ds-dialog-cancel { background: transparent; border: 1px solid #2a2e37; color: #e8eaed; }"
+      "css": ".ds-chip { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-dialog { background: #1a1d24; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 12px; padding: 16px; max-width: 400px; } .ds-dialog::backdrop { background: rgba(0,0,0,.5); } .ds-dialog label { display: block; margin-bottom: 8px; color: #9aa0ac; font-size: 13px; } .ds-dialog-input, .ds-dialog select { width: 100%; background: #0f1115; color: #e8eaed; border: 1px solid #2a2e37; border-radius: 8px; padding: 8px 12px; font-size: 16px; } .ds-dialog-hint { color: #9aa0ac; font-size: 13px; } .ds-dialog-actions { display: flex; gap: 8px; margin-top: 16px; } .ds-dialog-actions button { flex: 1; } .ds-dialog-cancel { background: transparent; border: 1px solid #2a2e37; color: #e8eaed; } .ds-chip, .ds-dialog-save { min-height: 44px; padding: 12px; border: 0; border-radius: 10px; background: #6a5bf5; color: #ffffff; font-size: 16px; } .ds-dialog-cancel { min-height: 44px; padding: 12px; border-radius: 10px; background: transparent; color: #e8eaed; border: 1px solid #2a2e37; font-size: 16px; } .ds-dialog-input { box-sizing: border-box; }"
     },
     {
       "name": "Toast",
@@ -212,40 +375,76 @@
   ],
   "narrative": {
     "northStar": "O Console Soberano",
-    "overview": "A Mini App parou de se fundir ao tema do Telegram (decisão do dono, Rodada 2 Fase 7) — agora tem paleta própria, fixa, independente de --tg-theme-* e do claro/escuro do cliente. Ela roda dentro do WebView do Telegram, mas não parece 'o Telegram falando com você': parece um app com identidade e propósito distintos, que só usa a infraestrutura do host (tg.ready(), tg.close(), tg.showConfirm(), HapticFeedback) porque é onde ela vive, não porque copia sua aparência. A base é escura, única, sem variante clara. A identidade autoral continua concentrada nos três papéis de cor semânticos (aprovação/bloqueio/aviso), reservados exclusivamente ao que decide algo, mas agora soma um acento de marca próprio (#6d5ef8) que marca ação primária e navegação, coisa que antes vinha emprestada do botão do Telegram. É um painel para decisões de segurança, então cada uso de cor própria ainda carrega peso: aparece pouco, e quando aparece, significa algo definitivo. Superfícies são sempre planas — a única exceção, chegada na Rodada 3, é um desfoque leve (backdrop-filter) sinalizando card travado, nunca decoração; profundidade normal vem só de espaçamento e de uma cor de superfície secundária (--card). Ícones são SVG traçados à mão, nunca emoji, nunca biblioteca externa.",
+    "overview": "A Mini App parou de se fundir ao tema do Telegram (dono confirmou em plan mode, Rodada 2 do redesign, Fase 7) — agora tem paleta própria, fixa, independente de `--tg-theme-*` e do claro/escuro do cliente. Ela roda dentro do WebView do Telegram, mas não parece \"o Telegram falando com você\": parece um app com identidade e propósito distintos, que só usa a infraestrutura do host (`tg.ready()`, `tg.close()`, `tg.showConfirm()`, `HapticFeedback`) porque é onde ela vive, não porque copia sua aparência. A base é escura, única, sem variante clara — decisão consciente: um console de decisões de segurança não precisa alternar tema, precisa ser reconhecível sempre do mesmo jeito.\n\nA identidade autoral continua concentrada nos três papéis de cor semânticos (aprovação/bloqueio/ aviso), reservados exclusivamente ao que decide algo — nunca à decoração — mas agora soma um acento de marca próprio, um azul-violeta em dois tons (`--btn` `#6a5bf5` para preencher, `--link` `#9488ff` para escrever), que marca ação primária e navegação, coisa que antes vinha emprestada do botão do Telegram. É um painel para decisões de segurança (aprovar/negar execução de comandos, ativar modo autônomo, revisar planos), então cada uso de cor própria ainda carrega peso: aparece pouco, e quando aparece, significa algo definitivo.\n\nSuperfícies são planas (a única sombra é a do botão + da navegação); profundidade vem só de espaçamento e de uma cor de superfície secundária (`--card`). Ícones são SVG traçados à mão em formas geométricas simples (linha, círculo, polígono), nunca emoji, nunca biblioteca externa — uma exigência estrutural da CSP do host (Telegram WebView), não só de estilo.",
     "keyCharacteristics": [
-      "Paleta 100% fixa e própria — nenhum token deriva de --tg-theme-*, nenhuma alternância clara/escura",
-      "Acento de marca próprio (#6d5ef8) em ação primária e navegação",
-      "Cor própria só em decisões terminais (Allow/Deny) e nos papéis de estado (sucesso/perigo/aviso)",
-      "Zero sombra — profundidade só por superfície (--card) e espaçamento, exceto o desfoque semântico de card travado (Rodada 3)",
-      "Ícones SVG traçados, nunca emoji nem fonte de ícone",
-      "Controle travado sempre perde o acento de marca e fica neutro/cinza (Rodada 3)"
+      "Paleta 100% fixa e própria — nenhum token deriva de `--tg-theme-*`, nenhuma alternância clara/escura",
+      "Acento de marca próprio (`#6a5bf5`/`#9488ff`) em ação primária e navegação, onde antes vinha do tema do Telegram",
+      "Cor semântica só em decisões terminais e no dado que ela descreve, sempre com texto junto",
+      "Sem sombra, com uma exceção (o botão +) — profundidade só por superfície (`--card`) e espaçamento",
+      "Ícones SVG traçados, nunca emoji nem fonte de ícone"
     ],
     "rules": [
-      { "name": "A Regra da Cor Rara", "body": "Verde e vermelho aparecem no máximo uma vez cada por tela de decisão — no botão Allow e no botão Deny. Nenhum outro elemento reaproveita essas cores fora desse contexto.", "section": "colors" },
-      { "name": "A Regra do Botão de Estado Incolor", "body": "Ações reversíveis (ativar/desligar automático, subir/descer piso) nunca levam --success/--danger/--warning — só borda neutra (var(--border)) e fundo transparente.", "section": "colors" },
-      { "name": "A Regra da Superfície Única", "body": "Nenhum elemento nunca recebe sombra, nem no hover, nem no toque. O único feedback de interação é transform: scale(.97) no :active dos botões.", "section": "elevation" },
-      { "name": "A Regra do Desfoque de Estado", "body": "backdrop-filter só existe pra sinalizar um estado (card travado), nunca pra decoração ou hierarquia visual — e nunca sobre um elemento interativo.", "section": "elevation" },
-      { "name": "A Regra do Sinal Sempre Visível", "body": "Toda espera assíncrona (busca de rede, validação) mostra um sinal visível desde o início — nunca deixa a tela muda enquanto algo carrega.", "section": "components" },
-      { "name": "A Regra do Controle Cinza", "body": "Todo controle travado perde o acento de marca (--btn) e fica neutro — só o cabeçalho Editar/Salvar/Cancelar, que nunca desabilita, mantém cor.", "section": "components" }
+      {
+        "name": "A Regra da Cor Rara",
+        "body": "Como fundo de botão, verde e vermelho aparecem no máximo uma vez cada por tela, na decisão terminal. Fora dali, só acompanham um dado que é aquilo mesmo (decisão permitida ou negada, sessão executando, barra de uso), em peça pequena e sempre com texto. Nunca em título, decoração ou cartão inteiro.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Botão de Estado Incolor",
+        "body": "Ações reversíveis (ativar/desligar automático, subir/ descer piso) nunca levam `--success`/`--danger`/`--warning` — só borda neutra (`var(--border)`) e fundo transparente. Pintar uma ação reversível como se fosse terminal convida ao toque errado no lugar mais caro possível.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra dos Papéis",
+        "body": "Texto novo escolhe um papel desta lista. Tamanho intermediário não se cria: se 12 é pouco e 13 é muito, o problema é de peso ou de cor. Números que mudam usam algarismos tabulares.",
+        "section": "typography"
+      },
+      {
+        "name": "A Regra da Superfície Única",
+        "body": "Nenhum outro elemento recebe sombra, nem no hover, nem no toque. O toque é confirmado por `transform: scale(.97)` no `:active` dos botões — um recuo físico sutil, não uma elevação.",
+        "section": "elevation"
+      },
+      {
+        "name": "A Regra do Travado Legível",
+        "body": "Um cartão travado continua legível: controles cinza e o botão Editar bastam para dizer que está travado. Nada cobre nem desfoca os valores. *Pendência:* o app ainda aplica a camada `.card-lock-overlay` com `backdrop-filter: blur(1.5px)`; ela sai.",
+        "section": "elevation"
+      },
+      {
+        "name": "A Regra do Sinal Sempre Visível",
+        "body": "**Do** mostrar um sinal visível durante qualquer espera assíncrona (busca de rede, validação) — nunca deixar a tela muda enquanto algo carrega (**A Regra do Sinal Sempre Visível**, achado real do gate da Fase 16: sem isso, um provedor lento parecia travado).",
+        "section": "components"
+      },
+      {
+        "name": "A Regra do Controle Cinza",
+        "body": "**Do** deixar todo controle travado sem o acento de marca (`--btn`) — switch, select e range desmarcados/travados usam só `--border`/`--dica`, nunca a cor de ação (**A Regra do Controle Cinza**, Fase 13). Cor de ação sobrevive só no cabeçalho Editar/Salvar/Cancelar, que nunca fica desabilitado.",
+        "section": "components"
+      }
     ],
     "dos": [
-      "Do reservar --success/--danger exclusivamente para a decisão terminal de uma tela (Allow/Deny)",
-      "Do manter todo ícone acompanhado de texto (iconLabel), nunca um botão só com glifo",
-      "Do manter a paleta fixa em todo token novo — nenhum papel novo deriva de --tg-theme-*",
-      "Do construir todo ícone via createElementNS com formas primitivas — nunca string HTML, nunca CDN",
-      "Do usar o controle nativo certo por tipo de dado (switch/select/range/number/dialog) e remover o texto duplicado do valor quando o próprio controle já o demonstra",
-      "Do manter cor semântica em toast restrita ao ícone, nunca ao fundo/faixa do card inteiro",
-      "Do mostrar um sinal visível durante qualquer espera assíncrona — nunca deixar a tela muda enquanto algo carrega",
-      "Do deixar todo controle travado sem o acento de marca — cor de ação sobrevive só no cabeçalho Editar/Salvar/Cancelar"
+      "**Do** reservar o fundo sólido `--success`/`--danger` para a decisão terminal de uma tela (Permitir/Negar) — nunca para indicar sucesso de uma operação secundária (isso usa o toast próprio com ícone tingido, não fundo/faixa colorida).",
+      "**Do** manter todo ícone acompanhado de texto (`iconLabel`); botão só com glifo exige `aria-label`.",
+      "**Do** manter a paleta fixa em todo token novo — nenhum papel novo deriva de `--tg-theme-*`, mesmo quando o Telegram expuser um equivalente nativo.",
+      "**Do** construir todo ícone via `createElementNS` com formas primitivas — nunca string HTML, nunca `<img>`/CDN.",
+      "**Do** usar o controle nativo certo por tipo de dado (switch/select/range/number/dialog) em vez de botão genérico — e remover o texto duplicado do valor (`.v`) quando o próprio controle já o demonstra (exceto number puro e range, que têm razão documentada pra manter/ganhar rótulo).",
+      "**Do** manter cor semântica em feedback informativo (toast) restrita ao ícone, nunca ao fundo/ faixa do card inteiro — faixa lateral colorida é o clichê mais reconhecível de painel genérico.",
+      "**Do** mostrar um sinal visível durante qualquer espera assíncrona (busca de rede, validação) — nunca deixar a tela muda enquanto algo carrega (**A Regra do Sinal Sempre Visível**, achado real do gate da Fase 16: sem isso, um provedor lento parecia travado).",
+      "**Do** conferir 4,5 de contraste contra o fundo já misturado quando o texto fica sobre uma tinta.",
+      "**Do** deixar todo controle travado sem o acento de marca (`--btn`) — switch, select e range desmarcados/travados usam só `--border`/`--dica`, nunca a cor de ação (**A Regra do Controle Cinza**, Fase 13). Cor de ação sobrevive só no cabeçalho Editar/Salvar/Cancelar, que nunca fica desabilitado."
     ],
     "donts": [
-      "Don't aplicar --success/--danger/--warning a um botão de ação reversível",
-      "Don't adicionar box-shadow em nenhum elemento",
-      "Don't reintroduzir var(--tg-theme-*, ...) em qualquer token — a paleta é fixa e própria",
-      "Don't carregar fonte, ícone ou estilo de CDN externo",
-      "Don't usar confirmação bloqueante pra mensagem informativa nem toast pra confirmação de decisão importante",
-      "Don't reintroduzir borda lateral grossa colorida como substituto de ícone semântico — tentado e revertido na Fase 10 por ser o tell mais óbvio de UI gerada por IA"
+      "**Don't** aplicar `--success`/`--danger`/`--warning` a um botão de ação reversível (autônomo, piso) — essas ações ficam sempre incolores, com borda neutra.",
+      "**Don't** adicionar `box-shadow` a mais nada além do botão + — o sistema é plano por decisão, não por descuido.",
+      "**Don't** cobrir nem desfocar valores travados — quem abre a Configuração quase sempre só quer ler.",
+      "**Don't** usar `--btn` como cor de texto — para escrever, o acento é `--link`.",
+      "**Don't** reintroduzir `var(--tg-theme-*, ...)` em qualquer token — a paleta é fixa e própria, não deve variar por tema do cliente nem por claro/escuro (decisão do dono, Rodada 2 Fase 7).",
+      "**Don't** carregar fonte, ícone ou estilo de CDN externo — a CSP do host (`style-src 'self'`, `script-src 'self' https://telegram.org`) proíbe, e é o motivo de todo ícone ser SVG traçado à mão em vez de uma biblioteca.",
+      "**Don't** usar confirmação bloqueante (`tg.showConfirm`) pra mensagem informativa nem toast pra confirmação de decisão importante — os dois papéis são deliberadamente distintos (ver Toast).",
+      "**Don't** reintroduzir borda lateral grossa colorida como substituto de ícone semântico — já foi tentado e revertido (Fase 10)."
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "2741d04bfc9e6a17b1e253627117f3bef0f1d96d1d576a84997fc999c341d9f4"
   }
 }
