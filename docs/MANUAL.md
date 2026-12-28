@@ -227,6 +227,7 @@ Em trabalho com plano ou lista de itens, o aviso de conclusão mostra os testes 
 | Decidir sugestões | — | peça à sessão | sim | Ações |
 | Ver sessões | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | tela inicial |
 | Pausar e retomar | `sessions pause`, `sessions resume` | — | `/sessions` | tela inicial |
+| Encerrar | `claude stop` (segundo plano) | `/exit` | — | tela inicial, em Mais |
 | Trocar o modo | `sessions mode` | `gk auto` | `/mode` | tela inicial |
 | Dar ou retirar o aval do projeto | — | `gk policy` | botões do pedido | Ações e tela inicial |
 | Mandar um pedido à sessão | na própria janela | na própria janela | — | tela inicial |

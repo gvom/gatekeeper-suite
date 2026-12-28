@@ -73,10 +73,15 @@ class RegistryTests(_Base):
         self.assertEqual([(s.session_id, s.status) for s in reg.live_sessions()], [("job", "busy")])
         self.assertIsNotNone(reg.find("job"))
 
-    def test_terminal_volta_quando_o_segundo_plano_acaba(self):
-        registra(self.tmp, "origem", parkedJobId="j1")
+    def test_terminal_so_volta_quando_e_usado_de_novo(self):
+        """Medido no 2.1.356: com o trabalho encerrado, `claude agents` tambem nao lista esse terminal."""
         registra(self.tmp, "job", kind="bg", jobId="j1", pid=987_654_321)
-        self.assertEqual([s.session_id for s in reg.live_sessions()], ["origem"])
+        registra(self.tmp, "origem", status="idle", parkedJobId="j1")
+        self.assertEqual(reg.live_sessions(), [])
+        for uso in ({"status": "busy"}, {"status": "waiting"}, {"status": "idle", "promptedAt": 1}):
+            with self.subTest(uso=uso):
+                registra(self.tmp, "origem", parkedJobId="j1", **uso)
+                self.assertEqual([s.session_id for s in reg.live_sessions()], ["origem"])
 
     def test_pasta_oculta_por_config(self):
         registra(self.tmp, "obs", cwd="C:\\Users\\x\\.claude-mem\\observer-sessions")

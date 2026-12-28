@@ -252,3 +252,19 @@ test('estilos: cores legíveis, sem faixa lateral e com alvo de toque', () => {
   assert.match(css, /button:disabled \{ background: var\(--border\)/)
   assert.doesNotMatch(css, /outline: none; border-color/)
 })
+
+test('Encerrar sessão fica em Mais, pede confirmação e só depois envia', async () => {
+  const sessao = { sessionId: 's1', cwd: 'C:/x/um', activity: 'busy', status: 'active', auto: { enabled: false, floor: 'balanced' } }
+  const app = await abrir('home', { dashboard: ok({ sessions: [sessao] }), 'POST sessions-close/s1': ok({}) }, '')
+  const encerrar = () => app.tela().querySelector('.session-more').querySelectorAll('button').find((b) => /Encerrar sessão/.test(b.textContent))
+  const envios = () => app.chamadas.filter((c) => c.method === 'POST').length
+  app.responder = false
+  encerrar().onclick()
+  await app.esperar()
+  assert.match(app.perguntas[0], /Encerrar um\?[\s\S]*trabalhando[\s\S]*Histórico/)
+  assert.equal(envios(), 0)
+  app.responder = true
+  encerrar().onclick()
+  await app.esperar()
+  assert.equal(envios(), 1)
+})

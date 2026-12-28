@@ -51,6 +51,9 @@
           linkAccepted: 'Vínculo com o outro computador criado.',
           linkNone: 'Nenhuma outra sessão aberta neste computador.',
           linkHow: 'Vinculadas, as duas sessões podem trocar mensagens e pedidos.',
+          end: 'Encerrar sessão', endQ: 'Encerrar {p}?', endBusy: 'Ela está trabalhando e vai parar no meio.',
+          endKept: 'A conversa fica guardada no Histórico.', ended: 'Sessão encerrada.', endGone: 'Essa sessão já estava fechada.',
+          endFailed: 'A sessão não encerrou. Feche no computador.',
           unlinkQ: 'Desvincular esta sessão?', unlinked: 'Vínculo encerrado.',
           roles: 'Papéis', rolesTitle: 'Quem faz o quê', rolesHint: 'O papel orienta as duas sessões. Ele não dá permissão nenhuma.',
           rolePair: 'Esta: {a} · Outra: {b}', goal: 'Objetivo em comum (opcional)', save: 'Salvar', peerGoal: 'Informado pelo outro computador: ', rolesSaved: 'Papéis definidos.', rolesHere: 'Papéis salvos só aqui: o outro computador não respondeu.', copyFail: 'Não deu para copiar. Selecione o código e copie.',
@@ -101,6 +104,9 @@
           linkAccepted: 'Link with the other computer created.',
           linkNone: 'No other session open on this computer.',
           linkHow: 'Once linked, the two sessions can exchange messages and requests.',
+          end: 'End session', endQ: 'End {p}?', endBusy: 'It is working and will stop midway.',
+          endKept: 'The conversation stays in History.', ended: 'Session ended.', endGone: 'That session was already closed.',
+          endFailed: 'The session did not end. Close it on the computer.',
           unlinkQ: 'Unlink this session?', unlinked: 'Link closed.',
           roles: 'Roles', rolesTitle: 'Who does what', rolesHint: 'A role guides both sessions. It grants no permission.',
           rolePair: 'This one: {a} · Other: {b}', goal: 'Shared goal (optional)', save: 'Save', peerGoal: 'Given by the other computer: ', rolesSaved: 'Roles set.', rolesHere: 'Roles saved only here: the other computer did not answer.', copyFail: 'Could not copy. Select the code and copy it.',
@@ -487,6 +493,23 @@
     return barra;
   }
 
+  function endSession(ctx, h, s, refresh, botao) {
+    var pergunta = [L.endQ.replace('{p}', function () { return sessionTitle(s); })];
+    if (s.activity === 'busy' || s.activity === 'waiting') pergunta.push(L.endBusy);
+    confirmar(pergunta.concat(L.endKept).join('\n\n')).then(function (ok) {
+      if (!ok) return;
+      botao.disabled = true;
+      h.api(ctx, 'POST', 'sessions-close/' + encodeURIComponent(s.sessionId), {}).then(function () {
+        h.showToast(L.ended, 'success');
+        return refresh();
+      }).catch(function (erro) {
+        botao.disabled = false;
+        if (erro && erro.code === 'no_session') { h.showToast(L.endGone, 'warning'); return refresh(); }
+        h.showToast(erro && erro.code === 'close_failed' ? L.endFailed : window.GK_UI.failText(erro), 'danger');
+      });
+    });
+  }
+
   function extraActions(ctx, h, s, refresh) {
     var barra = h.el('div', 'session-actions');
     if (s.live) {
@@ -496,6 +519,8 @@
     }
     barra.appendChild(actionButton(h, 'link', L.link, '',
       function () { openLinkSheet(ctx, h, s, refresh); }));
+    var encerrar = actionButton(h, 'x', L.end, 'btn-chip-danger', function () { endSession(ctx, h, s, refresh, encerrar); });
+    barra.appendChild(encerrar);
     return barra;
   }
 

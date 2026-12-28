@@ -32,6 +32,9 @@ FEATURES = (
     Feature("Ver sessões abertas", ("sessions",), ("status",), ("sessions", "status"), ("sessions", "dashboard")),
     Feature("Pausar e retomar sessão", ("sessions",), (), ("sessions",), ("sessions-pause/", "sessions-resume/"),
             "chat: sessão pausada não lê o que é digitado; no terminal do Claude Code, Esc interrompe"),
+    Feature("Encerrar sessão", app=("sessions-close/",),
+            why="cli e chat: `/exit` na sessão ou `claude stop`; bot: um toque errado encerraria trabalho, então fica "
+                "na Mini App, que pede confirmação"),
     Feature("Trocar o modo", ("sessions",), ("auto", "floor"), ("mode",), ("sessions-auto/",)),
     Feature("Dar e retirar o aval da política do projeto", chat=("policy",), bot=("botões do pedido",),
             app=("sessions-policy/", "cards-answer/"),

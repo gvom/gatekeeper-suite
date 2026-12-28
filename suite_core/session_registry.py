@@ -46,6 +46,8 @@ class LiveSession:
     status: str          # "busy" | "idle" | "waiting" | "" (desconhecido)
     started_at_ms: int
     entrypoint: str
+    job_id: str = ""     # só em segundo plano: o id que `claude stop` recebe
+    proc_start: str = ""  # vazio quando a fonte não informa
 
     def to_dict(self) -> dict:
         return {
@@ -126,7 +128,7 @@ def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSes
         return None
     vistos = 0
     sessoes: List[LiveSession] = []
-    trabalhos, estacionadas = set(), {}
+    trabalhos, estacionadas, sem_uso = set(), {}, set()
     for nome in nomes:
         try:
             with open(os.path.join(diretorio, nome), encoding="utf-8") as handle:
@@ -148,16 +150,21 @@ def _from_registry_dir(diretorio: str, alive=pid_alive) -> Optional[List[LiveSes
             trabalhos.add(str(data["jobId"]))
         if data.get("parkedJobId"):
             estacionadas[str(data["sessionId"])] = str(data["parkedJobId"])
+            if data.get("status") == "idle" and not data.get("promptedAt"):
+                sem_uso.add(str(data["sessionId"]))
         sessoes.append(LiveSession(
             session_id=str(data["sessionId"]), pid=pid, cwd=str(data.get("cwd") or ""),
             name=str(data.get("name") or ""), status=str(data.get("status") or ""),
             started_at_ms=int(data.get("startedAt") or 0),
-            entrypoint=str(data.get("entrypoint") or "")))
+            entrypoint=str(data.get("entrypoint") or ""), job_id=str(data.get("jobId") or ""),
+            proc_start=str(data.get("procStart") or "")))
     if not nomes:
         return []
     # O terminal que mandou a conversa para segundo plano só a exibe: mostrar os dois duplicava a
-    # sessão, e o terminal aparecia como parado enquanto o trabalho seguia.
-    sessoes = [s for s in sessoes if estacionadas.get(s.session_id) not in trabalhos]
+    # sessão, e o terminal aparecia como parado enquanto o trabalho seguia. Encerrado o trabalho, ele
+    # só volta à lista quando alguém o usa de novo.
+    sessoes = [s for s in sessoes if s.session_id not in sem_uso
+               and estacionadas.get(s.session_id) not in trabalhos]
     return sessoes if vistos else None
 
 
@@ -191,7 +198,8 @@ def _from_agents_cli(run=subprocess.run) -> List[LiveSession]:
             session_id=str(data["sessionId"]), pid=int(data["pid"]),
             cwd=str(data.get("cwd") or ""), name=str(data.get("name") or ""),
             status=str(data.get("status") or ""),
-            started_at_ms=int(data.get("startedAt") or 0), entrypoint="cli"))
+            started_at_ms=int(data.get("startedAt") or 0), entrypoint="cli",
+            job_id=str(data.get("id") or "")))
     _agents_cache.update(at=agora, items=list(sessoes))
     return sessoes
 

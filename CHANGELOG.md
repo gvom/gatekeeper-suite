@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **End a session from the Mini App** (home screen, under More). It asks first, and the conversation stays in History.
 - **Connect the phone step by step:** `telegram setup` and `miniapp setup`, also offered by the installer. The Mini App
   uses the official page by default; `miniapp export` gives you the files to host your own.
 - **The installer says when no analysis model is available** and offers ways out, instead of assuming Ollama.
@@ -64,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **A terminal whose conversation went to the background no longer shows as a stopped session.**
 - **A permission shown in the terminal now reaches the phone right away.** With both open, the analysis ran a second
   time before the notice was sent, which could take minutes.
 - **The session mode is the same everywhere.** The end-of-turn check ignored a mode fixed by the project. A project policy

@@ -197,6 +197,33 @@ def sessions_prompt_state(verified, body: dict, session_id: str) -> Tuple[int, d
     return 200, {"ok": True, "state": estado}
 
 
+ROUTE_SESSIONS_CLOSE_PREFIX = ROUTE_PREFIX + "sessions-close/"
+
+
+def sessions_close(verified, body: dict, session_id: str) -> Tuple[int, dict]:
+    from .. import session_close
+    viva = _viva(session_id)
+    if viva is None:
+        return 404, {"ok": False, "code": "no_session"}
+    aberta = viva
+    try:
+        for _ in range(3):  # a mesma conversa pode estar aberta em mais de um terminal
+            session_close.close(aberta)
+            aberta = _viva(session_id)
+            if aberta is None:
+                break
+    except session_close.CloseError:
+        pass
+    resposta = (200, {"ok": True}) if aberta is None else (503, {"ok": False, "code": "close_failed"})
+    try:
+        from ..telemetry import record_event
+        record_event("miniapp_session_close", {"session": session_id[:8], "origin": "miniapp-dono",
+                                               "background": bool(viva.job_id), "ok": resposta[0] == 200})
+    except Exception:
+        pass
+    return resposta
+
+
 ROUTE_SESSIONS_NEW = ROUTE_PREFIX + "sessions-new"
 ROUTE_SESSIONS_NEW_DIRS = ROUTE_PREFIX + "sessions-new-dirs"
 _SPAWN_LIMITE = 3
@@ -402,6 +429,7 @@ def register_all(server) -> None:
     server.add_prefix_route("POST", ROUTE_SESSIONS_REOPEN_PREFIX, sessions_reopen)
     server.add_prefix_route("POST", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt)
     server.add_prefix_route("GET", ROUTE_SESSIONS_PROMPT_PREFIX, sessions_prompt_state)
+    server.add_prefix_route("POST", ROUTE_SESSIONS_CLOSE_PREFIX, sessions_close)
     server.add_prefix_route("GET", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_get)
     server.add_prefix_route("POST", ROUTE_SESSIONS_AUTO_PREFIX, sessions_auto_set)
     server.add_prefix_route("POST", ROUTE_SESSIONS_POLICY_PREFIX, sessions_policy_set)

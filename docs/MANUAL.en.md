@@ -227,6 +227,7 @@ In work with a plan or a list of items, the completion notice shows the tests th
 | Decide suggestions | — | ask the session | yes | Actions |
 | See sessions | `sessions` | `gk status`, `/gatekeeper` | `/sessions` | home screen |
 | Pause and resume | `sessions pause`, `sessions resume` | — | `/sessions` | home screen |
+| End | `claude stop` (background) | `/exit` | — | home screen, under More |
 | Change the mode | `sessions mode` | `gk auto` | `/mode` | home screen |
 | Give or withdraw consent to the project | — | `gk policy` | request buttons | Actions and home screen |
 | Send a request to the session | in the window itself | in the window itself | — | home screen |
