@@ -132,6 +132,67 @@ class Base(unittest.TestCase):
         return list((self.tmp / "gatekeeper-suite" / "dual-waits").glob("*.json"))
 
 
+class AnaliseUmaVezTests(Base):
+    """O dialogo ja esta aberto: refazer a analise ali atrasava o celular ate o dono responder no terminal."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "gatekeeper_secret.key").write_text("e" * 64, encoding="utf-8")
+        self.analises, self.leituras = [], []
+        self.liga(mock.patch.object(gk, "make_decision", lambda e: (
+            self.analises.append(e["hook_event_name"]), ("ask", "motivo da analise"))[1]))
+        self.liga(mock.patch.object(gk, "_content_review", lambda e, _t: (
+            self.leituras.append(e["hook_event_name"]), (None, "nota do conteudo"))[1]))
+
+    def decide(self, evento):
+        return self.roda(evento)["hookSpecificOutput"]["decision"]["behavior"]
+
+    def test_o_celular_recebe_o_que_a_primeira_passagem_apurou(self):
+        t = self.bot("a:")
+        self.roda(self.evento("PreToolUse"))
+        self.assertEqual(self.decide(self.evento()), "allow")
+        self.assertEqual((self.analises, self.leituras), (["PreToolUse"], ["PreToolUse"]))
+        self.assertIn("nota do conteudo", str(t.enviados))
+
+    def test_vale_uma_vez_e_so_para_a_mesma_chamada(self):
+        self.roda(self.evento("PreToolUse"))
+        for outro in (self.evento(entrada={"command": "curl --help"}), self.evento(session_id="s2")):
+            self.bot("a:")
+            self.decide(outro)
+        self.assertEqual(self.leituras.count("PermissionRequest"), 2)
+        for _ in range(2):
+            self.bot("a:")
+            self.decide(self.evento())
+        self.assertEqual(self.leituras.count("PermissionRequest"), 3)
+
+    def test_analise_velha_ou_adulterada_nao_vale(self):
+        self.roda(self.evento("PreToolUse"))
+        with mock.patch.object(gk, "_HANDED_OVER_S", -1.0):
+            self.bot("a:")
+            self.decide(self.evento())
+        self.assertEqual(self.leituras.count("PermissionRequest"), 1)
+        self.roda(self.evento("PreToolUse"))
+        (nota,) = (self.tmp / "gatekeeper-suite" / "link-state" / "analysis").glob("*.json")
+        nota.write_text(nota.read_text(encoding="utf-8").replace("motivo", "forjado"), encoding="utf-8")
+        t = self.bot("a:")
+        self.decide(self.evento())
+        self.assertNotIn("forjado", str(t.enviados))
+        self.assertEqual(self.leituras.count("PermissionRequest"), 2)
+
+    def test_sem_onde_guardar_a_pergunta_sai_do_mesmo_jeito(self):
+        from suite_core import link_state
+        with mock.patch.object(link_state, "write_doc", side_effect=OSError):
+            r = self.roda(self.evento("PreToolUse"))
+        self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.bot("a:")
+        self.assertEqual(self.decide(self.evento()), "allow")
+
+    def test_com_o_dialogo_aberto_a_leitura_de_conteudo_e_curta(self):
+        self.assertEqual(gk._content_timeout(), gk.CONTENT_ANALYSIS_TIMEOUT)
+        with mock.patch.dict(gk._DUAL, {"wait": mock.Mock()}):
+            self.assertLessEqual(gk._content_timeout(), 20)
+
+
 class PermissaoTests(Base):
     def test_o_pretooluse_devolve_na_hora_e_o_dialogo_leva_ao_telegram(self):
         t = self.bot("a:")

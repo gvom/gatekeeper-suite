@@ -3353,6 +3353,15 @@ def _content_corroborates(command: str) -> Tuple[bool, str]:
     return bool(achadas), ", ".join(achadas)
 
 
+# Com o dialogo ja aberto no terminal, cada segundo aqui e um segundo sem aviso no celular.
+_CONTENT_TIMEOUT_WITH_DIALOG = 20
+
+
+def _content_timeout() -> int:
+    com_dialogo = _DUAL["wait"] is not None
+    return min(CONTENT_ANALYSIS_TIMEOUT, _CONTENT_TIMEOUT_WITH_DIALOG) if com_dialogo else CONTENT_ANALYSIS_TIMEOUT
+
+
 def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str]]:
     """Revisa o conteúdo e devolve `(decisao, motivo)` quando tem convicção, ou `None`.
 
@@ -3412,7 +3421,7 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         # backend local respondia com o schema de decisao e a analise inteira saia "ilegivel".
         # Nota de idioma anexada AQUI (nao no modulo): content_analysis nao conhece config.
         return _dispatch_backend(backend, sistema + _llm_lang_note(), usuario,
-                                 CONTENT_ANALYSIS_TIMEOUT, keep_system=True)
+                                 _content_timeout(), keep_system=True)
 
     # P10: deteccao automatica pelo orcamento do backend ATIVO. Pequeno = fluxo atual
     # intacto (zero chamadas extras); grande = map-reduce semantico com teto de TEMPO
@@ -3431,12 +3440,12 @@ def _content_review(event: dict, tier: str) -> Optional[Tuple[Optional[str], str
         def chamar_parte(sistema: str, usuario: str, restante: float) -> str:
             return _dispatch_backend(
                 backend, sistema + _llm_lang_note(), usuario,
-                max(5, int(min(CONTENT_ANALYSIS_TIMEOUT, restante))), keep_system=True)
+                max(5, int(min(_content_timeout(), restante))), keep_system=True)
 
         _res = cc.analyse_large(
             unidades, chamar_parte, budget_tokens=_budget,
             overlap_lines=CONTENT_OVERLAP_LINES,
-            deadline=_phase_deadline(CONTENT_ANALYSIS_TIMEOUT),
+            deadline=_phase_deadline(_content_timeout()),
             header="\n".join(_cab), redact=redator)
         _cats = ", ".join(_res.get("categories") or []) or "nenhuma categoria de risco"
         _extra = "; ".join(str(m) for m in (_res.get("reasons") or []))
@@ -11318,6 +11327,37 @@ def _production_note_take(event: dict) -> str:
     return str(dados.get("answer") or "") if recente else ""
 
 
+# Entre o `PreToolUse` devolver a pergunta e o dialogo abrir passam poucos segundos.
+_HANDED_OVER_S = 60.0
+
+
+def _hand_over_analysis(event: dict, reason: str) -> None:
+    """Guarda o motivo ja apurado para o `PermissionRequest` desta chamada. Refazer a analise la, com o
+    dialogo aberto, atrasava o aviso ao celular em minutos: o dono respondia no terminal antes."""
+    try:
+        from suite_core import link_state
+        link_state.write_doc("analysis", _production_note(event), {"reason": redact(str(reason)), "ts": time.time()})
+    except Exception as e:
+        log(f"AVISO analise nao repassada: {type(e).__name__}: {e}")
+
+
+def _handed_over_take(event: dict) -> str:
+    """O motivo guardado por `_hand_over_analysis`, uma vez so; vazio quando nao ha. So serve para
+    perguntar: nunca libera nem nega."""
+    if _DUAL["wait"] is None or event.get("hook_event_name") != "PermissionRequest":
+        return ""
+    try:
+        from suite_core import link_state
+        nome = _production_note(event)
+        dados = link_state.read_doc("analysis", nome) or {}
+        link_state.drop_doc("analysis", nome)
+        recente = 0 <= time.time() - float(dados.get("ts") or 0) <= _HANDED_OVER_S
+        return str(dados.get("reason") or "") if recente else ""
+    except Exception as e:
+        log(f"AVISO analise repassada ilegivel: {type(e).__name__}: {e}")
+        return ""
+
+
 def _ask_production(event: dict, motivo: str) -> Tuple[str, str]:
     """Pergunta so ao dono, sem reaproveitar resposta de outra chamada."""
     nome, entrada = _resolve_tool_info(event)
@@ -11545,7 +11585,12 @@ def _run_hook() -> None:
     ctx_key = _decision_cache_key(event, key)
     _cacheavel = _is_cacheable(event)
     cached = cache_get(ctx_key) if _cacheavel else None
-    if cached:
+    herdada = _handed_over_take(event)
+    if herdada:
+        decision, reason = "ask", herdada
+        log("[REMOTE] dialogo aberto; o pedido leva a analise que o PreToolUse acabou de fazer")
+        _set_audit_source("nativa")
+    elif cached:
         decision, reason = cached
         _set_audit_source("cache")
     else:
@@ -11624,7 +11669,7 @@ def _run_hook() -> None:
         # Análise de conteúdo antes do resolvedor: quando o guardião não sabe, ler o corpo é o que
         # produz convicção. Roda só sobre `ask` — sobre `deny` não há dúvida a resolver, e uma
         # segunda opinião de LLM não é motivo para desfazer negativa mecânica.
-        if decision == "ask":
+        if decision == "ask" and not herdada:
             try:
                 revisao = _content_review(ev_risk, tier)
             except Exception as erro:
@@ -11676,6 +11721,7 @@ def _run_hook() -> None:
             if REMOTE_ENABLED and _dual is not None and _dual.hands_over(event):
                 # O dialogo abre ja; o PermissionRequest desta chamada leva o pedido ao Telegram.
                 log("[REMOTE] terminal e Gatekeeper juntos; o pedido segue no PermissionRequest")
+                _hand_over_analysis(event, reason)
                 reason = reason + (_autonomous_hint() if not _is_autonomous(sid) else "")
             elif REMOTE_ENABLED:
                 try:

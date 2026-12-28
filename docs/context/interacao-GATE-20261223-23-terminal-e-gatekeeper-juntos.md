@@ -47,3 +47,10 @@ Alto: caminho de aprovação. Flag desligada até o gate.
 - Limite conhecido: ao tocar em Auto revisar, um plano que o painel corrigiu é executado na versão corrigida, enquanto o diálogo mostrava a anterior. Só acontece com autoridade dada pelo modo autônomo.
 - **Gate ao vivo, 24/12:** pergunta, permissão e plano respondidos no celular fecham no terminal; o plano aprovado na Mini App começou a executar sozinho. Pergunta respondida no terminal fechou no celular.
 - **Defeito achado no gate:** uma pergunta sem resposta por 7 min foi bloqueada (`timed out; blocking because onFailure is "block"`). Ligar a chave só atualiza o limite no `settings.json`; a política gerenciada ficou com os 437 s da instalação, e o hook esperava além disso. Agora `dual_surface.wait_s()` lê o limite instalado e sai 60 s antes, com o diálogo ainda aberto, e a gravação da chave avisa que é preciso reinstalar. Testes: `LimiteInstaladoTests`.
+
+## Correção de 2026-12-27: o aviso chegava tarde demais
+
+- **Sintoma:** no Manual, a permissão aparecia só no terminal.
+- **Causa:** com o diálogo já aberto, o `PermissionRequest` refazia a análise inteira antes de avisar o celular. Medido: diálogo às 12:12:38, segunda análise de conteúdo até 12:16:19, resposta no terminal antes disso.
+- **Correção:** o `PreToolUse` guarda o motivo apurado num registro assinado, válido uma vez e por 60 s, e o `PermissionRequest` o usa. Sem registro, a leitura de conteúdo com o diálogo aberto tem limite de 20 s.
+- **Testes:** `AnaliseUmaVezTests` em `tests/test_terminal_e_gatekeeper_r12.py`. Gate ao vivo pendente.

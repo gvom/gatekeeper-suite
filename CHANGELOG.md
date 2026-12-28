@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autonomous/Autonomous). The installer presets use `balanced`.
 
 ### Fixed
+- **A permission shown in the terminal now reaches the phone right away.** With both open, the analysis ran a second
+  time before the notice was sent, which could take minutes.
 - **The session mode is the same everywhere.** The end-of-turn check ignored a mode fixed by the project. A project policy
   that cannot be read now means Manual, with a warning, instead of being ignored.
 - **The guard recognises its own files under any name of the folder:** the Windows short name (`CLAUDE~1`) and links
