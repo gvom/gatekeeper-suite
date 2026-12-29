@@ -436,7 +436,8 @@
     var titulos = h.el('div', 'session-titles');
     titulos.appendChild(h.el('h2', 'session-title', sessionTitle(s)));
     titulos.appendChild(h.el('span', 'session-sub',
-      shortCwd(s.cwd) + ' · ' + String(s.sessionId).slice(0, 8)));
+      // Sessão de outro agente de terminal diz qual; a do Claude Code segue como sempre.
+      (s.agent ? s.agent + ' · ' : '') + shortCwd(s.cwd) + ' · ' + String(s.sessionId).slice(0, 8)));
     topo.appendChild(titulos);
     topo.appendChild(activityChip(h, s));
     return topo;
